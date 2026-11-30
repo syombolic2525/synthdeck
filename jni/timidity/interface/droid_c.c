@@ -157,16 +157,26 @@ static void ctl_lyric(int lyricid)
 			{
 				lyric_buf[0] = 'L';
 				lyric_buf[1] = ' ';
-				snprintf(lyric_buf + lyric_col, sizeof (lyric_buf) - lyric_col, "%s", lyric + 1);
+				/* Bounds check before using lyric_col as an offset: the old
+				 * code passed (sizeof(lyric_buf) - lyric_col) straight to
+				 * snprintf, so a lyric_col past the end of the buffer turned
+				 * the size into a huge size_t and wrote past the 300-byte
+				 * BSS buffer (audit N2). */
+				if (lyric_col < 2 || lyric_col >= (int)sizeof(lyric_buf) - 1)
+					lyric_col = 2;
+				snprintf(lyric_buf + lyric_col, sizeof (lyric_buf) - (size_t)lyric_col, "%s", lyric + 1);
+				lyric_col = (int)strlen(lyric_buf);
 				setCurrLyric(lyric_buf);
-				lyric_col += strlen(lyric + 1);
 			}
 		}
 		else
 		{
 			if(lyric[0] == ME_CHORUS_TEXT || lyric[0] == ME_INSERT_TEXT)
 				lyric_col = 0;
-			snprintf(lyric_buf + lyric_col, sizeof (lyric_buf) - lyric_col, "%s", lyric + 1);
+			if (lyric_col < 0 || lyric_col >= (int)sizeof(lyric_buf) - 1)
+				lyric_col = 0;
+			snprintf(lyric_buf + lyric_col, sizeof (lyric_buf) - (size_t)lyric_col, "%s", lyric + 1);
+			lyric_col = (int)strlen(lyric_buf);
 			setCurrLyric(lyric_buf);
 		}
 	}
@@ -248,10 +258,15 @@ static void ctl_event(CtlEvent *e)
 static int ctl_read(int32 *valp)
 {
 	int ret;
-	if(droid_rc){ 
-		ret=droid_rc; 
-		*valp=(int32)droid_arg;
-		droid_rc=RC_NONE; droid_arg=0; 
+	/* Acquire-load the command word, read its argument, then clear with
+	 * release ordering. The producer (controlTimidity) publishes the
+	 * argument before the command word, so this can never observe a new
+	 * command paired with a stale argument (audit N4). */
+	ret = __atomic_load_n(&droid_rc, __ATOMIC_ACQUIRE);
+	if (ret != RC_NONE) {
+		*valp = (int32)droid_arg;
+		__atomic_store_n(&droid_arg, 0, __ATOMIC_RELAXED);
+		__atomic_store_n(&droid_rc, RC_NONE, __ATOMIC_RELEASE);
 		return ret;
 	}
 	return RC_NONE;

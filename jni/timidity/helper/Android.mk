@@ -2,7 +2,12 @@ LOCAL_PATH := $(call my-dir)
 
 include $(CLEAR_VARS)
 
-LOCAL_MODULE := timidityhelper
+# Built as a static library and linked into libtimidityplusplus.so. The
+# separate shared object and its dlopen()/dlsym() bridge are gone (audit
+# items N5/N6/N8): one library means no absolute-path dlopen that breaks
+# when extractNativeLibs=false, no half-initialised handles and no way for
+# a missing symbol to turn into a silent NULL at runtime.
+LOCAL_MODULE := timidityhelperstatic
 
 #LOCAL_C_INCLUDES := $(LOCAL_PATH)/..
 #LOCAL_C_INCLUDES += $(LOCAL_PATH)/../timidity
@@ -13,6 +18,7 @@ LOCAL_CPP_EXTENSION := .cpp
 LOCAL_SRC_FILES:= helper.c
 #CFLAGS = -Ofast
 LOCAL_STATIC_LIBRARIES := sfark
+LOCAL_EXPORT_LDLIBS := -llog -lz
 #LOCAL_SHARED_LIBRARIES := timidityplusplus
 LOCAL_LDLIBS = -llog -lz
-include $(BUILD_SHARED_LIBRARY)
+include $(BUILD_STATIC_LIBRARY)

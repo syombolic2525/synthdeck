@@ -62,6 +62,6 @@ LOCAL_SRC_FILES+= wrdt.c
 #LOCAL_LDLIBS = -llog
 #LOCAL_LDLIBS+= libOpenSLES
 
-LOCAL_STATIC_LIBRARIES := arc unimod utils interface
-LOCAL_SHARED_LIBRARIES := timidityhelper
+LOCAL_STATIC_LIBRARIES := arc unimod utils interface timidityhelperstatic
+LOCAL_LDLIBS := -llog -lz
 include $(BUILD_SHARED_LIBRARY)

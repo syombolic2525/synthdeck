@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include "sox.h"
 
 int outputOpen = 0;
@@ -34,13 +35,20 @@ static int update_status(sox_bool all_done, void * client_data)
 {
 	if(jumps>=0)
 	{
-		uint64_t jump = irate*jumps*soxchannels; // Input sample rate / where to jump to
-		currPos = rate*jumps*timescale*soxchannels;
-		sox_seek(in, jump, SOX_SEEK_SET);
+		/* 64-bit arithmetic: irate*jumps*soxchannels overflowed a 32-bit
+		 * int after a few minutes of audio, so the resume seek landed at
+		 * the wrong place (audit N9). */
+		int64_t jump = (int64_t)irate * (int64_t)jumps * (int64_t)soxchannels;
+		currPos = (uint64_t)((double)rate * (double)jumps * (double)timescale * (double)soxchannels);
+		sox_seek(in, (sox_uint64_t)jump, SOX_SEEK_SET);
 		jumps = -1;
 	}
-	int read_time = currPos/(rate*timescale*soxchannels);
-	(*playEnv)->CallStaticVoidMethod(playEnv, pushClazz, updateSeekId, read_time, -1);
+	{
+		double denom = (double)rate * (double)timescale * (double)soxchannels;
+		int read_time = (denom > 0.0) ? (int)((double)currPos / denom) : 0;
+		if (playEnv != NULL && pushClazz != NULL)
+			(*playEnv)->CallStaticVoidMethod(playEnv, pushClazz, updateSeekId, read_time, -1);
+	}
 	return (stopSox ? SOX_EOF : SOX_SUCCESS);
 }
 
@@ -86,7 +94,14 @@ Java_com_xperia64_timidityae_JNIHandler_soxChannels(JNIEnv * env, jobject this, 
 	jboolean isCopy;
 	char * filename = (char*)(*env)->GetStringUTFChars(env, jfilename, &isCopy);
 	sox_format_t * temp = sox_open_read(filename, NULL, NULL, NULL);
-	soxchannels = temp->signal.channels;
+	if (temp == NULL)
+	{
+		/* Unsupported or corrupt file: report zero channels instead of
+		 * dereferencing NULL (audit N3). */
+		(*env)->ReleaseStringUTFChars(env, jfilename, filename);
+		return 0;
+	}
+	soxchannels = (int)temp->signal.channels;
 	sox_close(temp);
 	(*env)->ReleaseStringUTFChars(env, jfilename, filename);
 	return soxchannels;
@@ -102,18 +117,49 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 	char * sargs[2]; // Static arguments for internal use
 	jboolean isCopy;
 
-	char *  filename = (char*)(*env)->GetStringUTFChars(env, jfilename, &isCopy);
+	char *  filename = (char*)(*env)->GetStringUTFChars(env, jfilename, NULL);
 	sox_effect_t * e;	
 	sox_effects_chain_t * chain;
+	int64_t ilength;
+	double origDuration;
+	int64_t total;
 
+	if (filename == NULL)
+		return -100;
 	in = sox_open_read(filename, NULL, NULL, NULL);
-	irate = in->signal.rate;
-	ichan = in->signal.channels;
-	int ilength = in->signal.length;
+	if (in == NULL)
+	{
+		/* Unsupported, corrupt or unreadable input used to be dereferenced
+		 * two lines later and killed the process (audit N3). */
+		(*env)->ReleaseStringUTFChars(env, jfilename, filename);
+		return -101;
+	}
+	if (in->signal.rate <= 0 || in->signal.channels <= 0)
+	{
+		sox_close(in);
+		in = NULL;
+		(*env)->ReleaseStringUTFChars(env, jfilename, filename);
+		return -102;
+	}
+	irate = (int)(in->signal.rate + 0.5);
+	ichan = (int)in->signal.channels;
+	soxchannels = ichan;
+	ilength = (int64_t)in->signal.length;
+	origDuration = (double)ilength / ((double)irate * (double)ichan);
 
-	(*env)->CallStaticVoidMethod(env, pushClazz, seekInitId, ilength/(irate*ichan));
+	total = ilength / ((int64_t)irate * (int64_t)ichan);
+	if (total > 0x7fffffffLL) total = 0x7fffffffLL;
+	if (total < 0) total = 0;
+	(*env)->CallStaticVoidMethod(env, pushClazz, seekInitId, (jint)total);
 	
 	out = sox_open_write("default", &in->signal, NULL, "droid", NULL, NULL);
+	if (out == NULL)
+	{
+		sox_close(in);
+		in = NULL;
+		(*env)->ReleaseStringUTFChars(env, jfilename, filename);
+		return -103;
+	}
 	out->signal.rate = rate;
 	out->signal.length = SOX_UNSPEC;
 	chain = sox_create_effects_chain(&in->encoding, &out->encoding);
@@ -170,7 +216,11 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 							if(argcnt>0)
 								free(args);
 							(*env)->ReleaseStringUTFChars(env, jfilename, filename);
-							return -o;
+							(*env)->DeleteLocalRef(env, effectArray);
+							/* -(o+1), never -o: for the first effect (o == 0) the old
+							 * return value was 0, which the Java side read as success
+							 * (audit N9). */
+							return -(o + 1);
 						}
 						e = sox_create_effect(sox_find_effect(effName = rawString));
 					}
@@ -193,7 +243,8 @@ cleanup:
 					free(args);
 				if(fail_flag && !jignoreSafety)
 				{
-					return -o;
+					(*env)->DeleteLocalRef(env, effectArray);
+					return -(o + 1);
 				}
 			}
 
@@ -207,7 +258,13 @@ cleanup:
 		free(e);
 	}
 
-	timescale = ((float)in->signal.length/in->signal.rate)/((float)ilength/irate);
+	{
+		/* Double precision and an explicit zero guard: the old expression
+		 * could produce timescale == 0, which then divided every seek-bar
+		 * update by zero (audit N9). */
+		double newDuration = (double)in->signal.length / ((double)in->signal.rate * (double)in->signal.channels);
+		timescale = (origDuration > 0.0 && newDuration > 0.0) ? (float)(newDuration / origDuration) : 1.0f;
+	}
 
 	e = sox_create_effect(sox_find_effect("output"));
 	sargs[0] = (char *) out;

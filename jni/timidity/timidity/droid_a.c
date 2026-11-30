@@ -26,8 +26,11 @@ static int open_output(void); /* 0=success, 1=warning, -1=fatal error */
 static void close_output(void);
 static int output_data(char *buf, int32 bytes);
 static int acntl(int request, void *arg);
-int position = 0;
-int samples = 0;
+/* 64-bit byte counters: with a 32-bit int these wrapped after ~3.4 hours
+ * at 44.1 kHz stereo/16-bit and much sooner at higher rates, which broke
+ * the seek position and the ring-buffer fill accounting (audit N10). */
+int64_t position = 0;
+int64_t samples = 0;
 //int samples_helper=0;
 /* export the playback mode */
 #define dpm droid_play_mode
@@ -71,8 +74,8 @@ static int open_output(void)
 static int output_data(char* buf, int32 nbytes)
 {
 	//__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "Pushing");
-	position+=(int)nbytes;
-	samples+=(int)nbytes;
+	position += (int64_t)nbytes;
+	samples += (int64_t)nbytes;
 	return nativePush(buf, nbytes);
 }
 static void close_output(void)
@@ -106,7 +109,12 @@ static int acntl(int request, void *arg)
 		break;
 	case PM_REQ_GETSAMPLES:
 		//*((int *)arg) = getNumber();
-		*((int *)arg) = (samples/(((dpm.encoding&PE_16BIT)?2:1)*((dpm.encoding&PE_MONO)?1:2)));
+		{
+			int64_t frames = samples / (int64_t)(((dpm.encoding&PE_16BIT)?2:1)*((dpm.encoding&PE_MONO)?1:2));
+			if (frames > 0x7fffffffLL) frames = 0x7fffffffLL;
+			if (frames < 0) frames = 0;
+			*((int *)arg) = (int)frames;
+		}
 		break;
 	case PM_REQ_DISCARD:
 		samples=0;
@@ -131,7 +139,12 @@ static int acntl(int request, void *arg)
 		if(!(dpm.encoding & PE_MONO)) i >>= 1;
 		if(dpm.encoding & PE_16BIT) i >>= 1;
 		*((int *)arg) = position-g;*/
-		*((int *)arg) = position-(getBuffer()+5);
+		{
+			int64_t filled = position - (int64_t)(getBuffer()+5);
+			if (filled > 0x7fffffffLL) filled = 0x7fffffffLL;
+			if (filled < 0) filled = 0;
+			*((int *)arg) = (int)filled;
+		}
 		break;
 	case PM_REQ_PLAY_END:
 		position=0;
