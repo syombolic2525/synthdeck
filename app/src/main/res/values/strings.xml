@@ -44,6 +44,7 @@
 	<string name="meter_poly">Voices: %1$d / %2$d</string>
 	<string name="meter_native">Level meters are available with the TiMidity++ engine.</string>
 	<string name="meter_view_desc">Channel activity meters</string>
+	<string name="piano_roll_view_desc">Live piano roll of playing notes</string>
 	<string name="action_ab">A-B repeat</string>
 	<string name="ab_a_set">Point A set at %1$s. Play on and choose A-B repeat again to close the loop.</string>
 	<string name="ab_b_set">Looping %1$s to %2$s</string>

@@ -332,3 +332,21 @@ ControlMode *interface_r_loader(void)
 {
 	return &ctl;
 }
+
+/* One 128-bit note mask per channel: out[ch*4 + (note>>5)] bit (note&31).
+ * The piano-roll view polls this instead of touching the voice table. */
+void droid_fill_active_notes(int *out)
+{
+	int i;
+	if (out == NULL) return;
+	memset(out, 0, sizeof(int) * MAX_CHANNELS * 4);
+	if (voice == NULL) return;
+	for (i = 0; i < upper_voices; i++) {
+		int ch, note;
+		if (voice[i].status == VOICE_FREE) continue;
+		ch = voice[i].channel;
+		note = voice[i].note;
+		if (ch < 0 || ch >= MAX_CHANNELS || note < 0 || note >= 128) continue;
+		out[ch * 4 + (note >> 5)] |= 1 << (note & 31);
+	}
+}

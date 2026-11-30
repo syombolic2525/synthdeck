@@ -23,4 +23,5 @@
 	extern void droid_set_channel_mute(int ch, int mute);
 	extern void droid_clear_channel_mutes(void);
 	extern int droid_channel_voice_count(int ch);
+	extern void droid_fill_active_notes(int *out);
 #endif

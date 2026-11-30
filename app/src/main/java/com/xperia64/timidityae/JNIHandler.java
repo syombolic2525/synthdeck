@@ -59,6 +59,8 @@ public class JNIHandler {
 
 	/** Fills out with the number of voices sounding on each channel. */
 	public static native void getChannelActivity(int[] out);
+	/** 128-bit active-note mask per channel: out[ch*4 + (note>>5)] bit (note&31). */
+	public static native void getActiveNotes(int[] out);
 
 	private static native boolean timidityReady();
 

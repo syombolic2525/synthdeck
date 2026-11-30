@@ -400,6 +400,17 @@ Java_com_xperia64_timidityae_JNIHandler_getChannelActivity(JNIEnv * env, jobject
 		buf[i] = (jint)droid_channel_voice_count(i);
 	(*env)->SetIntArrayRegion(env, out, 0, MAX_CHANNELS, buf);
 }
+
+	JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_JNIHandler_getActiveNotes(JNIEnv * env, jobject  obj, jintArray out)
+{
+	jint buf[MAX_CHANNELS * 4];
+	(void)obj;
+	if (out == NULL || (*env)->GetArrayLength(env, out) < MAX_CHANNELS * 4)
+		return;
+	droid_fill_active_notes((int *)buf);
+	(*env)->SetIntArrayRegion(env, out, 0, MAX_CHANNELS * 4, buf);
+}
 char* getConfig()
 {
 	return configFile;
