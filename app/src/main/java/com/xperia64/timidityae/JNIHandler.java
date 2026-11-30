@@ -594,9 +594,12 @@ public class JNIHandler {
 	private static Thread playThread;
 
 	public static int play(final String songTitle) {
+		// Log the format the play path will actually use. The field still holds
+		// the previous song's value here, which made every MIDI line read
+		// "fmt=FMT_MEDIAPLAYER" even when TiMidity++ was about to play it.
 		Log.i(TAG, "play(" + songTitle + ") state=" + state
 				+ " exists=" + new File(songTitle).exists()
-				+ " fmt=" + mediaBackendFormat);
+				+ " fmt=" + Globals.determineFormat(songTitle));
 		if (new File(songTitle).exists()) {
 			if (state == STATE_IDLE) {
 
