@@ -389,8 +389,9 @@ static int aq_fill_one(void)
 
     if(head == NULL)
 	return 0;
-    if(aq_output_data(head->data, bucket_size) == -1)
+	if(aq_output_data(head->data, bucket_size) == -1) {
 	return -1;
+	}
     tmp = head;
     head = head->next;
     reuse_audio_bucket(tmp);

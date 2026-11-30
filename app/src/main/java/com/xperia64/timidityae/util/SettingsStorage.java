@@ -411,6 +411,10 @@ public class SettingsStorage {
 			Toast.makeText(c, "Soundfonts null (4)", Toast.LENGTH_LONG).show();
 			return;
 		}
+		// Turn SAF documents / moved libraries into paths the engine can open.
+		// This is the single place where external SoundFonts are bridged into
+		// the native layer, so keep it authoritative.
+		soundfonts = SoundfontVault.resolveAll(c, soundfonts);
 		path = path.replaceAll(Globals.repeatedSeparatorString, "/");
 		if (!manualConfig) {
 			String[] needLol = null;
@@ -542,16 +546,72 @@ public class SettingsStorage {
 		if (s == null) return "";
 		boolean commented = s.startsWith("#");
 		String path = commented ? s.substring(1) : s;
+		// The TiMidity++ config reader has no backslash escapes: it copies a
+		// quoted string verbatim up to the next matching quote character, and
+		// it expands $variables afterwards. So instead of escaping (which the
+		// parser does not understand and which silently breaks every path
+		// containing a quote), pick a quote character that does not occur in
+		// the path, and refuse the handful of paths that cannot be represented.
+		// In practice the vault hands us plain ASCII link paths, so this only
+		// guards hand-edited or legacy entries.
+		char quote = '"';
+		if (path.indexOf('"') >= 0) {
+			if (path.indexOf('\'') >= 0) {
+				Log.w(TAG, "Path contains both quote characters, cannot write to timidity.cfg: " + path);
+				return "";
+			}
+			quote = '\'';
+		}
+		if (path.indexOf('$') >= 0 || path.indexOf('\n') >= 0 || path.indexOf('\r') >= 0 || path.isEmpty()) {
+			Log.w(TAG, "Path cannot be represented in timidity.cfg: " + path);
+			return "";
+		}
 		StringBuilder sb = new StringBuilder(path.length() + 16);
 		if (commented) sb.append('#');
-		sb.append("soundfont \"");
-		for (int i = 0; i < path.length(); i++) {
-			char ch = path.charAt(i);
-			if (ch == '\\' || ch == '"') sb.append('\\');
-			sb.append(ch);
-		}
-		sb.append("\"\n");
+		// A user-supplied TiMidity/GUS config is pulled in with "source"; its own
+		// relative "%font" entries then resolve against its directory.
+		sb.append(SoundfontVault.isCfgName(path) ? "source " : "soundfont ")
+				.append(quote).append(path).append(quote).append('\n');
 		return sb.toString();
+	}
+
+	/** @return the persisted SoundFont list (never null). */
+	public static ArrayList<String> getSoundfontList(Context c) {
+		ArrayList<String> out = new ArrayList<>();
+		try {
+			SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(c);
+			String raw = p.getString(Constants.sett_soundfonts, null);
+			if (raw == null || raw.isEmpty()) return out;
+			Object o = ObjectSerializer.deserialize(raw);
+			if (o instanceof ArrayList) {
+				for (Object item : (ArrayList<?>) o) {
+					if (item instanceof String) out.add((String) item);
+				}
+			}
+		} catch (Exception e) {
+			Log.w(TAG, "Cannot read the saved SoundFont list", e);
+		}
+		return out;
+	}
+
+	/**
+	 * Regenerates timidity.cfg from the saved list.
+	 *
+	 * SAF-backed engine paths change every process start, so the generated
+	 * config has to be rebuilt whenever the app starts or the list changes.
+	 * Manual configs are never touched.
+	 */
+	public static void refreshCfg(Context c) {
+		if (c == null || manualConfig) return;
+		ArrayList<String> list = getSoundfontList(c);
+		if (list.isEmpty()) return;
+		String path = dataFolder + "/timidity/timidity.cfg";
+		path = path.replaceAll(Globals.repeatedSeparatorString, "/");
+		try {
+			writeCfg(c, path, list);
+		} catch (Exception e) {
+			Log.w(TAG, "Cannot refresh timidity.cfg", e);
+		}
 	}
 	private static boolean cfgIsAuto(String path) {
 		String firstLine = "";

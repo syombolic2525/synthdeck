@@ -8,11 +8,15 @@
  ******************************************************************************/
 package com.xperia64.timidityae;
 
+import com.xperia64.timidityae.util.AppBroadcast;
 import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.pm.ServiceInfo;
+import androidx.core.app.ServiceCompat;
+import androidx.core.content.ContextCompat;
 import android.app.Service;
 import android.appwidget.AppWidgetManager;
 import android.content.BroadcastReceiver;
@@ -30,6 +34,10 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+
 import android.os.SystemClock;
 import androidx.annotation.RequiresApi;
 import androidx.core.app.NotificationCompat;
@@ -83,6 +91,8 @@ public class MusicService extends Service {
 	boolean breakLoops = false;
 	boolean phonepause = false;
 	PowerManager.WakeLock wl;
+	/** Media playback wake lock lifetime; refreshed every notification update. */
+	private static final long PLAYBACK_WAKE_LOCK_MS = 30 * 60 * 1000L;
 	boolean shouldDoWidget = true;
 	int[] widgetIds;
 	String currTitle;
@@ -126,27 +136,71 @@ public class MusicService extends Service {
 		// return super.onStartCommand(intent, flags, startId);
 	}
 
-	PhoneStateListener phoneStateListener = new PhoneStateListener() {
-		@Override
-		public void onCallStateChanged(int state, String incomingNumber) {
-			if (state == TelephonyManager.CALL_STATE_RINGING) {
-				// Incoming call: Pause music
-				if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING && !phonepause && !(JNIHandler.currentWavWriter != null && !JNIHandler.currentWavWriter.finishedWriting)) {
-					phonepause = true;
-					pause();
+	/**
+	 * Audio focus replaced the old READ_PHONE_STATE / TelephonyManager dance
+	 * (audit C6): it needs no permission, it also covers other media apps and
+	 * assistant voice prompts, and it never crashes on API 31+.
+	 */
+	private AudioFocusRequest focusRequest;
+	private boolean pausedByFocusLoss = false;
+
+	private final AudioManager.OnAudioFocusChangeListener focusChangeListener =
+			new AudioManager.OnAudioFocusChangeListener() {
+				@Override
+				public void onAudioFocusChange(int change) {
+					switch (change) {
+						case AudioManager.AUDIOFOCUS_LOSS:
+						case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+							if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
+									&& !(JNIHandler.currentWavWriter != null && !JNIHandler.currentWavWriter.finishedWriting)) {
+								pausedByFocusLoss = true;
+								pause();
+							}
+							break;
+						case AudioManager.AUDIOFOCUS_GAIN:
+							if (pausedByFocusLoss && JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
+								pausedByFocusLoss = false;
+								pause();
+							}
+							break;
+						default:
+							break;
+					}
 				}
-			} else if (state == TelephonyManager.CALL_STATE_IDLE) {
-				// Not in call: Play music
-				if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED && phonepause) {
-					phonepause = false;
-					pause();
-				}
-			}/* else if (state == TelephonyManager.CALL_STATE_OFFHOOK) {
-				// A call is dialing, active or on hold
-			}*/
-			super.onCallStateChanged(state, incomingNumber);
+			};
+
+	public boolean requestAudioFocus() {
+		AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+		if (am == null) return false;
+		int result;
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+			if (focusRequest == null) {
+				focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+						.setAudioAttributes(new AudioAttributes.Builder()
+								.setUsage(AudioAttributes.USAGE_MEDIA)
+								.setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+								.build())
+						.setOnAudioFocusChangeListener(focusChangeListener)
+						.setWillPauseWhenDucked(true)
+						.build();
+			}
+			result = am.requestAudioFocus(focusRequest);
+		} else {
+			result = am.requestAudioFocus(focusChangeListener,
+					AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
 		}
-	};
+		return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+	}
+
+	public void abandonAudioFocus() {
+		AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+		if (am == null) return;
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+			if (focusRequest != null) am.abandonAudioFocusRequest(focusRequest);
+		} else {
+			am.abandonAudioFocus(focusChangeListener);
+		}
+	}
 
 	public void genShuffledPlist() {
 		if (playList != null) {
@@ -204,6 +258,11 @@ public class MusicService extends Service {
 				if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING && intent.getIntExtra("state", -1) == 0) {
 					pause();
 				}
+			} else if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+				// Headphones unplugged, or a Bluetooth/USB route disappeared.
+				if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING) {
+					pause();
+				}
 			} else {
 				int cmd = intent.getIntExtra(Constants.msrv_cmd, Constants.msrv_cmd_error); // V
 				// System.out.println("Cmd received: "+cmd);
@@ -250,7 +309,7 @@ public class MusicService extends Service {
 						} else {
 							Globals.tmpplist = playList;
 						}
-						sendBroadcast(outgoingIntent);
+						AppBroadcast.send(getApplicationContext(), outgoingIntent);
 						// if(shouldStart=intent.getBooleanExtra(ServiceStrings.msrv_begin),false)||true)
 						// {
 						play();
@@ -313,7 +372,7 @@ public class MusicService extends Service {
 						} else {
 							Globals.tmpplist = playList;
 						}
-						sendBroadcast(outgoingIntent);
+						AppBroadcast.send(getApplicationContext(), outgoingIntent);
 						break;
 				/*
 				 * case ServiceStrings.msrv_cmd_req_time: // Request seekBar times break;
@@ -325,7 +384,7 @@ public class MusicService extends Service {
 						outgoingIntent.setAction(Constants.ta_rec);
 						outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_load_filebrowser);
 						outgoingIntent.putExtra(Constants.ta_currpath, currFold);
-						sendBroadcast(outgoingIntent);
+						AppBroadcast.send(getApplicationContext(), outgoingIntent);
 						break;
 					case Constants.msrv_cmd_get_info: // Request player info
 						outgoingIntent.setAction(Constants.ta_rec);
@@ -340,7 +399,7 @@ public class MusicService extends Service {
 							outgoingIntent.putExtra(Constants.ta_filename, playList.get(currSongNumber));
 						}
 
-						sendBroadcast(outgoingIntent);
+						AppBroadcast.send(getApplicationContext(), outgoingIntent);
 						break;
 					case Constants.msrv_cmd_get_plist: // Request playlist
 						outgoingIntent.setAction(Constants.ta_rec);
@@ -353,7 +412,7 @@ public class MusicService extends Service {
 						} else {
 							Globals.tmpplist = playList;
 						}
-						sendBroadcast(outgoingIntent);
+						AppBroadcast.send(getApplicationContext(), outgoingIntent);
 						break;
 					case Constants.msrv_cmd_play_or_pause:
 						if (JNIHandler.isActive()) {
@@ -423,7 +482,7 @@ public class MusicService extends Service {
 									loadCfgIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_load_cfg);
 									loadCfgIntent.putExtra(Constants.msrv_infile, input + suffix);
 									loadCfgIntent.putExtra(Constants.msrv_reset, true);
-									sendBroadcast(loadCfgIntent);
+									AppBroadcast.send(getApplicationContext(), loadCfgIntent);
 								}
 								while (JNIHandler.isActive()) {
 									try {
@@ -433,7 +492,7 @@ public class MusicService extends Service {
 								Intent outgoingIntent = new Intent();
 								outgoingIntent.setAction(Constants.ta_rec);
 								outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
-								sendBroadcast(outgoingIntent);
+								AppBroadcast.send(getApplicationContext(), outgoingIntent);
 								breakLoops = false;
 							}
 						}).start();
@@ -472,11 +531,11 @@ public class MusicService extends Service {
 								Intent outgoingIntent = new Intent();
 								outgoingIntent.setAction(Constants.ta_rec);
 								outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
-								sendBroadcast(outgoingIntent);
+								AppBroadcast.send(getApplicationContext(), outgoingIntent);
 								outgoingIntent.setAction(Constants.ta_rec);
 								outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
 								outgoingIntent.putExtra(Constants.ta_pause, false);
-								sendBroadcast(outgoingIntent);
+								AppBroadcast.send(getApplicationContext(), outgoingIntent);
 							}
 						}).start();
 						break;
@@ -542,7 +601,7 @@ public class MusicService extends Service {
 						Intent outgoingIntent15 = new Intent();
 						outgoingIntent15.setAction(Constants.ta_rec);
 						outgoingIntent15.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
-						sendBroadcast(outgoingIntent15);
+						AppBroadcast.send(getApplicationContext(), outgoingIntent15);
 						break;
 					case Constants.msrv_cmd_load_cfg: // load midi settings
 						if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
@@ -656,6 +715,7 @@ public class MusicService extends Service {
 						JNIHandler.custVol = new ArrayList<>();
 						logRet = JNIHandler.loadLib(Globals.getLibDir(MusicService.this) + "libtimidityplusplus.so");
 						Log.d("TIMIDITY", "Reloading: " + logRet);
+						SettingsStorage.refreshCfg(MusicService.this);
 						int x = JNIHandler.init(SettingsStorage.dataFolder + "timidity/", "timidity.cfg", SettingsStorage.channelMode, SettingsStorage.defaultResamp,
 								SettingsStorage.bufferSize, SettingsStorage.audioRate, SettingsStorage.preserveSilence, true, SettingsStorage.freeInsts, SettingsStorage.verbosity, SettingsStorage.volume);
 						if (x != 0 && x != -99) {
@@ -664,7 +724,7 @@ public class MusicService extends Service {
 							Intent outgoingIntent16 = new Intent();
 							outgoingIntent16.setAction(Constants.ta_rec);
 							outgoingIntent16.putExtra(Constants.ta_cmd, Constants.ta_cmd_refresh_filebrowser);
-							sendBroadcast(outgoingIntent16);
+							AppBroadcast.send(getApplicationContext(), outgoingIntent16);
 						}
 						JNIHandler.state = oldstate;
 						break;
@@ -715,7 +775,14 @@ public class MusicService extends Service {
 			intentFilter.addAction(Constants.msrv_rec);
 			intentFilter.addAction(Intent.ACTION_HEADSET_PLUG);
 			intentFilter.addAction(Intent.ACTION_MEDIA_BUTTON);
-			registerReceiver(serviceReceiver, intentFilter);
+			intentFilter.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+			// Android 14 requires an explicit export flag, and this receiver
+			// only ever talks to our own app (audit P2). It must stay
+			// NOT_EXPORTED, so every internal broadcast is package-scoped by
+			// AppBroadcast.send() - Android 14 drops unaddressable implicit
+			// broadcasts before they ever reach a not-exported receiver.
+			ContextCompat.registerReceiver(this, serviceReceiver, intentFilter,
+					ContextCompat.RECEIVER_NOT_EXPORTED);
 			// Lollipop+ MediaButton receiver
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && audioSession == null) {
 				audioSession = new MediaSession(getApplicationContext(), "TimidityAE");
@@ -774,17 +841,15 @@ public class MusicService extends Service {
 		Intent outgoingIntent = new Intent();
 		outgoingIntent.setAction(Constants.ta_rec);
 		outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_service_started);
-		sendBroadcast(outgoingIntent);
+		Log.i("MusicService", "broadcasting service_started to " + Constants.ta_rec);
+		AppBroadcast.send(getApplicationContext(), outgoingIntent);
 		pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
 		wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TimidityAE:servicewakelock");
 		wl.setReferenceCounted(false);
 		if (shouldDoWidget)
 			widgetIds = AppWidgetManager.getInstance(getApplication()).getAppWidgetIds(new ComponentName(getApplication(), TimidityAEWidgetProvider.class));
 
-		TelephonyManager mgr = (TelephonyManager) getSystemService(TELEPHONY_SERVICE);
-		if (mgr != null && Globals.phoneState) {
-			mgr.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE);
-		}
+		requestAudioFocus();
 		// foreground=false;
 		if (wl.isHeld())
 			wl.release();
@@ -844,19 +909,25 @@ public class MusicService extends Service {
 	@SuppressLint("NewApi")
 	public String handleMetadata(String fileName) {
 		MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-
-		String tmpTitle;
 		try {
-			mmr.setDataSource(fileName);
-			tmpTitle = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
-		} catch (RuntimeException e) {
-			tmpTitle = fileName.substring(fileName.lastIndexOf('/') + 1);
-		}
-		if (tmpTitle == null || tmpTitle.isEmpty()) {
+			String tmpTitle;
+			try {
+				mmr.setDataSource(fileName);
+				tmpTitle = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+			} catch (RuntimeException e) {
+				tmpTitle = null;
+			}
+			if (tmpTitle == null || tmpTitle.isEmpty()) {
 				tmpTitle = fileName.substring(fileName.lastIndexOf('/') + 1);
-		};
-		setupMediaArtAndWidget(fileName, mmr);
-		return tmpTitle;
+			}
+			setupMediaArtAndWidget(fileName, mmr);
+			return tmpTitle;
+		} finally {
+			// Audit C11: the retriever was never released; one fd leaked per song.
+			try {
+				mmr.release();
+			} catch (Exception ignored) {}
+		}
 	}
 
 	public void play() {
@@ -881,7 +952,7 @@ public class MusicService extends Service {
 				Intent outgoingIntent = new Intent();
 				outgoingIntent.setAction(Constants.ta_rec);
 				outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_update_art);
-				sendBroadcast(outgoingIntent);
+				AppBroadcast.send(getApplicationContext(), outgoingIntent);
 
 				final String fileName = playList.get(songIndex);
 				currTitle = handleMetadata(fileName);
@@ -915,7 +986,7 @@ public class MusicService extends Service {
 								guiIntent.putExtra(Constants.ta_songttl, currTitle);
 								guiIntent.putExtra(Constants.ta_filename, fileName);
 								guiIntent.putExtra(Constants.ta_highlight, currSongNumber);
-								sendBroadcast(guiIntent);
+								AppBroadcast.send(getApplicationContext(), guiIntent);
 							}
 							if (new File(fileName + ".def.tcf").exists() || new File(fileName + ".def.tzf").exists()) {
 								String suffix;
@@ -940,7 +1011,7 @@ public class MusicService extends Service {
 								cfgLoadIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_load_cfg);
 								cfgLoadIntent.putExtra(Constants.msrv_infile, fileName + suffix);
 								cfgLoadIntent.putExtra(Constants.msrv_reset, true);
-								sendBroadcast(cfgLoadIntent);
+								AppBroadcast.send(getApplicationContext(), cfgLoadIntent);
 							}
 							JNIHandler.waitForStop();
 							if(JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR)
@@ -957,7 +1028,7 @@ public class MusicService extends Service {
 									final Intent openSoxDialog = new Intent();
 									openSoxDialog.setAction(Constants.ta_rec);
 									openSoxDialog.putExtra(Constants.ta_cmd, Constants.ta_cmd_sox_dialog);
-									sendBroadcast(openSoxDialog);
+									AppBroadcast.send(getApplicationContext(), openSoxDialog);
 									Globals.hardStop = true;
 								}
 								JNIHandler.state = JNIHandler.PlaybackState.STATE_IDLE;
@@ -966,7 +1037,7 @@ public class MusicService extends Service {
 								stopIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
 								stopIntent.putExtra(Constants.ta_pause, false);
 								stopIntent.putExtra(Constants.ta_en_play, true);
-								sendBroadcast(stopIntent);
+								AppBroadcast.send(getApplicationContext(), stopIntent);
 							}
 							if (shouldAdvance && !breakLoops) {
 								shouldAdvance = false;
@@ -974,19 +1045,19 @@ public class MusicService extends Service {
 									final Intent nextIntent = new Intent();
 									nextIntent.setAction(Constants.msrv_rec);
 									nextIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_next);
-									sendBroadcast(nextIntent);
+									AppBroadcast.send(getApplicationContext(), nextIntent);
 								} else if (loopMode == 2 || playList.size() == 1) {
 									final Intent playIntent = new Intent();
 									playIntent.setAction(Constants.msrv_rec);
 									playIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_play);
-									sendBroadcast(playIntent);
+									AppBroadcast.send(getApplicationContext(), playIntent);
 								} else if (loopMode == 0) {
 									Globals.hardStop = true;
 									final Intent stopIntent = new Intent();
 									stopIntent.setAction(Constants.ta_rec);
 									stopIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
 									stopIntent.putExtra(Constants.ta_pause, false);
-									sendBroadcast(stopIntent);
+									AppBroadcast.send(getApplicationContext(), stopIntent);
 								}
 							}
 						}
@@ -1006,7 +1077,7 @@ public class MusicService extends Service {
 				newIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
 				newIntent.putExtra(Constants.ta_pause, true);
 				newIntent.putExtra(Constants.ta_pausea, paused);
-				sendBroadcast(newIntent);
+				AppBroadcast.send(getApplicationContext(), newIntent);
 				updateNotification(currTitle, paused);
 
 			}
@@ -1057,15 +1128,12 @@ public class MusicService extends Service {
 			stopIntent.setAction(Constants.ta_rec);
 			stopIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
 			stopIntent.putExtra(Constants.ta_pause, false);
-			sendBroadcast(stopIntent);
+			AppBroadcast.send(getApplicationContext(), stopIntent);
 
 			Globals.shouldRestore = false;
 			JNIHandler.stop();
 			if (fullStop) {
-				TelephonyManager mgr = (TelephonyManager) getSystemService(TELEPHONY_SERVICE);
-				if (mgr != null && Globals.phoneState) {
-					mgr.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE);
-				}
+				abandonAudioFocus();
 				Globals.shouldRestore = false;
 				if (wl.isHeld())
 					wl.release();
@@ -1081,7 +1149,7 @@ public class MusicService extends Service {
 					stopIntent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.title", "");
 					stopIntent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.onlyart", false);
 					stopIntent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.death", true);
-					sendBroadcast(stopIntent);
+					AppBroadcast.send(getApplicationContext(), stopIntent);
 				} else {
 					SettingsStorage.nukedWidgets = true;
 				}
@@ -1100,30 +1168,35 @@ public class MusicService extends Service {
 		// Previous
 		final Intent prevIntent = new Intent();
 		// newIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+		prevIntent.setPackage(getPackageName());
 		prevIntent.setAction(Constants.msrv_rec);
 		prevIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_prev);
-		PendingIntent pendingNotificationIntent = PendingIntent.getBroadcast(this, 1, prevIntent, 0);
+		int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+		PendingIntent pendingNotificationIntent = PendingIntent.getBroadcast(this, 1, prevIntent, piFlags);
 		remoteViews.setOnClickPendingIntent(R.id.notPrev, pendingNotificationIntent);
 		// Play/Pause
 		final Intent playPauseIntent = new Intent();
 		// newIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+		playPauseIntent.setPackage(getPackageName());
 		playPauseIntent.setAction(Constants.msrv_rec);
 		playPauseIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_pause);
-		pendingNotificationIntent = PendingIntent.getBroadcast(this, 2, playPauseIntent, 0);
+		pendingNotificationIntent = PendingIntent.getBroadcast(this, 2, playPauseIntent, piFlags);
 		remoteViews.setOnClickPendingIntent(R.id.notPause, pendingNotificationIntent);
 		// Next
 		final Intent nextIntent = new Intent();
 		// newIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+		nextIntent.setPackage(getPackageName());
 		nextIntent.setAction(Constants.msrv_rec);
 		nextIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_next);
-		pendingNotificationIntent = PendingIntent.getBroadcast(this, 3, nextIntent, 0);
+		pendingNotificationIntent = PendingIntent.getBroadcast(this, 3, nextIntent, piFlags);
 		remoteViews.setOnClickPendingIntent(R.id.notNext, pendingNotificationIntent);
 		// Stop
 		final Intent stopIntent = new Intent();
 		// newIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+		stopIntent.setPackage(getPackageName());
 		stopIntent.setAction(Constants.msrv_rec);
 		stopIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-		pendingNotificationIntent = PendingIntent.getBroadcast(this, 4, stopIntent, 0);
+		pendingNotificationIntent = PendingIntent.getBroadcast(this, 4, stopIntent, piFlags);
 		remoteViews.setOnClickPendingIntent(R.id.notStop, pendingNotificationIntent);
 		final Intent emptyIntent = new Intent(this, TimidityActivity.class);
 		// emptyIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
@@ -1131,7 +1204,7 @@ public class MusicService extends Service {
 		NotificationManager mNotificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
 		String NOTIFICATION_CHANNEL_ID = "timidity_playing_channel";
 		NotificationCompat.Builder mBuilder;
-		PendingIntent pendingIntent = PendingIntent.getActivity(this, 5, emptyIntent, PendingIntent.FLAG_UPDATE_CURRENT);
+		PendingIntent pendingIntent = PendingIntent.getActivity(this, 5, emptyIntent, piFlags);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 			NotificationChannel notificationChannel = new NotificationChannel(NOTIFICATION_CHANNEL_ID, "Timidity AE", NotificationManager.IMPORTANCE_LOW);
 
@@ -1161,21 +1234,28 @@ public class MusicService extends Service {
 			// Your terrible Marshmallow power management had better not break this.
 			// If it does, I am using REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.
 			// If you ban me for using it, there will be consequences.
-			startForeground(Globals.NOTIFICATION_ID, mainNotification);
+			// Typed foreground start (Android 10+); plain call on older systems.
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+				ServiceCompat.startForeground(this, Globals.NOTIFICATION_ID, mainNotification,
+						ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+			} else {
+				startForeground(Globals.NOTIFICATION_ID, mainNotification);
+			}
 			if (!wl.isHeld()) {
-				wl.acquire();
+				wl.acquire(PLAYBACK_WAKE_LOCK_MS);
 			}
-
-			TelephonyManager mgr = (TelephonyManager) getSystemService(TELEPHONY_SERVICE);
-			if (mgr != null && Globals.phoneState) {
-				mgr.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE);
-			}
+			requestAudioFocus();
 		} else {
 			if (!wl.isHeld()) {
-				wl.acquire();
+				wl.acquire(PLAYBACK_WAKE_LOCK_MS);
 			}
 
-			mNotificationManager.notify(Globals.NOTIFICATION_ID, mainNotification);
+			try {
+				mNotificationManager.notify(Globals.NOTIFICATION_ID, mainNotification);
+			} catch (SecurityException e) {
+				// POST_NOTIFICATIONS denied: playback itself is unaffected.
+				Log.w("TIMIDITY", "Cannot post the media notification", e);
+			}
 		}
 		if (shouldDoWidget) {
 			Intent intent = new Intent(this, TimidityAEWidgetProvider.class);
@@ -1187,7 +1267,7 @@ public class MusicService extends Service {
 			intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.paused", paused);
 			intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.title", currTitle);
 			intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.onlyart", true);
-			sendBroadcast(intent);
+			AppBroadcast.send(getApplicationContext(), intent);
 		}
 	}
 
@@ -1240,7 +1320,7 @@ public class MusicService extends Service {
 
 			// intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
 			intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.onlyart", true);
-			sendBroadcast(intent);
+			AppBroadcast.send(getApplicationContext(), intent);
 		}
 	}
 }

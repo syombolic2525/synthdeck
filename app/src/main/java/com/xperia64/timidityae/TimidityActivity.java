@@ -8,6 +8,7 @@
  ******************************************************************************/
 package com.xperia64.timidityae;
 
+import com.xperia64.timidityae.util.AppBroadcast;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
@@ -259,13 +260,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		deadlyDeath = false;
 		if(!fromOnCreate) {
 			// TODO Does this die too?
-			if (activityReceiver != null) {
-				// Create an intent filter to listen to the broadcast sent with the
-				// action "ACTION_STRING_ACTIVITY"
-				IntentFilter intentFilter = new IntentFilter(Constants.ta_rec);
-				// Map the intent filter to the receiver
-				registerReceiver(activityReceiver, intentFilter);
-			}
+			registerActivityReceiver();
 			if(!isMyServiceRunning(MusicService.class)){
 				fixResume = true;
 				Globals.probablyFresh = 0;
@@ -283,62 +278,29 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	final int PERMISSION_REQUEST = 177;
-	final int NUM_PERMISSIONS = 3;
+	final int PERMISSION_REQUEST_NOTIFICATIONS = 178;
 
+	/**
+	 * Android 11+ has no usable "read the whole SD card" permission: the app
+	 * works from its own folders plus SAF bookmarks, so startup must never
+	 * block on a storage grant (audit P1). The only runtime permission left is
+	 * the optional notification one, which is asked for once and ignored when
+	 * the user says no.
+	 */
 	public void requestPermissions() {
-		if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-		/*
-		 * ||ContextCompat.checkSelfPermission(this,
-		 * Manifest.permission.READ_PHONE_STATE) !=
-		 * PackageManager.PERMISSION_GRANTED
-		 */) {
-
-			// Should we show an explanation?
-			if (ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.READ_EXTERNAL_STORAGE) || ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) || ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.READ_PHONE_STATE)) {
-
-				new AlertDialog.Builder(this).setTitle("Permissions").setMessage("Timidity AE needs to be able to:\n" + "Read your storage to play music files\n\n" + "Write to your storage to save configuration files\n\n" + "Read phone state to auto-pause music during a phone call\n" + "Timidity will not make phone calls or do anything besides checking if your device is receiving a call")
-
-						.setPositiveButton("OK", new OnClickListener() {
-
-							@Override
-							public void onClick(DialogInterface dialog, int which) {
-								actuallyRequestPermissions();
-
-							}
-
-						}).setNegativeButton("Cancel", new OnClickListener() {
-
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-						new AlertDialog.Builder(TimidityActivity.this).setTitle("Error").setMessage("Timidity AE cannot proceed without these permissions").setPositiveButton("OK", new OnClickListener() {
-
-							@Override
-							public void onClick(DialogInterface dialog, int which) {
-								TimidityActivity.this.finish();
-							}
-
-						}).setCancelable(false).show();
-
-					}
-
-				}).setCancelable(false).show();
-
-			} else {
-
-				// No explanation needed, we can request the permission.
-				actuallyRequestPermissions();
+		Globals.phoneState = false; // call handling is done with audio focus now
+		if (Build.VERSION.SDK_INT >= 33
+				&& ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+				!= PackageManager.PERMISSION_GRANTED) {
+			try {
+				ActivityCompat.requestPermissions(this,
+						new String[]{Manifest.permission.POST_NOTIFICATIONS},
+						PERMISSION_REQUEST_NOTIFICATIONS);
+			} catch (Exception e) {
+				Log.w("Timidity", "Notification permission request failed", e);
 			}
-		} else {
-			if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
-				Globals.phoneState = false;
-			}
-			yetAnotherInit();
 		}
-	}
-
-	@TargetApi(Build.VERSION_CODES.JELLY_BEAN)
-	public void actuallyRequestPermissions() {
-		ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE}, PERMISSION_REQUEST);
+		yetAnotherInit();
 	}
 
 	public void yetAnotherInit() {
@@ -355,45 +317,15 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
 		switch (requestCode) {
 			case PERMISSION_REQUEST: {
-				// If request is cancelled, the result arrays are empty.
-				boolean good = true;
-				if (permissions.length != NUM_PERMISSIONS || grantResults.length != NUM_PERMISSIONS) {
-					good = false;
-				}
-
-				for (int i = 0; i < grantResults.length && good; i++) {
-					if (permissions[i].equals(Manifest.permission.READ_PHONE_STATE)) {
-						if (grantResults[i] != PackageManager.PERMISSION_GRANTED) {
-							Globals.phoneState = false;
-						}
-						continue;
-					}
-					if (grantResults[i] != PackageManager.PERMISSION_GRANTED) {
-						good = false;
-					}
-
-				}
-				if (!good) {
-
-					// permission denied, boo! Disable the app.
-					new AlertDialog.Builder(TimidityActivity.this).setTitle("Error").setMessage("Timidity AE cannot proceed without these permissions.").setPositiveButton("OK", new OnClickListener() {
-
-						@Override
-						public void onClick(DialogInterface dialog, int which) {
-							TimidityActivity.this.finish();
-						}
-
-					}).setCancelable(false).show();
-				} else {
-					if (!Environment.getExternalStorageDirectory().canRead()) {
-						// Buggy emulator? Try restarting the app
-						AlarmManager alm = (AlarmManager) this.getSystemService(Context.ALARM_SERVICE);
-						alm.set(AlarmManager.RTC, System.currentTimeMillis() + 1000, PendingIntent.getActivity(this, 237462, new Intent(this, TimidityActivity.class), PendingIntent.FLAG_ONE_SHOT));
-						System.exit(0);
-					}
-					yetAnotherInit();
-				}
+				// Legacy path (nothing requests it any more). Never block startup.
+				yetAnotherInit();
 			}
+			break;
+			case PERMISSION_REQUEST_NOTIFICATIONS: {
+				// Playback keeps working without notifications; the foreground
+				// service simply runs without a visible control card.
+			}
+			break;
 		}
 	}
 
@@ -488,13 +420,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 		setContentView(R.layout.main);
 
-		if (activityReceiver != null) {
-			// Create an intent filter to listen to the broadcast sent with the
-			// action "ACTION_STRING_ACTIVITY"
-			IntentFilter intentFilter = new IntentFilter(Constants.ta_rec);
-			// Map the intent filter to the receiver
-			registerReceiver(activityReceiver, intentFilter);
-		}
+		registerActivityReceiver();
 
 		// Start the service on launching the application
 		if (needService) {
@@ -653,6 +579,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public void initCallback2() {
+		// SAF-backed SoundFonts are only valid for the lifetime of a process,
+		// so the generated config is rebuilt right before every engine start.
+		SettingsStorage.refreshCfg(this);
 		int x = JNIHandler.init(SettingsStorage.dataFolder + "timidity/", "timidity.cfg", SettingsStorage.channelMode, SettingsStorage.defaultResamp,
 				SettingsStorage.bufferSize, SettingsStorage.audioRate, SettingsStorage.preserveSilence, false, SettingsStorage.freeInsts, SettingsStorage.verbosity, SettingsStorage.volume);
 		if (x != 0 && x != -99) {
@@ -821,11 +750,34 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 	}
 
-	@Override
-	public void onDestroy() {
+	private boolean receiverRegistered;
+
+	/**
+	 * Registers the app-broadcast receiver exactly once. OnCreate and the
+	 * resume path both used to register it, which Android logs as a duplicate
+	 * (and can deliver every command twice).
+	 */
+	private void registerActivityReceiver() {
+		if (activityReceiver == null || receiverRegistered) return;
+		// Android 14 rejects an untyped runtime receiver (audit P2); this one
+		// only ever receives our own package-scoped broadcasts.
+		ContextCompat.registerReceiver(this, activityReceiver,
+				new IntentFilter(Constants.ta_rec), ContextCompat.RECEIVER_NOT_EXPORTED);
+		receiverRegistered = true;
+	}
+
+	private void unregisterActivityReceiver() {
+		if (!receiverRegistered) return;
 		try {
 			unregisterReceiver(activityReceiver);
-		} catch (IllegalArgumentException ignored) {}
+		} catch (IllegalArgumentException ignored) {
+		}
+		receiverRegistered = false;
+	}
+
+	@Override
+	public void onDestroy() {
+		unregisterActivityReceiver();
 		super.onDestroy();
 	}
 
@@ -992,13 +944,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			Intent stopServiceIntent = new Intent();
 			stopServiceIntent.setAction(Constants.msrv_rec);
 			stopServiceIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-			sendBroadcast(stopServiceIntent);
+			AppBroadcast.send(TimidityActivity.this, stopServiceIntent);
 			stopService(new Intent(this, MusicService.class));
-			unregisterReceiver(activityReceiver);
-			android.os.Process.killProcess(android.os.Process.myPid()); // Probably
-			// the
-			// same
-			// System.exit(0);
+			unregisterActivityReceiver();
+			// Quit used to kill the process outright, which could take the
+			// foreground service down mid-write (audit C12). Finish the task
+			// instead: the service stops itself once playback is stopped.
+			finishAffinity();
 		} else if (item.getItemId() == R.id.asettings) {
 			Intent mainact = new Intent(this, SettingsActivity.class);
 			mainact.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -1096,7 +1048,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		Intent new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-		sendBroadcast(new_intent);
+		AppBroadcast.send(TimidityActivity.this, new_intent);
 		new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_load_plist_play);
@@ -1107,7 +1059,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		new_intent.putExtra(Constants.msrv_songnum, songNumber);
 		new_intent.putExtra(Constants.msrv_begin, begin);
 		new_intent.putExtra(Constants.msrv_cpplist, copyPlist);
-		sendBroadcast(new_intent);
+		AppBroadcast.send(TimidityActivity.this, new_intent);
 	}
 
 
@@ -1155,35 +1107,35 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		Intent playIntent = new Intent();
 		playIntent.setAction(Constants.msrv_rec);
 		playIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_play);
-		sendBroadcast(playIntent);
+		AppBroadcast.send(TimidityActivity.this, playIntent);
 	}
 
 	public void pause() {
 		Intent pauseIntent = new Intent();
 		pauseIntent.setAction(Constants.msrv_rec);
 		pauseIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_pause);
-		sendBroadcast(pauseIntent);
+		AppBroadcast.send(TimidityActivity.this, pauseIntent);
 	}
 
 	public void next() {
 		Intent nextIntent = new Intent();
 		nextIntent.setAction(Constants.msrv_rec);
 		nextIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_next);
-		sendBroadcast(nextIntent);
+		AppBroadcast.send(TimidityActivity.this, nextIntent);
 	}
 
 	public void prev() {
 		Intent new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_prev);
-		sendBroadcast(new_intent);
+		AppBroadcast.send(TimidityActivity.this, new_intent);
 	}
 
 	public void stop() {
 		Intent stopIntent = new Intent();
 		stopIntent.setAction(Constants.msrv_rec);
 		stopIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-		sendBroadcast(stopIntent);
+		AppBroadcast.send(TimidityActivity.this, stopIntent);
 	}
 
 	public void loop(int mode) {
@@ -1191,7 +1143,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		loopIntent.setAction(Constants.msrv_rec);
 		loopIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_loop_mode);
 		loopIntent.putExtra(Constants.msrv_loopmode, mode);
-		sendBroadcast(loopIntent);
+		AppBroadcast.send(TimidityActivity.this, loopIntent);
 	}
 
 	public void shuffle(int mode) {
@@ -1199,7 +1151,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		shuffleIntent.setAction(Constants.msrv_rec);
 		shuffleIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_shuf_mode);
 		shuffleIntent.putExtra(Constants.msrv_shufmode, mode);
-		sendBroadcast(shuffleIntent);
+		AppBroadcast.send(TimidityActivity.this, shuffleIntent);
 	}
 
 	public void seek(int time) {
@@ -1207,7 +1159,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		seekIntent.setAction(Constants.msrv_rec);
 		seekIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_seek);
 		seekIntent.putExtra(Constants.msrv_seektime, time);
-		sendBroadcast(seekIntent);
+		AppBroadcast.send(TimidityActivity.this, seekIntent);
 	}
 
 	public void writeFile(String input, String output) {
@@ -1216,12 +1168,15 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		writeWavIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_write_new);
 		writeWavIntent.putExtra(Constants.msrv_infile, input);
 		writeWavIntent.putExtra(Constants.msrv_outfile, output);
-		sendBroadcast(writeWavIntent);
+		AppBroadcast.send(TimidityActivity.this, writeWavIntent);
 	}
 
 	@SuppressLint("NewApi")
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+		if (com.xperia64.timidityae.util.SoundfontVault.handleActivityResult(this, requestCode, resultCode, data)) {
+			return;
+		}
 		// Check which request we're responding to
 		if (requestCode == 1) {
 			if (oldTheme != SettingsStorage.theme || oldPlist != SettingsStorage.enableDragNDrop) {
@@ -1257,7 +1212,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_load_cfg);
 		new_intent.putExtra(Constants.msrv_infile, path);
-		sendBroadcast(new_intent);
+		AppBroadcast.send(TimidityActivity.this, new_intent);
 	}
 
 	@Override

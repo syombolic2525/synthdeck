@@ -1298,6 +1298,15 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 			sep = cp + 1;	/* inclusive of '#' */
 		*sep = '\0';
 	}
+#ifdef __ANDROID_API__
+	/* Remember the directory each config file lives in. Relative soundfont
+	 * references inside a config (the common GUS "%font ESFM.SF2 0 0" form)
+	 * are resolved through the path list, and the Android process cwd is "/",
+	 * so without this the file could never be found (audit C9).
+	 */
+	if (sep != NULL && basedir[0] != '\0')
+		add_to_pathlist(basedir);
+#endif
 
     errno = 0;
     while(tf_gets(buf, sizeof(buf), tf))

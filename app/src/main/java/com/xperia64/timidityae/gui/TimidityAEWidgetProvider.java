@@ -42,7 +42,7 @@ public class TimidityAEWidgetProvider extends AppWidgetProvider {
 		AppWidgetManager mgr = AppWidgetManager.getInstance(context);
 
 		Intent i = new Intent(context, TimidityActivity.class);
-		PendingIntent myPI = PendingIntent.getActivity(context, 99, i, 0);
+		PendingIntent myPI = PendingIntent.getActivity(context, 99, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
 		// Get the layout for the App Widget
 		RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_layout);
@@ -136,37 +136,46 @@ public class TimidityAEWidgetProvider extends AppWidgetProvider {
 
 			Intent configIntent = new Intent(context, TimidityActivity.class);
 
-			PendingIntent configPendingIntent = PendingIntent.getActivity(context, 99, configIntent, 0);
+			PendingIntent configPendingIntent = PendingIntent.getActivity(context, 99, configIntent,
+					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
 			views.setOnClickPendingIntent(R.id.widget_container, configPendingIntent);
 
 
 			Intent new_intent = new Intent();
 			//new_intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+			new_intent.setPackage(context.getPackageName());
 			new_intent.setAction(Constants.msrv_rec);
 			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_prev);
-			PendingIntent pendingNotificationIntent = PendingIntent.getBroadcast(context, 6, new_intent, 0);
+			PendingIntent pendingNotificationIntent = PendingIntent.getBroadcast(context, 6, new_intent,
+					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 			views.setOnClickPendingIntent(R.id.notPrev_widget, pendingNotificationIntent);
 			// Play/Pause
 			new_intent = new Intent();
 			//new_intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+			new_intent.setPackage(context.getPackageName());
 			new_intent.setAction(Constants.msrv_rec);
 			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_play_or_pause);
-			pendingNotificationIntent = PendingIntent.getBroadcast(context, 7, new_intent, 0);
+			pendingNotificationIntent = PendingIntent.getBroadcast(context, 7, new_intent,
+					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 			views.setOnClickPendingIntent(R.id.notPause_widget, pendingNotificationIntent);
 			// Next
 			new_intent = new Intent();
 			//new_intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+			new_intent.setPackage(context.getPackageName());
 			new_intent.setAction(Constants.msrv_rec);
 			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_next);
-			pendingNotificationIntent = PendingIntent.getBroadcast(context, 8, new_intent, 0);
+			pendingNotificationIntent = PendingIntent.getBroadcast(context, 8, new_intent,
+					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 			views.setOnClickPendingIntent(R.id.notNext_widget, pendingNotificationIntent);
 			// Stop
 			new_intent = new Intent();
 			//new_intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+			new_intent.setPackage(context.getPackageName());
 			new_intent.setAction(Constants.msrv_rec);
 			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-			pendingNotificationIntent = PendingIntent.getBroadcast(context, 9, new_intent, 0);
+			pendingNotificationIntent = PendingIntent.getBroadcast(context, 9, new_intent,
+					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 			views.setOnClickPendingIntent(R.id.notStop_widget, pendingNotificationIntent);
 			// Tell the AppWidgetManager to perform an upd_widgetate on the current app widget
 			appWidgetManager.updateAppWidget(appWidgetId, views);

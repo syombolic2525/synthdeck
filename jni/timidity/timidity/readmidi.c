@@ -3868,7 +3868,7 @@ static void move_channels(int *chidx)
 	for (i = 0; i < 256; i++)
 		chidx[i] = -1;
 	/* check channels */
-	if(e!=NULL)
+	if(evlist!=NULL)
 	{
 	for (i = maxch = 0, e = evlist; i < event_count; i++, e = e->next)
 		if (! GLOBAL_CHANNEL_EVENT_TYPE(e->event.type)) {

@@ -14,6 +14,9 @@ import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.media.MediaPlayer;
 import android.os.Build;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
 
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.Globals;
@@ -65,7 +68,7 @@ public class JNIHandler {
 	public static native int soxChannels(String jfileName);
 
 	// public static DataOutputStream outFile;
-	public static AudioTrack mAudioTrack;
+	public static volatile AudioTrack mAudioTrack;
 	public static MediaPlayer mMediaPlayer;
 	public static int maxTime = 0;
 	public static int currTime = 0;
@@ -98,9 +101,9 @@ public class JNIHandler {
 	public static int maxvoice = 256;
 	public static int keyOffset = 0;
 
-	static boolean dataWritten = false;
+	static volatile boolean dataWritten = false;
 
-	static boolean shouldPlayNow = true;
+	static volatile boolean shouldPlayNow = true;
 
 	public static String errorReason;
 
@@ -112,7 +115,7 @@ public class JNIHandler {
 		STATE_ERROR
 	};
 
-	public static PlaybackState state = STATE_UNINIT;
+	public static volatile PlaybackState state = STATE_UNINIT;
 
 	public static boolean isActive()
 	{
@@ -194,6 +197,7 @@ public class JNIHandler {
 
 				break;
 			case FMT_TIMIDITY:
+				Log.i(TAG, "starting TiMidity play thread");
 
 				break;
 		}
@@ -234,10 +238,23 @@ public class JNIHandler {
 			case FMT_TIMIDITY:
 				state = STATE_SEEKING;
 				controlTimidity(Constants.jni_tim_jump, time);
-				waitUntilReady();
+				// The jump is asynchronous in the engine; waiting on the UI
+				// thread only risks an ANR (audit C1/G4).
+				if (!onMainThread()) {
+					waitUntilReady();
+				}
 				state = oldstate;
 				break;
 		}
+	}
+
+	private static final String TAG = "JNIHandler";
+	private static final long WAIT_READY_TIMEOUT_MS = 30000L;
+	private static final long WAIT_STABLE_TIMEOUT_MS = 15000L;
+	private static final long WAIT_STOP_TIMEOUT_MS = 20000L;
+
+	private static boolean onMainThread() {
+		return Looper.myLooper() == Looper.getMainLooper();
 	}
 
 	public static void waitUntilReady() {
@@ -249,10 +266,21 @@ public class JNIHandler {
 		{
 			return;
 		}
+		// Audit C1/G4: every wait below used to spin with no deadline, so a
+		// wedged native side hung the caller forever (an ANR when that caller
+		// was the UI thread). Bound each wait and report instead of hanging.
+		final long deadline = SystemClock.uptimeMillis() + WAIT_READY_TIMEOUT_MS;
 		while (!timidityReady()) {
+			if (SystemClock.uptimeMillis() >= deadline) {
+				Log.w(TAG, "timidityReady() still false after " + WAIT_READY_TIMEOUT_MS + " ms; continuing");
+				return;
+			}
 			try {
 				Thread.sleep(interval);
-			} catch (InterruptedException ignored) {}
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return;
+			}
 		}
 	}
 
@@ -262,17 +290,30 @@ public class JNIHandler {
 
 	public static void waitForStop(int interval) {
 		if (mediaBackendFormat == MediaFormat.FMT_MEDIAPLAYER) {
+			final long deadline = SystemClock.uptimeMillis() + WAIT_STOP_TIMEOUT_MS;
 			while (state != STATE_IDLE) {
+				if (SystemClock.uptimeMillis() >= deadline) {
+					Log.w(TAG, "state still " + state + " after " + WAIT_STOP_TIMEOUT_MS + " ms; continuing");
+					return;
+				}
 				try {
 					Thread.sleep(interval);
-				} catch (InterruptedException ignored) {}
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return;
+				}
 			}
 		} else {
 			try {
-				playThread.join();
+				Thread t = playThread;
+				if (t != null) {
+					t.join(WAIT_STOP_TIMEOUT_MS);
+					if (t.isAlive()) {
+						Log.w(TAG, "play thread still alive after " + WAIT_STOP_TIMEOUT_MS + " ms; continuing");
+					}
+				}
 			} catch (InterruptedException e1) {
-				// TODO Auto-generated catch block
-				e1.printStackTrace();
+				Thread.currentThread().interrupt();
 			}
 		}
 	}
@@ -280,11 +321,19 @@ public class JNIHandler {
 	public static void waitForStable() { waitForStable(10); }
 
 	private static void waitForStable(int interval) {
+		final long deadline = SystemClock.uptimeMillis() + WAIT_STABLE_TIMEOUT_MS;
 		while(state != STATE_IDLE && state != STATE_PAUSED && state != STATE_PLAYING)
 		{
+			if (SystemClock.uptimeMillis() >= deadline) {
+				Log.w(TAG, "state still " + state + " after " + WAIT_STABLE_TIMEOUT_MS + " ms; continuing");
+				return;
+			}
 			try {
 				Thread.sleep(interval);
-			} catch (InterruptedException ignored) {}
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return;
+			}
 		}
 	}
 
@@ -293,6 +342,86 @@ public class JNIHandler {
 		currentWavWriter.setupOutputFile(filename, (channelMode < 2), rate);
 	}
 
+	// Output parameters of the currently open AudioTrack, kept so a route
+	// change (Bluetooth/USB DAC unplug, headphone removal) can be survived by
+	// rebuilding the track instead of going silent (audit C5).
+	private static volatile int lastOutRate = 0;
+	private static volatile int lastOutChannels = 0;
+	private static volatile int lastOutBuffer = 0;
+
+	private static void rememberOutput(int outRate, int outChannels, int outBuffer) {
+		lastOutRate = outRate;
+		lastOutChannels = outChannels;
+		lastOutBuffer = outBuffer;
+	}
+
+	/** Rebuilds the stream after ERROR_DEAD_OBJECT. @return true on success. */
+	private static synchronized boolean recreateOutput() {
+		if (lastOutRate <= 0 || lastOutChannels <= 0) return false;
+		AudioTrack old = mAudioTrack;
+		try {
+			AudioTrack fresh;
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+				fresh = new AudioTrack(mAudioAttributes,
+						new AudioFormat.Builder()
+								.setChannelMask(lastOutChannels == 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO)
+								.setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+								.setSampleRate(lastOutRate)
+								.build(),
+						lastOutBuffer, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
+			} else {
+				fresh = new AudioTrack(AudioManager.STREAM_MUSIC, lastOutRate,
+						lastOutChannels == 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO,
+						AudioFormat.ENCODING_PCM_16BIT, lastOutBuffer, AudioTrack.MODE_STREAM);
+			}
+			if (fresh.getState() != AudioTrack.STATE_INITIALIZED) {
+				fresh.release();
+				return false;
+			}
+			fresh.play();
+			mAudioTrack = fresh;
+		} catch (Exception e) {
+			return false;
+		}
+		if (old != null) {
+			try {
+				old.pause();
+				old.flush();
+				old.release();
+			} catch (Exception ignored) {
+			}
+		}
+		return true;
+	}
+
+	/** Write with dead-object recovery; the old code silently dropped audio. */
+	private static void writeOutput(byte[] data, int off, int len) {
+		AudioTrack t = mAudioTrack;
+		if (t == null) return;
+		try {
+			int written = t.write(data, off, len);
+			if (written == AudioTrack.ERROR_DEAD_OBJECT || written == AudioTrack.ERROR_INVALID_OPERATION) {
+				if (recreateOutput() && mAudioTrack != null) {
+					mAudioTrack.write(data, off, len);
+				}
+			}
+		} catch (IllegalStateException ignored) {
+		}
+	}
+
+	private static void writeOutput(short[] data, int off, int len) {
+		AudioTrack t = mAudioTrack;
+		if (t == null) return;
+		try {
+			int written = t.write(data, off, len);
+			if (written == AudioTrack.ERROR_DEAD_OBJECT || written == AudioTrack.ERROR_INVALID_OPERATION) {
+				if (recreateOutput() && mAudioTrack != null) {
+					mAudioTrack.write(data, off, len);
+				}
+			}
+		} catch (IllegalStateException ignored) {
+		}
+	}
 	// Used by native (TiMidity++)
 	@SuppressWarnings("unused")
 	public static void buffit(byte[] data, int length) {
@@ -323,7 +452,7 @@ public class JNIHandler {
 					}
 				} else {
 					try {
-						mAudioTrack.write(mono, 0, mono.length);
+						writeOutput(mono, 0, mono.length);
 					} catch (IllegalStateException ignored) {}
 				}
 			} else {
@@ -336,7 +465,7 @@ public class JNIHandler {
 					}
 				} else {
 					try {
-						mAudioTrack.write(data, 0, length);
+						writeOutput(data, 0, length);
 					} catch (IllegalStateException ignored) {}
 				}
 			}
@@ -349,7 +478,7 @@ public class JNIHandler {
 	private static void buffsox(short[] data, int length)
 	{
 		try {
-			mAudioTrack.write(data, 0, length);
+			writeOutput(data, 0, length);
 		} catch (IllegalStateException ignored) {}
 
 		// Hack for pauses
@@ -385,6 +514,7 @@ public class JNIHandler {
 
 			int code = prepareTimidity(path, path + file, (channelMode == 1) ? 1 : 0, resamp, preserveSilence ? 1 : 0, reloading ? 1 : 0, freeInsts ? 1 : 0, verbosity, v)
 					+ soxInit(reloading ? 1 : 0, rate);
+			Log.i(TAG, "prepareTimidity returned " + code + " for " + path + file);
 			state = STATE_IDLE; // TODO: Maybe keep as UNINIT if code != 0?
 			return code;
 		} else {
@@ -417,6 +547,9 @@ public class JNIHandler {
 	private static Thread playThread;
 
 	public static int play(final String songTitle) {
+		Log.i(TAG, "play(" + songTitle + ") state=" + state
+				+ " exists=" + new File(songTitle).exists()
+				+ " fmt=" + mediaBackendFormat);
 		if (new File(songTitle).exists()) {
 			if (state == STATE_IDLE) {
 
@@ -472,6 +605,7 @@ public class JNIHandler {
 											buffer, AudioTrack.MODE_STREAM);
 								}
 
+								rememberOutput(rate, soxChan == 2 ? 2 : 1, buffer);
 								mAudioTrack.play();
 								state = STATE_PLAYING;
 								String[][] soxEffects = {};
@@ -513,15 +647,17 @@ public class JNIHandler {
 											buffer, AudioTrack.MODE_STREAM);
 								}
 
+								rememberOutput(rate, (channelMode == 2) ? 2 : 1, buffer);
 								if (!(currentWavWriter != null && !currentWavWriter.finishedWriting)) {
 									try {
 										mAudioTrack.play();
 									} catch (Exception e) {
+										Log.e(TAG, "AudioTrack.play() failed", e);
 										exceptional |= 1;
 									}
 								}
 								state = STATE_PLAYING; // FIXME: should use the Timidity callback; Or maybe see if data is written
-								loadSongTimidity(songTitle);
+								int loadResult = loadSongTimidity(songTitle);
 								if(state != STATE_IDLE)
 									state = STATE_STOPPING;
 
@@ -647,11 +783,11 @@ public class JNIHandler {
 		boolean isNewline = (b[0] == 'N');
 		boolean isComment = (b[0] == 'Q');
 
-		for (int i = 2; i < b.length; i++) {
-			if (b[i] == 0)
-				break;
-			tmpBuild.append((char) b[i]);
-		}
+		int len = 0;
+		while (2 + len < b.length && b[2 + len] != 0) len++;
+		// Decode as text instead of sign-extending bytes through (char):
+		// CP932/UTF-8/EUC-JP karaoke lyrics were unreadable before (G1).
+		tmpBuild.append(com.xperia64.timidityae.util.TextDecoder.decode(b, 2, len));
 		if (isComment) // comments always get newlines
 		{
 			stb.append(tmpBuild);
@@ -674,10 +810,9 @@ public class JNIHandler {
 	public static void updateCmsg(byte[] b)
 	{
 		final StringBuilder stb = new StringBuilder(currentLyric);
-		for(byte bb : b)
-		{
-			stb.append((char)bb);
-		}
+		int len = 0;
+		while (len < b.length && b[len] != 0) len++;
+		stb.append(com.xperia64.timidityae.util.TextDecoder.decode(b, 0, len));
 		stb.append("\n");
 		currentLyric = stb.toString();
 	}

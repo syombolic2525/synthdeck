@@ -150,7 +150,7 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 			new_intent.putExtra(Constants.msrv_infile, currSongName);
 		}
 		new_intent.putExtra(Constants.msrv_outfile, finalval);
-		context.sendBroadcast(new_intent);
+		AppBroadcast.send(context, new_intent);
 		final ProgressDialog prog;
 		prog = new ProgressDialog(context);
 		prog.setButton(DialogInterface.BUTTON_NEGATIVE, "Cancel", new DialogInterface.OnClickListener() {
@@ -188,7 +188,7 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 								Intent outgoingIntent = new Intent();
 								outgoingIntent.setAction(Constants.ta_rec);
 								outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_refresh_filebrowser);
-								context.sendBroadcast(outgoingIntent);
+								AppBroadcast.send(context, outgoingIntent);
 							}
 						}
 					});
@@ -223,7 +223,7 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 							Intent outgoingIntent = new Intent();
 							outgoingIntent.setAction(Constants.ta_rec);
 							outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_refresh_filebrowser);
-							context.sendBroadcast(outgoingIntent);
+							AppBroadcast.send(context, outgoingIntent);
 						}
 					});
 				}

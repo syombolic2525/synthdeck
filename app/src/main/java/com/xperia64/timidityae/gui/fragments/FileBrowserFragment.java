@@ -8,6 +8,7 @@
  ******************************************************************************/
 package com.xperia64.timidityae.gui.fragments;
 
+import com.xperia64.timidityae.util.AppBroadcast;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
@@ -110,7 +111,7 @@ public class FileBrowserFragment extends ListFragment {
 			Intent new_intent = new Intent();
 			new_intent.setAction(Constants.msrv_rec);
 			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_get_fold);
-			mActivity.sendBroadcast(new_intent);
+			AppBroadcast.send(mActivity, new_intent);
 		}
 	}
 

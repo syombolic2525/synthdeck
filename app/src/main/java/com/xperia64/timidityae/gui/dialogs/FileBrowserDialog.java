@@ -120,7 +120,7 @@ public class FileBrowserDialog implements OnItemClickListener {
 			File f = new File(currPath);
 			if (f.exists()) {
 				File[] files = f.listFiles();
-				if (files.length > 0) {
+				if (files != null && files.length > 0) {
 					Arrays.sort(files, new FileComparator());
 					if (!currPath.matches(Globals.repeatedSeparatorString) && !(currPath.equals(File.separator + "storage" + File.separator) && !(new File(File.separator).canRead()))) {
 						fname.add(Globals.parentString);

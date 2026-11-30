@@ -340,7 +340,7 @@ Java_com_xperia64_timidityae_JNIHandler_loadSongTimidity(JNIEnv * env, jobject  
 	char *filez[1];
 	jboolean isCopy;
 	filez[0]=(char*)(*env)->GetStringUTFChars(env, song, &isCopy);
-	play_list(1,filez);
+	int plret = play_list(1,filez);
 	(*env)->ReleaseStringUTFChars(env, song, filez[0]);
 	finishAE();
 
@@ -389,7 +389,9 @@ int getFreeInsts()
 int nativePush(char* buf, int nframes)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return -1;
+	if (theGoodEnv == NULL || pushClazz == NULL)	{
+		return -1;
+	}
 	jbyteArray byteArr = (*theGoodEnv)->NewByteArray(theGoodEnv, nframes);
 	(*theGoodEnv)->SetByteArrayRegion(theGoodEnv, byteArr , 0, nframes, (jbyte *)buf);
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, pushBuffit, byteArr, nframes);
@@ -524,6 +526,9 @@ int getVerbosity()
 void andro_timidity_cmsg_print(const char* msg)
 {
 	int len = strlen(msg);
+	/* Also surface TiMidity's own diagnostics in logcat: before this they
+	 * only went into the lyric buffer, which made engine problems invisible. */
+	__android_log_print(ANDROID_LOG_INFO, "TiMidity", "%s", msg);
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
 	if (theGoodEnv == NULL || pushClazz == NULL)	return;
 	jbyteArray byteArr = (*theGoodEnv)->NewByteArray(theGoodEnv, len);

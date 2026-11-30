@@ -156,7 +156,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_save_cfg);
 		new_intent.putExtra(Constants.msrv_outfile, finalval);
-		context.sendBroadcast(new_intent);
+		AppBroadcast.send(context, new_intent);
 		final ProgressDialog prog;
 		prog = new ProgressDialog(context);
 		prog.setButton(DialogInterface.BUTTON_NEGATIVE, "Cancel", new DialogInterface.OnClickListener() {
@@ -195,7 +195,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 						Intent outgoingIntent = new Intent();
 						outgoingIntent.setAction(Constants.ta_rec);
 						outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_refresh_filebrowser);
-						context.sendBroadcast(outgoingIntent);
+						AppBroadcast.send(context, outgoingIntent);
 					}
 				});
 

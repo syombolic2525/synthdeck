@@ -15,7 +15,10 @@ android {
         versionName '4.0.0'
 
         ndk {
-            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'
+            // gradlew -Pabis=arm64-v8a keeps Java-only iterations fast; the
+            // default remains the full four-ABI release set.
+            def wantedAbis = (project.findProperty('abis') ?: 'arm64-v8a,armeabi-v7a,x86,x86_64').split(',')
+            abiFilters(*wantedAbis.collect { it.trim() })
         }
         externalNativeBuild {
             ndkBuild {
@@ -63,6 +66,14 @@ android {
     lint {
         abortOnError false
         checkReleaseBuilds false
+    }
+
+    testOptions {
+        unitTests {
+            // SettingsStorage.cfgSoundfontLine() logs through android.util.Log;
+            // JVM tests get the stub jar back instead of an exception.
+            returnDefaultValues = true
+        }
     }
 }
 

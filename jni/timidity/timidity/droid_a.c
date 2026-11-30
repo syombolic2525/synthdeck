@@ -76,7 +76,8 @@ static int output_data(char* buf, int32 nbytes)
 	//__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "Pushing");
 	position += (int64_t)nbytes;
 	samples += (int64_t)nbytes;
-	return nativePush(buf, nbytes);
+	int r = nativePush(buf, nbytes);
+	return r;
 }
 static void close_output(void)
 {

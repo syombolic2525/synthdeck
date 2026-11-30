@@ -60,7 +60,10 @@ class SoundfontArrayAdapter extends ArrayAdapter<String> {
 			viewHolder = (SoundfontHolder) view.getTag();
 		}
 		String tmp = getItem(position);
-		viewHolder.name.setText(tmp.substring(tmp.lastIndexOf(File.separator) + 1));
+		// Entries may be SAF document URIs, so ask the vault for a friendly
+		// display name instead of cutting at the last path separator.
+		viewHolder.name.setText(tmp == null ? "" :
+				com.xperia64.timidityae.util.SoundfontVault.prettyName(getContext(), tmp));
 		viewHolder.b.setOnClickListener(new View.OnClickListener() {
 
 			public void onClick(View v) {
@@ -71,7 +74,9 @@ class SoundfontArrayAdapter extends ArrayAdapter<String> {
 
 			@Override
 			public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-				itemChecked.set(position, isChecked);
+				if (position >= 0 && position < itemChecked.size()) {
+					itemChecked.set(position, isChecked);
+				}
 			}
 		});
 		viewHolder.b.setChecked(itemChecked.get(position));

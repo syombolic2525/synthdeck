@@ -64,6 +64,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 
 		manTcfg = (CheckBoxPreference) findPreference("manualConfig");
 		sfPref = findPreference("sfConfig");
+		bindSoundfontLibraryPrefs();
 		psilence = (CheckBoxPreference) findPreference("tplusSilKey");
 		unload = (CheckBoxPreference) findPreference("tplusUnload");
 		resampMode = (ListPreference) findPreference("tplusResamp");
@@ -337,6 +338,81 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 				return true;
 			}
 		});
+	}
+
+	/** Wires the "SoundFont folder" and optional all-files entries. */
+	private void bindSoundfontLibraryPrefs() {
+		final Preference lib = findPreference("sfLibrary");
+		if (lib != null) {
+			updateLibrarySummary(lib);
+			lib.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
+				@Override
+				public boolean onPreferenceClick(Preference preference) {
+					com.xperia64.timidityae.util.SoundfontVault.launchLibraryPicker(s, new Runnable() {
+						@Override
+						public void run() {
+							// The vault saved the grant before this runs.
+							s.needUpdateSf = true;
+							updateLibrarySummary(lib);
+						}
+					});
+					return true;
+				}
+			});
+		}
+		final Preference allFiles = findPreference("sfAllFiles");
+		if (allFiles != null) {
+			updateAllFilesSummary(allFiles);
+			allFiles.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
+				@Override
+				public boolean onPreferenceClick(Preference preference) {
+					requestAllFilesAccess();
+					return true;
+				}
+			});
+		}
+	}
+
+	@Override
+	public void onResume() {
+		super.onResume();
+		if (!isAdded()) return;
+		Preference lib = findPreference("sfLibrary");
+		if (lib != null) updateLibrarySummary(lib);
+		Preference allFiles = findPreference("sfAllFiles");
+		if (allFiles != null) updateAllFilesSummary(allFiles);
+	}
+
+	private void updateLibrarySummary(Preference p) {
+		String label = com.xperia64.timidityae.util.SoundfontVault.getLibraryLabel(requireContext());
+		p.setSummary(label == null || label.isEmpty()
+				? getString(R.string.sf_library_sum)
+				: getString(R.string.sf_library) + ": " + label);
+	}
+
+	private void updateAllFilesSummary(Preference p) {
+		if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+			p.setVisible(false);
+			return;
+		}
+		boolean granted = Environment.isExternalStorageManager();
+		p.setSummary(getString(granted ? R.string.sf_allfiles_on : R.string.sf_allfiles_off));
+	}
+
+	private void requestAllFilesAccess() {
+		if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return;
+		android.content.Intent i = new android.content.Intent(
+				android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+				android.net.Uri.parse("package:" + s.getPackageName()));
+		try {
+			s.startActivity(i);
+		} catch (Exception e) {
+			try {
+				s.startActivity(new android.content.Intent(
+						android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+			} catch (Exception ignored) {
+			}
+		}
 	}
 
 	@Override

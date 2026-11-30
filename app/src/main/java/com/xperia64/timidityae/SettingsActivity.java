@@ -8,6 +8,7 @@
  ******************************************************************************/
 package com.xperia64.timidityae;
 
+import com.xperia64.timidityae.util.AppBroadcast;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -33,6 +34,8 @@ import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.DocumentFileUtils;
 import com.xperia64.timidityae.util.ObjectSerializer;
 import com.xperia64.timidityae.util.SettingsStorage;
+import com.xperia64.timidityae.util.SoundfontVault;
+
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -111,7 +114,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 			Intent new_intent = new Intent();
 			new_intent.setAction(Constants.msrv_rec);
 			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_reload_libs);
-			sendBroadcast(new_intent);
+			AppBroadcast.send(SettingsActivity.this, new_intent);
 		}
 		Intent returnIntent = new Intent();
 		setResult(3, returnIntent);
@@ -147,6 +150,9 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	@RequiresApi(api = Build.VERSION_CODES.KITKAT)
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+		if (SoundfontVault.handleActivityResult(this, requestCode, resultCode, data)) {
+			return;
+		}
 		// Check which request we're responding to
 		if (requestCode == 42) {
 			if (resultCode == RESULT_OK) {

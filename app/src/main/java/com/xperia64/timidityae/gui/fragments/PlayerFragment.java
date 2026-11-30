@@ -8,6 +8,7 @@
  ******************************************************************************/
 package com.xperia64.timidityae.gui.fragments;
 
+import com.xperia64.timidityae.util.AppBroadcast;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.Context;
@@ -97,6 +98,14 @@ public class PlayerFragment extends Fragment {
 	private TextView pitch;
 	private TextView voices;
 
+	/** Real BPM for the MIDI options dialog. The engine reports
+	 *  playbackTempo == 0 until the song's first tempo event, and the old
+	 *  inline expression divided by it (audit G11). */
+	private static int displayBpm() {
+		final double usPerQuarter = JNIHandler.playbackTempo > 0 ? JNIHandler.playbackTempo : 500000.0; // 120 BPM default
+		return (int) (500000.0 / usPerQuarter * 120.0 * JNIHandler.playbackPercentage / 100.0 + 0.5);
+	}
+
 	//
 	public static PlayerFragment create() {
 		return new PlayerFragment();
@@ -166,7 +175,7 @@ public class PlayerFragment extends Fragment {
 			}
 			if (midiInfoDialog != null && midiInfoDialog.isShowing()) {
 				if (tempo != null)
-					tempo.setText(String.format(getResources().getString(R.string.mop_tempo), JNIHandler.playbackPercentage, (int) (500000 / (double) JNIHandler.playbackTempo * 120 * (double) JNIHandler.playbackPercentage / 100 + 0.5)));
+					tempo.setText(String.format(getResources().getString(R.string.mop_tempo), JNIHandler.playbackPercentage, displayBpm()));
 				if (pitch != null)
 					pitch.setText(String.format(getResources().getString(R.string.mop_pitch), ((JNIHandler.keyOffset > 0) ? "+" : "") + Integer.toString(JNIHandler.keyOffset)));
 				if (voices != null)
@@ -217,7 +226,7 @@ public class PlayerFragment extends Fragment {
 			Intent new_intent = new Intent();
 			new_intent.setAction(Constants.msrv_rec);
 			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_get_info);
-			getActivity().sendBroadcast(new_intent);
+			AppBroadcast.send(getActivity(), new_intent);
 		}
 	}
 
@@ -694,7 +703,7 @@ public class PlayerFragment extends Fragment {
 		pitch = (TextView) midiDialogView.findViewById(R.id.pitchText);
 		voices = (TextView) midiDialogView.findViewById(R.id.voiceText);
 
-		tempo.setText(String.format(getResources().getString(R.string.mop_tempo), JNIHandler.playbackPercentage, (int) (500000 / (double) JNIHandler.playbackTempo * 120 * (double) JNIHandler.playbackPercentage / 100 + 0.5)));
+		tempo.setText(String.format(getResources().getString(R.string.mop_tempo), JNIHandler.playbackPercentage, displayBpm()));
 		pitch.setText(String.format(getResources().getString(R.string.mop_pitch), ((JNIHandler.keyOffset > 0) ? "+" : "") + Integer.toString(JNIHandler.keyOffset)));
 		voices.setText(String.format(getResources().getString(R.string.mop_voice), JNIHandler.voice, JNIHandler.maxvoice));
 		speedUp.setOnClickListener(new OnClickListener() {
@@ -702,7 +711,6 @@ public class PlayerFragment extends Fragment {
 			@Override
 			public void onClick(View arg0) {
 				JNIHandler.controlTimidity(Constants.jni_tim_speedup, 1);
-				JNIHandler.waitUntilReady();
 				JNIHandler.tempoCount++;
 			}
 
@@ -712,7 +720,6 @@ public class PlayerFragment extends Fragment {
 			@Override
 			public void onClick(View arg0) {
 				JNIHandler.controlTimidity(Constants.jni_tim_speeddown, 1);
-				JNIHandler.waitUntilReady();
 				JNIHandler.tempoCount--;
 			}
 
@@ -722,7 +729,6 @@ public class PlayerFragment extends Fragment {
 			@Override
 			public void onClick(View arg0) {
 				JNIHandler.controlTimidity(Constants.jni_tim_keyup, 1);
-				JNIHandler.waitUntilReady();
 			}
 
 		});
@@ -731,7 +737,6 @@ public class PlayerFragment extends Fragment {
 			@Override
 			public void onClick(View arg0) {
 				JNIHandler.controlTimidity(Constants.jni_tim_keydown, -1);
-				JNIHandler.waitUntilReady();
 			}
 
 		});
@@ -740,7 +745,6 @@ public class PlayerFragment extends Fragment {
 			@Override
 			public void onClick(View arg0) {
 				JNIHandler.controlTimidity(Constants.jni_tim_voiceincr, 5);
-				JNIHandler.waitUntilReady();
 			}
 
 		});
@@ -749,7 +753,6 @@ public class PlayerFragment extends Fragment {
 			@Override
 			public void onClick(View arg0) {
 				JNIHandler.controlTimidity(Constants.jni_tim_voicedecr, 5);
-				JNIHandler.waitUntilReady();
 			}
 
 		});
