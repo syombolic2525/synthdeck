@@ -119,11 +119,18 @@ public class SearchableArrayAdapter extends ArrayAdapter<String> implements Sear
 						results.count = list.size();
 						results.values = list;
 					} else {
-						String s = constraint.toString().toLowerCase();
-						if(!s.endsWith("$") && !s.startsWith("^")) {
-							s = "^.*" + s + ".*$";
+						String raw = constraint.toString();
+						String s = raw.toLowerCase(java.util.Locale.ROOT);
+						Pattern p;
+						try {
+							if (!s.endsWith("$") && !s.startsWith("^")) {
+								s = "^.*" + s + ".*$";
+							}
+							p = Pattern.compile(s, Pattern.CASE_INSENSITIVE);
+						} catch (java.util.regex.PatternSyntaxException e) {
+							p = Pattern.compile("^.*" + Pattern.quote(raw.toLowerCase(java.util.Locale.ROOT)) + ".*$",
+									Pattern.CASE_INSENSITIVE);
 						}
-						Pattern p = Pattern.compile(s, Pattern.CASE_INSENSITIVE);
 						realPositions.clear();
 						for (int i = 0; i < list.size(); i++) {
 							String data = list.get(i);

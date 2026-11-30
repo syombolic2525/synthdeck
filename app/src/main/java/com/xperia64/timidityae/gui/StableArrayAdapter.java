@@ -191,11 +191,19 @@ public class StableArrayAdapter extends ArrayAdapter<String> implements Searchab
 						results.count = list.size();
 						results.values = list;
 					} else {
-						String s = constraint.toString().toLowerCase();
-						if(!s.endsWith("$") && !s.startsWith("^")) {
+					String raw = constraint.toString();
+					String s = raw.toLowerCase(java.util.Locale.ROOT);
+					Pattern p;
+					try {
+						if (!s.endsWith("$") && !s.startsWith("^")) {
 							s = "^.*" + s + ".*$";
 						}
-						Pattern p = Pattern.compile(s.toString(), Pattern.CASE_INSENSITIVE);
+						p = Pattern.compile(s, Pattern.CASE_INSENSITIVE);
+					} catch (java.util.regex.PatternSyntaxException e) {
+						// A search for "(" or "[" is a literal, not a broken regex.
+						p = Pattern.compile("^.*" + Pattern.quote(raw.toLowerCase(java.util.Locale.ROOT)) + ".*$",
+								Pattern.CASE_INSENSITIVE);
+					}
 						realPositions.clear();
 						for (int i = 0; i < list.size(); i++) {
 							String data = list.get(i);
