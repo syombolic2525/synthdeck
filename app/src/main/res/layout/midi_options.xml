@@ -49,6 +49,16 @@
 				android:text="+"/>
 		</LinearLayout>
 
+		<SeekBar
+			android:id="@+id/tempoSeek"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:max="150"
+			android:paddingLeft="5dp"
+			android:paddingRight="5dp"
+			android:paddingStart="5dp"
+			android:paddingEnd="5dp"/>
+
 		<LinearLayout
 			android:id="@+id/pitchRow"
 			android:layout_width="match_parent"
@@ -80,6 +90,16 @@
 				android:minWidth="50dp"
 				android:text="+"/>
 		</LinearLayout>
+
+		<SeekBar
+			android:id="@+id/pitchSeek"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:max="24"
+			android:paddingLeft="5dp"
+			android:paddingRight="5dp"
+			android:paddingStart="5dp"
+			android:paddingEnd="5dp"/>
 
 		<LinearLayout
 			android:id="@+id/voiceRow"

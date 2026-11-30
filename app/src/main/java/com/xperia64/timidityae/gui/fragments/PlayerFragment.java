@@ -103,13 +103,20 @@ public class PlayerFragment extends Fragment {
 	private TextView tempo;
 	private TextView pitch;
 	private TextView voices;
+	private SeekBar tempoSeek;
+	private SeekBar pitchSeek;
 
 	/** Real BPM for the MIDI options dialog. The engine reports
 	 *  playbackTempo == 0 until the song's first tempo event, and the old
 	 *  inline expression divided by it (audit G11). */
 	private static int displayBpm() {
+		return displayBpm(JNIHandler.playbackPercentage);
+	}
+
+	/** BPM for an arbitrary playback percentage (slider preview). */
+	private static int displayBpm(int percentage) {
 		final double usPerQuarter = JNIHandler.playbackTempo > 0 ? JNIHandler.playbackTempo : 500000.0; // 120 BPM default
-		return (int) (500000.0 / usPerQuarter * 120.0 * JNIHandler.playbackPercentage / 100.0 + 0.5);
+		return (int) (500000.0 / usPerQuarter * 120.0 * percentage / 100.0 + 0.5);
 	}
 
 	//
@@ -177,6 +184,10 @@ public class PlayerFragment extends Fragment {
 					tempo.setText(String.format(getResources().getString(R.string.mop_tempo), JNIHandler.playbackPercentage, displayBpm()));
 				if (pitch != null)
 					pitch.setText(String.format(getResources().getString(R.string.mop_pitch), ((JNIHandler.keyOffset > 0) ? "+" : "") + Integer.toString(JNIHandler.keyOffset)));
+				if (tempoSeek != null && !tempoSeek.isPressed())
+					tempoSeek.setProgress(Math.max(0, Math.min(150, JNIHandler.playbackPercentage - 50)));
+				if (pitchSeek != null && !pitchSeek.isPressed())
+					pitchSeek.setProgress(Math.max(0, Math.min(24, JNIHandler.keyOffset + 12)));
 				if (voices != null)
 					voices.setText(String.format(getResources().getString(R.string.mop_voice), JNIHandler.voice, JNIHandler.maxvoice));
 			}
@@ -718,6 +729,44 @@ public class PlayerFragment extends Fragment {
 		tempo.setText(String.format(getResources().getString(R.string.mop_tempo), JNIHandler.playbackPercentage, displayBpm()));
 		pitch.setText(String.format(getResources().getString(R.string.mop_pitch), ((JNIHandler.keyOffset > 0) ? "+" : "") + Integer.toString(JNIHandler.keyOffset)));
 		voices.setText(String.format(getResources().getString(R.string.mop_voice), JNIHandler.voice, JNIHandler.maxvoice));
+		tempoSeek = (SeekBar) midiDialogView.findViewById(R.id.tempoSeek);
+		pitchSeek = (SeekBar) midiDialogView.findViewById(R.id.pitchSeek);
+		tempoSeek.setProgress(Math.max(0, Math.min(150, JNIHandler.playbackPercentage - 50)));
+		pitchSeek.setProgress(Math.max(0, Math.min(24, JNIHandler.keyOffset + 12)));
+		tempoSeek.setOnSeekBarChangeListener(new OnSeekBarChangeListener() {
+			@Override
+			public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+				if (!fromUser) return;
+				int target = progress + 50;
+				tempo.setText(String.format(getResources().getString(R.string.mop_tempo), target, displayBpm(target)));
+			}
+
+			@Override
+			public void onStartTrackingTouch(SeekBar seekBar) {
+			}
+
+			@Override
+			public void onStopTrackingTouch(SeekBar seekBar) {
+				applyTempoTarget(seekBar.getProgress() + 50);
+			}
+		});
+		pitchSeek.setOnSeekBarChangeListener(new OnSeekBarChangeListener() {
+			@Override
+			public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+				if (!fromUser) return;
+				int semitones = progress - 12;
+				pitch.setText(String.format(getResources().getString(R.string.mop_pitch), (semitones > 0 ? "+" : "") + semitones));
+			}
+
+			@Override
+			public void onStartTrackingTouch(SeekBar seekBar) {
+			}
+
+			@Override
+			public void onStopTrackingTouch(SeekBar seekBar) {
+				applyPitchTarget(seekBar.getProgress() - 12);
+			}
+		});
 		speedUp.setOnClickListener(new OnClickListener() {
 
 			@Override
@@ -978,7 +1027,37 @@ public class PlayerFragment extends Fragment {
 		midiInfoDialogBuilder.setTitle(getActivity().getResources().getString(R.string.mop));
 		midiInfoDialog = midiInfoDialogBuilder.create();
 		midiInfoDialog.show();
+		midiInfoDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+			@Override
+			public void onDismiss(DialogInterface dialog) {
+				tempoSeek = null;
+				pitchSeek = null;
+			}
+		});
 
+	}
+
+	/**
+	 * The engine applies one 2^(1/24) step per RC_SPEEDUP/DOWN unit, so a
+	 * percentage target becomes the number of steps that reaches it.
+	 */
+	private static void applyTempoTarget(int targetPercent) {
+		int current = Math.max(1, JNIHandler.playbackPercentage);
+		int steps = (int) Math.round(Math.log((double) targetPercent / current) / Math.log(2.0) * 24.0);
+		if (steps > 0) {
+			JNIHandler.controlTimidity(Constants.jni_tim_speedup, steps);
+			JNIHandler.tempoCount += steps;
+		} else if (steps < 0) {
+			JNIHandler.controlTimidity(Constants.jni_tim_speeddown, -steps);
+			JNIHandler.tempoCount += steps;
+		}
+	}
+
+	/** RC_KEYUP/DOWN add their argument, so one call moves the whole delta. */
+	private static void applyPitchTarget(int targetSemitones) {
+		int delta = targetSemitones - JNIHandler.keyOffset;
+		if (delta > 0) JNIHandler.controlTimidity(Constants.jni_tim_keyup, delta);
+		else if (delta < 0) JNIHandler.controlTimidity(Constants.jni_tim_keydown, delta);
 	}
 
 	public void setArt() {
