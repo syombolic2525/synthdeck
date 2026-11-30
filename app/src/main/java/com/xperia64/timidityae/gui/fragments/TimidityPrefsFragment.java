@@ -312,7 +312,11 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 							@Override
 							protected void onPostExecute(Integer result) {
 								if (pd != null) {
-									pd.dismiss();
+									try {
+										pd.dismiss();
+									} catch (IllegalArgumentException ignored) {
+										// The dialog's window is already gone (activity restarted).
+									}
 									if (result != 777) {
 										Toast.makeText(s, getResources().getString(R.string.sett_resf_err), Toast.LENGTH_SHORT).show();
 									} else {

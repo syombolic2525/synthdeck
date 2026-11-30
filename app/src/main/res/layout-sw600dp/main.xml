@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tablet layout: the file browser stays visible next to the player and
+     playlist pages, so browsing and transport never hide each other. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+			  xmlns:app="http://schemas.android.com/apk/res-auto"
+			  android:id="@+id/main_root"
+			  android:layout_width="match_parent"
+			  android:layout_height="match_parent"
+			  android:background="?attr/colorSurface"
+			  android:baselineAligned="false"
+			  android:orientation="horizontal">
+
+	<LinearLayout
+		android:layout_width="0dp"
+		android:layout_height="match_parent"
+		android:layout_weight="1"
+		android:orientation="vertical">
+
+		<LinearLayout
+			android:layout_width="match_parent"
+			android:layout_height="48dp"
+			android:gravity="center_vertical"
+			android:orientation="horizontal">
+
+			<TextView
+				android:layout_width="0dp"
+				android:layout_height="wrap_content"
+				android:layout_marginStart="12dp"
+				android:layout_weight="1"
+				android:text="@string/tab_files"
+				android:textAppearance="?attr/textAppearanceTitleSmall"
+				android:textColor="?attr/colorOnSurface"/>
+
+			<ImageButton
+				android:id="@+id/pane_home"
+				android:layout_width="48dp"
+				android:layout_height="48dp"
+				android:background="?attr/selectableItemBackgroundBorderless"
+				android:contentDescription="@string/homefld"
+				android:scaleType="centerInside"
+				android:src="@drawable/ic_menu_home"
+				android:tint="?attr/colorOnSurface"/>
+
+			<ImageButton
+				android:id="@+id/pane_refresh"
+				android:layout_width="48dp"
+				android:layout_height="48dp"
+				android:layout_marginEnd="4dp"
+				android:background="?attr/selectableItemBackgroundBorderless"
+				android:contentDescription="@string/refreshfld"
+				android:scaleType="centerInside"
+				android:src="@drawable/ic_menu_refresh"
+				android:tint="?attr/colorOnSurface"/>
+		</LinearLayout>
+
+		<FrameLayout
+			android:id="@+id/browse_pane"
+			android:layout_width="match_parent"
+			android:layout_height="0dp"
+			android:layout_weight="1"/>
+	</LinearLayout>
+
+	<View
+		android:layout_width="1dp"
+		android:layout_height="match_parent"
+		android:background="?attr/colorOutlineVariant"/>
+
+	<LinearLayout
+		android:layout_width="0dp"
+		android:layout_height="match_parent"
+		android:layout_weight="1.35"
+		android:orientation="vertical">
+
+		<com.google.android.material.tabs.TabLayout
+			android:id="@+id/tab_main"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:background="?attr/colorSurface"
+			app:tabGravity="fill"
+			app:tabIndicatorColor="?attr/colorPrimary"
+			app:tabSelectedTextColor="?attr/colorPrimary"
+			app:tabTextColor="?attr/colorOnSurfaceVariant"/>
+
+		<androidx.viewpager.widget.ViewPager
+			android:id="@+id/vp_main"
+			android:layout_width="match_parent"
+			android:layout_height="0dp"
+			android:layout_weight="1"/>
+	</LinearLayout>
+
+</LinearLayout>

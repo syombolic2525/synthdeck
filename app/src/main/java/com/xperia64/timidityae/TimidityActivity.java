@@ -107,6 +107,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	/** VIEW intents that arrive before the engine has finished init. */
 	private Intent pendingIntentData;
 	private boolean engineReady = false;
+	/** True on tablets: the file browser is a pane, not a pager page. */
+	private boolean twoPane = false;
 
 	public interface SpecialAction {
 		AlertDialog getAlertDialog();
@@ -123,7 +125,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			switch (cmd) {
 				case Constants.ta_cmd_gui_play:
 					currSongName = intent.getStringExtra(Constants.ta_filename);
-					if (viewPager.getCurrentItem() == 1) {
+					if (pageId(viewPager.getCurrentItem()) == 1) {
 						menuButtonR.setIcon(R.drawable.ic_menu_agenda);
 						menuButtonR.setTitle(getResources().getString(R.string.view));
 						menuButtonR.setTitleCondensed(getResources().getString(R.string.viewcon));
@@ -161,7 +163,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					break;
 				case Constants.ta_cmd_gui_play_full:
 					currSongName = intent.getStringExtra(Constants.ta_filename);
-					if (viewPager.getCurrentItem() == 1 && menuButtonR != null && menuButtonL != null) {
+					if (pageId(viewPager.getCurrentItem()) == 1 && menuButtonR != null && menuButtonL != null) {
 						menuButtonR.setIcon(R.drawable.ic_menu_agenda);
 						menuButtonR.setTitle(getResources().getString(R.string.view));
 						menuButtonR.setTitleCondensed(getResources().getString(R.string.viewcon));
@@ -191,7 +193,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				case Constants.ta_cmd_pause_stop: // Notifiy pause/stop
 					if (!intent.getBooleanExtra(Constants.ta_pause, false) && Globals.hardStop) {
 						Globals.hardStop = false;
-						if (viewPager.getCurrentItem() == 1) {
+						if (pageId(viewPager.getCurrentItem()) == 1) {
 							menuButtonR.setIcon(R.drawable.ic_menu_agenda);
 							menuButtonR.setTitle(getResources().getString(R.string.view));
 							menuButtonR.setTitleCondensed(getResources().getString(R.string.viewcon));
@@ -431,7 +433,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				SettingsStorage.reloadSettings(this, getAssets());
 				initCallback2();
 				if (viewPager != null) {
-					if (viewPager.getCurrentItem() == 1) {
+					if (!twoPane && viewPager.getCurrentItem() == 1) {
 						viewPager.setCurrentItem(0);
 					}
 				}
@@ -452,6 +454,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		// registerReceiver(receiver, filter);
 
 		setContentView(R.layout.main);
+		twoPane = findViewById(R.id.browse_pane) != null;
 		// targetSdk 36 means Android 15+ always draws edge to edge; pad the
 		// content for the system bars instead of letting the tabs sit under
 		// the status bar.
@@ -478,6 +481,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 
 		viewPager = (ViewPager) findViewById(R.id.vp_main);
+		if (twoPane) {
+			hostFileBrowserPane();
+		}
 		viewPager.setAdapter(new TimidityFragmentPagerAdapter());
 		TabLayout tabLayout = (TabLayout) findViewById(R.id.tab_main);
 		tabLayout.setupWithViewPager(viewPager);
@@ -485,7 +491,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 			@Override
 			public void onPageSelected(int index) {
-				switch (index) {
+				switch (pageId(index)) {
 					case 0:
 						fromPlaylist = false;
 						if (getSupportActionBar() != null) {
@@ -574,7 +580,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			}
 		});
 		if (extras != null && extras.getInt("fragmentpage", -1) >= 0) {
-			viewPager.setCurrentItem(extras.getInt("fragmentpage", -1));
+			showPage(extras.getInt("fragmentpage", -1));
 		}
 	}
 
@@ -911,7 +917,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		inflater.inflate(R.menu.main_menu, menu);
 		menuButtonR = menu.findItem(R.id.menuBtn1);
 		menuButtonL = menu.findItem(R.id.menuBtn2);
-		switch (viewPager.getCurrentItem()) {
+		switch (pageId(viewPager.getCurrentItem())) {
 			case 0:
 				fromPlaylist = false;
 				if (getSupportActionBar() != null) {
@@ -991,13 +997,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	public boolean onOptionsItemSelected(MenuItem item) {
 		if (item.getItemId() == R.id.abRepeat) {
 			if (playFrag != null) {
-				if (viewPager.getCurrentItem() != 1) viewPager.setCurrentItem(1, true);
+				if (pageId(viewPager.getCurrentItem()) != 1) showPage(1, true);
 				playFrag.toggleABRepeat();
 			}
 			return true;
 		}
 		if (item.getItemId() == R.id.menuBtn1) { // menuButtonR
-			switch (viewPager.getCurrentItem()) {
+			switch (pageId(viewPager.getCurrentItem())) {
 				case 0:
 					if (fileFrag != null) {
 						int x = fileFrag.getListView().getFirstVisiblePosition();
@@ -1019,7 +1025,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					break;
 			}
 		} else if (item.getItemId() == R.id.menuBtn2) { // menuButtonL
-			switch (viewPager.getCurrentItem()) {
+			switch (pageId(viewPager.getCurrentItem())) {
 				case 0:
 					if (fileFrag != null)
 						fileFrag.getDir(SettingsStorage.homeFolder);
@@ -1101,6 +1107,27 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	@Override
 	public void onBackPressed() {
+		if (twoPane) {
+			// Both panes are visible, so back first walks the file pane up and
+			// only then falls back to the pager's own behaviour.
+			if (fileFrag != null && fileFrag.currPath != null
+					&& !fileFrag.currPath.matches(Globals.repeatedSeparatorString)) {
+				fileFrag.getDir(new File(fileFrag.currPath).getParent());
+				return;
+			}
+			int page = pageId(viewPager.getCurrentItem());
+			if (page == 2) {
+				if (plistFrag != null && plistFrag.isPlaylist) {
+					plistFrag.getPlaylists(null);
+					return;
+				}
+			} else if (page == 1 && fromPlaylist) {
+				showPage(2);
+				return;
+			}
+			super.onBackPressed();
+			return;
+		}
 
 		switch (viewPager.getCurrentItem()) {
 			case 0:
@@ -1144,7 +1171,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 		this.fromPlaylist = fromPlaylist;
 		if (viewPager != null) {
-			viewPager.setCurrentItem(1);
+			showPage(1);
 		}
 		Globals.plist = files;
 		if (plistFrag != null && copyPlist) {
@@ -1173,7 +1200,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		needFileBack = yes;
 		if (getSupportActionBar() != null) {
 			if (viewPager != null) {
-				if (viewPager.getCurrentItem() == 0) {
+				if (!twoPane && viewPager.getCurrentItem() == 0) {
 					if (needFileBack) {
 						getSupportActionBar().setDisplayHomeAsUpEnabled(true);
 					} else {
@@ -1191,7 +1218,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			return;
 		needPlaylistBack = yes;
 		if (getSupportActionBar() != null) {
-			if (viewPager.getCurrentItem() == 2) {
+			if (pageId(viewPager.getCurrentItem()) == 2) {
 				if (needPlaylistBack) {
 					getSupportActionBar().setDisplayHomeAsUpEnabled(true);
 					menuButtonL.setVisible(!current);
@@ -1288,7 +1315,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				Intent intent = getIntent();
 				intent.putExtra("justtheme", true);
 				intent.putExtra("needservice", false);
-				intent.putExtra("fragmentpage", viewPager.getCurrentItem());
+				intent.putExtra("fragmentpage", pageId(viewPager.getCurrentItem()));
 				finish();
 				startActivity(intent);
 			}
@@ -1365,9 +1392,69 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		cs.writeConfig(s1, s2);
 	}
 
+	/**
+	 * Hosts the file browser in the tablet's left pane.
+	 *
+	 * The fragment manager restores this fragment itself when the activity is
+	 * recreated, so only create and attach it while the container is empty.
+	 */
+	private void hostFileBrowserPane() {
+		Fragment restored = getSupportFragmentManager().findFragmentById(R.id.browse_pane);
+		if (restored instanceof FileBrowserFragment) {
+			fileFrag = (FileBrowserFragment) restored;
+		} else if (restored == null) {
+			if (fileFrag == null) {
+				fileFrag = FileBrowserFragment.create(fileFragDir == null ? SettingsStorage.homeFolder : fileFragDir);
+				fileFragDir = null;
+			}
+			getSupportFragmentManager().beginTransaction()
+					.replace(R.id.browse_pane, fileFrag).commitNowAllowingStateLoss();
+		}
+		View home = findViewById(R.id.pane_home);
+		if (home != null) {
+			home.setOnClickListener(new View.OnClickListener() {
+				@Override
+				public void onClick(View v) {
+					if (fileFrag != null) fileFrag.getDir(SettingsStorage.homeFolder);
+				}
+			});
+		}
+		View refresh = findViewById(R.id.pane_refresh);
+		if (refresh != null) {
+			refresh.setOnClickListener(new View.OnClickListener() {
+				@Override
+				public void onClick(View v) {
+					if (fileFrag != null) fileFrag.refresh();
+				}
+			});
+		}
+	}
+
+	/**
+	 * Maps a pager position to the historical page id: 0 = files, 1 = player,
+	 * 2 = playlists. On tablets the file browser is a pane, so the pager starts
+	 * at the player page.
+	 */
+	private int pageId(int pagerPosition) {
+		return twoPane ? pagerPosition + 1 : pagerPosition;
+	}
+
+	/** Switches to a page by historical id; the tablet file pane is always shown. */
+	private void showPage(int page) {
+		showPage(page, false);
+	}
+
+	private void showPage(int page, boolean smoothScroll) {
+		if (twoPane && page == 0) return;
+		int position = twoPane ? page - 1 : page;
+		if (position >= 0) viewPager.setCurrentItem(position, smoothScroll);
+	}
+
 	public class TimidityFragmentPagerAdapter extends FragmentPagerAdapter {
-		final String[] pages = {getString(R.string.tab_files), getString(R.string.tab_player),
-			getString(R.string.tab_playlists)};
+		final String[] pages = twoPane
+				? new String[]{getString(R.string.tab_player), getString(R.string.tab_playlists)}
+				: new String[]{getString(R.string.tab_files), getString(R.string.tab_player),
+				getString(R.string.tab_playlists)};
 
 		TimidityFragmentPagerAdapter() {
 			super(getSupportFragmentManager());
@@ -1380,6 +1467,18 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 		@Override
 		public Fragment getItem(int position) {
+			if (twoPane) {
+				switch (position) {
+					case 0:
+						playFrag = PlayerFragment.create();
+						return playFrag;
+					case 1:
+						plistFrag = PlaylistFragment.create(SettingsStorage.dataFolder + "playlists/");
+						return plistFrag;
+					default:
+						return null;
+				}
+			}
 			switch (position) {
 				case 0:
 					fileFrag = FileBrowserFragment.create(fileFragDir == null ? SettingsStorage.homeFolder : fileFragDir);

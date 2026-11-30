@@ -425,10 +425,18 @@ public class SettingsStorage {
 
 					@Override
 					protected void onPostExecute(Integer result) {
+						boolean alive = !a.isFinishing() && !a.isDestroyed();
 						if (pd != null) {
-							pd.dismiss();
+							try {
+								pd.dismiss();
+							} catch (IllegalArgumentException ignored) {
+								// The activity that owned the dialog was recreated (for
+								// example after a display size change) mid-extraction.
+							}
 							if (result != 777) {
-								Toast.makeText(a, a.getResources().getString(R.string.sett_resf_err), Toast.LENGTH_SHORT).show();
+								if (alive) {
+									Toast.makeText(a, a.getResources().getString(R.string.sett_resf_err), Toast.LENGTH_SHORT).show();
+								}
 								return;
 							}
 						}
@@ -441,7 +449,9 @@ public class SettingsStorage {
 						}
 						eee.commit();
 						writeCfg(a, rootStorage.getAbsolutePath() + "/timidity/timidity.cfg", tmpConfig);
-						((TimidityActivity) a).initCallback();
+						if (alive) {
+							((TimidityActivity) a).initCallback();
+						}
 					}
 
 				};
