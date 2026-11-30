@@ -195,15 +195,10 @@ public class FileBrowserDialog implements OnItemClickListener {
 					getDir("/storage/self/primary");
 				}
 			} else {
-				AlertDialog.Builder unreadableDialog = new AlertDialog.Builder(context);
-				unreadableDialog = unreadableDialog.setIcon(R.drawable.ic_launcher);
-				unreadableDialog = unreadableDialog.setTitle(String.format("[%1$s] %2$s", file.getName(), context.getResources().getString(R.string.fb_cread)));
-				unreadableDialog = unreadableDialog.setPositiveButton(context.getResources().getString(android.R.string.ok), new DialogInterface.OnClickListener() {
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-					}
-				});
-				unreadableDialog.show();
+				if (context.getContentResolver().getPersistedUriPermissions().isEmpty()) {
+					Toast.makeText(context, String.format("[%1$s] %2$s", file.getName(),
+							context.getResources().getString(R.string.fb_cread)), Toast.LENGTH_SHORT).show();
+				}
 			}
 		} else {
 			if (file.canRead()) {

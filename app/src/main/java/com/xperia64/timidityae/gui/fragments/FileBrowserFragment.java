@@ -13,6 +13,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.widget.Toast;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Environment;
@@ -237,15 +238,7 @@ public class FileBrowserFragment extends ListFragment {
 					getDir("/storage/self/primary");
 				}
 			} else {
-				AlertDialog.Builder unreadableDialog = new AlertDialog.Builder(mActivity);
-				unreadableDialog = unreadableDialog.setIcon(R.drawable.ic_launcher);
-				unreadableDialog = unreadableDialog.setTitle(String.format("[%1$s] %2$s", file.getName(), mActivity.getResources().getString(R.string.fb_cread)));
-				unreadableDialog = unreadableDialog.setPositiveButton(mActivity.getResources().getString(android.R.string.ok), new DialogInterface.OnClickListener() {
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-					}
-				});
-				unreadableDialog.show();
+				warnUnreadable(file);
 			}
 		} else {
 			if (file.canRead()) {
@@ -263,6 +256,20 @@ public class FileBrowserFragment extends ListFragment {
 			}
 		}
 		fixLongClick();
+	}
+
+	/**
+	 * The legacy roots (/storage, /sdcard) are unreadable by design once
+	 * Scoped Storage is enforced. A modal dialog on every tap was noise next to
+	 * a working SAF bookmark, so it is only shown as a short toast, and not at
+	 * all when the app already holds persisted folder grants.
+	 */
+	private void warnUnreadable(File file) {
+		if (mActivity == null) return;
+		boolean hasSafFolder = !mActivity.getContentResolver().getPersistedUriPermissions().isEmpty();
+		if (hasSafFolder) return;
+		Toast.makeText(mActivity, String.format("[%1$s] %2$s", file.getName(),
+				mActivity.getResources().getString(R.string.fb_cread)), Toast.LENGTH_SHORT).show();
 	}
 
 	@Override
