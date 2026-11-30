@@ -85,6 +85,7 @@ public class PlayerFragment extends Fragment {
 	private LyricFragment lyrical;
 	private MeterFragment metery;
 	private PianoRollFragment rollFrag;
+	private SpectrumFragment specFrag;
 	private int totalMinutes;
 	private int totalSeconds;
 	private int currMinutes;
@@ -639,7 +640,7 @@ public class PlayerFragment extends Fragment {
 		FragmentTransaction ft = fm.beginTransaction();
 
 		if ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) && JNIHandler.isActive()) {
-			if (++fragMode > 4)
+			if (++fragMode > 5)
 				fragMode = 0;
 		} else {
 			fragMode = 0;
@@ -668,6 +669,11 @@ public class PlayerFragment extends Fragment {
 			case 4:
 				rollFrag = new PianoRollFragment();
 				ft.replace(R.id.midiContainer, rollFrag);
+				ft.commitAllowingStateLoss();
+				break;
+			case 5:
+				specFrag = new SpectrumFragment();
+				ft.replace(R.id.midiContainer, specFrag);
 				ft.commitAllowingStateLoss();
 				break;
 		}
@@ -678,7 +684,7 @@ public class PlayerFragment extends Fragment {
 		FragmentTransaction ft = fm.beginTransaction();
 		fragMode = which;
 		if ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) && JNIHandler.isActive()) {
-			if (fragMode > 4)
+			if (fragMode > 5)
 				fragMode = 0;
 		} else {
 			fragMode = 0;
@@ -707,6 +713,11 @@ public class PlayerFragment extends Fragment {
 			case 4:
 				rollFrag = new PianoRollFragment();
 				ft.replace(R.id.midiContainer, rollFrag);
+				ft.commitAllowingStateLoss();
+				break;
+			case 5:
+				specFrag = new SpectrumFragment();
+				ft.replace(R.id.midiContainer, specFrag);
 				ft.commitAllowingStateLoss();
 				break;
 		}

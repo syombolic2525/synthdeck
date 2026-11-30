@@ -19,6 +19,7 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import com.xperia64.timidityae.util.Constants;
+import com.xperia64.timidityae.gui.AudioTap;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
 import com.xperia64.timidityae.util.WavWriter;
@@ -466,6 +467,8 @@ public class JNIHandler {
 	@SuppressWarnings("unused")
 	public static void buffit(byte[] data, int length) {
 		dataWritten = true;
+		// Visualisers only; feed() returns immediately when none is attached.
+		AudioTap.feed(data, length);
 		if (shouldPlayNow) {
 
 			if (channelMode == 0) {
