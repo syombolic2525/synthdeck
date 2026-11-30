@@ -106,6 +106,16 @@ public class Constants {
 
 	public static final String sett_t_verbosity = "timidityVerbosity";
 
+	// TiMidity++ DSP settings (rendered into timidity.cfg as #extension opt).
+	public static final String sett_dsp_preset = "dspPreset";
+	public static final String sett_dsp_reverb = "dspReverb";
+	public static final String sett_dsp_reverb_level = "dspReverbLevel";
+	public static final String sett_dsp_chorus = "dspChorus";
+	public static final String sett_dsp_chorus_level = "dspChorusLevel";
+	public static final String sett_dsp_delay = "dspDelay";
+	public static final String sett_dsp_delay_ms = "dspDelayMs";
+	public static final String sett_dsp_polyphony = "dspPolyphony";
+
 	public static final String sett_native_media = "nativeMediaSwitch";
 
 	public static final String sett_sox_speed = "soxSpeed";

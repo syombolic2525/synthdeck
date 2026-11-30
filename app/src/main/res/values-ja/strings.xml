@@ -225,6 +225,7 @@
 	<string name="sf_extract_error">sfArk を展開できませんでした</string>
 	<string name="err_audiotrack">オーディオ出力を開始できませんでした。設定でバッファサイズを小さくしてください。</string>
 	<string name="err_load_file">ファイルを読み込めませんでした: %1$s</string>
+	<string name="err_share_unreadable">共有されたファイルを読み込めませんでした: %1$s（アクセスが拒否されました）</string>
 	<string name="err_reorder_search">並べ替える前に検索ボックスを空にしてください</string>
 	<string name="err_is_directory">これはファイルではなくフォルダです</string>
 	<string name="err_not_loaded">TiMidity が読み込まれていません。timidity.cfg が正しいか確認してください。</string>
@@ -293,6 +294,74 @@
 		<item>2 (多め)</item>
 		<item>3 (デバッグ)</item>
 		<item>4 (デバッグ詳細)</item>
+	</string-array>
+
+	<!-- TiMidity++ DSP 設定 -->
+	<string name="sett_dsp">TiMidity++ DSP</string>
+	<string name="sett_dsp_sum">エンジンの再読み込み時に適用されます</string>
+	<string name="dsp_preset">プリセット</string>
+	<string name="dsp_preset_sum">出発点となる設定です。スライダーを動かすとカスタムになります</string>
+	<string name="dsp_reverb">リバーブ</string>
+	<string name="dsp_reverb_sum">FreeVerb はデスクトップ版の既定で、最も CPU を使います</string>
+	<string name="dsp_reverb_level">リバーブ量</string>
+	<string name="dsp_chorus">コーラス</string>
+	<string name="dsp_chorus_sum">サラウンドは左右に広げてコーラスをかけます</string>
+	<string name="dsp_chorus_level">コーラス量</string>
+	<string name="dsp_delay">ステレオディレイ</string>
+	<string name="dsp_delay_sum">片側だけ遅らせて人工的な広がりを作ります</string>
+	<string name="dsp_delay_ms">ディレイ時間 (ms)</string>
+	<string name="dsp_polyphony">同時発音数</string>
+	<string name="dsp_polyphony_sum">0 はエンジン既定です。下げると CPU 負荷が減ります</string>
+
+	<string-array name="dsp_preset_items">
+		<item>エンジン既定</item>
+		<item>ドライ</item>
+		<item>ホール</item>
+		<item>チェンバー</item>
+		<item>ワイド</item>
+		<item>カスタム</item>
+	</string-array>
+	<string-array name="dsp_preset_values">
+		<item>0</item>
+		<item>1</item>
+		<item>2</item>
+		<item>3</item>
+		<item>4</item>
+		<item>5</item>
+	</string-array>
+	<string-array name="dsp_reverb_items">
+		<item>オフ</item>
+		<item>旧リバーブ (軽い)</item>
+		<item>FreeVerb</item>
+		<item>FreeVerb (グローバル)</item>
+	</string-array>
+	<string-array name="dsp_reverb_values">
+		<item>0</item>
+		<item>1</item>
+		<item>3</item>
+		<item>4</item>
+	</string-array>
+	<string-array name="dsp_chorus_items">
+		<item>オフ</item>
+		<item>ノーマル</item>
+		<item>サラウンド</item>
+	</string-array>
+	<string-array name="dsp_chorus_values">
+		<item>0</item>
+		<item>1</item>
+		<item>2</item>
+	</string-array>
+	<string-array name="dsp_delay_items">
+		<item>オフ</item>
+		<item>左</item>
+		<item>右</item>
+		<item>両方</item>
+	</string-array>
+	<string-array name="dsp_delay_values">
+		<item>0</item>
+		<item>1</item>
+		<item>2</item>
+		<item>3</item>
 	</string-array>
 
 </resources>

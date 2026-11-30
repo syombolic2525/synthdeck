@@ -55,6 +55,22 @@ public class SettingsStorage {
 	 * empty value made every subsequent start crash in reloadSettings()
 	 * before the UI could open the settings screen to fix it (audit C4).
 	 */
+	/**
+	 * Reads an int preference whether it was stored as a String (list
+	 * preferences) or as an Integer (seek bar preferences).
+	 */
+	private static int parseAnyIntPref(String key, int fallback) {
+		if (prefs == null) return fallback;
+		Object raw = prefs.getAll().get(key);
+		if (raw instanceof Number) return ((Number) raw).intValue();
+		if (raw instanceof String) {
+			try {
+				return Integer.parseInt(((String) raw).trim());
+			} catch (NumberFormatException ignored) {}
+		}
+		return fallback;
+	}
+
 	private static int parseIntPref(String key, int fallback) {
 		if (prefs == null) return fallback;
 		String raw = null;
@@ -175,17 +191,21 @@ public class SettingsStorage {
 
 	public static boolean unsafeSoxSwitch = false;
 
-	// Delay: d = disabled, l = Left, r = Right, b = Both 
+	// TiMidity++ DSP controls. They are rendered into the generated
+	// timidity.cfg as "#extension opt --..." lines, so they take effect when
+	// the engine reloads its configuration (Settings > back, or the soundfont
+	// list changes).
+	// Delay: 0 = off, 1 = left, 2 = right, 3 = both; delayLevel = msec.
 	public static int delay = 0;
-	public static int delayLevel = -1;
-
-	// Chorus: d = disabled, n = normal, s = surround, level = [0,127]
-	public static int chorus = 0;
-	public static int chorusLevel = -1;
-
-	// Reverb: d = disabled, n = normal, g = global, f = freeverb, G = global freeverb
-	public static int reverb = 0;
-	public static int reverbLevel = -1;
+	public static int delayLevel = 12;
+	// Chorus: 0 = off, 1 = normal, 2 = surround; chorusLevel = [0,127].
+	public static int chorus = 1;
+	public static int chorusLevel = 0;
+	// Reverb: 0 = off, 1 = old, 3 = freeverb, 4 = global freeverb; level [0,127].
+	public static int reverb = 3;
+	public static int reverbLevel = 0;
+	// 0 leaves the engine default; otherwise the maximum voice count.
+	public static int polyphony = 0;
 
 	public static boolean nativeMedia = true;
 
@@ -210,6 +230,13 @@ public class SettingsStorage {
 		showVideos = prefs.getBoolean(Constants.sett_show_videos, true);
 		shouldExtStorageNag = prefs.getBoolean(Constants.sett_should_ext_storage_nag, true);
 		verbosity = parseIntPref(Constants.sett_t_verbosity, -1);
+		reverb = parseAnyIntPref(Constants.sett_dsp_reverb, 3);
+		reverbLevel = parseAnyIntPref(Constants.sett_dsp_reverb_level, 0);
+		chorus = parseAnyIntPref(Constants.sett_dsp_chorus, 1);
+		chorusLevel = parseAnyIntPref(Constants.sett_dsp_chorus_level, 0);
+		delay = parseAnyIntPref(Constants.sett_dsp_delay, 0);
+		delayLevel = parseAnyIntPref(Constants.sett_dsp_delay_ms, 12);
+		polyphony = parseAnyIntPref(Constants.sett_dsp_polyphony, 0);
 		keepPartialWav = prefs.getBoolean(Constants.sett_keep_partal_wave, false);
 		useDefaultBack = prefs.getBoolean(Constants.sett_default_back_btn, false);
 		compressCfg = prefs.getBoolean(Constants.sett_compress_midi_cfg, true);
@@ -514,7 +541,7 @@ public class SettingsStorage {
 						e.printStackTrace();
 					}
 					try {
-						fw.write(Globals.autoSoundfontHeader + "\n");
+						fw.write(Globals.autoSoundfontHeader + "\n" + dspCfgLines());
 					} catch (IOException e) {
 						e.printStackTrace();
 					}
@@ -571,7 +598,7 @@ public class SettingsStorage {
 					return;
 				}
 				try {
-					fw.write(Globals.autoSoundfontHeader + "\n");
+					fw.write(Globals.autoSoundfontHeader + "\n" + dspCfgLines());
 				} catch (IOException e) {
 					e.printStackTrace();
 				}
@@ -592,6 +619,62 @@ public class SettingsStorage {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Renders the TiMidity++ DSP controls as config directives.
+	 *
+	 * The engine accepts command line options from a config file through
+	 * "#extension opt ...", which is how the desktop version exposes reverb,
+	 * chorus, the stereo delay and the polyphony limit. Emitting them here keeps
+	 * the settings inside the one generated cfg the engine already reads.
+	 */
+	public static String dspCfgLines() {
+		StringBuilder sb = new StringBuilder();
+		switch (reverb) {
+			case 0:
+				sb.append("#extension opt --reverb=0\n");
+				break;
+			case 1:
+				sb.append("#extension opt --reverb=1").append(reverbLevel > 0 ? "," + reverbLevel : "").append('\n');
+				break;
+			case 4:
+				sb.append("#extension opt --reverb=4").append(reverbLevel > 0 ? "," + reverbLevel : "").append('\n');
+				break;
+			default:
+				sb.append("#extension opt --reverb=3").append(reverbLevel > 0 ? "," + reverbLevel : "").append('\n');
+				break;
+		}
+		switch (chorus) {
+			case 0:
+				sb.append("#extension opt --chorus=0\n");
+				break;
+			case 2:
+				sb.append("#extension opt --chorus=2").append(chorusLevel > 0 ? "," + chorusLevel : "").append('\n');
+				break;
+			default:
+				sb.append("#extension opt --chorus=1").append(chorusLevel > 0 ? "," + chorusLevel : "").append('\n');
+				break;
+		}
+		int ms = Math.max(1, Math.min(50, delayLevel));
+		switch (delay) {
+			case 1:
+				sb.append("#extension opt --delay=l,").append(ms).append('\n');
+				break;
+			case 2:
+				sb.append("#extension opt --delay=r,").append(ms).append('\n');
+				break;
+			case 3:
+				sb.append("#extension opt --delay=b,").append(ms).append('\n');
+				break;
+			default:
+				sb.append("#extension opt --delay=0\n");
+				break;
+		}
+		if (polyphony > 0) {
+			sb.append("#extension opt --polyphony=").append(Math.max(8, Math.min(1024, polyphony))).append('\n');
+		}
+		return sb.toString();
 	}
 
 	/**

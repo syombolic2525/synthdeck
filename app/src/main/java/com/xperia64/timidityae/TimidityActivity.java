@@ -743,14 +743,21 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		try {
 			cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null);
 			if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+		} catch (SecurityException e) {
+			// Providers may refuse metadata and streaming alike; report below.
 		} finally {
 			if (cursor != null) cursor.close();
 		}
+		if (name == null) name = uri.getLastPathSegment();
+		if (name != null) name = new File(name).getName();
+		if (name == null || name.isEmpty()) name = "shared.mid";
 		final String filename = name;
 		final String cacheDir = Globals.getExternalCacheDir(this).getAbsolutePath();
 		try {
 			InputStream input = getContentResolver().openInputStream(uri);
-			if (input == null) return;
+			if (input == null) {
+				throw new IOException("openInputStream returned null");
+			}
 			File dest = new File(cacheDir + '/' + filename);
 			if (dest.exists()) dest.delete();
 			OutputStream output = new FileOutputStream(dest);
@@ -761,6 +768,11 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			input.close();
 		} catch (IOException e) {
 			e.printStackTrace();
+			showShareError(filename);
+			return;
+		} catch (SecurityException e) {
+			e.printStackTrace();
+			showShareError(filename);
 			return;
 		}
 		final ArrayList<String> files = new ArrayList<>();
@@ -769,6 +781,15 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			@Override
 			public void run() {
 				finishFileIntent(cacheDir, files, position);
+			}
+		});
+	}
+
+	private void showShareError(final String displayName) {
+		runOnUiThread(new Runnable() {
+			@Override
+			public void run() {
+				Toast.makeText(TimidityActivity.this, getString(R.string.err_share_unreadable, displayName), Toast.LENGTH_LONG).show();
 			}
 		});
 	}

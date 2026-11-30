@@ -20,6 +20,7 @@ import androidx.preference.EditTextPreference;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
+import androidx.preference.SeekBarPreference;
 import android.util.SparseIntArray;
 import android.widget.BaseAdapter;
 import android.widget.Toast;
@@ -28,6 +29,7 @@ import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
 import com.xperia64.timidityae.gui.dialogs.FileBrowserDialog;
 import com.xperia64.timidityae.gui.dialogs.SoundfontDialog;
+import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
 
@@ -49,6 +51,17 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 	private EditTextPreference volume; // Amplification. Default 70, max 800
 	private EditTextPreference bufferSize; // Buffer size, in something. I use 192000 by default.
 	private ListPreference verbosity;
+
+	// TiMidity++ DSP controls (rendered into timidity.cfg on the way back)
+	private ListPreference dspPreset;
+	private ListPreference dspReverb;
+	private SeekBarPreference dspReverbLevel;
+	private ListPreference dspChorus;
+	private SeekBarPreference dspChorusLevel;
+	private ListPreference dspDelay;
+	private SeekBarPreference dspDelayMs;
+	private SeekBarPreference dspPolyphony;
+	private boolean applyingDspPreset = false;
 
 	// Timidity AE Data Settings
 	private Preference reinstallSoundfont;
@@ -335,6 +348,87 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 				if (!(manDataFolder.getText()).equals(newValue)) {
 					s.needRestart = true;
 				}
+				return true;
+			}
+		});
+
+		setupDspPrefs();
+	}
+
+	/**
+	 * Wires the DSP page. Each control is an ordinary preference; the values are
+	 * written into the generated timidity.cfg (as "#extension opt --..." lines),
+	 * so the engine applies them the next time it reloads its configuration.
+	 */
+	private void setupDspPrefs() {
+		dspPreset = (ListPreference) findPreference(Constants.sett_dsp_preset);
+		dspReverb = (ListPreference) findPreference(Constants.sett_dsp_reverb);
+		dspReverbLevel = (SeekBarPreference) findPreference(Constants.sett_dsp_reverb_level);
+		dspChorus = (ListPreference) findPreference(Constants.sett_dsp_chorus);
+		dspChorusLevel = (SeekBarPreference) findPreference(Constants.sett_dsp_chorus_level);
+		dspDelay = (ListPreference) findPreference(Constants.sett_dsp_delay);
+		dspDelayMs = (SeekBarPreference) findPreference(Constants.sett_dsp_delay_ms);
+		dspPolyphony = (SeekBarPreference) findPreference(Constants.sett_dsp_polyphony);
+		if (dspPreset == null || dspReverb == null || dspReverbLevel == null
+				|| dspChorus == null || dspChorusLevel == null || dspDelay == null
+				|| dspDelayMs == null || dspPolyphony == null) {
+			return;
+		}
+
+		Preference.OnPreferenceChangeListener markCustom = new Preference.OnPreferenceChangeListener() {
+			@Override
+			public boolean onPreferenceChange(Preference preference, Object newValue) {
+				if (!applyingDspPreset) {
+					dspPreset.setValue("5"); // Custom
+				}
+				s.needRestart = true;
+				s.needUpdateSf = true;
+				return true;
+			}
+		};
+		dspReverb.setOnPreferenceChangeListener(markCustom);
+		dspReverbLevel.setOnPreferenceChangeListener(markCustom);
+		dspChorus.setOnPreferenceChangeListener(markCustom);
+		dspChorusLevel.setOnPreferenceChangeListener(markCustom);
+		dspDelay.setOnPreferenceChangeListener(markCustom);
+		dspDelayMs.setOnPreferenceChangeListener(markCustom);
+		dspPolyphony.setOnPreferenceChangeListener(markCustom);
+
+		dspPreset.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
+			@Override
+			public boolean onPreferenceChange(Preference preference, Object newValue) {
+				int kind;
+				try {
+					kind = Integer.parseInt((String) newValue);
+				} catch (NumberFormatException e) {
+					return true;
+				}
+				if (kind < 0 || kind > 4) {
+					return true; // Custom: leave the sliders alone
+				}
+				// reverb, reverb level, chorus, chorus level, delay, delay ms, polyphony
+				final int[][] presets = {
+						{3, 0, 1, 0, 0, 12, 0},    // Engine default
+						{0, 0, 0, 0, 0, 12, 0},    // Dry
+						{3, 100, 1, 45, 0, 12, 0}, // Hall
+						{3, 55, 1, 20, 0, 12, 0},  // Chamber
+						{3, 80, 2, 60, 3, 12, 0},  // Wide
+				};
+				int[] v = presets[kind];
+				applyingDspPreset = true;
+				try {
+					dspReverb.setValue(Integer.toString(v[0]));
+					dspReverbLevel.setValue(v[1]);
+					dspChorus.setValue(Integer.toString(v[2]));
+					dspChorusLevel.setValue(v[3]);
+					dspDelay.setValue(Integer.toString(v[4]));
+					dspDelayMs.setValue(v[5]);
+					dspPolyphony.setValue(v[6]);
+				} finally {
+					applyingDspPreset = false;
+				}
+				s.needRestart = true;
+				s.needUpdateSf = true;
 				return true;
 			}
 		});

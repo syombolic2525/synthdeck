@@ -215,6 +215,7 @@
 	<string name="sf_extract_error">Could not extract the sfArk archive</string>
 	<string name="err_audiotrack">Could not start audio output. Try a smaller buffer size in Settings.</string>
 	<string name="err_load_file">Could not load file: %1$s</string>
+	<string name="err_share_unreadable">Could not read the shared file: %1$s (access denied)</string>
 	<string name="err_reorder_search">Clear the search box before reordering</string>
 	<string name="err_is_directory">This is a folder, not a file</string>
 	<string name="err_not_loaded">TiMidity is not loaded. Check that timidity.cfg is valid.</string>
@@ -553,5 +554,73 @@
 	<string name="stop">Stop</string>
 	<string name="shuffle">Shuffle</string>
 	<string name="repeat">Repeat mode</string>
+
+	<!-- TiMidity++ DSP settings -->
+	<string name="sett_dsp">TiMidity++ DSP</string>
+	<string name="sett_dsp_sum">Applied when the engine reloads</string>
+	<string name="dsp_preset">Preset</string>
+	<string name="dsp_preset_sum">Quick starting points; moving a slider switches to Custom</string>
+	<string name="dsp_reverb">Reverb</string>
+	<string name="dsp_reverb_sum">FreeVerb is the desktop default and needs the most CPU</string>
+	<string name="dsp_reverb_level">Reverb level</string>
+	<string name="dsp_chorus">Chorus</string>
+	<string name="dsp_chorus_sum">Surround spreads the chorus across both channels</string>
+	<string name="dsp_chorus_level">Chorus level</string>
+	<string name="dsp_delay">Stereo delay</string>
+	<string name="dsp_delay_sum">Delays one channel against the other for artificial width</string>
+	<string name="dsp_delay_ms">Delay time (ms)</string>
+	<string name="dsp_polyphony">Polyphony limit</string>
+	<string name="dsp_polyphony_sum">0 keeps the engine default; lower values reduce CPU load</string>
+
+	<string-array name="dsp_preset_items">
+		<item>Engine default</item>
+		<item>Dry</item>
+		<item>Hall</item>
+		<item>Chamber</item>
+		<item>Wide</item>
+		<item>Custom</item>
+	</string-array>
+	<string-array name="dsp_preset_values">
+		<item>0</item>
+		<item>1</item>
+		<item>2</item>
+		<item>3</item>
+		<item>4</item>
+		<item>5</item>
+	</string-array>
+	<string-array name="dsp_reverb_items">
+		<item>Off</item>
+		<item>Old (light)</item>
+		<item>FreeVerb</item>
+		<item>FreeVerb, global</item>
+	</string-array>
+	<string-array name="dsp_reverb_values">
+		<item>0</item>
+		<item>1</item>
+		<item>3</item>
+		<item>4</item>
+	</string-array>
+	<string-array name="dsp_chorus_items">
+		<item>Off</item>
+		<item>Normal</item>
+		<item>Surround</item>
+	</string-array>
+	<string-array name="dsp_chorus_values">
+		<item>0</item>
+		<item>1</item>
+		<item>2</item>
+	</string-array>
+	<string-array name="dsp_delay_items">
+		<item>Off</item>
+		<item>Left</item>
+		<item>Right</item>
+		<item>Both</item>
+	</string-array>
+	<string-array name="dsp_delay_values">
+		<item>0</item>
+		<item>1</item>
+		<item>2</item>
+		<item>3</item>
+	</string-array>
 
 </resources>

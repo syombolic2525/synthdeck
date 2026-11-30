@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+				  xmlns:app="http://schemas.android.com/apk/res-auto"
 				  android:layout_width="match_parent"
 				  android:layout_height="match_parent">
 	<PreferenceCategory android:title="@string/sett_plus">
@@ -95,5 +96,61 @@
 			android:summary="@string/sett_mandir_sum"
 			android:title="@string/sett_mandir"/>
 
+	</PreferenceCategory>
+	<PreferenceCategory android:title="@string/sett_dsp">
+		<ListPreference
+			android:defaultValue="0"
+			android:entries="@array/dsp_preset_items"
+			android:entryValues="@array/dsp_preset_values"
+			android:key="dspPreset"
+			android:title="@string/dsp_preset"
+			app:useSimpleSummaryProvider="true"/>
+		<ListPreference
+			android:defaultValue="3"
+			android:entries="@array/dsp_reverb_items"
+			android:entryValues="@array/dsp_reverb_values"
+			android:key="dspReverb"
+			android:summary="@string/dsp_reverb_sum"
+			android:title="@string/dsp_reverb"
+			app:useSimpleSummaryProvider="false"/>
+		<SeekBarPreference
+			android:defaultValue="0"
+			android:key="dspReverbLevel"
+			android:max="127"
+			android:title="@string/dsp_reverb_level"
+			app:min="0"/>
+		<ListPreference
+			android:defaultValue="1"
+			android:entries="@array/dsp_chorus_items"
+			android:entryValues="@array/dsp_chorus_values"
+			android:key="dspChorus"
+			android:summary="@string/dsp_chorus_sum"
+			android:title="@string/dsp_chorus"/>
+		<SeekBarPreference
+			android:defaultValue="0"
+			android:key="dspChorusLevel"
+			android:max="127"
+			android:title="@string/dsp_chorus_level"
+			app:min="0"/>
+		<ListPreference
+			android:defaultValue="0"
+			android:entries="@array/dsp_delay_items"
+			android:entryValues="@array/dsp_delay_values"
+			android:key="dspDelay"
+			android:summary="@string/dsp_delay_sum"
+			android:title="@string/dsp_delay"/>
+		<SeekBarPreference
+			android:defaultValue="12"
+			android:key="dspDelayMs"
+			android:max="50"
+			android:title="@string/dsp_delay_ms"
+			app:min="1"/>
+		<SeekBarPreference
+			android:defaultValue="0"
+			android:key="dspPolyphony"
+			android:summary="@string/dsp_polyphony_sum"
+			android:title="@string/dsp_polyphony"
+			android:max="1024"
+			app:min="0"/>
 	</PreferenceCategory>
 </PreferenceScreen>
