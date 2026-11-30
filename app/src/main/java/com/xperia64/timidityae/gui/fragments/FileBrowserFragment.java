@@ -43,6 +43,7 @@ public class FileBrowserFragment extends ListFragment {
 	public String currPath;
 
 	private List<String> path;
+	private List<Boolean> isDir;
 	private boolean gotDir = false;
 	private int loadGeneration = 0;
 	private ActionFileBackListener mCallback;
@@ -52,8 +53,11 @@ public class FileBrowserFragment extends ListFragment {
 
 		@Override
 		public boolean onItemLongClick(AdapterView<?> l, View v, final int position, long id) {
-			if (new File(path.get(position)).isFile() && Globals.isMidi(path.get(position))) {
-				((TimidityActivity) mActivity).dynExport(path.get(position), false);
+			if (path == null || isDir == null || position < 0
+					|| position >= path.size() || position >= isDir.size()) return false;
+			String pressed = path.get(position);
+			if (!isDir.get(position) && Globals.isMidi(pressed)) {
+				((TimidityActivity) mActivity).dynExport(pressed, false);
 				return true;
 			}
 			return false;
@@ -167,8 +171,12 @@ public class FileBrowserFragment extends ListFragment {
 	}
 
 	private void applyListing(Listing listing) {
-		if (listing == null) return;
+		if (listing == null) {
+			if (currPath != null) warnUnreadable(new File(currPath));
+			return;
+		}
 		path = listing.paths;
+		isDir = listing.dirs;
 		ArrayAdapter<String> fileList = new ArrayAdapter<>(mActivity, R.layout.row, listing.names);
 		getListView().setFastScrollEnabled(true);
 		getListView().setOnItemLongClickListener(longClick);
@@ -181,6 +189,7 @@ public class FileBrowserFragment extends ListFragment {
 	private static final class Listing {
 		final List<String> names = new ArrayList<>();
 		final List<String> paths = new ArrayList<>();
+		final List<Boolean> dirs = new ArrayList<>();
 		boolean updateBack;
 		boolean back;
 	}
@@ -203,6 +212,7 @@ public class FileBrowserFragment extends ListFragment {
 			Arrays.sort(files, new FileComparator());
 			if (!currPath.matches(Globals.repeatedSeparatorString) && !((currPath.equals(File.separator + "storage" + File.separator) || currPath.equals(File.separator + "storage")) && !(new File(File.separator).canRead()))) {
 				out.names.add(Globals.parentString);
+				out.dirs.add(true);
 				// Thank you Marshmallow.
 				// Disallowing access to /storage/emulated has now
 				// prevent billions of hacking attempts daily.
@@ -227,19 +237,23 @@ public class FileBrowserFragment extends ListFragment {
 							if (Globals.getSupportedExtensions().contains("*" + extension + "*")) {
 								out.paths.add(file.getAbsolutePath());
 								out.names.add(file.getName());
+								out.dirs.add(false);
 							}
 						} else if (file.getName().endsWith(File.separator)) {
 							out.paths.add(file.getAbsolutePath() + File.separator);
 							out.names.add(file.getName() + File.separator);
+							out.dirs.add(false);
 						}
 					} else {
 						out.paths.add(file.getAbsolutePath() + File.separator);
 						out.names.add(file.getName() + File.separator);
+						out.dirs.add(true);
 					}
 				}
 			}
 		} else if (!currPath.matches(Globals.repeatedSeparatorString) && !(currPath.equals(File.separator + "storage" + File.separator) && !(new File(File.separator).canRead()))) {
 			out.names.add(Globals.parentString);
+			out.dirs.add(true);
 			// Thank you Marshmallow.
 			// Disallowing access to /storage/emulated has now prevent billions of hacking attempts daily.
 			if (new File(f.getParent()).canRead()) {
@@ -263,38 +277,33 @@ public class FileBrowserFragment extends ListFragment {
 
 	@Override
 	public void onListItemClick(ListView l, View v, int position, long id) {
-		File file = new File(path.get(position));
-		if (file.isDirectory()) {
-			if (file.canRead()) {
-				getDir(path.get(position));
-			} else if (file.getAbsolutePath().equals("/storage/emulated") &&
-					((new File("/storage/emulated/0").exists() && new File("/storage/emulated/0").canRead()) ||
-							(new File("/storage/emulated/legacy").exists() && new File("/storage/emulated/legacy").canRead()) ||
-							(new File("/storage/self/primary").exists() && new File("/storage/self/primary").canRead()))) {
+		if (path == null || isDir == null || position < 0
+				|| position >= path.size() || position >= isDir.size()) return;
+		String clicked = path.get(position);
+		if (isDir.get(position)) {
+			if (clicked.equals("/storage/emulated") || clicked.equals("/storage/emulated/")) {
 				if (new File("/storage/emulated/0").exists() && new File("/storage/emulated/0").canRead()) {
 					getDir("/storage/emulated/0");
-				} else if ((new File("/storage/emulated/legacy").exists() && new File("/storage/emulated/legacy").canRead())) {
+				} else if (new File("/storage/emulated/legacy").exists() && new File("/storage/emulated/legacy").canRead()) {
 					getDir("/storage/emulated/legacy");
 				} else {
 					getDir("/storage/self/primary");
 				}
 			} else {
-				warnUnreadable(file);
+				getDir(clicked);
 			}
 		} else {
-			if (file.canRead()) {
-				ArrayList<String> files = new ArrayList<>();
-				int firstFile = -1;
-				for (int i = 0; i < path.size(); i++) {
-					if (!path.get(i).endsWith(File.separator)) {
-						files.add(path.get(i));
-						if (firstFile == -1) {
-							firstFile = i;
-						}
+			ArrayList<String> files = new ArrayList<>();
+			int firstFile = -1;
+			for (int i = 0; i < path.size(); i++) {
+				if (i < isDir.size() && !isDir.get(i)) {
+					files.add(path.get(i));
+					if (firstFile == -1) {
+						firstFile = i;
 					}
 				}
-				((TimidityActivity) mActivity).selectedSong(files, position - firstFile, true, false, true);
 			}
+			((TimidityActivity) mActivity).selectedSong(files, position - firstFile, true, false, true);
 		}
 		fixLongClick();
 	}
