@@ -26,10 +26,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.BitmapFactory;
 import android.graphics.Bitmap;
-import android.media.MediaMetadata;
 import android.media.MediaMetadataRetriever;
-import android.media.session.MediaSession;
-import android.media.session.PlaybackState;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
@@ -38,6 +35,10 @@ import android.os.PowerManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.session.MediaSession;
+import androidx.media3.session.MediaSessionService;
+import androidx.media3.session.MediaStyleNotificationHelper;
 
 import android.os.SystemClock;
 import androidx.annotation.RequiresApi;
@@ -73,7 +74,8 @@ import java.util.Random;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
-public class MusicService extends Service {
+@UnstableApi
+public class MusicService extends MediaSessionService {
 
 	public ArrayList<String> playList;
 	public SparseIntArray shuffledIndices;
@@ -105,7 +107,13 @@ public class MusicService extends Service {
 
 
 	@Override
-	public IBinder onBind(Intent arg0) {
+	public IBinder onBind(Intent intent) {
+		// Media3 controllers (and the system media-button router) bind with the
+		// MediaSessionService action; local activities bind without one and
+		// still get the plain binder.
+		if (intent != null && MediaSessionService.SERVICE_INTERFACE.equals(intent.getAction())) {
+			return super.onBind(intent);
+		}
 		return musicBind;
 	}
 
@@ -734,39 +742,45 @@ public class MusicService extends Service {
 		}
 	};
 
-	@RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
 	public void handleKeycode(int keycode) {
 		switch (keycode) {
 			case KeyEvent.KEYCODE_MEDIA_PLAY:
-			case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-			case KeyEvent.KEYCODE_MEDIA_PAUSE:
 				if (JNIHandler.isActive()) {
-					audioSession.setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PAUSED, 0, 0, 0).build());
+					if (paused)
+						pause(); // pause() toggles, so this resumes
+				} else {
+					play();
+				}
+				break;
+			case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+				if (JNIHandler.isActive()) {
 					pause();
 				} else {
-					audioSession.setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 0, 0).build());
 					play();
+				}
+				break;
+			case KeyEvent.KEYCODE_MEDIA_PAUSE:
+				if (JNIHandler.isActive() && !paused) {
+					pause();
 				}
 				break;
 			case KeyEvent.KEYCODE_MEDIA_NEXT:
 				shouldAdvance = false;
 				next();
-				audioSession.setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 0, 0).build());
 				break;
 			case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
 				shouldAdvance = false;
 				previous();
-				audioSession.setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 0, 0).build());
 				break;
 			case KeyEvent.KEYCODE_MEDIA_STOP:
 				fullStop = true;
 				shouldAdvance = false;
-				audioSession.setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_STOPPED, 0, 0, 0).build());
 				stop();
 				break;
 		}
 	}
 	MediaSession audioSession;
+	private TimidityPlayer media3Player;
 	private int d = 0;
 	@Override
 	public void onCreate() {
@@ -775,7 +789,6 @@ public class MusicService extends Service {
 			IntentFilter intentFilter = new IntentFilter();
 			intentFilter.addAction(Constants.msrv_rec);
 			intentFilter.addAction(Intent.ACTION_HEADSET_PLUG);
-			intentFilter.addAction(Intent.ACTION_MEDIA_BUTTON);
 			intentFilter.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
 			// Android 14 requires an explicit export flag, and this receiver
 			// only ever talks to our own app (audit P2). It must stay
@@ -784,58 +797,9 @@ public class MusicService extends Service {
 			// broadcasts before they ever reach a not-exported receiver.
 			ContextCompat.registerReceiver(this, serviceReceiver, intentFilter,
 					ContextCompat.RECEIVER_NOT_EXPORTED);
-			// Lollipop+ MediaButton receiver
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && audioSession == null) {
-				audioSession = new MediaSession(getApplicationContext(), "TimidityAE");
-				audioSession.setCallback(new MediaSession.Callback() {
-					@Override
-					public boolean onMediaButtonEvent(final Intent mediaButtonIntent) {
-						String intentAction = mediaButtonIntent.getAction();
-						if (Intent.ACTION_MEDIA_BUTTON.equals(intentAction)) {
-							KeyEvent event = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
-							if (event != null) {
-								if (event.getAction() == KeyEvent.ACTION_DOWN) {
-									if(event.getKeyCode() == KeyEvent.KEYCODE_HEADSETHOOK) {
-										d++;
-										Handler handler = new Handler();
-										Runnable r = new Runnable() {
-											@Override
-											public void run() {
-												// single click *******************************
-												if (d == 1) {
-													handleKeycode(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
-												}
-												// double click *********************************
-												if (d == 2) {
-													handleKeycode(KeyEvent.KEYCODE_MEDIA_NEXT);
-												}
-
-												if (d == 3) {
-													handleKeycode(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
-												}
-												d = 0;
-											}
-										};
-										if (d == 1) {
-											handler.postDelayed(r, 500);
-										}
-									} else {
-										handleKeycode(event.getKeyCode());
-									}
-								}
-							}
-						}
-						return true;
-					}
-				});
-				PlaybackState state = new PlaybackState.Builder()
-						.setActions(PlaybackState.ACTION_PLAY_PAUSE| PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_STOP)
-						.setState(PlaybackState.STATE_PLAYING, 0, 0, 0)
-						.build();
-				audioSession.setPlaybackState(state);
-				audioSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
-
-				audioSession.setActive(true);
+			// Media3 session; created below in buildMediaSession().
+			if (audioSession == null) {
+				buildMediaSession();
 			}
 
 		}
@@ -859,12 +823,69 @@ public class MusicService extends Service {
 
 	}
 
+		/**
+		 * Builds the Media3 session. The session is what makes the lockscreen,
+		 * the quick-settings media card and Bluetooth AVRCP see a real player
+		 * (audit C7); the audio path itself stays in this service.
+		 */
+		private void buildMediaSession() {
+			PendingIntent activityIntent = PendingIntent.getActivity(this, 5,
+				new Intent(this, TimidityActivity.class),
+				PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+			media3Player = new TimidityPlayer(this);
+			audioSession = new MediaSession.Builder(this, media3Player)
+				.setSessionActivity(activityIntent)
+				.setCallback(new MediaSession.Callback() {
+					@Override
+					public boolean onMediaButtonEvent(MediaSession session,
+						MediaSession.ControllerInfo controllerInfo, Intent mediaButtonIntent) {
+						if (Intent.ACTION_MEDIA_BUTTON.equals(mediaButtonIntent.getAction())) {
+							KeyEvent event = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+							if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+								if (event.getKeyCode() == KeyEvent.KEYCODE_HEADSETHOOK) {
+									d++;
+									Handler handler = new Handler();
+									Runnable r = new Runnable() {
+										@Override
+										public void run() {
+											// single click
+											if (d == 1)
+												handleKeycode(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+											// double click
+											if (d == 2)
+												handleKeycode(KeyEvent.KEYCODE_MEDIA_NEXT);
+											// triple click
+											if (d == 3)
+												handleKeycode(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+											d = 0;
+										}
+									};
+									if (d == 1) {
+										handler.postDelayed(r, 500);
+									}
+								} else {
+									handleKeycode(event.getKeyCode());
+								}
+							}
+						}
+						return true;
+					}
+				})
+				.build();
+		}
+
+		@Override
+		public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
+			return audioSession;
+		}
+
 	@Override
 	public void onDestroy() {
 		super.onDestroy();
 		unregisterReceiver(serviceReceiver);
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+		if (audioSession != null) {
 			audioSession.release();
+			audioSession = null;
 		}
 	}
 
@@ -1139,11 +1160,6 @@ public class MusicService extends Service {
 			JNIHandler.stop();
 			if (fullStop) {
 				abandonAudioFocus();
-				if (audioSession != null) {
-					audioSession.setPlaybackState(new PlaybackState.Builder()
-							.setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_PAUSE)
-							.setState(PlaybackState.STATE_STOPPED, 0, 0f).build());
-				}
 				Globals.shouldRestore = false;
 				if (wl.isHeld())
 					wl.release();
@@ -1170,49 +1186,29 @@ public class MusicService extends Service {
 	}
 
 	/**
-	 * Mirrors the engine into the platform MediaSession: title, duration and
-	 * play state. The session backs the lockscreen, the quick-settings media
-	 * player and Bluetooth AVRCP metadata (audit C7).
+	 * Pushes the current engine state into the Media3 session. TimidityPlayer
+	 * derives title, duration, position and play state from JNIHandler, so the
+	 * session only has to be told to re-read it.
 	 */
 	private void updateMediaSession(String title, boolean paused) {
-		if (audioSession == null)
-			return;
-		long durationMs = 0;
-		long positionMs = 0;
-		try {
-			boolean mediaPlayer = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER;
-			// TiMidity reports seconds; MediaPlayer reports milliseconds.
-			durationMs = mediaPlayer ? JNIHandler.maxTime : JNIHandler.maxTime * 1000L;
-			positionMs = mediaPlayer ? JNIHandler.currTime : JNIHandler.currTime * 1000L;
-		} catch (Exception ignored) {
-		}
-		int state;
-		if (paused)
-			state = PlaybackState.STATE_PAUSED;
-		else
-			state = JNIHandler.isActive() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_NONE;
-		PlaybackState.Builder pb = new PlaybackState.Builder()
-				.setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
-						| PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
-						| PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
-				.setState(state, positionMs, state == PlaybackState.STATE_PLAYING ? 1.0f : 0f);
-		audioSession.setPlaybackState(pb.build());
-		if (title == null)
-			title = currTitle;
-		if (title == null)
-			return;
-		MediaMetadata.Builder mb = new MediaMetadata.Builder()
-				.putString(MediaMetadata.METADATA_KEY_TITLE, title)
-				.putString(MediaMetadata.METADATA_KEY_ARTIST, getResources().getString(R.string.app_name))
-				.putString(MediaMetadata.METADATA_KEY_ALBUM, getResources().getString(R.string.app_name));
-		if (durationMs > 0)
-			mb.putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs);
-		audioSession.setMetadata(mb.build());
+		if (media3Player != null)
+			media3Player.refresh();
 	}
 
 	public void updateNotification(String title, boolean paused) {
 		// System.out.println("Updating notification");
 		updateMediaSession(title, paused);
+		postNotification(title, paused, false);
+	}
+
+	/**
+	 * Builds and posts the media notification. Media3 calls this through
+	 * onUpdateNotification() as well; it never re-invalidates the session,
+	 * which would loop.
+	 */
+	private void postNotification(String title, boolean paused, boolean forceForeground) {
+		if (title == null)
+			title = currTitle == null ? "" : currTitle;
 
 		remoteViews = new RemoteViews(getPackageName(), R.layout.music_notification);
 		remoteViews.setTextViewText(R.id.titley, title);
@@ -1289,15 +1285,13 @@ public class MusicService extends Service {
 					getString(R.string.notif_play_pause), PendingIntent.getBroadcast(this, 2, playPauseIntent, piFlags)));
 			mBuilder.addAction(new NotificationCompat.Action(R.drawable.ic_media_next,
 					getString(R.string.notif_next), PendingIntent.getBroadcast(this, 3, nextIntent, piFlags)));
-			mBuilder.setStyle(new androidx.media.app.NotificationCompat.MediaStyle()
-					.setMediaSession(android.support.v4.media.session.MediaSessionCompat.Token
-							.fromToken(audioSession.getSessionToken()))
+			mBuilder.setStyle(new MediaStyleNotificationHelper.MediaStyle(audioSession)
 					.setShowActionsInCompactView(0, 1, 2));
 		}
 
 		mainNotification = mBuilder.build();
 		mainNotification.flags |= Notification.FLAG_ONLY_ALERT_ONCE | Notification.FLAG_ONGOING_EVENT;
-		if (!foreground) {
+		if (!foreground || forceForeground) {
 			foreground = true;
 			// Dear Google,
 			// Your terrible Marshmallow power management had better not break this.
@@ -1338,6 +1332,17 @@ public class MusicService extends Service {
 			intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.onlyart", true);
 			AppBroadcast.send(getApplicationContext(), intent);
 		}
+	}
+
+
+	@Override
+	public void onUpdateNotification(MediaSession session, boolean startInForegroundRequired) {
+		// Media3 asks for the media notification after state changes; our own
+		// RemoteViews layout stays the source of truth.
+
+		if (currTitle == null && playList == null)
+			return;
+		postNotification(currTitle, paused, startInForegroundRequired);
 	}
 
 	/**
