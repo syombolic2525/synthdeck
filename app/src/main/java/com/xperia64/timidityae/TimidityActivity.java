@@ -39,6 +39,11 @@ import androidx.core.content.ContextCompat;
 import androidx.viewpager.widget.ViewPager;
 import com.google.android.material.tabs.TabLayout;
 import androidx.viewpager.widget.ViewPager.OnPageChangeListener;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.OnApplyWindowInsetsListener;
+import androidx.core.graphics.Insets;
 import androidx.appcompat.app.AppCompatActivity;
 import android.text.SpannableString;
 import android.text.method.LinkMovementMethod;
@@ -47,6 +52,7 @@ import android.util.Log;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
+import android.view.View;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -423,6 +429,20 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		// registerReceiver(receiver, filter);
 
 		setContentView(R.layout.main);
+		// targetSdk 36 means Android 15+ always draws edge to edge; pad the
+		// content for the system bars instead of letting the tabs sit under
+		// the status bar.
+		WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+		final View mainRoot = findViewById(R.id.main_root);
+			ViewCompat.setOnApplyWindowInsetsListener(mainRoot, new OnApplyWindowInsetsListener() {
+			@Override
+			public WindowInsetsCompat onApplyWindowInsets(View v, WindowInsetsCompat insets) {
+				Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+					| WindowInsetsCompat.Type.displayCutout());
+				v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+				return insets;
+			}
+		});
 
 		registerActivityReceiver();
 

@@ -20,10 +20,16 @@ import androidx.annotation.RequiresApi;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.OnApplyWindowInsetsListener;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.preference.EditTextPreference;
 import androidx.preference.PreferenceScreen;
 import android.util.Log;
 import android.view.MenuItem;
+import android.view.View;
 import android.widget.BaseAdapter;
 import android.widget.Toast;
 
@@ -72,6 +78,19 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		if (getSupportActionBar() != null) {
 			getSupportActionBar().setDisplayHomeAsUpEnabled(true);
 		}
+		// Edge-to-edge is enforced from Android 15; keep the preference list
+		// clear of the system bars.
+		WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+		final View content = findViewById(android.R.id.content);
+		ViewCompat.setOnApplyWindowInsetsListener(content, new OnApplyWindowInsetsListener() {
+			@Override
+			public WindowInsetsCompat onApplyWindowInsets(View v, WindowInsetsCompat insets) {
+				Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+						| WindowInsetsCompat.Type.displayCutout());
+				v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+				return insets;
+			}
+		});
 
 		// Display the fragment as the main content.
 		prefs = PreferenceManager.getDefaultSharedPreferences(getBaseContext());
