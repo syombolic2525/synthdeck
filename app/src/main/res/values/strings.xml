@@ -142,6 +142,7 @@
 	<string name="invalidfold">Invalid folder</string>
 	<string name="restart">Restart app to apply changes</string>
 	<string name="sf_man">Manage Soundfonts</string>
+    <string name="sf_not_in_place">Could not read %1$d SoundFont(s) in place (%2$s). Grant \"All files access\" so your SoundFont folder can be used without copying anything.</string>
 	<string name="sf_library">SoundFont library</string>
 	<string name="sf_browse_files">Browse files…</string>
 	<string name="sf_scanning">Scanning the SoundFont folder…</string>

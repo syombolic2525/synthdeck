@@ -582,6 +582,15 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		// SAF-backed SoundFonts are only valid for the lifetime of a process,
 		// so the generated config is rebuilt right before every engine start.
 		SettingsStorage.refreshCfg(this);
+		// Dropping library entries silently is what made the old build look
+		// like it had "forgotten" a SoundFont folder. Say something instead.
+		int skippedSf = com.xperia64.timidityae.util.SoundfontVault.getLastSkippedCount();
+		if (skippedSf > 0) {
+			Toast.makeText(this,
+					getString(R.string.sf_not_in_place, skippedSf,
+							String.valueOf(com.xperia64.timidityae.util.SoundfontVault.getLastSkippedName())),
+					Toast.LENGTH_LONG).show();
+		}
 		int x = JNIHandler.init(SettingsStorage.dataFolder + "timidity/", "timidity.cfg", SettingsStorage.channelMode, SettingsStorage.defaultResamp,
 				SettingsStorage.bufferSize, SettingsStorage.audioRate, SettingsStorage.preserveSilence, false, SettingsStorage.freeInsts, SettingsStorage.verbosity, SettingsStorage.volume);
 		if (x != 0 && x != -99) {

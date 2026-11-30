@@ -71,6 +71,25 @@ public final class SoundfontVault {
 	private static final Map<String, ParcelFileDescriptor> openFds = new HashMap<>();
 	private static final Map<String, File> materialized = new HashMap<>();
 
+	/**
+	 * Number of entries the last {@link #resolveAll} had to drop, and the last
+	 * name it dropped. Silently writing a config without them is how the old
+	 * build "lost" a whole SoundFont library, so the UI gets a chance to say
+	 * something instead.
+	 */
+	private static volatile int lastSkippedCount;
+	private static volatile String lastSkippedName;
+
+	/** @return how many entries were dropped by the most recent resolveAll(). */
+	public static int getLastSkippedCount() {
+		return lastSkippedCount;
+	}
+
+	/** @return the name of the last dropped entry, or null. */
+	public static String getLastSkippedName() {
+		return lastSkippedName;
+	}
+
 	private SoundfontVault() {
 	}
 
@@ -148,6 +167,20 @@ public final class SoundfontVault {
 		i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
 				| Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
 				| Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+		// Open where the user last picked, else at primary storage, instead of
+		// whatever "Recent" happens to show. Re-picking a library is common
+		// enough that making the user re-navigate from scratch every time is
+		// just friction.
+		String last = prefs(a).getString(KEY_TREE, null);
+		try {
+			if (last != null) {
+				i.putExtra("android.provider.extra.INITIAL_URI", Uri.parse(last));
+			} else {
+				i.putExtra("android.provider.extra.INITIAL_URI",
+						Uri.parse("content://com.android.externalstorage.documents/root/primary"));
+			}
+		} catch (Exception ignored) {
+		}
 		try {
 			a.startActivityForResult(i, REQ_PICK_TREE);
 		} catch (Exception e) {
@@ -288,6 +321,8 @@ public final class SoundfontVault {
 	 */
 	public static ArrayList<String> resolveAll(Context c, List<String> stored) {
 		ArrayList<String> out = new ArrayList<>();
+		int skipped = 0;
+		String skippedName = null;
 		if (stored == null) return out;
 		for (String s : stored) {
 			if (s == null) continue;
@@ -302,10 +337,14 @@ public final class SoundfontVault {
 			}
 			if (resolved == null) {
 				Log.w(TAG, "Skipping unresolvable soundfont: " + raw);
+				skipped++;
+				skippedName = prettyName(c, raw);
 				continue;
 			}
 			out.add(disabled ? "#" + resolved : resolved);
 		}
+		lastSkippedCount = skipped;
+		lastSkippedName = skippedName;
 		return out;
 	}
 
@@ -446,9 +485,25 @@ public final class SoundfontVault {
 			} catch (IOException ignored) {
 			}
 		}
-		if (!link.canRead()) {
-			Log.w(TAG, "Link is not readable: " + link);
+		// Probe with a real open, not File.canRead(): access(2) re-checks the
+		// *path* permissions of whatever /proc/self/fd/N points at and reports
+		// EACCES for a file the app only reaches through its SAF grant, while
+		// open() on the descriptor itself is allowed. Probing with canRead()
+		// therefore rejected every working link on devices without
+		// MANAGE_EXTERNAL_STORAGE, which is the normal case.
+		FileInputStream probe = null;
+		try {
+			probe = new FileInputStream(link);
+		} catch (IOException e) {
+			Log.w(TAG, "Link is not readable: " + link, e);
 			return null;
+		} finally {
+			if (probe != null) {
+				try {
+					probe.close();
+				} catch (IOException ignored) {
+				}
+			}
 		}
 		materialized.put(key, link);
 		return link.getAbsolutePath();
