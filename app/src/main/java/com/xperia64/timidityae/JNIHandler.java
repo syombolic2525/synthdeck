@@ -568,6 +568,23 @@ public class JNIHandler {
 		}
 	}
 
+	/**
+	 * A VIEW intent can start playback before init() has populated the
+	 * per-channel lists; resetVars then used to throw IndexOutOfBounds.
+	 */
+	private static void ensureChannelState() {
+		while (volumes.size() < MAX_CHANNELS) {
+			int i = volumes.size();
+			volumes.add(75);
+			programs.add(0);
+			drums.add(i == 9);
+			custInst.add(false);
+			custVol.add(false);
+			banks.add(0);
+			muted.add(false);
+		}
+	}
+
 	private static void resetVars()
 	{
 		errorReason = "";
@@ -581,6 +598,7 @@ public class JNIHandler {
 			overwriteLyricAt = 0;
 			dataWritten = false;
 			shouldPlayNow = true;
+			ensureChannelState();
 			for (int i = 0; i < MAX_CHANNELS; i++) {
 				volumes.set(i, 75); // Assuming not XG
 				programs.set(i, 0);

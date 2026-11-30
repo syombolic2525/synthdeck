@@ -22,6 +22,7 @@ import android.media.AudioTrack;
 import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Looper;
 import androidx.preference.PreferenceManager;
 import android.util.SparseIntArray;
 import android.util.Log;
@@ -417,7 +418,18 @@ public class SettingsStorage {
 					}
 
 				};
-				task.execute((Void[]) null);
+				if (Looper.myLooper() == Looper.getMainLooper()) {
+					task.execute((Void[]) null);
+				} else {
+					// First-run setup now runs on a worker. AsyncTask.onPreExecute builds
+					// a ProgressDialog, so the task itself has to be started on main.
+					a.runOnUiThread(new Runnable() {
+						@Override
+						public void run() {
+							task.execute((Void[]) null);
+						}
+					});
+				}
 				return false;
 			}
 

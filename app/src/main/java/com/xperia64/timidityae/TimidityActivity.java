@@ -104,6 +104,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	boolean fixResume = false;
 	ArrayList<String> queuedPlist = null;
 	int queuedPosition = -1;
+	/** VIEW intents that arrive before the engine has finished init. */
+	private Intent pendingIntentData;
+	private boolean engineReady = false;
 
 	public interface SpecialAction {
 		AlertDialog getAlertDialog();
@@ -282,6 +285,10 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	@Override
 	protected void onNewIntent(Intent intent) {
 		super.onNewIntent(intent);
+		if (!engineReady) {
+			pendingIntentData = intent;
+			return;
+		}
 		handleIntentData(intent);
 	}
 
@@ -654,7 +661,10 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				fileFrag.refresh();
 			}
 		}
-		handleIntentData(getIntent());
+		engineReady = true;
+		Intent pending = pendingIntentData;
+		pendingIntentData = null;
+		handleIntentData(pending != null ? pending : getIntent());
 	}
 
 	/**
