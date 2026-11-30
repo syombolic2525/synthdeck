@@ -44,6 +44,7 @@ public class FileBrowserFragment extends ListFragment {
 
 	private List<String> path;
 	private boolean gotDir = false;
+	private int loadGeneration = 0;
 	private ActionFileBackListener mCallback;
 	private Activity mActivity;
 
@@ -134,7 +135,14 @@ public class FileBrowserFragment extends ListFragment {
 		getDir(currPath);
 	}
 
+	/**
+	 * Listing a folder is disk I/O: a few thousand entries used to be read,
+	 * sorted and pushed into an ArrayAdapter on the UI thread. The scan now
+	 * runs on a worker thread and only the adapter swap happens on main; a
+	 * generation counter drops results from a folder the user already left.
+	 */
 	public void getDir(String dirPath) {
+		if (dirPath == null) return;
 		if (dirPath.matches(Globals.repeatedSeparatorString) && !new File(dirPath).canRead()) {
 			return;
 		}
@@ -143,73 +151,102 @@ public class FileBrowserFragment extends ListFragment {
 			return;
 		}
 		currPath = dirPath;
-		List<String> fname = new ArrayList<>();
-		path = new ArrayList<>();
-		if (currPath != null) {
-			File f = new File(currPath);
-			if (f.exists()) {
-				File[] files = f.listFiles();
-				if (files != null && files.length > 0) {
-					Arrays.sort(files, new FileComparator());
-					if (!currPath.matches(Globals.repeatedSeparatorString) && !((currPath.equals(File.separator + "storage" + File.separator) || currPath.equals(File.separator + "storage")) && !(new File(File.separator).canRead()))) {
-						fname.add(Globals.parentString);
-						// Thank you Marshmallow.
-						// Disallowing access to /storage/emulated has now
-						// prevent billions of hacking attempts daily.
-						if (new File(f.getParent()).canRead()) {
-							path.add(f.getParent() + File.separator);
-						} else if (new File(File.separator).canRead()) {
-							path.add(File.separator);
-						} else {
-							path.add(File.separator + "storage" + File.separator);
-						}
-						mCallback.needFileBackCallback(true);
-					} else {
-						mCallback.needFileBackCallback(false);
+		final String requested = dirPath;
+		final Activity activity = mActivity;
+		if (activity == null) return;
+		final int generation = ++loadGeneration;
+		new Thread(new Runnable() {
+			@Override
+			public void run() {
+				final Listing listing = scanDir(requested);
+				activity.runOnUiThread(new Runnable() {
+					@Override
+					public void run() {
+						if (generation != loadGeneration) return;
+						if (!isAdded() || mActivity == null || getView() == null) return;
+						applyListing(listing);
 					}
-					for (File file : files) {
-						if ((!file.getName().startsWith(".") && !SettingsStorage.showHiddenFiles) || SettingsStorage.showHiddenFiles) {
-							if (file.isFile()) {
-								String extension = Globals.getFileExtension(file);
-								if (extension != null) {
+				});
+			}
+		}, "timidity-file-browser").start();
+	}
 
-									if (Globals.getSupportedExtensions().contains("*" + extension + "*")) {
+	private void applyListing(Listing listing) {
+		if (listing == null) return;
+		path = listing.paths;
+		ArrayAdapter<String> fileList = new ArrayAdapter<>(mActivity, R.layout.row, listing.names);
+		getListView().setFastScrollEnabled(true);
+		getListView().setOnItemLongClickListener(longClick);
+		setListAdapter(fileList);
+		if (listing.updateBack && mCallback != null) {
+			mCallback.needFileBackCallback(listing.back);
+		}
+	}
 
-										path.add(file.getAbsolutePath());
-										fname.add(file.getName());
-									}
-								} else if (file.getName().endsWith(File.separator)) {
-									path.add(file.getAbsolutePath() + File.separator);
-									fname.add(file.getName() + File.separator);
-								}
+	private static final class Listing {
+		final List<String> names = new ArrayList<>();
+		final List<String> paths = new ArrayList<>();
+		boolean updateBack;
+		boolean back;
+	}
 
-							} else {
-								path.add(file.getAbsolutePath() + File.separator);
-								fname.add(file.getName() + File.separator);
-							}
-						}
-					}
+	private static Listing scanDir(String currPath) {
+		File f = new File(currPath);
+		if (!f.exists()) return null;
+		Listing out = new Listing();
+		File[] files = f.listFiles();
+		if (files != null && files.length > 0) {
+			Arrays.sort(files, new FileComparator());
+			if (!currPath.matches(Globals.repeatedSeparatorString) && !((currPath.equals(File.separator + "storage" + File.separator) || currPath.equals(File.separator + "storage")) && !(new File(File.separator).canRead()))) {
+				out.names.add(Globals.parentString);
+				// Thank you Marshmallow.
+				// Disallowing access to /storage/emulated has now
+				// prevent billions of hacking attempts daily.
+				if (new File(f.getParent()).canRead()) {
+					out.paths.add(f.getParent() + File.separator);
+				} else if (new File(File.separator).canRead()) {
+					out.paths.add(File.separator);
 				} else {
-					if (!currPath.matches(Globals.repeatedSeparatorString) && !(currPath.equals(File.separator + "storage" + File.separator) && !(new File(File.separator).canRead()))) {
-						fname.add(Globals.parentString);
-						// Thank you Marshmallow.
-						// Disallowing access to /storage/emulated has now prevent billions of hacking attempts daily.
-						if (new File(f.getParent()).canRead()) {
-							path.add(f.getParent() + File.separator);
-						} else if (new File(File.separator).canRead()) { // N seems to block reading /
-							path.add(File.separator);
-						} else {
-							path.add(File.separator + "storage" + File.separator);
+					out.paths.add(File.separator + "storage" + File.separator);
+				}
+				out.updateBack = true;
+				out.back = true;
+			} else {
+				out.updateBack = true;
+				out.back = false;
+			}
+			for (File file : files) {
+				if ((!file.getName().startsWith(".") && !SettingsStorage.showHiddenFiles) || SettingsStorage.showHiddenFiles) {
+					if (file.isFile()) {
+						String extension = Globals.getFileExtension(file);
+						if (extension != null) {
+							if (Globals.getSupportedExtensions().contains("*" + extension + "*")) {
+								out.paths.add(file.getAbsolutePath());
+								out.names.add(file.getName());
+							}
+						} else if (file.getName().endsWith(File.separator)) {
+							out.paths.add(file.getAbsolutePath() + File.separator);
+							out.names.add(file.getName() + File.separator);
 						}
-
+					} else {
+						out.paths.add(file.getAbsolutePath() + File.separator);
+						out.names.add(file.getName() + File.separator);
 					}
 				}
-				ArrayAdapter<String> fileList = new ArrayAdapter<>(mActivity, R.layout.row, fname);
-				getListView().setFastScrollEnabled(true);
-				getListView().setOnItemLongClickListener(longClick);
-				setListAdapter(fileList);
+			}
+		} else if (!currPath.matches(Globals.repeatedSeparatorString) && !(currPath.equals(File.separator + "storage" + File.separator) && !(new File(File.separator).canRead()))) {
+			out.names.add(Globals.parentString);
+			// Thank you Marshmallow.
+			// Disallowing access to /storage/emulated has now prevent billions of hacking attempts daily.
+			if (new File(f.getParent()).canRead()) {
+				out.paths.add(f.getParent() + File.separator);
+			} else if (new File(File.separator).canRead()) { // N seems to block reading /
+				out.paths.add(File.separator);
+			} else {
+				out.paths.add(File.separator + "storage" + File.separator);
 			}
 		}
+		return out;
 	}
 
 	public void fixLongClick()

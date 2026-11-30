@@ -904,7 +904,12 @@ public class JNIHandler {
 		}
 		int len = 0;
 		while (len < b.length && b[len] != 0) len++;
-		stb.append(com.xperia64.timidityae.util.TextDecoder.decode(b, 0, len));
+		String line = com.xperia64.timidityae.util.TextDecoder.decode(b, 0, len);
+		// The engine's own messages only live in engineLog otherwise, which is
+		// invisible from adb; mirror them in debug builds so a SoundFont that
+		// fails to load can be diagnosed without a screen recording.
+		if (BuildConfig.DEBUG) Log.d("TiMidityEngine", line);
+		stb.append(line);
 		stb.append("\n");
 		engineLog = stb.toString();
 		notifyLyricChanged();

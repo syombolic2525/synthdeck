@@ -69,6 +69,14 @@ public final class SoundfontVault {
 	public static final String[] SUPPORTED_EXT = {"sf2", "sfark", "sf3", "sfz", "dls", "cfg", "pat"};
 
 	private static final Map<String, ParcelFileDescriptor> openFds = new HashMap<>();
+	/**
+	 * Descriptors retired by a re-stage. They stay open until the process ends
+	 * on purpose: a stand-in file written for an earlier stage may still be on
+	 * disk (the staged config, a copy made before the rename) and closing the
+	 * old descriptor would turn it into a dangling "fd://N" that the engine
+	 * reads as an empty SoundFont instead of failing loudly.
+	 */
+	private static final List<ParcelFileDescriptor> retiredFds = new ArrayList<>();
 	private static final Map<String, File> materialized = new HashMap<>();
 
 	/**
@@ -555,10 +563,7 @@ public final class SoundfontVault {
 		if (!writeFdRef(link, fd)) return null;
 		ParcelFileDescriptor previous = openFds.put(key, pfd);
 		if (previous != null) {
-			try {
-				previous.close();
-			} catch (IOException ignored) {
-			}
+			retiredFds.add(previous);
 		}
 		// Sanity check: the stand-in itself must be readable. The document
 		// behind it is validated by the native layer when it dups the fd.
@@ -957,6 +962,13 @@ public final class SoundfontVault {
 			} catch (IOException ignored) {
 			}
 		}
+		for (ParcelFileDescriptor p : retiredFds) {
+			try {
+				p.close();
+			} catch (IOException ignored) {
+			}
+		}
+		retiredFds.clear();
 		openFds.clear();
 		materialized.clear();
 	}
