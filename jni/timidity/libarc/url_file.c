@@ -106,6 +106,11 @@ static int name_file_check(char *s)
 {
     int i;
 
+    /* Android: "fd://<n>" names a descriptor the app already holds for a
+       document that cannot be opened by path (scoped storage). */
+    if(strncasecmp(s, "fd://", 5) == 0)
+	return 1;
+
     if(IS_PATH_SEP(s[0]))
 	return 1;
 
@@ -199,6 +204,52 @@ static void w32_munmap(void *ptr, long size, HANDLE hFile, HANDLE hMap)
 }
 #endif /* HAVE_MMAP */
 
+#ifdef __ANDROID_API__
+/* Returns the descriptor number named by an "fd://N" reference, or -1.
+   Two forms are accepted:
+     - the name itself is "fd://N"
+     - the file is a tiny stand-in whose whole content is "fd://N"
+   The second form lets a user config keep its plain relative file names
+   ("%font ESFM.SF2 0 0"): the staged config directory holds a stand-in per
+   referenced document instead of a copy of it. */
+static int url_android_fd_ref(char *fname)
+{
+    char buf[40];
+    int fd, n;
+    char *end;
+    long v;
+
+    if(strncasecmp(fname, "fd://", 5) == 0)
+    {
+	v = strtol(fname + 5, &end, 10);
+	if(end == fname + 5)
+	    return -1;
+	if(*end != '\0' && *end != '\n' && *end != '\r')
+	    return -1;
+	return (v >= 0 && v < 65536) ? (int)v : -1;
+    }
+
+    fd = open(fname, O_RDONLY | O_BINARY);
+    if(fd < 0)
+	return -1;
+    n = (int)read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if(n <= 5 || n >= (int)sizeof(buf))
+	return -1;
+    buf[n] = '\0';
+    if(strncasecmp(buf, "fd://", 5) != 0)
+	return -1;
+    v = strtol(buf + 5, &end, 10);
+    if(end == buf + 5)
+	return -1;
+    while(*end == '\n' || *end == '\r' || *end == ' ' || *end == '\t')
+	end++;
+    if(*end != '\0')
+	return -1;
+    return (v >= 0 && v < 65536) ? (int)v : -1;
+}
+#endif /* __ANDROID_API__ */
+
 URL url_file_open(char *fname)
 {
     URL_file *url;
@@ -220,6 +271,56 @@ URL url_file_open(char *fname)
 	fp = stdin;
 	goto done;
     }
+
+#ifdef __ANDROID_API__
+    {
+	int saf_fd = url_android_fd_ref(fname);
+
+	if(saf_fd >= 0)
+	{
+	    int dfd = dup(saf_fd);
+	    struct stat st;
+	    char *newmap = NULL;
+	    long newsize = 0;
+	    FILE *newfp = NULL;
+
+	    if(dfd < 0)
+	    {
+		url_errno = errno;
+		return NULL;
+	    }
+	    errno = 0;
+	    if(fstat(dfd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
+	    {
+		void *p = mmap(0, (size_t)st.st_size, PROT_READ,
+			       MAP_PRIVATE, dfd, 0);
+		if(p != MAP_FAILED)
+		{
+		    newmap = (char *)p;
+		    newsize = (long)st.st_size;
+		}
+	    }
+	    if(newmap == NULL)
+	    {
+		lseek(dfd, 0, SEEK_SET);
+		newfp = fdopen(dfd, "rb");
+		if(newfp == NULL)
+		{
+		    int save_errno = errno;
+		    close(dfd);
+		    url_errno = errno = save_errno;
+		    return NULL;
+		}
+	    }
+	    else
+		close(dfd);
+	    mapptr = newmap;
+	    mapsize = newsize;
+	    fp = newfp;
+	    goto done;
+	}
+    }
+#endif /* __ANDROID_API__ */
 
     if(strncasecmp(fname, "file:", 5) == 0)
 	fname += 5;

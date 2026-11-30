@@ -410,6 +410,14 @@ public final class SoundfontVault {
 	 * symlink onto {@code /proc/self/fd/N}, which the engine opens and seeks
 	 * exactly like a normal file; the original document stays where it is.
 	 */
+	/**
+	 * Returns a stable, ASCII-only stand-in path the engine can open for a
+	 * SAF document: a tiny file whose content is {@code fd://N}. The native
+	 * file layer dups that descriptor and reads through it (mmap when the
+	 * provider's file is seekable), so the document, however large, stays
+	 * where it is. Re-opening {@code /proc/self/fd/N} by path is not used:
+	 * scoped storage re-validates the path on open and answers EACCES.
+	 */
 	public static synchronized String materialize(Context c, Uri doc) {
 		String key = doc.toString();
 		File existing = materialized.get(key);
@@ -467,17 +475,10 @@ public final class SoundfontVault {
 		if (link.exists() && !link.delete()) {
 			Log.w(TAG, "Cannot refresh link " + link);
 		}
-		try {
-			Os.symlink("/proc/self/fd/" + fd, link.getAbsolutePath());
-		} catch (ErrnoException e) {
-			// Symlinks can be unavailable on some unusual volumes; fall back
-			// to handing the raw descriptor path to the engine.
-			Log.w(TAG, "symlink failed, using /proc/self/fd directly", e);
-			openFds.put(key, pfd);
-			File fdPath = new File("/proc/self/fd/" + fd);
-			materialized.put(key, fdPath);
-			return fdPath.getAbsolutePath();
-		}
+		// A plain-ASCII stand-in keeps the engine on its normal file path and
+		// also makes the path safe for the generated timidity.cfg, whatever
+		// characters the real folder name contains.
+		if (!writeFdRef(link, fd)) return null;
 		ParcelFileDescriptor previous = openFds.put(key, pfd);
 		if (previous != null) {
 			try {
@@ -485,12 +486,8 @@ public final class SoundfontVault {
 			} catch (IOException ignored) {
 			}
 		}
-		// Probe with a real open, not File.canRead(): access(2) re-checks the
-		// *path* permissions of whatever /proc/self/fd/N points at and reports
-		// EACCES for a file the app only reaches through its SAF grant, while
-		// open() on the descriptor itself is allowed. Probing with canRead()
-		// therefore rejected every working link on devices without
-		// MANAGE_EXTERNAL_STORAGE, which is the normal case.
+		// Sanity check: the stand-in itself must be readable. The document
+		// behind it is validated by the native layer when it dups the fd.
 		FileInputStream probe = null;
 		try {
 			probe = new FileInputStream(link);
@@ -507,6 +504,29 @@ public final class SoundfontVault {
 		}
 		materialized.put(key, link);
 		return link.getAbsolutePath();
+	}
+	/** Writes the tiny {@code fd://N} stand-in the native file layer understands. */
+	private static boolean writeFdRef(File ref, int fd) {
+		FileOutputStream fos = null;
+		try {
+			// Replace whatever is there (including a stale symlink) rather than
+			// writing through it into the file it points at.
+			Os.remove(ref.getAbsolutePath());
+		} catch (Exception ignored) {
+		}
+		try {
+			fos = new FileOutputStream(ref);
+			fos.write(("fd://" + fd + "\n").getBytes("US-ASCII"));
+			return true;
+		} catch (IOException e) {
+			Log.w(TAG, "Cannot write descriptor reference " + ref, e);
+			return false;
+		} finally {
+			try {
+				if (fos != null) fos.close();
+			} catch (IOException ignored) {
+			}
+		}
 	}
 
 	private static File copyToAppStorage(Context c, Uri doc, String id, String ext) {
@@ -744,12 +764,59 @@ public final class SoundfontVault {
 			} catch (ErrnoException ignored) {
 			}
 		}
+		// A descriptor reference is a tiny text file; copy its content so the
+		// config's plain relative name ("%font ESFM.SF2 0 0") resolves to the
+		// live descriptor instead of a path the process cannot re-open.
+		byte[] fdRef = readFdRef(target);
+		if (fdRef != null) {
+			FileOutputStream fos = null;
+			try {
+				fos = new FileOutputStream(link);
+				fos.write(fdRef);
+			} catch (IOException e) {
+				Log.w(TAG, "Cannot write descriptor reference " + link, e);
+			} finally {
+				try {
+					if (fos != null) fos.close();
+				} catch (IOException ignored) {
+				}
+			}
+			return;
+		}
 		try {
 			Os.symlink(target, link.getAbsolutePath());
 		} catch (ErrnoException e) {
 			// Copying the font would defeat the point of the library folder,
 			// so leave the reference unresolved and let the engine report it.
 			Log.w(TAG, "Cannot link " + link + " -> " + target, e);
+		}
+	}
+	/** @return the bytes of a stand-in file whose content is "fd://N", or null. */
+	private static byte[] readFdRef(String path) {
+		FileInputStream in = null;
+		try {
+			File f = new File(path);
+			long len = f.length();
+			if (len < 6 || len > 64) return null;
+			in = new FileInputStream(f);
+			byte[] buf = new byte[(int) len];
+			int off = 0;
+			while (off < buf.length) {
+				int n = in.read(buf, off, buf.length - off);
+				if (n < 0) break;
+				off += n;
+			}
+			if (off != buf.length) return null;
+			if (buf[0] != 'f' || buf[1] != 'd' || buf[2] != ':'
+					|| buf[3] != '/' || buf[4] != '/') return null;
+			return buf;
+		} catch (Exception e) {
+			return null;
+		} finally {
+			try {
+				if (in != null) in.close();
+			} catch (IOException ignored) {
+			}
 		}
 	}
 

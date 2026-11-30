@@ -1013,7 +1013,8 @@ public class MusicService extends Service {
 								cfgLoadIntent.putExtra(Constants.msrv_reset, true);
 								AppBroadcast.send(getApplicationContext(), cfgLoadIntent);
 							}
-							JNIHandler.waitForStop();
+							// Wait for the song to *finish*, not for the 20 s stop grace.
+							JNIHandler.waitForPlaybackEnd();
 							if(JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR)
 							{
 								shouldAdvance = false;

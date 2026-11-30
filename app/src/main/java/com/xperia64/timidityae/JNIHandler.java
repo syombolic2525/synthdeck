@@ -252,6 +252,8 @@ public class JNIHandler {
 	private static final long WAIT_READY_TIMEOUT_MS = 30000L;
 	private static final long WAIT_STABLE_TIMEOUT_MS = 15000L;
 	private static final long WAIT_STOP_TIMEOUT_MS = 20000L;
+	/** Cap for waiting on a whole song; only guards a wedged engine. */
+	private static final long WAIT_PLAYBACK_END_MAX_MS = 30L * 60L * 1000L;
 
 	private static boolean onMainThread() {
 		return Looper.myLooper() == Looper.getMainLooper();
@@ -286,6 +288,27 @@ public class JNIHandler {
 
 	public static void waitForStop() {
 		waitForStop(10);
+	}
+
+	/**
+	 * Waits for the current song to finish. This is the normal playback wait
+	 * used by the queue watcher, so it must not be capped at the short
+	 * stop timeout: a three minute song would otherwise be treated as
+	 * finished every 20 seconds and restarted.
+	 */
+	public static void waitForPlaybackEnd() {
+		try {
+			Thread t = playThread;
+			if (t != null) {
+				t.join(WAIT_PLAYBACK_END_MAX_MS);
+				if (t.isAlive()) {
+					Log.w(TAG, "playback still running after "
+							+ WAIT_PLAYBACK_END_MAX_MS + " ms; continuing");
+				}
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	public static void waitForStop(int interval) {
