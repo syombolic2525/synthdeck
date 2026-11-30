@@ -166,24 +166,29 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 	@Override
 	public void onViewCreated(View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
+		OnItemLongClickListener menuOnLongClick = new OnItemLongClickListener() {
+			@Override
+			public boolean onItemLongClick(AdapterView<?> arg0, View arg1, final int pos, long id) {
+				openMenu(pos);
+				return true;
+			}
+		};
 		if (shouldUseDragNDrop()) {
 			// We already check for this in the above statement
 			//noinspection NewApi
-			((DynamicListView) getListView()).setDraggerCallback(this);
+			DynamicListView dlv = (DynamicListView) getListView();
+			dlv.setDraggerCallback(this);
+			// Reordering happens from the grip in each row; a long press on the
+			// rest of the row opens the row menu instead of being swallowed by
+			// the drag layer (the two gestures used to fight over one event).
+			dlv.setDragHandleId(R.id.dragHandle);
+			dlv.setExternalItemLongClickListener(menuOnLongClick);
+		} else {
+			getListView().setOnItemLongClickListener(menuOnLongClick);
 		}
 		if (!gotPlaylists) {
 			gotPlaylists = true;
 			getPlaylists(isPlaylist?plistName:null);
-		}
-		if (!shouldUseDragNDrop()) {
-			getListView().setOnItemLongClickListener(new OnItemLongClickListener() {
-
-				@Override
-				public boolean onItemLongClick(AdapterView<?> arg0, View arg1, final int pos, long id) {
-					openMenu(pos);
-					return true;
-				}
-			});
 		}
 	}
 
@@ -307,6 +312,7 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 			path = Globals.normalToUuid(path);
 			((DynamicListView) getListView()).setDragState(which.equals("CURRENT")? DynamicListView.DragState.DRAG_DISABLED:(searchTxt.getText().toString().isEmpty()?DynamicListView.DragState.DRAG_ENABLED:DynamicListView.DragState.DRAG_WARNING));
 			ada = fileList = new StableArrayAdapter(getActivity(), R.layout.row_menu, path, this, which.equals("CURRENT"));
+			fileList.setShowDragHandle(!which.equals("CURRENT"));
 		}
 		if(ada != null)
 			ada.getFilter().filter(searchTxt.getText());

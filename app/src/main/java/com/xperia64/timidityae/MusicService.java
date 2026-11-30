@@ -25,6 +25,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.BitmapFactory;
+import android.graphics.Bitmap;
 import android.media.MediaMetadata;
 import android.media.MediaMetadataRetriever;
 import android.media.session.MediaSession;
@@ -1339,6 +1340,51 @@ public class MusicService extends Service {
 		}
 	}
 
+	/**
+	 * Album art is displayed a screen wide at most, but a scanned cover can be
+	 * 4000x4000. Decoding it at full size was a classic transient OOM (audit
+	 * G15), so every art path goes through a sampled decode capped here. The
+	 * notification, the widget and the MediaSession all reuse the same bitmap.
+	 */
+	private static final int MAX_ART_EDGE = 1024;
+
+	private static Bitmap decodeScaledArt(byte[] data) {
+		if (data == null || data.length == 0) return null;
+		try {
+			BitmapFactory.Options bounds = new BitmapFactory.Options();
+			bounds.inJustDecodeBounds = true;
+			BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+			if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+			BitmapFactory.Options opts = new BitmapFactory.Options();
+			opts.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight);
+			opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+			return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
+	private static Bitmap decodeScaledArt(String path) {
+		try {
+			BitmapFactory.Options bounds = new BitmapFactory.Options();
+			bounds.inJustDecodeBounds = true;
+			BitmapFactory.decodeFile(path, bounds);
+			if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+			BitmapFactory.Options opts = new BitmapFactory.Options();
+			opts.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight);
+			opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+			return BitmapFactory.decodeFile(path, opts);
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
+	private static int sampleSize(int w, int h) {
+		int s = 1;
+		while (w / s > MAX_ART_EDGE || h / s > MAX_ART_EDGE) s *= 2;
+		return s;
+	}
+
 	@SuppressLint("NewApi")
 	public void setupMediaArtAndWidget(String fileName, MediaMetadataRetriever mmr) {
 		Globals.currArt = null;
@@ -1349,7 +1395,7 @@ public class MusicService extends Service {
 
 				byte[] art = mmr.getEmbeddedPicture();
 				if (art != null) {
-					Globals.currArt = BitmapFactory.decodeByteArray(art, 0, art.length);
+					Globals.currArt = decodeScaledArt(art);
 					goodart = Globals.currArt != null;
 				}
 			} catch (Exception ignored) {}
@@ -1358,13 +1404,13 @@ public class MusicService extends Service {
 			String goodPath = fileName + ".jpg";
 			if (new File(goodPath).exists()) {
 				try {
-					Globals.currArt = BitmapFactory.decodeFile(goodPath);
+					Globals.currArt = decodeScaledArt(goodPath);
 				} catch (RuntimeException ignored) {}
 			} else {
 				goodPath = fileName.substring(0, fileName.lastIndexOf('/') + 1) + "folder.jpg";
 				if (new File(goodPath).exists()) {
 					try {
-						Globals.currArt = BitmapFactory.decodeFile(goodPath);
+						Globals.currArt = decodeScaledArt(goodPath);
 					} catch (RuntimeException ignored) {
 					}
 				} else {
@@ -1372,7 +1418,7 @@ public class MusicService extends Service {
 					goodPath = fileName.substring(0, fileName.lastIndexOf('/') + 1) + "AlbumArt.jpg";
 					if (new File(goodPath).exists()) {
 						try {
-							Globals.currArt = BitmapFactory.decodeFile(goodPath);
+							Globals.currArt = decodeScaledArt(goodPath);
 						} catch (RuntimeException ignored) {
 						}
 					}

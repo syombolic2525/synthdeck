@@ -25,6 +25,11 @@ public final class ThemeController {
 	public static final int LIGHT = 1;
 	public static final int DARK = 2;
 
+	/** Key of the "use Material You colours" switch (Android 12+ only). */
+	public static final String sett_dynamic_color = "dynColor";
+	/** Key of the pure black (AMOLED) switch. */
+	public static final String sett_amoled = "amoledTheme";
+
 	private ThemeController() {
 	}
 
@@ -58,6 +63,35 @@ public final class ThemeController {
 		}
 		if (AppCompatDelegate.getDefaultNightMode() != mode) {
 			AppCompatDelegate.setDefaultNightMode(mode);
+		}
+	}
+
+	/** Dynamic colour is on unless the user turned it off; only Android 12+ can do it. */
+	public static boolean isDynamicColor(Context context) {
+		if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return false;
+		return PreferenceManager.getDefaultSharedPreferences(context)
+				.getBoolean(sett_dynamic_color, true);
+	}
+
+	/** Pure black surfaces instead of the usual dark grey. */
+	public static boolean isAmoled(Context context) {
+		return PreferenceManager.getDefaultSharedPreferences(context)
+				.getBoolean(sett_amoled, false);
+	}
+
+	/**
+	 * Applies the per-activity half of the theme: the AMOLED overlay has to be
+	 * merged into the activity theme before the first view is inflated.
+	 */
+	public static void applyActivityTheme(android.app.Activity activity) {
+		apply(activity);
+		// Pure black only makes sense on the dark side; a black surface under
+		// the light theme would leave dark text on a black background.
+		boolean night = (activity.getResources().getConfiguration().uiMode
+				& android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+				== android.content.res.Configuration.UI_MODE_NIGHT_YES;
+		if (night && isAmoled(activity)) {
+			activity.getTheme().applyStyle(com.xperia64.timidityae.R.style.ThemeOverlay_TimidityAE_Amoled, true);
 		}
 	}
 }

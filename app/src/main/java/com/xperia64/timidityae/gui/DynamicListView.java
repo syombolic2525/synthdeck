@@ -109,6 +109,34 @@ public class DynamicListView extends ListView {
 	}
 
 	private DragState dragState = DRAG_DISABLED;
+
+	/**
+	 * Optional grip inside a row that starts a drag. When unset (0) the whole
+	 * row keeps the historical behaviour. Without this, a long press could only
+	 * ever be one thing: either the drag or the row menu. With it, the handle
+	 * reorders and a long press anywhere else opens the menu.
+	 */
+	private int dragHandleId = 0;
+	private AdapterView.OnItemLongClickListener externalLongClickListener = null;
+
+	public void setDragHandleId(int id) {
+		dragHandleId = id;
+	}
+
+	public void setExternalItemLongClickListener(AdapterView.OnItemLongClickListener l) {
+		externalLongClickListener = l;
+	}
+
+	private boolean isDragHandleHit(View row) {
+		if (dragHandleId == 0) return true;
+		if (row == null) return false;
+		View handle = row.findViewById(dragHandleId);
+		if (handle == null || handle.getVisibility() != VISIBLE) return false;
+		Rect r = new Rect();
+		handle.getHitRect(r);
+		r.offset(row.getLeft(), row.getTop());
+		return r.contains(mDownX, mDownY);
+	}
 	private DraggerCallback arrayListCallback;
 
 	public DynamicListView(Context context) {
@@ -152,7 +180,7 @@ public class DynamicListView extends ListView {
 	private AdapterView.OnItemLongClickListener mOnItemLongClickListener =
 			new AdapterView.OnItemLongClickListener() {
 				public boolean onItemLongClick(AdapterView<?> arg0, View arg1, int pos, long id) {
-					if (dragState == DRAG_ENABLED) {
+					if (dragState == DRAG_ENABLED && isDragHandleHit(arg1)) {
 						mTotalOffset = 0;
 
 						int position = pointToPosition(mDownX, mDownY);
@@ -168,10 +196,13 @@ public class DynamicListView extends ListView {
 						updateNeighborViewsForID(mMobileItemId);
 
 						return true;
-					}else if(dragState == DRAG_WARNING)
+					}else if(dragState == DRAG_WARNING && isDragHandleHit(arg1))
 					{
 						Toast.makeText(getContext(), getContext().getString(R.string.err_reorder_search), Toast.LENGTH_SHORT).show();
 						return false;
+					}
+					if (externalLongClickListener != null) {
+						return externalLongClickListener.onItemLongClick(arg0, arg1, pos, id);
 					}
 					return false;
 				}

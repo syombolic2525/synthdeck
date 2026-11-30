@@ -12,6 +12,18 @@
 			android:title="@string/sett_theme"/>
 
 		<CheckBoxPreference
+			android:defaultValue="true"
+			android:key="dynColor"
+			android:summary="@string/sett_dyn_sum"
+			android:title="@string/sett_dyn"/>
+
+		<CheckBoxPreference
+			android:defaultValue="false"
+			android:key="amoledTheme"
+			android:summary="@string/sett_amoled_sum"
+			android:title="@string/sett_amoled"/>
+
+		<CheckBoxPreference
 			android:defaultValue="false"
 			android:key="hiddenSwitch"
 			android:summary="@string/sett_shf_sum"

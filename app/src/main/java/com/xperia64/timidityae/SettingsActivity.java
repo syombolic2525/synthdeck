@@ -73,7 +73,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	protected void onCreate(Bundle savedInstanceState) {
 
 		mInstance = this;
-		ThemeController.apply(this);
+		ThemeController.applyActivityTheme(this);
 		super.onCreate(savedInstanceState);
 		if (getSupportActionBar() != null) {
 			getSupportActionBar().setDisplayHomeAsUpEnabled(true);

@@ -83,15 +83,21 @@ public class PlayerFragment extends Fragment {
 	private ArtFragment artsy;
 	private TrackFragment tracky;
 	private LyricFragment lyrical;
+	private MeterFragment metery;
 	private int totalMinutes;
 	private int totalSeconds;
 	private int currMinutes;
 	private int currSeconds;
-	private int fragMode = 0; // 0 = AlbumArt, 1 = midi controls, 2 = Kareoke
+	private int fragMode = 0; // 0 = AlbumArt, 1 = midi controls, 2 = Karaoke, 3 = Meters
 	private boolean ffrw = false;
 	private boolean enabledControls = false;
 	public boolean canEnablePlay = true;
 	private boolean shouldUpdateSeekBar = false;
+	// A-B repeat. abA < 0 means the feature is idle; abB <= abA means A has
+	// been set but B has not.
+	private int abA = -1;
+	private int abB = -1;
+	private long lastAbSeek = 0L;
 	//
 	public AlertDialog midiInfoDialog;
 	private TextView tempo;
@@ -180,6 +186,7 @@ public class PlayerFragment extends Fragment {
 					JNIHandler.currTime = JNIHandler.mMediaPlayer.getCurrentPosition();
 				}
 			} catch (Exception ignored) {}
+			checkABRepeat();
 			if (getActivity() != null && !changingTime) {
 				shouldUpdateSeekBar = false;
 				totalMinutes = 0;
@@ -515,6 +522,7 @@ public class PlayerFragment extends Fragment {
 
 	public void play(final int seekBarTime, final String title, final int shuffleMode, final int loopMode) {
 		enabledControls = false;
+		abA = abB = -1;
 		canEnablePlay = false;
 		playButton.setEnabled(false);
 		if (tracky != null)
@@ -578,6 +586,7 @@ public class PlayerFragment extends Fragment {
 
 	public void play(final int seekBarTime, final String title) {
 		enabledControls = false;
+		abA = abB = -1;
 		canEnablePlay = false;
 		playButton.setEnabled(false);
 		if (tracky != null)
@@ -618,7 +627,7 @@ public class PlayerFragment extends Fragment {
 		FragmentTransaction ft = fm.beginTransaction();
 
 		if ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) && JNIHandler.isActive()) {
-			if (++fragMode > 2)
+			if (++fragMode > 3)
 				fragMode = 0;
 		} else {
 			fragMode = 0;
@@ -637,6 +646,11 @@ public class PlayerFragment extends Fragment {
 			case 2:
 				lyrical = new LyricFragment();
 				ft.replace(R.id.midiContainer, lyrical);
+				ft.commitAllowingStateLoss();
+				break;
+			case 3:
+				metery = new MeterFragment();
+				ft.replace(R.id.midiContainer, metery);
 				ft.commitAllowingStateLoss();
 				break;
 		}
@@ -647,7 +661,7 @@ public class PlayerFragment extends Fragment {
 		FragmentTransaction ft = fm.beginTransaction();
 		fragMode = which;
 		if ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) && JNIHandler.isActive()) {
-			if (fragMode > 2)
+			if (fragMode > 3)
 				fragMode = 0;
 		} else {
 			fragMode = 0;
@@ -666,6 +680,11 @@ public class PlayerFragment extends Fragment {
 			case 2:
 				lyrical = new LyricFragment();
 				ft.replace(R.id.midiContainer, lyrical);
+				ft.commitAllowingStateLoss();
+				break;
+			case 3:
+				metery = new MeterFragment();
+				ft.replace(R.id.midiContainer, metery);
 				ft.commitAllowingStateLoss();
 				break;
 		}
@@ -966,6 +985,50 @@ public class PlayerFragment extends Fragment {
 		if (fragMode == 0 && artsy != null && getActivity() != null) {
 			artsy.setArt(Globals.currArt, getActivity());
 		}
+	}
+
+	/**
+	 * A-B repeat, driven from the overflow menu: the first press marks A, the
+	 * second marks B and starts looping, the third clears both. The seek itself
+	 * is done through the service so it works on both back ends.
+	 */
+	public void toggleABRepeat() {
+		if (getActivity() == null) return;
+		if (abB > abA && abA >= 0) {
+			abA = abB = -1;
+			Toast.makeText(getActivity(), R.string.ab_cleared, Toast.LENGTH_SHORT).show();
+			return;
+		}
+		if (abA < 0) {
+			abA = JNIHandler.currTime;
+			abB = -1;
+			Toast.makeText(getActivity(), getString(R.string.ab_a_set, formatTime(abA)), Toast.LENGTH_LONG).show();
+			return;
+		}
+		int now = JNIHandler.currTime;
+		int minSpan = (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER) ? 500 : 1;
+		if (now <= abA + minSpan) {
+			Toast.makeText(getActivity(), R.string.ab_too_short, Toast.LENGTH_SHORT).show();
+			return;
+		}
+		abB = now;
+		Toast.makeText(getActivity(), getString(R.string.ab_b_set, formatTime(abA), formatTime(abB)), Toast.LENGTH_LONG).show();
+	}
+
+	private void checkABRepeat() {
+		if (abA < 0 || abB <= abA || mActivity == null) return;
+		long now = System.currentTimeMillis();
+		if (now - lastAbSeek < 1200L) return;
+		int guard = (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER) ? 250 : 0;
+		if (JNIHandler.currTime >= abB - guard) {
+			lastAbSeek = now;
+			mActivity.seek(abA);
+		}
+	}
+
+	private String formatTime(int ms) {
+		if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER) ms /= 1000;
+		return String.format(Locale.US, "%d:%02d", ms / 60, ms % 60);
 	}
 
 	public void showSoxDialog() {

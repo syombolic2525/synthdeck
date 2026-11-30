@@ -39,7 +39,7 @@ public class ArtFragment extends Fragment {
 	}
 
 	public void setArt(final Bitmap art, Activity a) {
-		if (artOk) {
+		if (artOk && mImg != null && a != null) {
 			if (art != null) {
 				a.runOnUiThread(new Runnable() {
 					@Override
@@ -58,5 +58,12 @@ public class ArtFragment extends Fragment {
 				});
 			}
 		}
+	}
+
+	@Override
+	public void onDestroyView() {
+		artOk = false;
+		mImg = null;
+		super.onDestroyView();
 	}
 }

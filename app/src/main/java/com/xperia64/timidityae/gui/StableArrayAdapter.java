@@ -48,6 +48,15 @@ public class StableArrayAdapter extends ArrayAdapter<String> implements Searchab
 	private List<String> displayedList; // Values to be displayed
 	private final List<Integer> realPositions;
 	private final boolean shouldHighlight;
+	private boolean showDragHandle = false;
+
+	/** Shows the reorder grip on every row. Off for the current playlist. */
+	public void setShowDragHandle(boolean show) {
+		if (showDragHandle != show) {
+			showDragHandle = show;
+			notifyDataSetChanged();
+		}
+	}
 
 	public interface PlistMenuCallback {
 		void openMenu(int which);
@@ -124,6 +133,11 @@ public class StableArrayAdapter extends ArrayAdapter<String> implements Searchab
 					notifyDataSetChanged();
 				}
 			});
+		}
+
+		ImageView dragHandle = (ImageView) view.findViewById(R.id.dragHandle);
+		if (dragHandle != null) {
+			dragHandle.setVisibility(showDragHandle ? View.VISIBLE : View.GONE);
 		}
 
 		if (shouldHighlight) {

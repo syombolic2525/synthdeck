@@ -377,8 +377,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		oldTheme = SettingsStorage.theme;
 		oldPlist = SettingsStorage.enableDragNDrop;
 		// The manifest theme is the Material 3 DayNight theme; the preference
-		// only selects which side of it the whole process uses.
-		ThemeController.apply(this);
+		// only selects which side of it the whole process uses. AMOLED is an
+		// overlay, so it is merged here, before the first view is inflated.
+		ThemeController.applyActivityTheme(this);
 		fromOnCreate = true;
 		super.onCreate(savedInstanceState);
 		if (savedInstanceState == null) {
@@ -925,6 +926,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	@Override
 	public boolean onOptionsItemSelected(MenuItem item) {
+		if (item.getItemId() == R.id.abRepeat) {
+			if (playFrag != null) {
+				if (viewPager.getCurrentItem() != 1) viewPager.setCurrentItem(1, true);
+				playFrag.toggleABRepeat();
+			}
+			return true;
+		}
 		if (item.getItemId() == R.id.menuBtn1) { // menuButtonR
 			switch (viewPager.getCurrentItem()) {
 				case 0:

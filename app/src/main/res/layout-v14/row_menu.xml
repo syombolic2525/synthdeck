@@ -9,7 +9,9 @@
 		android:layout_width="fill_parent"
 		android:layout_height="wrap_content"
 		android:layout_alignParentTop="true"
+		android:layout_toLeftOf="@+id/dragHandle"
 		android:layout_toEndOf="@+id/menuRowButton"
+		android:layout_toStartOf="@+id/dragHandle"
 		android:layout_toRightOf="@+id/menuRowButton"
 		android:padding="7dp"
 		android:textSize="23sp"/>
@@ -25,5 +27,25 @@
 		android:paddingLeft="3dp"
 		android:paddingStart="3dp"
 		android:src="@drawable/ic_menu_moreoverflow"/>
+
+	<!-- Drag grip: only visible on reorderable playlists. Long pressing it
+	     starts a reorder; long pressing the row opens the item menu. -->
+	<ImageView
+		android:id="@+id/dragHandle"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:layout_alignBottom="@+id/menuRowText"
+		android:layout_alignParentEnd="true"
+		android:layout_alignParentRight="true"
+		android:layout_alignParentTop="true"
+		android:background="?attr/selectableItemBackgroundBorderless"
+		android:contentDescription="@string/plist_drag_handle"
+		android:paddingLeft="8dp"
+		android:paddingRight="8dp"
+		android:paddingStart="8dp"
+		android:paddingEnd="8dp"
+		android:src="@android:drawable/ic_menu_sort_by_size"
+		android:tint="?attr/colorOnSurface"
+		android:visibility="gone"/>
 
 </RelativeLayout>

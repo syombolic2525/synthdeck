@@ -103,6 +103,12 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 
 		});
 
+		// Dynamic colour and AMOLED only change how the theme is resolved, so a
+		// recreate of this screen is enough; the rest of the app follows on the
+		// next activity creation.
+		restartOnChange(com.xperia64.timidityae.util.ThemeController.sett_dynamic_color);
+		restartOnChange(com.xperia64.timidityae.util.ThemeController.sett_amoled);
+
 		defaultFoldPreference.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 			public boolean onPreferenceClick(Preference preference) {
 				s.tmpItemEdit = manHomeFolder;
@@ -116,5 +122,25 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 	@Override
 	public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
 
+	}
+
+	private void restartOnChange(String key) {
+		Preference p = findPreference(key);
+		if (p == null) return;
+		p.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
+			@Override
+			public boolean onPreferenceChange(Preference preference, Object newValue) {
+				// Same restart path as the theme list: recreate() left the
+				// activity invisible for long enough that Android reported a
+				// "top resumed state loss" timeout.
+				if (s != null) {
+					Intent intent = s.getIntent();
+					intent.putExtra("returnToDisp", true);
+					s.finish();
+					startActivity(intent);
+				}
+				return true;
+			}
+		});
 	}
 }

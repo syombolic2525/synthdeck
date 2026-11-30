@@ -12,6 +12,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.os.Build;
+import android.os.StrictMode;
 
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.ThemeController;
@@ -29,7 +30,47 @@ public class TimidityApplication extends Application {
 		super.onCreate();
 		// Resolve Light / Dark / Follow system before any activity inflates.
 		ThemeController.apply(this);
+		installDynamicColor();
+		installStrictMode();
 		createPlaybackChannel(this);
+	}
+
+	/**
+	 * Debug builds record main-thread disk I/O and leaked closeables in
+	 * logcat instead of crashing, so the Phase 6 "no I/O on the UI thread"
+	 * pass has a permanent detector in place.
+	 */
+	private void installStrictMode() {
+		if (!BuildConfig.DEBUG) return;
+		StrictMode.setThreadPolicy(new StrictMode.ThreadPolicy.Builder()
+				.detectDiskReads()
+				.detectDiskWrites()
+				.penaltyLog()
+				.build());
+		StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder()
+				.detectLeakedClosableObjects()
+				.penaltyLog()
+				.build());
+	}
+
+	/**
+	 * Material You: let Android 12+ recolour the app from the wallpaper. The
+	 * preference is checked per activity, so turning it off takes effect on the
+	 * next screen without a restart. Devices below Android 12 keep the brand
+	 * palette from {@code colors.xml}.
+	 */
+	private void installDynamicColor() {
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+		com.google.android.material.color.DynamicColors.applyToActivitiesIfAvailable(
+				this,
+				new com.google.android.material.color.DynamicColorsOptions.Builder()
+						.setPrecondition(new com.google.android.material.color.DynamicColors.Precondition() {
+							@Override
+							public boolean shouldApplyDynamicColors(android.app.Activity activity, int theme) {
+								return ThemeController.isDynamicColor(TimidityApplication.this);
+							}
+						})
+						.build());
 	}
 
 	public static void createPlaybackChannel(Context c) {
