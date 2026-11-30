@@ -582,9 +582,12 @@ public class JNIHandler {
 				drums.set(i, i == 9);
 				custInst.set(i, false);
 				custVol.set(i, false);
-			banks.set(i, 0);
-			muted.set(i, false);
+				banks.set(i, 0);
+				muted.set(i, false);
 			}
+			// reset_midi() clears channel_mute in the engine as well; doing it here
+			// keeps the Java and native mixer state in lockstep across songs.
+			clearChannelMutesTimidity();
 		}
 	}
 

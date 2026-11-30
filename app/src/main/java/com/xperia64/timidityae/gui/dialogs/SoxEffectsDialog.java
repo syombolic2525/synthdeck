@@ -66,11 +66,55 @@ public class SoxEffectsDialog {
 
 	private EditText manCmd;
 
+	/**
+	 * Index of the step in {@code vals} closest to {@code value}. The old
+	 * hand written index arithmetic drifted (audit G7): picking a 1.0x tempo
+	 * moved the slider two steps and 10x landed past the last step.
+	 */
+	private static int nearestIndex(double[] vals, double value) {
+		int best = 0;
+		double bestDelta = Math.abs(vals[0] - value);
+		for (int k = 1; k < vals.length; k++) {
+			double delta = Math.abs(vals[k] - value);
+			if (delta < bestDelta) {
+				bestDelta = delta;
+				best = k;
+			}
+		}
+		return best;
+	}
+
+	private static int nearestIndex(int[] vals, int value) {
+		int best = 0;
+		int bestDelta = Math.abs(vals[0] - value);
+		for (int k = 1; k < vals.length; k++) {
+			int delta = Math.abs(vals[k] - value);
+			if (delta < bestDelta) {
+				bestDelta = delta;
+				best = k;
+			}
+		}
+		return best;
+	}
+
 	public void create(final Activity c, final LayoutInflater f) {
 
 		context = c;
 		AlertDialog.Builder b = new AlertDialog.Builder(context);
 		final ScrollView mLayout = (ScrollView) f.inflate(R.layout.sox_options, null);
+
+		// Snapshot so Cancel can undo the live edits the watchers apply (audit G7).
+		final boolean snapSpeedEn = SettingsStorage.soxEnableSpeed;
+		final double snapSpeedVal = SettingsStorage.soxSpeedVal;
+		final boolean snapTempoEn = SettingsStorage.soxEnableTempo;
+		final double snapTempoVal = SettingsStorage.soxTempoVal;
+		final boolean snapPitchEn = SettingsStorage.soxEnablePitch;
+		final int snapPitchVal = SettingsStorage.soxPitchVal;
+		final boolean snapDelayEn = SettingsStorage.soxEnableDelay;
+		final double snapDelayL = SettingsStorage.soxDelayL;
+		final double snapDelayR = SettingsStorage.soxDelayR;
+		final String snapManCmd = SettingsStorage.soxManCmd;
+		final String snapEffStr = SettingsStorage.soxEffStr;
 
 		double d;
 		int i, offset;
@@ -123,16 +167,7 @@ public class SoxEffectsDialog {
 		d = SettingsStorage.soxSpeedVal;
 		if (d > 0)
 		{
-			if (d > speedVals[speedVals.length - 1]) {
-				offset = speedVals.length - 1;
-			} else if (d < speedVals[0]) {
-				offset = 0;
-			} else if (d < 1) {
-				offset = ((int) (d * 10));
-			} else {
-				offset = ((int) d) + 9;
-			}
-			speedSeek.setProgress(offset);
+			speedSeek.setProgress(nearestIndex(speedVals, d));
 			speedVal.setText(String.format(Locale.US, "%.4f",d));
 		}
 
@@ -178,17 +213,7 @@ public class SoxEffectsDialog {
 							return;
 						}
 						speedFromSetter = true;
-						int offset;
-						if (d > speedVals[speedVals.length - 1]) {
-							offset = speedVals.length - 1;
-						} else if (d < speedVals[0]) {
-							offset = 0;
-						} else if (d < 1) {
-							offset = ((int) (d * 10));
-						} else {
-							offset = ((int) d) + 9;
-						}
-						speedSeek.setProgress(offset);
+						speedSeek.setProgress(nearestIndex(speedVals, d));
 						speedFromSetter = false;
 					}
 					refreshCommandTxt();
@@ -214,16 +239,7 @@ public class SoxEffectsDialog {
 
 		d = SettingsStorage.soxTempoVal;
 		if (d > 0) {
-			if (d > tempoVals[tempoVals.length - 1]) {
-				offset = tempoVals.length - 1;
-			} else if (d < tempoVals[0]) {
-				offset = 0;
-			} else if (d < 1) {
-				offset = (int) (d * 10) - 1;
-			} else {
-				offset = ((int) d) + 10;
-			}
-			tempoSeek.setProgress(offset);
+			tempoSeek.setProgress(nearestIndex(tempoVals, d));
 			tempoVal.setText(String.format(Locale.US, "%.4f",d));
 		}
 
@@ -270,19 +286,7 @@ public class SoxEffectsDialog {
 							return;
 						}
 						tempoFromSetter = true;
-						int offset;
-						if(d>tempoVals[tempoVals.length-1])
-						{
-							offset = tempoVals.length-1;
-						}else if(d<tempoVals[0])
-						{
-							offset = 0;
-						}else if(d<1){
-							offset = (int)(d*10)-1;
-						}else{
-							offset = ((int)d)+10;
-						}
-						tempoSeek.setProgress(offset);
+						tempoSeek.setProgress(nearestIndex(tempoVals, d));
 						tempoFromSetter = false;
 					}
 					refreshCommandTxt();
@@ -307,16 +311,7 @@ public class SoxEffectsDialog {
 		pitchSeek.setEnabled(SettingsStorage.soxEnablePitch);
 
 		i = SettingsStorage.soxPitchVal;
-		if(i>pitchVals[pitchVals.length-1]){
-			offset = pitchVals.length-1;
-		}else if(i<pitchVals[0]){
-			offset = 0;
-		}else if(i<0){
-			offset = (i+500)/100;
-		}else{
-			offset = (i/100)+5;
-		}
-		pitchSeek.setProgress(offset);
+		pitchSeek.setProgress(nearestIndex(pitchVals, i));
 
 		pitchSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
 			@Override
@@ -363,19 +358,7 @@ public class SoxEffectsDialog {
 							return;
 						}
 						pitchFromSetter = true;
-						int offset;
-						if(i>pitchVals[pitchVals.length-1])
-						{
-							offset = pitchVals.length-1;
-						}else if(i<pitchVals[0])
-						{
-							offset = 0;
-						}else if(i<0){
-							offset = (i+500)/100;
-						}else{
-							offset = (i/100)+5;
-						}
-						pitchSeek.setProgress(offset);
+						pitchSeek.setProgress(nearestIndex(pitchVals, i));
 						pitchFromSetter = false;
 					}
 					refreshCommandTxt();
@@ -442,6 +425,23 @@ public class SoxEffectsDialog {
 			}
 		});
 
+		b.setNegativeButton(android.R.string.cancel, new DialogInterface.OnClickListener() {
+			@Override
+			public void onClick(DialogInterface dialog, int which) {
+				SettingsStorage.soxEnableSpeed = snapSpeedEn;
+				SettingsStorage.soxSpeedVal = snapSpeedVal;
+				SettingsStorage.soxEnableTempo = snapTempoEn;
+				SettingsStorage.soxTempoVal = snapTempoVal;
+				SettingsStorage.soxEnablePitch = snapPitchEn;
+				SettingsStorage.soxPitchVal = snapPitchVal;
+				SettingsStorage.soxEnableDelay = snapDelayEn;
+				SettingsStorage.soxDelayL = snapDelayL;
+				SettingsStorage.soxDelayR = snapDelayR;
+				SettingsStorage.soxManCmd = snapManCmd;
+				SettingsStorage.soxEffStr = snapEffStr;
+			}
+		});
+
 		b.setNeutralButton("Save CFG", new DialogInterface.OnClickListener() {
 			@Override
 			public void onClick(DialogInterface dialog, int which) {
@@ -477,7 +477,7 @@ public class SoxEffectsDialog {
 			try{
 				double d = Double.parseDouble(speedVal.getText().toString());
 				SettingsStorage.soxSpeedVal = d;
-				if(d<0.9999 || d>1.0001) // Floats are cool
+				if(d > 0 && (d < 0.9999 || d > 1.0001)) // Floats are cool
 				{
 					cmd.append("speed ");
 					cmd.append(speedVal.getText().toString());
@@ -490,7 +490,7 @@ public class SoxEffectsDialog {
 			try{
 				double d = Double.parseDouble(tempoVal.getText().toString());
 				SettingsStorage.soxTempoVal = d;
-				if(d<0.9999 || d>1.0001) // Floats are cool
+				if(d > 0 && (d < 0.9999 || d > 1.0001)) // Floats are cool
 				{
 					cmd.append("tempo ");
 					cmd.append(tempoVal.getText().toString());
@@ -528,18 +528,18 @@ public class SoxEffectsDialog {
 			if(delayL>0.0001)
 			{
 				cmd.append("delay ");
-				cmd.append(delayL);
+				cmd.append(String.format(Locale.US, "%.5f", delayL));
 				if(delayR>0.0001)
 				{
 					cmd.append(' ');
-					cmd.append(delayR);
+					cmd.append(String.format(Locale.US, "%.5f", delayR));
 				}
 				cmd.append(';');
 			}else{
 				if(delayR>0.0001)
 				{
 					cmd.append("delay 0 ");
-					cmd.append(delayR);
+					cmd.append(String.format(Locale.US, "%.5f", delayR));
 					cmd.append(';');
 				}
 			}
