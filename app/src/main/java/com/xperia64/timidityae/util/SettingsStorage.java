@@ -73,14 +73,20 @@ public class SettingsStorage {
 		}
 	}
 	/** Default data folder: app-specific external storage, writable without any permission. */
+	private static File cachedDefaultDataRoot;
 	public static File getDefaultDataRoot(Context c) {
+		// Called from reloadSettings() on the UI thread; getExternalFilesDir()
+		// stats the volume every time, so the answer is cached for the process.
+		if (cachedDefaultDataRoot != null) return cachedDefaultDataRoot;
 		File base = null;
 		if (c != null) {
 			base = c.getExternalFilesDir(null);
 			if (base == null) base = c.getFilesDir();
 		}
 		if (base == null) base = new File("/data/local/tmp");
-		return new File(base, "TimidityAE");
+		File root = new File(base, "TimidityAE");
+		if (c != null) cachedDefaultDataRoot = root;
+		return root;
 	}
 	public static boolean firstRun;
 	public static int theme; // 0 = Follow system, 1 = Light, 2 = Dark

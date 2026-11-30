@@ -210,6 +210,17 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 			for (String foo : l) {
 				tmpSounds.add(foo);
 			}
+			// Apply now. The old flow only wrote the list (and timidity.cfg) in
+			// onBackPressed(), so leaving Settings any other way - HOME, a task
+			// switch, process death - silently kept the previous soundfonts.
+			// The ESFM acceptance run hit exactly this trap.
+			try {
+				prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(tmpSounds)).commit();
+			} catch (IOException e) {
+				e.printStackTrace();
+			}
+			SettingsStorage.writeCfg(SettingsActivity.this,
+					SettingsStorage.dataFolder + "/timidity/timidity.cfg", tmpSounds);
 		}
 	}
 }

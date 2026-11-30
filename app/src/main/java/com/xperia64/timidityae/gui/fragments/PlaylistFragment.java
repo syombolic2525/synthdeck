@@ -79,6 +79,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	private RecyclerView recycler;
 	private ItemTouchHelper dragHelper;
 	private boolean dragMoved = false;
+	private int playlistLoadGeneration;
 
 	boolean shouldUseDragNDrop() {
 		return SettingsStorage.enableDragNDrop;
@@ -197,39 +198,56 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 	/**
 	 * Builds the backing arrays for the requested level and installs them in a
-	 * fresh adapter. Runs on the calling (UI) thread; the old code wrapped the
-	 * same work in new Thread(...).run(), which never left the caller anyway.
+	 * fresh adapter. The root level lists the playlist directory, so that scan
+	 * runs on a worker thread and only the adapter swap returns to the UI
+	 * thread; a generation counter drops results for a level the user already
+	 * left.
 	 */
 	private void loadPlaylists(final String which) {
+		final int generation = ++playlistLoadGeneration;
 		final boolean root = which == null;
 		if (root) // Root playlist dir.
 		{
 			isPlaylist = false;
 
 			mCallback.needPlaylistBackCallback(false, false);
-			fname = new ArrayList<>();
-			path = new ArrayList<>();
-			File f = new File(playlistDir);
-			fname.add("[ " + getResources().getString(R.string.plist_curr) + " ]");
-			path.add("CURRENT");
-			if (f.exists()) {
-				File[] files = f.listFiles();
-				if (files != null && files.length > 0) {
-					Arrays.sort(files, new FileComparator());
-					mCallback.needPlaylistBackCallback(false, false);
-					for (File file : files) {
-						if (file.isFile()) {
-							String extension = Globals.getFileExtension(file);
-							if (extension != null) {
-								if (Globals.playlistFiles.contains("*" + extension + "*")) {
-									fname.add(file.getName().substring(0, file.getName().lastIndexOf('.')));
-									path.add(file.getAbsolutePath());
+			final ArrayList<String> names = new ArrayList<>();
+			final ArrayList<String> paths = new ArrayList<>();
+			final String dir = playlistDir;
+			names.add("[ " + getResources().getString(R.string.plist_curr) + " ]");
+			paths.add("CURRENT");
+			new Thread(new Runnable() {
+				@Override
+				public void run() {
+					File f = new File(dir);
+					if (f.exists()) {
+						File[] files = f.listFiles();
+						if (files != null && files.length > 0) {
+							Arrays.sort(files, new FileComparator());
+							for (File file : files) {
+								if (file.isFile()) {
+									String extension = Globals.getFileExtension(file);
+									if (extension != null && Globals.playlistFiles.contains("*" + extension + "*")) {
+										names.add(file.getName().substring(0, file.getName().lastIndexOf('.')));
+										paths.add(file.getAbsolutePath());
+									}
 								}
 							}
 						}
 					}
+					if (getActivity() == null) return;
+					getActivity().runOnUiThread(new Runnable() {
+						@Override
+						public void run() {
+							if (generation != playlistLoadGeneration || getActivity() == null) return;
+							fname = names;
+							path = paths;
+							installAdapter(names, false, false);
+						}
+					});
 				}
-			}
+			}, "timidity-playlist-scan").start();
+			return;
 		} else { // An actual playlist
 			mCallback.needPlaylistBackCallback(true, which.equals("CURRENT"));
 			isPlaylist = true;
