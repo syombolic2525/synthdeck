@@ -137,9 +137,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
 						try {
 
-							int x = plistFrag.getListView().getFirstVisiblePosition();
+							int x = plistFrag.getListPosition();
 							plistFrag.getPlaylists(plistFrag.isPlaylist ? plistFrag.plistName : null);
-							plistFrag.getListView().setSelection(x);
+							plistFrag.setListPosition(x);
 						} catch (Exception ignored) {}
 					}
 
@@ -179,9 +179,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
 						try {
 
-							int x = plistFrag.getListView().getFirstVisiblePosition();
+							int x = plistFrag.getListPosition();
 							plistFrag.getPlaylists(plistFrag.isPlaylist ? plistFrag.plistName : null);
-							plistFrag.getListView().setSelection(x);
+							plistFrag.setListPosition(x);
 						} catch (Exception ignored) {}
 					}
 					break;
@@ -532,9 +532,6 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 									menuButtonL.setEnabled(!(plistFrag.plistName != null && plistFrag.isPlaylist) || !plistFrag.plistName.equals("CURRENT"));
 								}
 							}
-							if (plistFrag != null)
-								if (plistFrag.getListView() != null)
-									plistFrag.getListView().setFastScrollEnabled(true);
 							if (needPlaylistBack) {
 								getSupportActionBar().setDisplayHomeAsUpEnabled(true);
 							}
@@ -912,9 +909,6 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 							menuButtonL.setEnabled(!(plistFrag.plistName != null && plistFrag.isPlaylist) || !plistFrag.plistName.equals("CURRENT"));
 						}
 					}
-					if (plistFrag != null)
-						if (plistFrag.getListView() != null)
-							plistFrag.getListView().setFastScrollEnabled(true);
 					if (needPlaylistBack) {
 						getSupportActionBar().setDisplayHomeAsUpEnabled(true);
 					}
@@ -949,9 +943,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					break;
 				case 2:
 					if (plistFrag != null) {
-						int position = plistFrag.getListView().getFirstVisiblePosition();
+						int position = plistFrag.getListPosition();
 						plistFrag.getPlaylists(plistFrag.isPlaylist ? plistFrag.plistName : null);
-						plistFrag.getListView().setSelection(position);
+						plistFrag.setListPosition(position);
 					}
 					break;
 			}
@@ -1087,7 +1081,6 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if (plistFrag != null && copyPlist) {
 			plistFrag.currPlist = files;
 		}
-		// plistFrag.getListView().setItemChecked(songNumber, true);
 		Intent new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);

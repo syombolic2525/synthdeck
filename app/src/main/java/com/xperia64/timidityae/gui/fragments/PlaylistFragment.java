@@ -13,32 +13,26 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.os.Build;
 import android.os.Bundle;
-import androidx.annotation.RequiresApi;
-import androidx.fragment.app.ListFragment;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.AdapterView;
-import android.widget.AdapterView.OnItemLongClickListener;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
-import android.widget.ListAdapter;
-import android.widget.ListView;
 import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.fragment.app.Fragment;
+import androidx.recyclerview.widget.ItemTouchHelper;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.TimidityActivity;
-import com.xperia64.timidityae.gui.DynamicListView;
-import com.xperia64.timidityae.gui.DynamicListView.DraggerCallback;
-import com.xperia64.timidityae.gui.SearchableAdapter;
-import com.xperia64.timidityae.gui.SearchableArrayAdapter;
-import com.xperia64.timidityae.gui.StableArrayAdapter;
-import com.xperia64.timidityae.gui.StableArrayAdapter.PlistMenuCallback;
+import com.xperia64.timidityae.gui.PlaylistAdapter;
 import com.xperia64.timidityae.gui.dialogs.FileBrowserDialog;
 import com.xperia64.timidityae.gui.dialogs.FileBrowserDialog.FileBrowserDialogListener;
 import com.xperia64.timidityae.util.Constants;
@@ -53,7 +47,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -61,7 +54,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 
-public class PlaylistFragment extends ListFragment implements FileBrowserDialogListener, DraggerCallback, PlistMenuCallback {
+public class PlaylistFragment extends Fragment implements FileBrowserDialogListener {
 
 	private String playlistDir;
 	private boolean gotPlaylists = false;
@@ -81,11 +74,14 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 	private int scrollPosition = -1;
 
 	private EditText searchTxt;
-	private String oldSearchTxt;
-	private SearchableAdapter ada;
+	private String oldSearchTxt = "";
+	private PlaylistAdapter ada;
+	private RecyclerView recycler;
+	private ItemTouchHelper dragHelper;
+	private boolean dragMoved = false;
 
 	boolean shouldUseDragNDrop() {
-		return (SettingsStorage.enableDragNDrop && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.ICE_CREAM_SANDWICH));
+		return SettingsStorage.enableDragNDrop;
 	}
 
 	public interface ActionPlaylistBackListener {
@@ -112,47 +108,35 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 	}
 
 	public synchronized void updateFilter(CharSequence cs) {
-		ada.getFilter().filter(cs);
+		if (ada != null) ada.filter(cs);
 		oldSearchTxt = cs.toString();
 	}
 
 	@Override
-	public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
-		View v;
-		if (shouldUseDragNDrop()) {
-			v = inflater.inflate(R.layout.plist_reorder, container, false);
-		} else {
-			v = inflater.inflate(R.layout.plist, container, false);
-		}
-		searchTxt = (EditText) v.findViewById(R.id.searchText);
-		if(!isPlaylist) {
+	public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
+		View root = inflater.inflate(R.layout.plist, container, false);
+		searchTxt = root.findViewById(R.id.searchText);
+		if (!isPlaylist) {
 			searchTxt.setVisibility(View.GONE);
 		}
+		recycler = root.findViewById(R.id.plistRecycler);
+		recycler.setLayoutManager(new LinearLayoutManager(getActivity()));
+		dragHelper = new ItemTouchHelper(new DragCallback());
+		dragHelper.attachToRecyclerView(recycler);
 		searchTxt.addTextChangedListener(new TextWatcher() {
 			@Override
 			public void onTextChanged(CharSequence cs, int arg1, int arg2, int arg3) {
 				// When user changed the Text
-				if(ada!=null) {
-					if(oldSearchTxt.equals(cs.toString()))
-					{
+				if (ada != null) {
+					if (oldSearchTxt.equals(cs.toString())) {
 						// Sometimes this will fire the previous filter and the new filter at the same time.
 						// This branch is to prevent that.
-						//System.out.println("Warning: Not filtering the same string");
-					}else {
+					} else {
 						updateFilter(cs);
-					}
-					if(getListView() instanceof DynamicListView && plistName != null) {
-						if (cs.toString().isEmpty()) {
-							// If the ListView is a DynamicListView, we are already on high enough of an API
-							//noinspection NewApi
-							((DynamicListView)getListView()).setDragState(plistName.equals("CURRENT")? DynamicListView.DragState.DRAG_DISABLED: DynamicListView.DragState.DRAG_ENABLED);
-						} else {
-							//noinspection NewApi
-							((DynamicListView)getListView()).setDragState(plistName.equals("CURRENT")? DynamicListView.DragState.DRAG_DISABLED: DynamicListView.DragState.DRAG_WARNING);
-						}
 					}
 				}
 			}
+
 			@Override
 			public void beforeTextChanged(CharSequence arg0, int arg1, int arg2, int arg3) {}
 
@@ -160,40 +144,20 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 			public void afterTextChanged(Editable arg0) {}
 		});
 
-		return v;
+		return root;
 	}
 
 	@Override
-	public void onViewCreated(View view, Bundle savedInstanceState) {
+	public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
-		OnItemLongClickListener menuOnLongClick = new OnItemLongClickListener() {
-			@Override
-			public boolean onItemLongClick(AdapterView<?> arg0, View arg1, final int pos, long id) {
-				openMenu(pos);
-				return true;
-			}
-		};
-		if (shouldUseDragNDrop()) {
-			// We already check for this in the above statement
-			//noinspection NewApi
-			DynamicListView dlv = (DynamicListView) getListView();
-			dlv.setDraggerCallback(this);
-			// Reordering happens from the grip in each row; a long press on the
-			// rest of the row opens the row menu instead of being swallowed by
-			// the drag layer (the two gestures used to fight over one event).
-			dlv.setDragHandleId(R.id.dragHandle);
-			dlv.setExternalItemLongClickListener(menuOnLongClick);
-		} else {
-			getListView().setOnItemLongClickListener(menuOnLongClick);
-		}
 		if (!gotPlaylists) {
 			gotPlaylists = true;
-			getPlaylists(isPlaylist?plistName:null);
+			getPlaylists(isPlaylist ? plistName : null);
 		}
 	}
 
 	@Override
-	public void onAttach(Context activity) {
+	public void onAttach(@NonNull Context activity) {
 		super.onAttach(activity);
 		try {
 			mCallback = (ActionPlaylistBackListener) activity;
@@ -209,176 +173,237 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 	}
 
 	boolean getplaylisthreadrunning = false;
+
 	public void getPlaylists(final String which) {
 
-		if(getplaylisthreadrunning)
+		if (getplaylisthreadrunning)
 			return;
 
-		if(which == null || which.equals("CURRENT"))
-		{
-			searchTxt.setVisibility(View.GONE);
-			searchTxt.getText().clear();
-		}else{
-			searchTxt.setVisibility(View.VISIBLE);
+		getplaylisthreadrunning = true;
+		try {
+			if (which == null || which.equals("CURRENT")) {
+				if (searchTxt != null) {
+					searchTxt.setVisibility(View.GONE);
+					searchTxt.getText().clear();
+				}
+			} else if (searchTxt != null) {
+				searchTxt.setVisibility(View.VISIBLE);
+			}
+			loadPlaylists(which);
+		} finally {
+			getplaylisthreadrunning = false;
 		}
-		new Thread(new Runnable() {
+	}
+
+	/**
+	 * Builds the backing arrays for the requested level and installs them in a
+	 * fresh adapter. Runs on the calling (UI) thread; the old code wrapped the
+	 * same work in new Thread(...).run(), which never left the caller anyway.
+	 */
+	private void loadPlaylists(final String which) {
+		final boolean root = which == null;
+		if (root) // Root playlist dir.
+		{
+			isPlaylist = false;
+
+			mCallback.needPlaylistBackCallback(false, false);
+			fname = new ArrayList<>();
+			path = new ArrayList<>();
+			File f = new File(playlistDir);
+			fname.add("[ " + getResources().getString(R.string.plist_curr) + " ]");
+			path.add("CURRENT");
+			if (f.exists()) {
+				File[] files = f.listFiles();
+				if (files != null && files.length > 0) {
+					Arrays.sort(files, new FileComparator());
+					mCallback.needPlaylistBackCallback(false, false);
+					for (File file : files) {
+						if (file.isFile()) {
+							String extension = Globals.getFileExtension(file);
+							if (extension != null) {
+								if (Globals.playlistFiles.contains("*" + extension + "*")) {
+									fname.add(file.getName().substring(0, file.getName().lastIndexOf('.')));
+									path.add(file.getAbsolutePath());
+								}
+							}
+						}
+					}
+				}
+			}
+		} else { // An actual playlist
+			mCallback.needPlaylistBackCallback(true, which.equals("CURRENT"));
+			isPlaylist = true;
+			path = new ArrayList<>();
+			fname = new ArrayList<>();
+			if (which.equals("CURRENT")) // current playlist
+			{
+				if (currPlist != null) {
+					if (currPlist.size() > 0) {
+						copyPlist = false;
+						for (String xx : currPlist) {
+							path.add(xx);
+							fname.add(xx.substring(xx.lastIndexOf('/') + 1, xx.length()));
+						}
+					}
+				}
+			} else { // Another playlist
+				copyPlist = true;
+				vola = path = parsePlist(which);
+				for (String name : path) {
+					fname.add(name.substring(name.lastIndexOf('/') + 1));
+				}
+			}
+			// The "*%08x" marker only exists to give the drag adapter a stable
+			// id. Without drag support the rows keep plain paths, exactly as
+			// the pre-ICS code path did.
+			if (shouldUseDragNDrop())
+				path = Globals.normalToUuid(path);
+		}
+
+		final boolean highlight = !root && which.equals("CURRENT");
+		final boolean draggable = !root && !which.equals("CURRENT") && shouldUseDragNDrop();
+		final ArrayList<String> items = root ? fname : path;
+		installAdapter(items, highlight, draggable);
+	}
+
+	private void installAdapter(final ArrayList<String> items, final boolean highlight,
+			final boolean showHandle) {
+		if (getActivity() == null)
+			return;
+		getActivity().runOnUiThread(new Runnable() {
 			@Override
 			public void run() {
-				getplaylisthreadrunning = true;
-				ListAdapter l;
-				if (shouldUseDragNDrop()) {
-					// We alread check for this in the above statement
-					//noinspection NewApi
-					l = getPlaylists14(which);
-				} else {
-					l = getPlaylists13(which);
+				if (recycler == null || getActivity() == null)
+					return;
+				ada = new PlaylistAdapter(getActivity(), items, highlight, showHandle, rowListener);
+				recycler.setAdapter(ada);
+				if (scrollPosition >= 0) {
+					int count = ada.getItemCount();
+					if (count > 0)
+						recycler.scrollToPosition(Math.min(scrollPosition, count - 1));
+					scrollPosition = -1;
 				}
-				getActivity().runOnUiThread(new Runnable() {
-					@Override
-					public void run() {
-						setListAdapter(l);
-						if(scrollPosition>=0)
-						{
-							if(scrollPosition>=getListView().getCount())
-							{
-								scrollPosition = getListView().getCount()-1;
-							}
-							getListView().setSelection(scrollPosition);
-							scrollPosition = -1;
-						}
-					}
-				});
-				getplaylisthreadrunning = false;
+				if (searchTxt != null) {
+					if (searchTxt.getText().length() > 0)
+						ada.filter(searchTxt.getText());
+					oldSearchTxt = searchTxt.getText().toString();
+				}
 			}
-		}).run();
+		});
 	}
 
-	@RequiresApi(api = Build.VERSION_CODES.ICE_CREAM_SANDWICH)
-	public ListAdapter getPlaylists14(final String which) {
-		StableArrayAdapter fileList = null;
-		if (which == null) // Root playlist dir.
-		{
-			isPlaylist = false;
-
-			mCallback.needPlaylistBackCallback(false, false);
-			fname = new ArrayList<>();
-			path = new ArrayList<>();
-			File f = new File(playlistDir);
-			fname.add("[ " + getResources().getString(R.string.plist_curr) + " ]");
-			path.add("CURRENT");
-			if (f.exists()) {
-				File[] files = f.listFiles();
-				if (files != null && files.length > 0) {
-					Arrays.sort(files, new FileComparator());
-					mCallback.needPlaylistBackCallback(false, false);
-					for (File file : files) {
-						if (file.isFile()) {
-							String extension = Globals.getFileExtension(file);
-							if (extension != null) {
-								if (Globals.playlistFiles.contains("*" + extension + "*")) {
-									fname.add(file.getName().substring(0, file.getName().lastIndexOf('.')));
-									path.add(file.getAbsolutePath());
-								}
-							}
-						}
-					}
-				}
-			}
-			ada = fileList = new StableArrayAdapter(getActivity(), R.layout.row_menu, fname, this, false);
-			((DynamicListView) getListView()).setDragState(DynamicListView.DragState.DRAG_DISABLED);
-		} else { // An actual playlist
-			mCallback.needPlaylistBackCallback(true, which.equals("CURRENT"));
-			isPlaylist = true;
-			path = new ArrayList<>();
-			fname = new ArrayList<>();
-			if (which.equals("CURRENT")) // current playlist
-			{
-				if (currPlist != null) {
-					if (currPlist.size() > 0) {
-						copyPlist = false;
-						for (String xx : currPlist) {
-							path.add(xx);
-							fname.add(xx.substring(xx.lastIndexOf('/') + 1, xx.length()));
-						}
-					}
-				}
-			} else { // Another playlist
-				copyPlist = true;
-				vola = path = parsePlist(which);
-				for (String name : path) {
-					fname.add(name.substring(name.lastIndexOf('/') + 1));
-				}
-			}
-			path = Globals.normalToUuid(path);
-			((DynamicListView) getListView()).setDragState(which.equals("CURRENT")? DynamicListView.DragState.DRAG_DISABLED:(searchTxt.getText().toString().isEmpty()?DynamicListView.DragState.DRAG_ENABLED:DynamicListView.DragState.DRAG_WARNING));
-			ada = fileList = new StableArrayAdapter(getActivity(), R.layout.row_menu, path, this, which.equals("CURRENT"));
-			fileList.setShowDragHandle(!which.equals("CURRENT"));
-		}
-		if(ada != null)
-			ada.getFilter().filter(searchTxt.getText());
-		oldSearchTxt = searchTxt.getText().toString();
-		return fileList;
-	}
-
-	ListAdapter getPlaylists13(final String which) {
-		if (which == null) // Root playlist dir.
-		{
-			isPlaylist = false;
-			mCallback.needPlaylistBackCallback(false, false);
-			fname = new ArrayList<>();
-			path = new ArrayList<>();
-			File f = new File(playlistDir);
-			fname.add("[ " + getResources().getString(R.string.plist_curr) + " ]");
-			path.add("CURRENT");
-			if (f.exists()) {
-				File[] files = f.listFiles();
-				if (files != null && files.length > 0) {
-					Arrays.sort(files, new FileComparator());
-					mCallback.needPlaylistBackCallback(false, false);
-					for (File file : files) {
-						if (file.isFile()) {
-							String extension = Globals.getFileExtension(file);
-							if (extension != null) {
-								if (Globals.playlistFiles.contains("*" + extension + "*")) {
-									fname.add(file.getName().substring(0, file.getName().lastIndexOf('.')));
-									path.add(file.getAbsolutePath());
-								}
-							}
-						}
-					}
-				}
-			}
-		} else { // An actual playlist
-			mCallback.needPlaylistBackCallback(true, which.equals("CURRENT"));
-			isPlaylist = true;
-			path = new ArrayList<>();
-			fname = new ArrayList<>();
-			if (which.equals("CURRENT")) // current playlist
-			{
-				if (currPlist != null) {
-					if (currPlist.size() > 0) {
-						copyPlist = false;
-						for (String xx : currPlist) {
-							path.add(xx);
-							fname.add(xx.substring(xx.lastIndexOf('/') + 1, xx.length()));
-						}
-					}
-				}
-			} else { // Another playlist
-				copyPlist = true;
-				vola = path = parsePlist(which);
-				for (String name : path) {
-					fname.add(name.substring(name.lastIndexOf('/') + 1));
-				}
+	private final PlaylistAdapter.Listener rowListener = new PlaylistAdapter.Listener() {
+		@Override
+		public void onRowClick(int position) {
+			if (ada == null)
+				return;
+			int real = ada.currentToReal(position);
+			if (isPlaylist) {
+				ArrayList<String> paths = (shouldUseDragNDrop() ? Globals.uuidToNormal(path) : path);
+				if (paths == null || real < 0 || real >= paths.size())
+					return;
+				((TimidityActivity) getActivity()).selectedSong(paths, real, true, true, copyPlist);
+			} else {
+				if (real < 0 || real >= path.size())
+					return;
+				getPlaylists(plistName = path.get(real));
 			}
 		}
 
-		SearchableArrayAdapter fileList = new SearchableArrayAdapter(getActivity(), R.layout.row, fname, which!=null && which.equals("CURRENT"));
-		ada = fileList;
+		@Override
+		public void onRowMenu(int position) {
+			openMenu(position);
+		}
 
-		ada.getFilter().filter(searchTxt.getText());
-		oldSearchTxt = searchTxt.getText().toString();
-		return fileList;
+		@Override
+		public void onGripLongPress(PlaylistAdapter.VH holder) {
+			if (ada == null || dragHelper == null)
+				return;
+			if (ada.isFiltering()) {
+				Toast.makeText(getActivity(), R.string.err_reorder_search, Toast.LENGTH_SHORT).show();
+				return;
+			}
+			dragHelper.startDrag(holder);
+		}
+	};
+
+	private class DragCallback extends ItemTouchHelper.SimpleCallback {
+		DragCallback() {
+			super(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
+		}
+
+		@Override
+		public boolean isLongPressDragEnabled() {
+			// Reordering starts from the grip only; a long press on the rest of
+			// the row must open the row menu (audit G5).
+			return false;
+		}
+
+		@Override
+		public boolean isItemViewSwipeEnabled() {
+			return false;
+		}
+
+		@Override
+		public boolean canDropOver(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder current,
+				@NonNull RecyclerView.ViewHolder target) {
+			return ada != null && !ada.isFiltering();
+		}
+
+		@Override
+		public boolean onMove(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder viewHolder,
+				@NonNull RecyclerView.ViewHolder target) {
+			if (ada == null)
+				return false;
+			int from = viewHolder.getBindingAdapterPosition();
+			int to = target.getBindingAdapterPosition();
+			if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION)
+				return false;
+			ada.moveItem(from, to);
+			dragMoved = true;
+			return true;
+		}
+
+		@Override
+		public void onSwiped(@NonNull RecyclerView.ViewHolder viewHolder, int direction) {
+		}
+
+		@Override
+		public void onSelectedChanged(RecyclerView.ViewHolder viewHolder, int actionState) {
+			super.onSelectedChanged(viewHolder, actionState);
+			if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null)
+				viewHolder.itemView.setAlpha(0.85f);
+		}
+
+		@Override
+		public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder viewHolder) {
+			super.clearView(rv, viewHolder);
+			viewHolder.itemView.setAlpha(1f);
+			if (!dragMoved)
+				return;
+			dragMoved = false;
+			// Leave the touch callback before touching the .tpl.
+			rv.post(new Runnable() {
+				@Override
+				public void run() {
+					saveReordering();
+				}
+			});
+		}
+	}
+
+	public int getListPosition() {
+		if (recycler == null)
+			return 0;
+		RecyclerView.LayoutManager lm = recycler.getLayoutManager();
+		if (lm instanceof LinearLayoutManager)
+			return ((LinearLayoutManager) lm).findFirstVisibleItemPosition();
+		return 0;
+	}
+
+	public void setListPosition(int position) {
+		if (recycler != null && position >= 0)
+			recycler.scrollToPosition(position);
 	}
 
 	public ArrayList<String> parsePlist(String path) {
@@ -399,20 +424,6 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 			System.err.println("Error: " + e.getMessage());
 		}
 		return plist;
-	}
-
-	@Override
-	public void onListItemClick(ListView l, View v, int position, long id) {
-		if (isPlaylist) {
-			if(!searchTxt.getText().toString().isEmpty() && ada != null)
-			{
-				position = ada.currentToReal(position);
-			}
-			ArrayList<String> paths = (shouldUseDragNDrop() ? Globals.uuidToNormal(path) : path);
-			((TimidityActivity) getActivity()).selectedSong(paths, position, true, true, copyPlist);
-		} else {
-			getPlaylists(plistName = path.get(position));
-		}
 	}
 
 	@Override
@@ -459,7 +470,7 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 
 	public void add() {
 		if (isPlaylist) {
-			scrollPosition = getListView().getCount();
+			scrollPosition = (ada == null ? 0 : ada.getItemCount());
 			vola = parsePlist(tmpName = plistName);
 			AlertDialog.Builder builderSingle = new AlertDialog.Builder(getActivity());
 			loki = vola.size();
@@ -586,16 +597,6 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 	}
 
 	public void write() {
-		String[] needLol = null;
-
-		try {
-			new FileOutputStream(tmpName, true).close();
-		} catch (FileNotFoundException e) {
-			needLol = DocumentFileUtils.getExternalFilePaths(getActivity(), tmpName);
-		} catch (IOException e) {
-			e.printStackTrace();
-		}
-
 		// Serialise the whole playlist before touching the target: the old code
 		// truncated the live file first, so a failure midway lost it (audit G13).
 		StringBuilder body = new StringBuilder();
@@ -604,43 +605,13 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 		}
 		String content = body.toString();
 
-		if (needLol != null) {
-
-			FileWriter writer = null;
-			if (new File(tmpName).exists())
-				DocumentFileUtils.tryToDeleteFile(getActivity(), tmpName);
-
-			String probablyTheDirectory = needLol[0];
-			String probablyTheRoot = needLol[1];
-			String needRename;
-			String fileToWrite;
-			if (probablyTheDirectory.length() > 1) {
-				needRename = tmpName.substring(tmpName.indexOf(probablyTheRoot) + probablyTheRoot.length());
-				fileToWrite = probablyTheDirectory + tmpName.substring(tmpName.lastIndexOf('/'));
-			} else {
-				return;
-			}
-			try {
-				writer = new FileWriter(fileToWrite);
-			} catch (IOException e1) {
-				e1.printStackTrace();
-			}
-			if(writer == null)
-			{
-				return;
-			}
-			try {
-				writer.write(content);
-			} catch (IOException e) {
-				e.printStackTrace();
-			}
-			try {
-				writer.close();
-			} catch (IOException e) {
-				e.printStackTrace();
-			}
-			DocumentFileUtils.renameDocumentFile(getActivity(), fileToWrite, needRename);
-		} else {
+		// Always replace the playlist through a sibling .part + rename. 3.0.5
+		// first probed writability by appending to the live file; when that
+		// failed for any reason it deleted the playlist and rebuilt it through
+		// the legacy secondary-storage helper, which on modern Android writes
+		// into the wrong directory and silently loses the playlist. A write
+		// failure must leave the previous playlist intact.
+		{
 			// Write a sibling .part file, fsync it and rename it over the old
 			// playlist. rename() is atomic on one filesystem, so the target is
 			// always either the previous playlist or the complete new one.
@@ -687,6 +658,7 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 						}
 					} catch (IOException e) {
 						e.printStackTrace();
+						Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
 					}
 					if (!part.delete())
 						part.deleteOnExit();
@@ -720,13 +692,10 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 		return name;
 	}
 
-	// DynamicListCallback
-	@Override
 	public ArrayList<String> getArrayList() {
 		return path;
 	}
 
-	@Override
 	public void saveReordering() {
 		vola = Globals.uuidToNormal(path);
 		tmpName = plistName;
@@ -734,9 +703,12 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 		write();
 	}
 
-	// PlistMenuCallback
-	@Override
-	public void openMenu(final int pos) {
+	public void openMenu(final int position) {
+		int pos = position;
+		if (isPlaylist && ada != null) {
+			// Row positions are filtered positions; the menus index the full list.
+			pos = ada.currentToReal(pos);
+		}
 		if (!isPlaylist) {
 			AlertDialog.Builder builderSingle = new AlertDialog.Builder(getActivity());
 			builderSingle.setIcon(R.drawable.ic_launcher);
@@ -750,20 +722,21 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 				}
 			});
 			if (pos != 0) {
+				final int menuPos = pos;
 				builderSingle.setNeutralButton(getResources().getString(R.string.plist_del), new DialogInterface.OnClickListener() {
 
 					@Override
 					public void onClick(DialogInterface dialog, int which) {
-						AlertDialog.Builder builderDouble = new AlertDialog.Builder(getActivity()).setIcon(R.drawable.ic_launcher).setTitle(String.format(getActivity().getResources().getString(R.string.plist_del2), fname.get(pos)));
+						AlertDialog.Builder builderDouble = new AlertDialog.Builder(getActivity()).setIcon(R.drawable.ic_launcher).setTitle(String.format(getActivity().getResources().getString(R.string.plist_del2), fname.get(menuPos)));
 						builderDouble.setPositiveButton(android.R.string.yes, new DialogInterface.OnClickListener() {
 
 							@Override
 							public void onClick(DialogInterface dialog, int which) {
-								File f = new File(path.get(pos));
+								File f = new File(path.get(menuPos));
 								if (f.exists()) {
 									String[] x = null;
 									try {
-										new FileOutputStream(path.get(pos), true).close();
+										new FileOutputStream(path.get(menuPos), true).close();
 									} catch (FileNotFoundException e) {
 										x = DocumentFileUtils.getExternalFilePaths(getActivity(), f.getAbsolutePath());
 									} catch (IOException e) {
@@ -771,7 +744,7 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 									}
 
 									if (x != null) {
-										DocumentFileUtils.tryToDeleteFile(getActivity(), path.get(pos));
+										DocumentFileUtils.tryToDeleteFile(getActivity(), path.get(menuPos));
 									} else {
 										f.delete();
 									}
@@ -796,7 +769,7 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 					public void onClick(DialogInterface dialog, int which) {
 						AlertDialog.Builder alert = new AlertDialog.Builder(getActivity());
 
-						alert.setTitle(String.format(getResources().getString(R.string.plist_ren2), fname.get(pos)));
+						alert.setTitle(String.format(getResources().getString(R.string.plist_ren2), fname.get(menuPos)));
 
 						final EditText input = new EditText(getActivity());
 						input.setInputType(InputType.TYPE_CLASS_TEXT);
@@ -809,8 +782,8 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 									Toast.makeText(getActivity(), R.string.plist_bad_name, Toast.LENGTH_SHORT).show();
 									return;
 								}
-								File f = new File(path.get(pos));
-								File f2 = new File(path.get(pos).substring(0, path.get(pos).lastIndexOf(File.separator) + 1) + value + ".tpl");
+								File f = new File(path.get(menuPos));
+								File f2 = new File(path.get(menuPos).substring(0, path.get(menuPos).lastIndexOf(File.separator) + 1) + value + ".tpl");
 								if (f.exists()) {
 									if (f2.exists()) {
 										Toast.makeText(getActivity(), getResources().getString(R.string.plist_ex), Toast.LENGTH_SHORT).show();
@@ -871,6 +844,7 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 			builderSingle.show();
 		} else if (!plistName.equals("CURRENT")) {
 			scrollPosition = pos;
+			final int menuPos = pos;
 			AlertDialog.Builder builderSingle = new AlertDialog.Builder(getActivity());
 
 			builderSingle.setIcon(R.drawable.ic_launcher);
@@ -894,11 +868,7 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 				@Override
 				public void onClick(DialogInterface dialog, int which) {
 					vola = parsePlist(tmpName = plistName);
-					loki = pos;
-					if(!searchTxt.getText().toString().isEmpty() && ada != null)
-					{
-						loki = ada.currentToReal(loki);
-					}
+					loki = menuPos;
 					switch (which) {
 						case 0:
 							setItem(null, -1);
@@ -926,3 +896,4 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 		}
 	}
 }
+
