@@ -27,6 +27,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
@@ -165,11 +166,10 @@ public class SoxEffectsDialog {
 		speedSeek.setEnabled(SettingsStorage.soxEnableSpeed);
 
 		d = SettingsStorage.soxSpeedVal;
-		if (d > 0)
-		{
-			speedSeek.setProgress(nearestIndex(speedVals, d));
-			speedVal.setText(String.format(Locale.US, "%.4f",d));
-		}
+		if (d <= 0)
+			d = 1; // Unset: show unity instead of the slowest step
+		speedSeek.setProgress(nearestIndex(speedVals, d));
+		speedVal.setText(String.format(Locale.US, "%.4f", d));
 
 		speedSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
 			@Override
@@ -238,10 +238,10 @@ public class SoxEffectsDialog {
 		tempoSeek.setEnabled(SettingsStorage.soxEnableTempo);
 
 		d = SettingsStorage.soxTempoVal;
-		if (d > 0) {
-			tempoSeek.setProgress(nearestIndex(tempoVals, d));
-			tempoVal.setText(String.format(Locale.US, "%.4f",d));
-		}
+		if (d <= 0)
+			d = 1; // Unset: show unity instead of the slowest step
+		tempoSeek.setProgress(nearestIndex(tempoVals, d));
+		tempoVal.setText(String.format(Locale.US, "%.4f", d));
 
 		tempoSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
 			@Override
@@ -421,7 +421,7 @@ public class SoxEffectsDialog {
 		b.setPositiveButton(c.getResources().getString(R.string.done), new DialogInterface.OnClickListener() {
 			@Override
 			public void onClick(DialogInterface dialog, int which) {
-
+				persist(context);
 			}
 		});
 
@@ -442,29 +442,16 @@ public class SoxEffectsDialog {
 			}
 		});
 
-		b.setNeutralButton("Save CFG", new DialogInterface.OnClickListener() {
+		b.setNeutralButton(c.getResources().getString(R.string.sox_save), new DialogInterface.OnClickListener() {
 			@Override
 			public void onClick(DialogInterface dialog, int which) {
-				SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-				SharedPreferences.Editor e = prefs.edit();
-				e.putBoolean(Constants.sett_sox_speed, SettingsStorage.soxEnableSpeed);
-				e.putFloat(Constants.sett_sox_speed_val, (float) SettingsStorage.soxSpeedVal);
-				e.putBoolean(Constants.sett_sox_tempo, SettingsStorage.soxEnableTempo);
-				e.putFloat(Constants.sett_sox_tempo_val, (float) SettingsStorage.soxTempoVal);
-				e.putBoolean(Constants.sett_sox_pitch, SettingsStorage.soxEnablePitch);
-				e.putInt(Constants.sett_sox_pitch_val, SettingsStorage.soxPitchVal);
-				e.putBoolean(Constants.sett_sox_delay, SettingsStorage.soxEnableDelay);
-				e.putFloat(Constants.sett_sox_delay_valL, (float) SettingsStorage.soxDelayL);
-				e.putFloat(Constants.sett_sox_delay_valR, (float) SettingsStorage.soxDelayR);
-				e.putString(Constants.sett_sox_mancmd, SettingsStorage.soxManCmd);
-
-				e.putString(Constants.sett_sox_fullcmd, SettingsStorage.soxEffStr);
-				e.commit();
+				persist(context);
+				Toast.makeText(context, R.string.sox_saved, Toast.LENGTH_SHORT).show();
 			}
 		});
 
 		refreshCommandTxt();
-		b.setTitle("SoX Effects");
+		b.setTitle(c.getResources().getString(R.string.sett_sox));
 		b.setView(mLayout);
 		AlertDialog ddd = b.create();
 		ddd.show();
@@ -544,20 +531,34 @@ public class SoxEffectsDialog {
 				}
 			}
 		}
-		if(cmd.length() == 0)
-		{
-			cmd.append("(empty)");
-		}
-		equivCmd.setText(cmd.toString());
+		boolean empty = cmd.length() == 0;
+		equivCmd.setText(empty ? context.getString(R.string.sox_empty) : cmd.toString());
 		equivCmd.postInvalidate();
 
 		SettingsStorage.soxManCmd = manCmd.getText().toString();
-		String processed = equivCmd.getText().toString();
-		if(processed.equals("(empty)"))
-		{
-			SettingsStorage.soxEffStr =  manCmd.getText().toString();
-		}else{
-			SettingsStorage.soxEffStr =  processed+manCmd.getText().toString();
-		}
+		SettingsStorage.soxEffStr = (empty ? "" : cmd.toString()) + manCmd.getText().toString();
+	}
+
+	/**
+	 * Writes the live SoX settings to SharedPreferences. Both 完了 and
+	 * 保存 land here: before this, only the small "Save CFG" button
+	 * persisted anything, so a normal 完了 lost every change on the next
+	 * launch (they only lived in SettingsStorage).
+	 */
+	private static void persist(Context context) {
+		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+		SharedPreferences.Editor e = prefs.edit();
+		e.putBoolean(Constants.sett_sox_speed, SettingsStorage.soxEnableSpeed);
+		e.putFloat(Constants.sett_sox_speed_val, (float) SettingsStorage.soxSpeedVal);
+		e.putBoolean(Constants.sett_sox_tempo, SettingsStorage.soxEnableTempo);
+		e.putFloat(Constants.sett_sox_tempo_val, (float) SettingsStorage.soxTempoVal);
+		e.putBoolean(Constants.sett_sox_pitch, SettingsStorage.soxEnablePitch);
+		e.putInt(Constants.sett_sox_pitch_val, SettingsStorage.soxPitchVal);
+		e.putBoolean(Constants.sett_sox_delay, SettingsStorage.soxEnableDelay);
+		e.putFloat(Constants.sett_sox_delay_valL, (float) SettingsStorage.soxDelayL);
+		e.putFloat(Constants.sett_sox_delay_valR, (float) SettingsStorage.soxDelayR);
+		e.putString(Constants.sett_sox_mancmd, SettingsStorage.soxManCmd);
+		e.putString(Constants.sett_sox_fullcmd, SettingsStorage.soxEffStr);
+		e.apply();
 	}
 }

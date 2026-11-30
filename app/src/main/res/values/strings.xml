@@ -281,6 +281,9 @@
 	</string>
 	<string name="sett_sox">SoX Settings</string>
 	<string name="sett_sox_sum">Change SoX Effects</string>
+	<string name="sox_empty">(no effect)</string>
+	<string name="sox_save">Save</string>
+	<string name="sox_saved">SoX settings saved</string>
 	<string name="sett_sox_unsafe_sum">Allow unstable SoX effects/parameters</string>
 	<string name="sett_sox_unsafe">Unsafe SoX effects</string>
 	<string name="sett_sox_use_sum">Use native android player over SoX</string>

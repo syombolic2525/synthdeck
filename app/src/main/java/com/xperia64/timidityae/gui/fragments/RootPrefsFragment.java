@@ -17,6 +17,7 @@ import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
 import com.xperia64.timidityae.gui.dialogs.SoxEffectsDialog;
 import com.xperia64.timidityae.util.ObjectSerializer;
+import com.xperia64.timidityae.util.SettingsStorage;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -46,6 +47,12 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 		disp = findPreference("dsKey");
 		tplus = findPreference("tplusKey");
 		sox = findPreference("soxKey");
+		// Show the active SoX chain right on the settings row so the user can
+		// tell at a glance whether effects are in force (and which ones).
+		String soxChain = SettingsStorage.soxEffStr == null ? "" : SettingsStorage.soxEffStr.trim();
+		if (!soxChain.isEmpty()) {
+			sox.setSummary(soxChain);
+		}
 
 		//reShuffle = (CheckBoxPreference) findPreference("reShuffle");
 		//nativeMidi = (CheckBoxPreference) findPreference("nativeMidiSwitch");

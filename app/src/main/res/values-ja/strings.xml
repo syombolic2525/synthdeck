@@ -235,6 +235,9 @@
 
 	<string name="sett_sox">SoX 設定</string>
 	<string name="sett_sox_sum">SoX エフェクトを変更</string>
+	<string name="sox_empty">(エフェクトなし)</string>
+	<string name="sox_save">保存</string>
+	<string name="sox_saved">SoX 設定を保存しました</string>
 	<string name="sett_sox_unsafe_sum">不安定な SoX エフェクト/パラメータを許可します</string>
 	<string name="sett_sox_unsafe">危険な SoX エフェクト</string>
 	<string name="sett_sox_use_sum">SoX より Android 標準プレーヤーを使う</string>
