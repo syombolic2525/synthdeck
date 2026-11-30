@@ -37,6 +37,7 @@ import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentPagerAdapter;
 import androidx.core.content.ContextCompat;
 import androidx.viewpager.widget.ViewPager;
+import com.google.android.material.tabs.TabLayout;
 import androidx.viewpager.widget.ViewPager.OnPageChangeListener;
 import androidx.appcompat.app.AppCompatActivity;
 import android.text.SpannableString;
@@ -61,6 +62,7 @@ import com.xperia64.timidityae.util.DownloadTask;
 import com.xperia64.timidityae.util.FileComparator;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
+import com.xperia64.timidityae.util.ThemeController;
 import com.xperia64.timidityae.util.WavSaver;
 
 import java.io.File;
@@ -368,7 +370,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 		oldTheme = SettingsStorage.theme;
 		oldPlist = SettingsStorage.enableDragNDrop;
-		this.setTheme((SettingsStorage.theme == 1) ? androidx.appcompat.R.style.Theme_AppCompat_Light_DarkActionBar : androidx.appcompat.R.style.Theme_AppCompat);
+		// The manifest theme is the Material 3 DayNight theme; the preference
+		// only selects which side of it the whole process uses.
+		ThemeController.apply(this);
 		fromOnCreate = true;
 		super.onCreate(savedInstanceState);
 		if (savedInstanceState == null) {
@@ -432,6 +436,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 		viewPager = (ViewPager) findViewById(R.id.vp_main);
 		viewPager.setAdapter(new TimidityFragmentPagerAdapter());
+		TabLayout tabLayout = (TabLayout) findViewById(R.id.tab_main);
+		tabLayout.setupWithViewPager(viewPager);
 		viewPager.addOnPageChangeListener(new OnPageChangeListener() {
 
 			@Override

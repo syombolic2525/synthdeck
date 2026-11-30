@@ -51,11 +51,11 @@
 		android:label="@string/app_name"
 		android:largeHeap="true"
 		android:requestLegacyExternalStorage="true"
-		android:theme="@style/Theme.AppCompat">
+		android:theme="@style/Theme.TimidityAE">
 
 		<activity
 			android:name="com.xperia64.timidityae.TimidityActivity"
-			android:configChanges="uiMode|keyboard|keyboardHidden|orientation|screenSize"
+			android:configChanges="keyboard|keyboardHidden|orientation|screenSize"
 			android:exported="true"
 			android:label="@string/app_name"
 			android:launchMode="singleTask"
@@ -104,7 +104,7 @@
 
 		<activity
 			android:name="com.xperia64.timidityae.SettingsActivity"
-			android:configChanges="uiMode|keyboard|keyboardHidden|orientation|screenSize"
+			android:configChanges="keyboard|keyboardHidden|orientation|screenSize"
 			android:exported="false"
 			android:label="@string/app_name"
 			android:theme="@style/AppTheme.SettingsTheme"

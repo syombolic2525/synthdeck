@@ -35,6 +35,7 @@ import com.xperia64.timidityae.util.DocumentFileUtils;
 import com.xperia64.timidityae.util.ObjectSerializer;
 import com.xperia64.timidityae.util.SettingsStorage;
 import com.xperia64.timidityae.util.SoundfontVault;
+import com.xperia64.timidityae.util.ThemeController;
 
 
 import java.io.IOException;
@@ -66,13 +67,11 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	protected void onCreate(Bundle savedInstanceState) {
 
 		mInstance = this;
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.ECLAIR && Build.VERSION.SDK_INT < Build.VERSION_CODES.ICE_CREAM_SANDWICH) {
-			this.setTheme(androidx.appcompat.R.style.Theme_AppCompat);
-		} else {
-			this.setTheme((SettingsStorage.theme == 1) ? androidx.appcompat.R.style.Theme_AppCompat_Light_DarkActionBar : androidx.appcompat.R.style.Theme_AppCompat);
-		}
+		ThemeController.apply(this);
 		super.onCreate(savedInstanceState);
-		getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+		if (getSupportActionBar() != null) {
+			getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+		}
 
 		// Display the fragment as the main content.
 		prefs = PreferenceManager.getDefaultSharedPreferences(getBaseContext());

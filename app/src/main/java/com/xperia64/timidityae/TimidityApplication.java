@@ -14,6 +14,7 @@ import android.content.Context;
 import android.os.Build;
 
 import com.xperia64.timidityae.util.Constants;
+import com.xperia64.timidityae.util.ThemeController;
 
 /**
  * Process-wide setup. The notification channel is created here instead of on
@@ -26,6 +27,8 @@ public class TimidityApplication extends Application {
 	@Override
 	public void onCreate() {
 		super.onCreate();
+		// Resolve Light / Dark / Follow system before any activity inflates.
+		ThemeController.apply(this);
 		createPlaybackChannel(this);
 	}
 

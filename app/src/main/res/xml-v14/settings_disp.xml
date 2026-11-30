@@ -4,7 +4,7 @@
 				  android:layout_height="match_parent">
 	<PreferenceCategory android:title="@string/sett_ds">
 		<ListPreference
-			android:defaultValue="1"
+			android:defaultValue="0"
 			android:entries="@array/theme_items"
 			android:entryValues="@array/background_theme_items"
 			android:key="fbTheme"

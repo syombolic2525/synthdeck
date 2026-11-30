@@ -1,22 +1,42 @@
 <resources>
 
 	<!--
-		Base application theme, dependent on API level. This theme is replaced
-		by AppBaseTheme from res/values-vXX/styles.xml on newer devices.
-
+		Material 3 application theme. DayNight: the whole app follows the system
+		light/dark setting instead of forcing the 2011 Holo Light theme.
 	-->
-	<style name="AppBaseTheme" parent="android:Theme.Light">
-		<!--
-			Theme customizations available in newer API levels can go in
-			res/values-vXX/styles.xml, while customizations related to
-			backward-compatibility can go here.
-
-		-->
+	<style name="Theme.TimidityAE" parent="Theme.Material3.DayNight">
+		<item name="colorPrimary">@color/brand_primary</item>
+		<item name="colorOnPrimary">@color/brand_on_primary</item>
+		<item name="colorPrimaryContainer">@color/brand_primary_container</item>
+		<item name="colorOnPrimaryContainer">@color/brand_on_primary_container</item>
+		<item name="colorSecondary">@color/brand_secondary</item>
+		<item name="colorOnSecondary">@color/brand_on_secondary</item>
+		<item name="colorSecondaryContainer">@color/brand_secondary_container</item>
+		<item name="colorOnSecondaryContainer">@color/brand_on_secondary_container</item>
+		<item name="android:colorBackground">@color/brand_surface</item>
+		<item name="colorOnBackground">@color/brand_on_surface</item>
+		<item name="colorSurface">@color/brand_surface</item>
+		<item name="colorOnSurface">@color/brand_on_surface</item>
+		<item name="colorSurfaceVariant">@color/brand_surface_variant</item>
+		<item name="colorOnSurfaceVariant">@color/brand_on_surface_variant</item>
+		<item name="colorOutline">@color/brand_outline</item>
+		<item name="colorError">@color/brand_error</item>
+		<item name="colorOnError">@color/brand_on_error</item>
+		<!-- Draw the system bars in the surface colour instead of the 2011
+		     primary-dark blue, and pick icon colours that stay legible. -->
+		<item name="android:statusBarColor">?attr/colorSurface</item>
+		<item name="android:navigationBarColor">?attr/colorSurface</item>
+		<item name="android:windowLightStatusBar">@bool/window_light_bars</item>
+		<item name="android:windowLightNavigationBar">@bool/window_light_bars</item>
 	</style>
 
-	<!-- Application theme. -->
-	<style name="AppTheme" parent="AppBaseTheme">
-		<!-- All customizations that are NOT specific to a particular API-level can go here. -->
+	<!-- Legacy aliases used by the manifest and a few 2016 call sites. -->
+	<style name="AppBaseTheme" parent="Theme.TimidityAE"/>
+	<style name="AppTheme" parent="AppBaseTheme"/>
+
+	<!-- Settings is a full-screen preference list with its own toolbar. -->
+	<style name="AppTheme.SettingsTheme" parent="Theme.TimidityAE">
+		<item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
 	</style>
 
 </resources>

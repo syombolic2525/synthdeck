@@ -83,7 +83,7 @@ public class SettingsStorage {
 		return new File(base, "TimidityAE");
 	}
 	public static boolean firstRun;
-	public static int theme; // 1 = Light, 2 = Dark
+	public static int theme; // 0 = Follow system, 1 = Light, 2 = Dark
 	public static boolean showHiddenFiles;
 	public static String homeFolder;
 	public static String dataFolder;
@@ -145,8 +145,9 @@ public class SettingsStorage {
 
 		prefs = PreferenceManager.getDefaultSharedPreferences(c);
 		firstRun = prefs.getBoolean(Constants.sett_first_run, true);
-		// The light theme is broken below ICS it seems.
-		theme = parseIntPref(Constants.sett_theme, 1);
+		// Material 3 DayNight handles both sides, so the only sane default is
+		// to follow the device setting.
+		theme = parseIntPref(Constants.sett_theme, 0);
 		showHiddenFiles = prefs.getBoolean(Constants.sett_show_hidden_files, false);
 		homeFolder = prefs.getString(Constants.sett_home_folder, Environment.getExternalStorageDirectory().getAbsolutePath());
 		// App-private default: /sdcard/Android/data/<pkg>/files/TimidityAE/ needs no

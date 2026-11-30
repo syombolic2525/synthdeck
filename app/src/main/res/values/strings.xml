@@ -238,10 +238,12 @@
 
 	<!-- Arrays -->
 	<string-array name="theme_items">
+		<item>Follow system</item>
 		<item>Light</item>
 		<item>Dark</item>
 	</string-array>
 	<string-array name="background_theme_items">
+		<item>0</item>
 		<item>1</item>
 		<item>2</item>
 	</string-array>
@@ -475,5 +477,15 @@
 		<item>80. Mute Triangle</item>
 		<item>81. Open Triangle</item>
 	</string-array>
+
+	<!-- Accessibility labels for the transport controls. -->
+	<string name="previous">Previous track</string>
+	<string name="next">Next track</string>
+	<string name="rewind">Rewind</string>
+	<string name="fast_forward">Fast forward</string>
+	<string name="play_pause">Play or pause</string>
+	<string name="stop">Stop</string>
+	<string name="shuffle">Shuffle</string>
+	<string name="repeat">Repeat mode</string>
 
 </resources>

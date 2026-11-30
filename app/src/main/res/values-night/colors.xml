@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+	<!-- Dark counterparts of the brand palette (values/colors.xml). -->
+	<color name="listSelection">#FF44474E</color>
+
+	<color name="brand_primary">#A8C7FA</color>
+	<color name="brand_on_primary">#062E6F</color>
+	<color name="brand_primary_container">#0842A0</color>
+	<color name="brand_on_primary_container">#D3E3FD</color>
+	<color name="brand_secondary">#7FCFFF</color>
+	<color name="brand_on_secondary">#003353</color>
+	<color name="brand_secondary_container">#004A6F</color>
+	<color name="brand_on_secondary_container">#C8E6FF</color>
+	<color name="brand_surface">#1A1C1E</color>
+	<color name="brand_on_surface">#E3E2E6</color>
+	<color name="brand_surface_variant">#43474E</color>
+	<color name="brand_on_surface_variant">#C3C7CF</color>
+	<color name="brand_outline">#8D9199</color>
+	<color name="brand_error">#FFB4AB</color>
+	<color name="brand_on_error">#690005</color>
+
+</resources>
