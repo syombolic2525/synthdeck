@@ -17,12 +17,14 @@ import android.net.Uri;
 import android.os.AsyncTask;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.widget.AdapterView;
-import android.widget.AdapterView.OnItemLongClickListener;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ListView;
 import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.ItemTouchHelper;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
@@ -49,14 +51,16 @@ import java.util.Locale;
  * {@code .sfark.exe} extension is no longer hidden by the file filter, and
  * entries can be reordered/enabled without a crash.</p>
  */
-public class SoundfontDialog implements OnItemLongClickListener, FileBrowserDialogListener,
-		SoundfontArrayAdapter.SoundfontArrayAdapterListener {
+public class SoundfontDialog implements FileBrowserDialogListener,
+		SoundfontAdapter.Listener {
 
 	private ArrayList<String> sfList;
 	private ArrayList<String> tmpList = new ArrayList<>();
 	private Context context;
 	private Activity activity;
-	private ListView mList;
+	private RecyclerView mList;
+	private SoundfontAdapter sfAdapter;
+	private ItemTouchHelper dragHelper;
 	private SoundfontDialogListener mCallback;
 	private AlertDialog dialog;
 
@@ -72,10 +76,13 @@ public class SoundfontDialog implements OnItemLongClickListener, FileBrowserDial
 		activity = c;
 		mCallback = sl;
 		AlertDialog.Builder b = new AlertDialog.Builder(context);
-		LinearLayout mLayout = (LinearLayout) f.inflate(R.layout.list, null);
-		mList = (ListView) mLayout.findViewById(android.R.id.list);
-
-		refreshList();
+		LinearLayout mLayout = (LinearLayout) f.inflate(R.layout.sf_list, null);
+		mList = (RecyclerView) mLayout.findViewById(R.id.sfRecycler);
+		mList.setLayoutManager(new LinearLayoutManager(context));
+		sfAdapter = new SoundfontAdapter(context, sfList, this);
+		mList.setAdapter(sfAdapter);
+		dragHelper = new ItemTouchHelper(new DragCallback());
+		dragHelper.attachToRecyclerView(mList);
 		b.setView(mLayout);
 		b.setCancelable(false);
 		b.setTitle(c.getResources().getString(R.string.sf_man));
@@ -108,10 +115,7 @@ public class SoundfontDialog implements OnItemLongClickListener, FileBrowserDial
 	}
 
 	private void refreshList() {
-		if (mList == null) return;
-		SoundfontArrayAdapter fileList = new SoundfontArrayAdapter(this, context, sfList);
-		mList.setAdapter(fileList);
-		mList.setOnItemLongClickListener(this);
+		if (sfAdapter != null) sfAdapter.notifyDataSetChanged();
 	}
 
 	private void showAddChooser() {
@@ -369,8 +373,8 @@ public class SoundfontDialog implements OnItemLongClickListener, FileBrowserDial
 	}
 
 	@Override
-	public boolean onItemLongClick(AdapterView<?> arg0, View arg1, final int arg2, long arg3) {
-		if (arg2 < 0 || arg2 >= sfList.size()) return true;
+	public void onRowLongPress(final int position) {
+		if (position < 0 || position >= sfList.size()) return;
 		final String[] options = new String[]{
 				context.getString(R.string.sf_rem2),
 				context.getString(R.string.sf_move_up),
@@ -379,29 +383,29 @@ public class SoundfontDialog implements OnItemLongClickListener, FileBrowserDial
 		};
 		new AlertDialog.Builder(context)
 				.setIcon(R.drawable.ic_launcher)
-				.setTitle(SoundfontVault.prettyName(context, sfList.get(arg2)))
+				.setTitle(SoundfontVault.prettyName(context, sfList.get(position)))
 				.setItems(options, new DialogInterface.OnClickListener() {
 					@Override
 					public void onClick(DialogInterface d, int which) {
 						switch (which) {
 							case 0:
-								sfList.remove(arg2);
+								sfList.remove(position);
 								break;
 							case 1:
-								if (arg2 > 0) {
-									String item = sfList.remove(arg2);
-									sfList.add(arg2 - 1, item);
+								if (position > 0) {
+									String item = sfList.remove(position);
+									sfList.add(position - 1, item);
 								}
 								break;
 							case 2:
-								if (arg2 < sfList.size() - 1) {
-									String item = sfList.remove(arg2);
-									sfList.add(arg2 + 1, item);
+								if (position < sfList.size() - 1) {
+									String item = sfList.remove(position);
+									sfList.add(position + 1, item);
 								}
 								break;
 							case 3:
-								String cur = sfList.get(arg2);
-								sfList.set(arg2, cur.startsWith("#") ? cur.substring(1) : "#" + cur);
+								String cur = sfList.get(position);
+								sfList.set(position, cur.startsWith("#") ? cur.substring(1) : "#" + cur);
 								break;
 						}
 						refreshList();
@@ -409,11 +413,65 @@ public class SoundfontDialog implements OnItemLongClickListener, FileBrowserDial
 				})
 				.setNegativeButton(android.R.string.cancel, null)
 				.show();
-		return true;
 	}
 
 	@Override
-	public void setSFEnabled(int position, boolean enable) {
+	public void onEnabledChanged(int position, boolean enabled) {
+		setSFEnabled(position, enabled);
+	}
+
+	@Override
+	public void onGripLongPress(SoundfontAdapter.VH holder) {
+		if (dragHelper != null) dragHelper.startDrag(holder);
+	}
+
+	private class DragCallback extends ItemTouchHelper.SimpleCallback {
+		DragCallback() {
+			super(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
+		}
+
+		@Override
+		public boolean isLongPressDragEnabled() {
+			// Only the grip starts a drag; a long press on the row must still
+			// open the entry menu.
+			return false;
+		}
+
+		@Override
+		public boolean isItemViewSwipeEnabled() {
+			return false;
+		}
+
+		@Override
+		public boolean onMove(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder viewHolder,
+				@NonNull RecyclerView.ViewHolder target) {
+			if (sfAdapter == null) return false;
+			int from = viewHolder.getBindingAdapterPosition();
+			int to = target.getBindingAdapterPosition();
+			if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false;
+			sfAdapter.moveItem(from, to);
+			return true;
+		}
+
+		@Override
+		public void onSwiped(@NonNull RecyclerView.ViewHolder viewHolder, int direction) {
+		}
+
+		@Override
+		public void onSelectedChanged(RecyclerView.ViewHolder viewHolder, int actionState) {
+			super.onSelectedChanged(viewHolder, actionState);
+			if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null)
+				viewHolder.itemView.setAlpha(0.85f);
+		}
+
+		@Override
+		public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder viewHolder) {
+			super.clearView(rv, viewHolder);
+			viewHolder.itemView.setAlpha(1f);
+		}
+	}
+
+	private void setSFEnabled(int position, boolean enable) {
 		if (position < 0 || position >= sfList.size()) return;
 		String pos = sfList.get(position);
 		if (pos.startsWith("#") && enable) {
