@@ -737,7 +737,7 @@ public final class SoundfontVault {
 	 * directive form ("source x.cfg", "%font x.sf2 0 0") and the GUS element
 	 * form ("0 %font x.sf2 0 0", "0 x.pat"). Numeric arguments are skipped.
 	 */
-	static List<String> referencedFiles(String text) {
+	public static List<String> referencedFiles(String text) {
 		ArrayList<String> out = new ArrayList<>();
 		if (text == null) return out;
 		for (String line : text.split("\r?\n")) {

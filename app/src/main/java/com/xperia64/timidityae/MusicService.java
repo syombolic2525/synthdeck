@@ -118,7 +118,8 @@ public class MusicService extends MediaSessionService {
 	}
 
 	public class MusicBinder extends Binder {
-		MusicService getService() {
+		/** Public so the instrumented tests can reach the service instance. */
+		public MusicService getService() {
 			return MusicService.this;
 		}
 	}
