@@ -312,11 +312,24 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public void yetAnotherInit() {
-		needInit = SettingsStorage.initialize(TimidityActivity.this);
-		readyForInit();
-		if (fileFrag != null) {
-			fileFrag.refresh();
-		}
+		// First-run setup creates the data folders and rewrites a few
+		// preferences: disk writes. Run it on a worker, then continue on main.
+		new Thread(new Runnable() {
+			@Override
+			public void run() {
+				final boolean need = SettingsStorage.initialize(TimidityActivity.this);
+				runOnUiThread(new Runnable() {
+					@Override
+					public void run() {
+						needInit = need;
+						readyForInit();
+						if (fileFrag != null) {
+							fileFrag.refresh();
+						}
+					}
+				});
+			}
+		}, "settings-init").start();
 	}
 
 	@TargetApi(23)
@@ -360,7 +373,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		// library, so the old absolute-path dlopen() (which failed whenever
 		// extractNativeLibs=false moved the .so into the APK) is gone.
 		try {
-			System.loadLibrary("timidityplusplus");
+			// Prewarm already loaded it off the main thread; loading again still
+			// re-resolves the .so path, which is a disk stat.
+			if (!TimidityApplication.timidityLoaded) System.loadLibrary("timidityplusplus");
 			Globals.libLoaded = true;
 		} catch (UnsatisfiedLinkError e) {
 			Log.e("Bad:", "Cannot load timidityplusplus", e);
@@ -368,7 +383,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 
 		try {
-			System.loadLibrary("soxhelper");
+			if (!TimidityApplication.soxLoaded) System.loadLibrary("soxhelper");
 		} catch (UnsatisfiedLinkError e) {
 			Log.e("Bad:", "Cannot load soxhelper");
 			SettingsStorage.nativeMedia = true;
@@ -560,11 +575,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	public void initCallback() {
 		if (Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
 			List<UriPermission> permissions = getContentResolver().getPersistedUriPermissions();
-			int trueExt = 0;
-			for (File f : getExternalFilesDirs(null)) {
-				if (f != null)
-					trueExt++;
-			}
+			// getExternalFilesDirs() stats every mounted volume; the startup
+			// worker already probed them (TimidityApplication.prewarm()).
+			int trueExt = SettingsStorage.getExternalVolumeCount(this);
 			if (permissions.isEmpty() && SettingsStorage.shouldExtStorageNag && trueExt > 1) {
 				new AlertDialog.Builder(this).setTitle("SD Card Access").setCancelable(false).setMessage("Would you like to give Timidity AE write access to your external sd card? This is recommended if you're converting files or would like to place Timidity AE's data directory there. Problems may occur if a directory other than the root of your SD card is selected.").setPositiveButton("Yes", new OnClickListener() {
 
@@ -605,7 +618,24 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	public void initCallback2() {
 		// SAF-backed SoundFonts are only valid for the lifetime of a process,
 		// so the generated config is rebuilt right before every engine start.
-		SettingsStorage.refreshCfg(this);
+		// Resolving SAF descriptors and writing the cfg reads the disk, so it
+		// runs on a worker and the engine start resumes on the UI thread.
+		final Context appContext = getApplicationContext();
+		new Thread(new Runnable() {
+			@Override
+			public void run() {
+				SettingsStorage.refreshCfg(appContext);
+				runOnUiThread(new Runnable() {
+					@Override
+					public void run() {
+						finishInitCallback();
+					}
+				});
+			}
+		}, "timidity-cfg-refresh").start();
+	}
+
+	private void finishInitCallback() {
 		// Dropping library entries silently is what made the old build look
 		// like it had "forgotten" a SoundFont folder. Say something instead.
 		int skippedSf = com.xperia64.timidityae.util.SoundfontVault.getLastSkippedCount();
@@ -627,6 +657,112 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		handleIntentData(getIntent());
 	}
 
+	/**
+	 * An incoming file:// VIEW intent used to list, stat and sort the whole
+	 * folder on the UI thread. The scan runs on a worker; only the toast,
+	 * stop() and the playback start stay on main.
+	 */
+	private void scanFileIntent(final String data) {
+		new Thread(new Runnable() {
+			@Override
+			public void run() {
+				if (!new File(data).exists()) {
+					runOnUiThread(new Runnable() {
+						@Override
+						public void run() {
+							Toast.makeText(TimidityActivity.this, getResources().getString(R.string.srv_fnf), Toast.LENGTH_SHORT).show();
+						}
+					});
+					return;
+				}
+				final String dir = data.substring(0, data.lastIndexOf('/') + 1);
+				final ArrayList<String> files = new ArrayList<>();
+				final int position = collectSongs(new File(dir), data, files);
+				runOnUiThread(new Runnable() {
+					@Override
+					public void run() {
+						finishFileIntent(dir, files, position);
+					}
+				});
+			}
+		}, "timidity-intent-scan").start();
+	}
+
+	/** @return index of matchPath in files, -1 when absent, -2 when unreadable. */
+	private static int collectSongs(File dir, String matchPath, ArrayList<String> files) {
+		if (!dir.exists() || !dir.isDirectory()) return -2;
+		File[] filesz = dir.listFiles();
+		if (filesz == null) return -2;
+		Arrays.sort(filesz, new FileComparator());
+		int position = -1;
+		for (File ff : filesz) {
+			if (ff != null && ff.isFile() && Globals.hasSupportedExtension(ff)) {
+				if (ff.getPath().equals(matchPath)) position = files.size();
+				files.add(ff.getPath());
+			}
+		}
+		return position;
+	}
+
+	private void finishFileIntent(String dir, ArrayList<String> files, int position) {
+		if (position == -2) return;
+		if (position == -1) {
+			Toast.makeText(this, getResources().getString(R.string.intErr1), Toast.LENGTH_SHORT).show();
+			return;
+		}
+		stop();
+		if (fileFrag != null) {
+			fileFrag.getDir(dir);
+		} else {
+			fileFragDir = dir;
+		}
+		if (serviceStarted) {
+			System.out.println("Service is started");
+			selectedSong(files, position, true, false, true);
+		} else {
+			System.out.println("Service is dead");
+			queuedPlist = files;
+			queuedPosition = position;
+		}
+	}
+
+	/** Copies a content:// share into the cache on a worker, then plays it. */
+	private void importContentIntent(final Uri uri) {
+		String name = null;
+		Cursor cursor = null;
+		try {
+			cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null);
+			if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+		} finally {
+			if (cursor != null) cursor.close();
+		}
+		final String filename = name;
+		final String cacheDir = Globals.getExternalCacheDir(this).getAbsolutePath();
+		try {
+			InputStream input = getContentResolver().openInputStream(uri);
+			if (input == null) return;
+			File dest = new File(cacheDir + '/' + filename);
+			if (dest.exists()) dest.delete();
+			OutputStream output = new FileOutputStream(dest);
+			byte[] buffer = new byte[4096];
+			int count;
+			while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+			output.close();
+			input.close();
+		} catch (IOException e) {
+			e.printStackTrace();
+			return;
+		}
+		final ArrayList<String> files = new ArrayList<>();
+		final int position = collectSongs(new File(cacheDir + '/'), cacheDir + '/' + filename, files);
+		runOnUiThread(new Runnable() {
+			@Override
+			public void run() {
+				finishFileIntent(cacheDir, files, position);
+			}
+		});
+	}
+
 	public void handleIntentData(Intent in) {
 		if (in.getData() != null) {
 			String data;
@@ -634,46 +770,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				System.out.println("We have data! "+data);
 				serviceStarted = isMyServiceRunning(MusicService.class);
 				if (in.getData().getScheme().equals("file")) {
-					if (new File(data).exists()) {
-						File f = new File(data.substring(0, data.lastIndexOf('/') + 1));
-						if (f.exists() && f.isDirectory() && f.listFiles() != null) {
-							ArrayList<String> files = new ArrayList<>();
-							int position = -1;
-							int goodCounter = 0;
-							File[] filesz = f.listFiles();
-							Arrays.sort(filesz, new FileComparator());
-							for (File ff : filesz) {
-								if (ff != null && ff.isFile()) {
-									if (Globals.hasSupportedExtension(ff)) {
-										files.add(ff.getPath());
-										if (ff.getPath().equals(data))
-											position = goodCounter;
-										goodCounter++;
-									}
-								}
-							}
-							if (position == -1)
-								Toast.makeText(this, getResources().getString(R.string.intErr1), Toast.LENGTH_SHORT).show();
-							else {
-								stop();
-								if (fileFrag != null) {
-									fileFrag.getDir(data.substring(0, data.lastIndexOf('/') + 1));
-								} else {
-									fileFragDir = data.substring(0, data.lastIndexOf('/') + 1);
-								}
-								if (serviceStarted) {
-									System.out.println("Service is started");
-									selectedSong(files, position, true, false, true);
-								} else {
-									System.out.println("Service is dead");
-									queuedPlist = files;
-									queuedPosition = position;
-								}
-							}
-						}
-					} else {
-						Toast.makeText(this, getResources().getString(R.string.srv_fnf), Toast.LENGTH_SHORT).show();
-					}
+					scanFileIntent(data);
 				} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.FROYO && in.getData().getScheme().equals("http") || in.getData().getScheme().equals("https")) {
 					if (!data.endsWith("/")) {
 						if (!Globals.getExternalCacheDir(this).exists()) {
@@ -688,72 +785,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 					// TODO: Better hereustics on content:// type
 				} else if (in.getData().getScheme().equals("content") && (data.contains("downloads") || data.contains("audio"))) {
-					String filename = null;
-					Cursor cursor = null;
-					try {
-						cursor = this.getContentResolver().query(in.getData(), new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null);
-						if (cursor != null && cursor.moveToFirst()) {
-							filename = cursor.getString(0);
+					final Uri contentUri = in.getData();
+					new Thread(new Runnable() {
+						@Override
+						public void run() {
+							importContentIntent(contentUri);
 						}
-					} finally {
-						if (cursor != null)
-							cursor.close();
-					}
-					try {
-						InputStream input = getContentResolver().openInputStream(in.getData());
-						if (new File(Globals.getExternalCacheDir(this).getAbsolutePath() + '/' + filename).exists()) {
-							new File(Globals.getExternalCacheDir(this).getAbsolutePath() + '/' + filename).delete();
-						}
-						OutputStream output = new FileOutputStream(Globals.getExternalCacheDir(this).getAbsolutePath() + '/' + filename);
-
-						byte[] buffer = new byte[4096];
-						int count;
-						while ((count = input.read(buffer)) != -1) {
-							output.write(buffer, 0, count);
-						}
-						output.close();
-					} catch (IOException e) {
-						e.printStackTrace();
-						return;
-					}
-
-					File f = new File(Globals.getExternalCacheDir(this).getAbsolutePath() + '/');
-					if (f.exists()) {
-						if (f.isDirectory()) {
-							ArrayList<String> files = new ArrayList<>();
-							int position = -1;
-							int goodCounter = 0;
-							File[] filesz = f.listFiles();
-							Arrays.sort(filesz, new FileComparator());
-							for (File ff : filesz) {
-								if (ff != null && ff.isFile()) {
-									if (Globals.hasSupportedExtension(ff)) {
-										files.add(ff.getPath());
-										if (ff.getPath().equals(Globals.getExternalCacheDir(this).getAbsolutePath() + '/' + filename))
-											position = goodCounter;
-										goodCounter++;
-									}
-								}
-							}
-							if (position == -1)
-								Toast.makeText(this, getResources().getString(R.string.intErr1), Toast.LENGTH_SHORT).show();
-							else {
-								stop();
-								if (fileFrag != null) {
-									fileFrag.getDir(Globals.getExternalCacheDir(this).getAbsolutePath());
-								} else {
-									fileFragDir = (Globals.getExternalCacheDir(this).getAbsolutePath());
-								}
-								if (serviceStarted) {
-									selectedSong(files, position, true, false, true);
-								} else {
-									queuedPlist = files;
-									queuedPosition = position;
-								}
-							}
-						}
-					}
-
+					}, "timidity-intent-import").start();
 				} else {
 
 					Toast.makeText(this, getResources().getString(R.string.intErr2) + " (" + in.getData().getScheme() + " " + data + ")", Toast.LENGTH_SHORT).show();

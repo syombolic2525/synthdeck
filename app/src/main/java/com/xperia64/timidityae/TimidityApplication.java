@@ -15,7 +15,12 @@ import android.os.Build;
 import android.os.StrictMode;
 
 import com.xperia64.timidityae.util.Constants;
+import com.xperia64.timidityae.util.SettingsStorage;
+import com.xperia64.timidityae.util.SoundfontVault;
 import com.xperia64.timidityae.util.ThemeController;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Process-wide setup. The notification channel is created here instead of on
@@ -25,9 +30,17 @@ import com.xperia64.timidityae.util.ThemeController;
  */
 public class TimidityApplication extends Application {
 
+	/** Set once the native libraries are actually loaded by prewarm(). */
+	static volatile boolean timidityLoaded;
+	static volatile boolean soxLoaded;
+
 	@Override
 	public void onCreate() {
 		super.onCreate();
+		// Warm the disk-backed state before the first activity frame; see
+		// prewarm(). StrictMode is installed afterwards on purpose: a miss
+		// only means the old behaviour returns for that one launch.
+		prewarm();
 		// Resolve Light / Dark / Follow system before any activity inflates.
 		ThemeController.apply(this);
 		installDynamicColor();
@@ -35,6 +48,56 @@ public class TimidityApplication extends Application {
 		createPlaybackChannel(this);
 	}
 
+	/**
+	 * Cold start used to read the disk on the main thread four times: the
+	 * settings XML (theme, then the whole settings model), the volume stat
+	 * behind getExternalFilesDir(), and one native-library probe per
+	 * System.loadLibrary call. All of that runs on a worker here and the
+	 * main thread waits for it with a short cap, so the same work no longer
+	 * happens inside an activity or fragment frame.
+	 */
+	private void prewarm() {
+		final CountDownLatch warmed = new CountDownLatch(1);
+		Thread worker = new Thread(new Runnable() {
+			@Override
+			public void run() {
+				try {
+					android.content.SharedPreferences prefs =
+							SettingsStorage.prefs(TimidityApplication.this);
+					// getDefaultSharedPreferences() only starts the load; forcing one
+					// read waits for the XML parse here instead of in the first activity.
+					prefs.getAll();
+					// Second preferences file read by the SoundFont library picker.
+					SoundfontVault.getLibraryLabel(TimidityApplication.this);
+					// Caches the app-specific external dir (volume stat).
+					SettingsStorage.getDefaultDataRoot(TimidityApplication.this);
+					// External-volume count used by the SD-card nag.
+					SettingsStorage.probeExternalVolumeCount(TimidityApplication.this);
+				} catch (Throwable ignored) {
+				}
+				try {
+					System.loadLibrary("timidityplusplus");
+					timidityLoaded = true;
+				} catch (Throwable ignored) {
+				}
+				try {
+					System.loadLibrary("soxhelper");
+					soxLoaded = true;
+				} catch (Throwable ignored) {
+				}
+				warmed.countDown();
+			}
+		}, "timidity-prewarm");
+		worker.start();
+		try {
+			// Long enough for the native libraries on a cold debug build; the
+			// same work would otherwise happen on the activity's thread.
+			warmed.await(4000, TimeUnit.MILLISECONDS);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+	}
+	
 	/**
 	 * Debug builds record main-thread disk I/O and leaked closeables in
 	 * logcat instead of crashing, so the Phase 6 "no I/O on the UI thread"
@@ -87,4 +150,3 @@ public class TimidityApplication extends Application {
 		nm.createNotificationChannel(channel);
 	}
 }
-

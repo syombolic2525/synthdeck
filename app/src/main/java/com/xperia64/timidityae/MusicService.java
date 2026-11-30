@@ -929,28 +929,106 @@ public class MusicService extends MediaSessionService {
 		}
 	}
 
-	@SuppressLint("NewApi")
-	public String handleMetadata(String fileName) {
-		MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+	/** Metadata + artwork for one song, resolved on a worker thread. */
+	private static final class SongInfo {
+		String title;
+		Bitmap art;
+		boolean exists;
+	}
+	
+	private final java.util.concurrent.ExecutorService metadataExecutor =
+			java.util.concurrent.Executors.newSingleThreadExecutor();
+	
+	private static String baseName(String path) {
+		int slash = path.lastIndexOf('/');
+		return slash < 0 ? path : path.substring(slash + 1);
+	}
+	
+	/**
+	 * Opens the song on the metadata worker: MediaMetadataRetriever, the
+	 * artwork decode and the File.exists() check are all disk I/O. The
+	 * caller waits for the answer because the notification and the Media3
+	 * session need the title synchronously; the wait is capped so a wedged
+	 * decoder cannot hang playback forever.
+	 */
+	private SongInfo loadSongInfo(final String fileName) {
+		java.util.concurrent.Future<SongInfo> future = metadataExecutor.submit(
+				new java.util.concurrent.Callable<SongInfo>() {
+			@Override
+			public SongInfo call() {
+				SongInfo info = new SongInfo();
+				info.exists = new File(fileName).exists();
+				MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+				try {
+					String title = null;
+					try {
+						mmr.setDataSource(fileName);
+						title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+					} catch (RuntimeException ignored) {
+					}
+					info.title = (title == null || title.isEmpty()) ? baseName(fileName) : title;
+					info.art = decodeArt(mmr, fileName);
+				} catch (Throwable ignored) {
+					info.title = baseName(fileName);
+				} finally {
+					// Audit C11: the retriever was never released; one fd leaked per song.
+					try {
+						mmr.release();
+					} catch (Exception ignored) {
+					}
+				}
+				return info;
+			}
+			});
 		try {
-			String tmpTitle;
-			try {
-				mmr.setDataSource(fileName);
-				tmpTitle = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
-			} catch (RuntimeException e) {
-				tmpTitle = null;
-			}
-			if (tmpTitle == null || tmpTitle.isEmpty()) {
-				tmpTitle = fileName.substring(fileName.lastIndexOf('/') + 1);
-			}
-			setupMediaArtAndWidget(fileName, mmr);
-			return tmpTitle;
-		} finally {
-			// Audit C11: the retriever was never released; one fd leaked per song.
-			try {
-				mmr.release();
-			} catch (Exception ignored) {}
+			return future.get(2500, java.util.concurrent.TimeUnit.MILLISECONDS);
+		} catch (Exception e) {
+			future.cancel(true);
+			SongInfo fallback = new SongInfo();
+			fallback.title = baseName(fileName);
+			// Unknown; let the engine report a missing file instead of
+			// statting it on the calling thread.
+			fallback.exists = true;
+			Log.w("MusicService", "metadata load failed for " + fileName, e);
+			return fallback;
 		}
+	}
+	
+	/** Embedded picture first, then the usual sidecar names. */
+	private Bitmap decodeArt(MediaMetadataRetriever mmr, String fileName) {
+		Bitmap art = null;
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.GINGERBREAD_MR1) {
+			try {
+				byte[] embedded = mmr.getEmbeddedPicture();
+				if (embedded != null) art = decodeScaledArt(embedded);
+			} catch (Exception ignored) {
+			}
+		}
+		if (art != null) return art;
+		int slash = fileName.lastIndexOf('/');
+		String dir = slash < 0 ? "" : fileName.substring(0, slash + 1);
+		String[] candidates = { fileName + ".jpg", dir + "folder.jpg", dir + "AlbumArt.jpg" };
+		for (String path : candidates) {
+			if (new File(path).exists()) {
+				try {
+					art = decodeScaledArt(path);
+				} catch (RuntimeException ignored) {
+				}
+				if (art != null) return art;
+			}
+		}
+		return null;
+	}
+	
+	/** Widget artwork for the song that is now current. */
+	private void updateWidgetArt() {
+		if (!shouldDoWidget) return;
+		Intent intent = new Intent(this, TimidityAEWidgetProvider.class);
+		intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
+		widgetIds = AppWidgetManager.getInstance(getApplication()).getAppWidgetIds(
+				new ComponentName(getApplication(), TimidityAEWidgetProvider.class));
+		intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.onlyart", true);
+		AppBroadcast.send(getApplicationContext(), intent);
 	}
 
 	public void play() {
@@ -972,16 +1050,23 @@ public class MusicService extends MediaSessionService {
 					songIndex = realSongNumber = currSongNumber;
 				}
 
-				Intent outgoingIntent = new Intent();
-				outgoingIntent.setAction(Constants.ta_rec);
-				outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_update_art);
-				AppBroadcast.send(getApplicationContext(), outgoingIntent);
-
 				final String fileName = playList.get(songIndex);
-				currTitle = handleMetadata(fileName);
+			// Title, artwork and the existence check are disk I/O. The worker
+			// does them and this thread only waits for the result, so neither
+			// the retriever nor a stat runs on the UI thread.
+			SongInfo info = loadSongInfo(fileName);
+			currTitle = info.title;
+			Globals.currArt = info.art;
+			updateWidgetArt();
+			// Only now is the artwork for this song in Globals.currArt, so the
+			// "refresh the art" broadcast belongs here, not before the load.
+			Intent outgoingIntent = new Intent();
+			outgoingIntent.setAction(Constants.ta_rec);
+			outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_update_art);
+			AppBroadcast.send(getApplicationContext(), outgoingIntent);
 				shouldAdvance = true;
 				paused = false;
-				final int x = JNIHandler.play(fileName);
+			final int x = JNIHandler.play(fileName, info.exists);
 				if (x != 0) {
 					toastErrorCode(x);
 
@@ -1391,56 +1476,4 @@ public class MusicService extends MediaSessionService {
 		return s;
 	}
 
-	@SuppressLint("NewApi")
-	public void setupMediaArtAndWidget(String fileName, MediaMetadataRetriever mmr) {
-		Globals.currArt = null;
-		boolean goodart = false;
-		if (Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.GINGERBREAD_MR1) // Please work
-		{
-			try {
-
-				byte[] art = mmr.getEmbeddedPicture();
-				if (art != null) {
-					Globals.currArt = decodeScaledArt(art);
-					goodart = Globals.currArt != null;
-				}
-			} catch (Exception ignored) {}
-		}
-		if (!goodart) {
-			String goodPath = fileName + ".jpg";
-			if (new File(goodPath).exists()) {
-				try {
-					Globals.currArt = decodeScaledArt(goodPath);
-				} catch (RuntimeException ignored) {}
-			} else {
-				goodPath = fileName.substring(0, fileName.lastIndexOf('/') + 1) + "folder.jpg";
-				if (new File(goodPath).exists()) {
-					try {
-						Globals.currArt = decodeScaledArt(goodPath);
-					} catch (RuntimeException ignored) {
-					}
-				} else {
-					// Try albumart.jpg
-					goodPath = fileName.substring(0, fileName.lastIndexOf('/') + 1) + "AlbumArt.jpg";
-					if (new File(goodPath).exists()) {
-						try {
-							Globals.currArt = decodeScaledArt(goodPath);
-						} catch (RuntimeException ignored) {
-						}
-					}
-				}
-			}
-		}
-		if (shouldDoWidget) {
-			Intent intent = new Intent(this, TimidityAEWidgetProvider.class);
-			intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
-			// Use an array and EXTRA_APPWIDGET_IDS instead of AppWidgetManager.EXTRA_APPWIDGET_ID,
-			// since it seems the onUpdate() is only fired on that:
-			widgetIds = AppWidgetManager.getInstance(getApplication()).getAppWidgetIds(new ComponentName(getApplication(), TimidityAEWidgetProvider.class));
-
-			// intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-			intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.onlyart", true);
-			AppBroadcast.send(getApplicationContext(), intent);
-		}
-	}
 }

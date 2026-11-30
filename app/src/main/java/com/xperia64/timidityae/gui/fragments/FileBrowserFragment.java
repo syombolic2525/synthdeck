@@ -80,8 +80,8 @@ public class FileBrowserFragment extends ListFragment {
 			currPath = getArguments().getString(Constants.currFoldKey);
 		if (currPath == null)
 			currPath = Environment.getExternalStorageDirectory().getAbsolutePath();
-		else if (!new File(currPath).exists())
-			currPath = Environment.getExternalStorageDirectory().getAbsolutePath();
+		// Existence and readability are probed by the worker scan (scanDir);
+		// doing it here was a disk stat on the main thread per fragment.
 	}
 
 	@Override
@@ -143,13 +143,8 @@ public class FileBrowserFragment extends ListFragment {
 	 */
 	public void getDir(String dirPath) {
 		if (dirPath == null) return;
-		if (dirPath.matches(Globals.repeatedSeparatorString) && !new File(dirPath).canRead()) {
-			return;
-		}
-		if (!new File(dirPath).canRead() && (dirPath.toLowerCase(Locale.US).equals("/storage/emulated") || dirPath.toLowerCase(Locale.US).equals("/storage/emulated/"))) {
-			getDir(new File(dirPath).getParent());
-			return;
-		}
+		// The readability probes are disk access: scanDir() does them on the
+		// worker and returns null for a folder that cannot be listed.
 		currPath = dirPath;
 		final String requested = dirPath;
 		final Activity activity = mActivity;
@@ -193,6 +188,15 @@ public class FileBrowserFragment extends ListFragment {
 	private static Listing scanDir(String currPath) {
 		File f = new File(currPath);
 		if (!f.exists()) return null;
+		if (!f.canRead()) {
+			// /storage/emulated is not listable on modern Android; its parent is.
+			if (currPath.toLowerCase(Locale.US).equals("/storage/emulated")
+					|| currPath.toLowerCase(Locale.US).equals("/storage/emulated/")) {
+				String parentPath = f.getParent();
+				if (parentPath != null) return scanDir(parentPath);
+			}
+			return null;
+		}
 		Listing out = new Listing();
 		File[] files = f.listFiles();
 		if (files != null && files.length > 0) {

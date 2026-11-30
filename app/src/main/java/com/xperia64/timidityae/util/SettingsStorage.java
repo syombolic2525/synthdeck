@@ -89,6 +89,31 @@ public class SettingsStorage {
 		return root;
 	}
 	public static boolean firstRun;
+
+	/**
+	 * Number of app-specific external volumes, cached for the process. The
+	 * probe behind getExternalFilesDirs() stats every mounted volume, so it
+	 * runs on the startup worker (see TimidityApplication.prewarm()) and the
+	 * activity only reads the cached value.
+	 */
+	private static volatile int externalVolumeCount = 0;
+	public static int getExternalVolumeCount(Context c) {
+		if (externalVolumeCount > 0) return externalVolumeCount;
+		return probeExternalVolumeCount(c);
+	}
+	public static int probeExternalVolumeCount(Context c) {
+		int count = 0;
+		if (c != null) {
+			try {
+				for (File f : c.getExternalFilesDirs(null)) {
+					if (f != null) count++;
+				}
+			} catch (Exception ignored) {
+			}
+		}
+		if (count > 0) externalVolumeCount = count;
+		return count;
+	}
 	public static int theme; // 0 = Follow system, 1 = Light, 2 = Dark
 	public static boolean showHiddenFiles;
 	public static String homeFolder;
@@ -113,6 +138,22 @@ public class SettingsStorage {
 	public static boolean freeInsts = true;
 	public static boolean isTV;
 	public static boolean enableDragNDrop = true;
+
+	/**
+	 * One process-wide settings instance. The framework re-resolves the
+	 * preferences path (a disk stat) on every getDefaultSharedPreferences()
+	 * call, so callers share the instance warmed on the prewarm thread.
+	 */
+	private static volatile SharedPreferences cachedPrefs;
+
+	public static SharedPreferences prefs(Context c) {
+		SharedPreferences p = cachedPrefs;
+		if (p == null) {
+			p = PreferenceManager.getDefaultSharedPreferences(c.getApplicationContext());
+			cachedPrefs = p;
+		}
+		return p;
+	}
 
 	public static boolean soxEnableSpeed = false;
 	public static double soxSpeedVal = -1;
@@ -149,7 +190,7 @@ public class SettingsStorage {
 
 	public static void reloadSettings(Activity c, AssetManager assets) {
 
-		prefs = PreferenceManager.getDefaultSharedPreferences(c);
+		prefs = prefs(c);
 		firstRun = prefs.getBoolean(Constants.sett_first_run, true);
 		// Material 3 DayNight handles both sides, so the only sane default is
 		// to follow the device setting.
@@ -586,7 +627,7 @@ public class SettingsStorage {
 	public static ArrayList<String> getSoundfontList(Context c) {
 		ArrayList<String> out = new ArrayList<>();
 		try {
-			SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(c);
+			SharedPreferences p = prefs(c);
 			String raw = p.getString(Constants.sett_soundfonts, null);
 			if (raw == null || raw.isEmpty()) return out;
 			Object o = ObjectSerializer.deserialize(raw);

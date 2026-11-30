@@ -93,7 +93,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		});
 
 		// Display the fragment as the main content.
-		prefs = PreferenceManager.getDefaultSharedPreferences(getBaseContext());
+		prefs = com.xperia64.timidityae.util.SettingsStorage.prefs(this);
 		mFragmentManager = getSupportFragmentManager();
 		FragmentTransaction mFragmentTransaction = mFragmentManager.beginTransaction();
 		mFragmentTransaction.replace(android.R.id.content, new RootPrefsFragment());

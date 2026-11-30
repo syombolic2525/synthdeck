@@ -141,7 +141,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 
 	private void browseFiles() {
 		tmpList = new ArrayList<>();
-		String start = android.preference.PreferenceManager.getDefaultSharedPreferences(activity)
+		String start = com.xperia64.timidityae.util.SettingsStorage.prefs(activity)
 				.getString("defaultPath", android.os.Environment.getExternalStorageDirectory().getPath());
 		new FileBrowserDialog().create(0, Globals.fontFiles, SoundfontDialog.this, activity,
 				activity.getLayoutInflater(), false, start,

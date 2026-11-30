@@ -594,13 +594,22 @@ public class JNIHandler {
 	private static Thread playThread;
 
 	public static int play(final String songTitle) {
+		return play(songTitle, new File(songTitle).exists());
+	}
+
+	/**
+	 * @param exists the result of a File.exists() the caller already computed
+	 *        on a worker thread. MusicService resolves it on its metadata
+	 *        worker so the UI thread never stats the song itself.
+	 */
+	public static int play(final String songTitle, boolean exists) {
 		// Log the format the play path will actually use. The field still holds
 		// the previous song's value here, which made every MIDI line read
 		// "fmt=FMT_MEDIAPLAYER" even when TiMidity++ was about to play it.
 		Log.i(TAG, "play(" + songTitle + ") state=" + state
-				+ " exists=" + new File(songTitle).exists()
+				+ " exists=" + exists
 				+ " fmt=" + Globals.determineFormat(songTitle));
-		if (new File(songTitle).exists()) {
+		if (exists) {
 			if (state == STATE_IDLE) {
 
 				state = STATE_LOADING;

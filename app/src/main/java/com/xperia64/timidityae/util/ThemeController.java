@@ -11,7 +11,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import androidx.appcompat.app.AppCompatDelegate;
-import androidx.preference.PreferenceManager;
 
 /**
  * Maps the historical "Light / Dark" preference onto Android's night mode so a
@@ -35,7 +34,7 @@ public final class ThemeController {
 
 	/** Reads the stored preference without loading the whole settings model. */
 	public static int read(Context context) {
-		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+		SharedPreferences prefs = SettingsStorage.prefs(context);
 		try {
 			return Integer.parseInt(prefs.getString(Constants.sett_theme, "0"));
 		} catch (NumberFormatException e) {
@@ -69,13 +68,13 @@ public final class ThemeController {
 	/** Dynamic colour is on unless the user turned it off; only Android 12+ can do it. */
 	public static boolean isDynamicColor(Context context) {
 		if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return false;
-		return PreferenceManager.getDefaultSharedPreferences(context)
+		return SettingsStorage.prefs(context)
 				.getBoolean(sett_dynamic_color, true);
 	}
 
 	/** Pure black surfaces instead of the usual dark grey. */
 	public static boolean isAmoled(Context context) {
-		return PreferenceManager.getDefaultSharedPreferences(context)
+		return SettingsStorage.prefs(context)
 				.getBoolean(sett_amoled, false);
 	}
 
