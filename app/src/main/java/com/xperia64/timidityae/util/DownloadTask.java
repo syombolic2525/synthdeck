@@ -15,6 +15,7 @@ import android.os.AsyncTask;
 import android.os.PowerManager;
 import android.widget.Toast;
 
+import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.TimidityActivity;
 
 import java.io.File;
@@ -137,7 +138,7 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 		dismissDialog();
 		if (result != null) {
 			deletePartialFile();
-			Toast.makeText(context, "Download error: " + result, Toast.LENGTH_LONG).show();
+			Toast.makeText(context, context.getString(R.string.err_download, result), Toast.LENGTH_LONG).show();
 		} else if (context instanceof TimidityActivity) {
 			((TimidityActivity) context).downloadFinished(theUrl, theFilename);
 		}

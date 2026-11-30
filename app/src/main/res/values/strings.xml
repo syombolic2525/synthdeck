@@ -2,6 +2,9 @@
 <resources>
 
 	<string name="app_name">Timidity AE</string>
+	<string name="tab_files">Files</string>
+	<string name="tab_player">Player</string>
+	<string name="tab_playlists">Playlists</string>
 	<string name="action_settings">Settings</string>
 	<string name="action_help">Help</string>
 	<string name="action_quit">Quit</string>
@@ -147,6 +150,17 @@
 	<string name="sf_browse_files">Browse files…</string>
 	<string name="sf_scanning">Scanning the SoundFont folder…</string>
 	<string name="sf_library_empty">No usable SoundFonts found in that folder</string>
+	<string name="sf_entry_size">%1$.1f MB</string>
+	<string name="sf_entry_size_kb">%1$d KB</string>
+	<plurals name="sf_entry_presets">
+		<item quantity="one">%1$d preset</item>
+		<item quantity="other">%1$d presets</item>
+	</plurals>
+	<plurals name="sf_entry_banks">
+		<item quantity="one">%1$d bank</item>
+		<item quantity="other">%1$d banks</item>
+	</plurals>
+	<string name="sf_entry_details">%1$s (%2$s)</string>
 	<string name="sf_unsupported_format">SF3/SFZ/DLS need the FluidSynth engine, which is not part of this build yet. Use SF2 or sfArk for now.</string>
 	<string name="sf_move_up">Move up</string>
 	<string name="sf_move_down">Move down</string>
@@ -159,6 +173,20 @@
 	<string name="sf_rem">Remove Soundfont</string>
 	<string name="sf_rem2">Remove</string>
 	<string name="sf_com">Really remove %s from cfg?</string>
+	<string name="sf_extract_title">Extract sfArk?</string>
+	<string name="sf_extract_msg">%1$s must be extracted. Extract to %2$s?</string>
+	<string name="sf_delete_archive_title">Delete sfArk?</string>
+	<string name="sf_delete_archive_msg">Delete %1$s?</string>
+	<string name="sf_extract_error">Could not extract the sfArk archive</string>
+	<string name="err_audiotrack">Could not start audio output. Try a smaller buffer size in Settings.</string>
+	<string name="err_load_file">Could not load file: %1$s</string>
+	<string name="err_reorder_search">Clear the search box before reordering</string>
+	<string name="err_is_directory">This is a folder, not a file</string>
+	<string name="err_not_loaded">TiMidity is not loaded. Check that timidity.cfg is valid.</string>
+	<string name="saver_wrote">Saved %1$s</string>
+	<string name="err_download">Download failed: %1$s</string>
+	<string name="cfg_path_null">The configuration folder is not set</string>
+	<string name="cfg_sf_null">The SoundFont list is empty</string>
 	<string name="yes">Yes</string>
 	<string name="no">No</string>
 	<string name="helpt">Timidity AE Help</string>

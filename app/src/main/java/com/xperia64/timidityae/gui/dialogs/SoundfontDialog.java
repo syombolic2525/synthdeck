@@ -194,8 +194,23 @@ public class SoundfontDialog implements OnItemLongClickListener, FileBrowserDial
 		final boolean[] checked = new boolean[entries.size()];
 		for (int i = 0; i < entries.size(); i++) {
 			SoundfontVault.Entry e = entries.get(i);
-			String size = e.size > 0 ? String.format(Locale.US, " (%.1f MB)", e.size / (1024.0 * 1024.0)) : "";
-			labels[i] = e.relativePath + size;
+			StringBuilder extra = new StringBuilder();
+			if (e.size > 0) {
+				if (e.size < 1024L * 1024L) {
+					extra.append(context.getString(R.string.sf_entry_size_kb,
+						Math.max(1, e.size / 1024L)));
+				} else {
+					extra.append(context.getString(R.string.sf_entry_size, e.size / (1024.0 * 1024.0)));
+				}
+			}
+			if (e.presets > 0) {
+				if (extra.length() > 0) extra.append(", ");
+				boolean cfg = e.name.toLowerCase(Locale.US).endsWith(".cfg");
+				int id = cfg ? R.plurals.sf_entry_banks : R.plurals.sf_entry_presets;
+				extra.append(context.getResources().getQuantityString(id, e.presets, e.presets));
+			}
+			labels[i] = extra.length() == 0 ? e.relativePath
+					: context.getString(R.string.sf_entry_details, e.relativePath, extra.toString());
 			checked[i] = sfList.contains(e.uri);
 		}
 		new AlertDialog.Builder(context)
@@ -249,8 +264,8 @@ public class SoundfontDialog implements OnItemLongClickListener, FileBrowserDial
 		String name = path.substring(path.lastIndexOf('/') + 1);
 		AlertDialog.Builder be = new AlertDialog.Builder(context);
 		be.setCancelable(false);
-		be.setTitle("Extract sfArk?");
-		be.setMessage(String.format("%s must be extracted. Extract to %s?", name,
+		be.setTitle(context.getString(R.string.sf_extract_title));
+		be.setMessage(context.getString(R.string.sf_extract_msg, name,
 				target.substring(target.lastIndexOf('/') + 1)));
 		be.setNegativeButton(context.getResources().getString(android.R.string.cancel),
 				new DialogInterface.OnClickListener() {
@@ -309,7 +324,7 @@ public class SoundfontDialog implements OnItemLongClickListener, FileBrowserDial
 					tmpList.add(target);
 					askDeleteArchive(path);
 				} else {
-					Toast.makeText(context, "Error extracting sfArk", Toast.LENGTH_SHORT).show();
+					Toast.makeText(context, context.getString(R.string.sf_extract_error), Toast.LENGTH_SHORT).show();
 					ignore();
 				}
 			}
@@ -320,8 +335,8 @@ public class SoundfontDialog implements OnItemLongClickListener, FileBrowserDial
 	private void askDeleteArchive(final String path) {
 		AlertDialog.Builder bee = new AlertDialog.Builder(context);
 		bee.setCancelable(false);
-		bee.setTitle("Delete sfArk?");
-		bee.setMessage(String.format("Delete %s?", path.substring(path.lastIndexOf('/') + 1)));
+		bee.setTitle(context.getString(R.string.sf_delete_archive_title));
+		bee.setMessage(context.getString(R.string.sf_delete_archive_msg, path.substring(path.lastIndexOf('/') + 1)));
 		bee.setNegativeButton(context.getResources().getString(android.R.string.cancel), null);
 		bee.setPositiveButton(context.getResources().getString(android.R.string.ok),
 				new DialogInterface.OnClickListener() {

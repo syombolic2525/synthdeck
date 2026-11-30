@@ -32,6 +32,8 @@ import android.graphics.drawable.BitmapDrawable;
 import android.os.Build;
 import androidx.annotation.RequiresApi;
 import android.util.AttributeSet;
+
+import com.xperia64.timidityae.R;
 import android.util.DisplayMetrics;
 import android.view.MotionEvent;
 import android.view.View;
@@ -168,7 +170,7 @@ public class DynamicListView extends ListView {
 						return true;
 					}else if(dragState == DRAG_WARNING)
 					{
-						Toast.makeText(getContext(), "Clear search text before reordering", Toast.LENGTH_SHORT).show();
+						Toast.makeText(getContext(), getContext().getString(R.string.err_reorder_search), Toast.LENGTH_SHORT).show();
 						return false;
 					}
 					return false;

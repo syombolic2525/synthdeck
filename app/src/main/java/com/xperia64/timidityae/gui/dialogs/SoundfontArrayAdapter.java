@@ -17,7 +17,8 @@ import android.widget.ArrayAdapter;
 import android.widget.CompoundButton;
 import android.widget.CompoundButton.OnCheckedChangeListener;
 import android.widget.TextView;
-import android.widget.ToggleButton;
+
+import com.google.android.material.materialswitch.MaterialSwitch;
 
 import com.xperia64.timidityae.R;
 
@@ -53,7 +54,7 @@ class SoundfontArrayAdapter extends ArrayAdapter<String> {
 			view = inflater.inflate(R.layout.row_check, null);
 			viewHolder = new SoundfontHolder();
 			viewHolder.name = (TextView) view.findViewById(R.id.checkText);
-			viewHolder.b = (ToggleButton) view.findViewById(R.id.sfSwitch);
+			viewHolder.b = (MaterialSwitch) view.findViewById(R.id.sfSwitch);
 
 			view.setTag(viewHolder);
 		} else {
@@ -86,6 +87,6 @@ class SoundfontArrayAdapter extends ArrayAdapter<String> {
 	private static class SoundfontHolder {
 
 		TextView name;
-		ToggleButton b;
+		MaterialSwitch b;
 	}
 }

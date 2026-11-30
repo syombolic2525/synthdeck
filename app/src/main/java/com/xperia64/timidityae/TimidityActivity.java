@@ -665,7 +665,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						downloadTask.execute(in.getData().toString(), in.getData().getLastPathSegment());
 						in.setData(null);
 					} else {
-						Toast.makeText(this, "This is a directory, not a file", Toast.LENGTH_SHORT).show();
+						Toast.makeText(this, getString(R.string.err_is_directory), Toast.LENGTH_SHORT).show();
 					}
 
 					// TODO: Better hereustics on content:// type
@@ -1048,7 +1048,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	public void selectedSong(ArrayList<String> files, int songNumber, boolean begin, boolean fromPlaylist, boolean copyPlist) {
 		if (!Globals.hasSupportedExtension(files.get(songNumber))) {
-			Toast.makeText(this, "Error: Timidity is not loaded. Please make sure the config is valid.", Toast.LENGTH_LONG).show();
+			Toast.makeText(this, getString(R.string.err_not_loaded), Toast.LENGTH_LONG).show();
 			return;
 		}
 		this.fromPlaylist = fromPlaylist;
@@ -1276,7 +1276,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public class TimidityFragmentPagerAdapter extends FragmentPagerAdapter {
-		final String[] pages = {"Files", "Player", "Playlists"};
+		final String[] pages = {getString(R.string.tab_files), getString(R.string.tab_player),
+			getString(R.string.tab_playlists)};
 
 		TimidityFragmentPagerAdapter() {
 			super(getSupportFragmentManager());

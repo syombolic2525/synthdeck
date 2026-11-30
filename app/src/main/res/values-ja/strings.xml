@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+	<!-- Partial Japanese translation: anything not listed here falls back to
+	     the English default, so new strings never block a release. -->
+	<string name="action_settings">設定</string>
+	<string name="tab_files">ファイル</string>
+	<string name="tab_player">プレーヤー</string>
+	<string name="tab_playlists">プレイリスト</string>
+	<string name="action_help">ヘルプ</string>
+	<string name="action_quit">終了</string>
+
+	<string name="soundfont">サウンドフォントを選択</string>
+	<string name="soundfont2">サウンドフォントを管理</string>
+	<string name="dynex_alert1">WAV に変換</string>
+	<string name="dynex_alert1_msg">MIDI/MOD ファイルを WAV に書き出します。\n設定で「ネイティブ MIDI」をオフにしてください。\n注意: WAV ファイルは大きくなります。</string>
+	<string name="warning">警告</string>
+	<string name="dynex_alert2_msg">WAV ファイルを上書きしますか？</string>
+	<string name="cancel">キャンセル</string>
+
+	<string name="sett_file">ファイルブラウザ</string>
+	<string name="sett_shf">隠しファイルを表示</string>
+	<string name="sett_shf_sum">「.」で始まるファイルとフォルダを表示します</string>
+	<string name="sett_shv">動画ファイルを表示</string>
+	<string name="sett_shv_sum">.mp4 と .3gp の音声を表示して再生します</string>
+	<string name="sett_brows4fb">既定のフォルダを選択</string>
+	<string name="sett_brows4fb_sum">ファイルブラウザのホームフォルダを選択します</string>
+	<string name="sett_fbpath">既定のフォルダを直接編集</string>
+	<string name="sett_nm">ネイティブ MIDI</string>
+	<string name="sett_nm_sum">Android 標準の MIDI 再生を使います</string>
+	<string name="sett_rate">サンプリングレート</string>
+	<string name="sett_rate_sum">サンプリングレート (Hz)</string>
+	<string name="sett_chan">オーディオチャンネル</string>
+	<string name="sett_chan_sum">オーディオのチャンネル数</string>
+	<string name="sett_buff">オーディオバッファサイズ</string>
+	<string name="sett_buff_sum">音切れが起きるときは値を大きくしてください (既定 192000)</string>
+	<string name="sett_title">Timidity AE の設定</string>
+	<string name="sett_ds">表示設定</string>
+	<string name="sett_ds_sum">表示とファイルブラウザの設定</string>
+	<string name="sett_theme">テーマ</string>
+	<string name="sett_theme_sum">アプリのテーマ</string>
+	<string name="sett_plus">TiMidity++ 設定</string>
+	<string name="sett_plus_sum">TiMidity++ の設定 (再生が止まることがあります)</string>
+	<string name="sett_dat">データ設定</string>
+	<string name="sett_resf">既定のサウンドフォントを再インストール</string>
+	<string name="sett_resf_sum">8Rock11e.sf2 を Timidity AE のデータフォルダに再展開します</string>
+	<string name="sett_resf_q">既定のサウンドフォントを再インストールしますか？</string>
+	<string name="sett_resf_q_sum">数分かかることがあります。</string>
+	<string name="sett_resf_err">既定のサウンドフォントを展開できませんでした</string>
+	<string name="sett_mancfg">手動の設定ファイルを使う</string>
+	<string name="sett_mancfg_sum">手動で作成した timidity.cfg を使います</string>
+	<string name="sett_sil">無音を保持</string>
+	<string name="sett_sil_sum">曲頭の無音をスキップせずに保持します</string>
+	<string name="sett_unload">音色をアンロード</string>
+	<string name="sett_unload_sum">曲ごとに音色をアンロードします (推奨)</string>
+	<string name="sett_res">既定のリサンプリング方式</string>
+	<string name="sett_res_sum">サンプリングレートを変換するアルゴリズム</string>
+	<string name="sett_bits">オーディオビット深度</string>
+	<string name="sett_bits_sum">サンプルあたりのビット数</string>
+	<string name="sett_ddir">データフォルダを選択</string>
+	<string name="sett_ddir_sum">Timidity AE のシステムフォルダを選択します</string>
+	<string name="sett_mandir">データフォルダを直接入力</string>
+	<string name="sett_mandir_sum">Timidity AE のシステムフォルダを直接入力します</string>
+	<string name="sett_other">その他の設定</string>
+	<string name="sett_kpw">途中までの変換を保持</string>
+	<string name="sett_kpw_sum">中途半端な WAV ファイルを削除せずに保持します</string>
+	<string name="sett_defback">標準の戻るボタンを使う</string>
+	<string name="sett_defback_sum">戻るボタンで Android 標準の動作をします</string>
+	<string name="sett_compcfg">設定ファイルを圧縮</string>
+	<string name="sett_compcfg_sum">独自の MIDI 設定ファイルを圧縮します</string>
+	<string name="sett_lolrw">ストレージ書き込み権限を要求</string>
+	<string name="sett_lolrw_sum">Timidity がアクセスするフォルダを変更します\nSD カードのルートを選択してください</string>
+	<string name="sett_lolnag">起動時に外部 SD カードの権限を確認</string>
+	<string name="sett_lolnag_sum">起動時に外部 SD カードの書き込み権限がなければ要求します</string>
+	<string name="sett_reshuff">プレイリストを再シャッフル</string>
+	<string name="sett_reshuff_sum">シャッフルモードの切り替え時にプレイリストを再シャッフルします</string>
+	<string name="sett_fancy_plist">ドラッグ＆ドロップで並べ替え</string>
+	<string name="sett_fancy_plist_sum">プレイリスト項目をドラッグ＆ドロップで並べ替えます</string>
+
+	<string name="intErr1">ファイルが見つからないか、対応していない形式です</string>
+	<string name="intErr2">未対応のプロトコルです。Timidity AE はストリーミングに対応していません</string>
+	<string name="refreshfld">フォルダを更新</string>
+	<string name="refreshpls">プレイリストを更新</string>
+	<string name="refreshcon">更新</string>
+	<string name="homefld">ホームフォルダ</string>
+	<string name="homecon">ホーム</string>
+	<string name="view">表示を切り替え</string>
+	<string name="viewcon">表示</string>
+	<string name="playback">再生オプション</string>
+	<string name="playbackcon">再生</string>
+	<string name="add">項目を追加</string>
+	<string name="addcon">追加</string>
+	<string name="tcfg_error">設定を読み込めませんでした。一部の形式は利用できません (%d)</string>
+	<string name="mop">TiMidity++ 操作</string>
+	<string name="mop_up">キー +</string>
+	<string name="mop_down">キー -</string>
+	<string name="mop_fast">速く</string>
+	<string name="mop_slow">遅く</string>
+	<string name="mop_vplus">発音数 +</string>
+	<string name="mop_vminus">発音数 -</string>
+	<string name="mop_resamp">リサンプリング方式</string>
+	<string name="mop_tempo">テンポ: %2$d BPM (%1$d%%)</string>
+	<string name="mop_pitch">ピッチ: %s</string>
+	<string name="mop_voice">発音数: %1$d/%2$d</string>
+	<string name="mop_export">WAV に書き出す</string>
+
+	<string name="trk_dinst">既定の音色</string>
+	<string name="trk_dvol">既定の音量</string>
+	<string name="trk_inst">音色</string>
+	<string name="trk_vol">音量</string>
+	<string name="trk_form">%1$s トラック %2$d  プログラム: %3$d  音量: %4$d</string>
+	<string name="trk_drum">ドラム</string>
+	<string name="trk_inst2">音色</string>
+	<string name="trk_form2">トラック %d の設定</string>
+
+	<string name="srv_fnf">ファイルが見つかりません</string>
+	<string name="srv_loading">読み込み中です</string>
+	<string name="srv_unk">不明なエラー: %d</string>
+
+	<string name="fb_chfi">ファイルを選択</string>
+	<string name="fb_chfo">フォルダを選択</string>
+	<string name="done">完了</string>
+	<string name="fb_fold">このフォルダ</string>
+	<string name="fb_cread">読み取れません！</string>
+	<string name="fb_add">追加しました</string>
+
+	<string name="plist_save2">プレイリストを名前を付けて保存…</string>
+	<string name="plist_save">保存</string>
+	<string name="plist_mod">プレイリストを編集</string>
+	<string name="plist_del">削除</string>
+	<string name="plist_del2">%s を削除しますか？</string>
+	<string name="plist_ren">名前を変更</string>
+	<string name="plist_ren2">%s の名前を変更</string>
+	<string name="plist_ex">プレイリストは既に存在します</string>
+	<string name="plist_pnf">プレイリストが見つかりません</string>
+	<string name="plist_modit">プレイリスト項目を編集</string>
+	<string name="plist_addcs">再生中の曲を追加…</string>
+	<string name="plist_adds">曲を追加…</string>
+	<string name="plist_addf">フォルダを追加…</string>
+	<string name="plist_addft">フォルダツリーを追加…</string>
+	<string name="plist_ds">プレイリストから削除</string>
+	<string name="plist_addcsh">再生中の曲をここに追加…</string>
+	<string name="plist_addsh">曲をここに追加…</string>
+	<string name="plist_addfh">フォルダをここに追加…</string>
+	<string name="plist_addfth">フォルダツリーをここに追加…</string>
+	<string name="plist_addto">プレイリストに追加</string>
+	<string name="plist_curr">現在のプレイリスト</string>
+	<string name="plist_crea">新しいプレイリストを作成</string>
+
+	<string name="extract">展開中…</string>
+	<string name="extract_sum">8Rock11e.sf2 を展開中…</string>
+	<string name="extract_def">8Rock11e.sf2 を使うには、上の「サウンドフォントを選択」から設定に再追加してください</string>
+	<string name="invalidbuff">バッファサイズが不正です。最小値に戻します</string>
+	<string name="invalidfold">無効なフォルダです</string>
+	<string name="restart">変更を反映するにはアプリを再起動してください</string>
+
+	<string name="sf_man">サウンドフォントを管理</string>
+	<string name="sf_not_in_place">%1$d 個のサウンドフォントを直接読み込めませんでした (%2$s)。サウンドフォントフォルダをコピーなしで使うには「すべてのファイルへのアクセス」を許可してください。</string>
+	<string name="sf_library">サウンドフォントフォルダ</string>
+	<string name="sf_browse_files">ファイルを参照…</string>
+	<string name="sf_scanning">サウンドフォントフォルダを検索中…</string>
+	<string name="sf_library_empty">このフォルダに使えるサウンドフォントがありません</string>
+	<string name="sf_entry_size">%1$.1f MB</string>
+	<string name="sf_entry_size_kb">%1$d KB</string>
+	<plurals name="sf_entry_presets">
+		<item quantity="one">%1$d プリセット</item>
+		<item quantity="other">%1$d プリセット</item>
+	</plurals>
+	<plurals name="sf_entry_banks">
+		<item quantity="one">%1$d バンク</item>
+		<item quantity="other">%1$d バンク</item>
+	</plurals>
+	<string name="sf_entry_details">%1$s (%2$s)</string>
+	<string name="sf_unsupported_format">SF3/SFZ/DLS には FluidSynth エンジンが必要ですが、このビルドにはまだ含まれていません。今は SF2 か sfArk をお使いください。</string>
+	<string name="sf_move_up">上へ移動</string>
+	<string name="sf_move_down">下へ移動</string>
+	<string name="sf_toggle">有効 / 無効</string>
+	<string name="sf_library_sum">自分のサウンドフォントフォルダ (SF2、sfArk、cfg)。ファイルは移動されず、その場で読み込まれます。</string>
+	<string name="sf_allfiles">すべてのファイルへのアクセス (任意)</string>
+	<string name="sf_allfiles_sum">エンジンがサウンドフォントを通常のパスで開けるようになります。なくても動作します。フォルダを選んでください。</string>
+	<string name="sf_allfiles_on">許可済み</string>
+	<string name="sf_allfiles_off">未許可</string>
+	<string name="sf_rem">サウンドフォントを削除</string>
+	<string name="sf_rem2">削除</string>
+	<string name="sf_com">%s を cfg から削除しますか？</string>
+	<string name="sf_extract_title">sfArk を展開しますか？</string>
+	<string name="sf_extract_msg">%1$s は展開が必要です。%2$s に展開しますか？</string>
+	<string name="sf_delete_archive_title">sfArk を削除しますか？</string>
+	<string name="sf_delete_archive_msg">%1$s を削除しますか？</string>
+	<string name="sf_extract_error">sfArk を展開できませんでした</string>
+	<string name="err_audiotrack">オーディオ出力を開始できませんでした。設定でバッファサイズを小さくしてください。</string>
+	<string name="err_load_file">ファイルを読み込めませんでした: %1$s</string>
+	<string name="err_reorder_search">並べ替える前に検索ボックスを空にしてください</string>
+	<string name="err_is_directory">これはファイルではなくフォルダです</string>
+	<string name="err_not_loaded">TiMidity が読み込まれていません。timidity.cfg が正しいか確認してください。</string>
+	<string name="saver_wrote">%1$s を保存しました</string>
+	<string name="err_download">ダウンロードに失敗しました: %1$s</string>
+	<string name="cfg_path_null">設定フォルダが指定されていません</string>
+	<string name="cfg_sf_null">サウンドフォントのリストが空です</string>
+	<string name="yes">はい</string>
+	<string name="no">いいえ</string>
+
+	<string name="sett_sox">SoX 設定</string>
+	<string name="sett_sox_sum">SoX エフェクトを変更</string>
+	<string name="sett_sox_unsafe_sum">不安定な SoX エフェクト/パラメータを許可します</string>
+	<string name="sett_sox_unsafe">危険な SoX エフェクト</string>
+	<string name="sett_sox_use_sum">SoX より Android 標準プレーヤーを使う</string>
+	<string name="sett_sox_use">ネイティブメディアプレーヤー</string>
+	<string name="sop_sp">速度変化 (倍率)</string>
+	<string name="sop_tp">テンポ変化 (倍率)</string>
+	<string name="sop_pc">ピッチ変化 (セント)</string>
+	<string name="sop_cd">チャンネル遅延 (L, R 秒)</string>
+	<string name="sop_equiv_title">同等の SoX コマンド:</string>
+	<string name="sop_add_title">追加の SoX エフェクト:</string>
+	<string name="plist_search">曲を検索</string>
+	<string name="help_root">ヘルプを見たい項目を選んでください:</string>
+	<string name="sett_vol_sum">Timidity のマスター増幅</string>
+	<string name="sett_vol">増幅</string>
+
+	<string name="previous">前の曲</string>
+	<string name="next">次の曲</string>
+	<string name="rewind">巻き戻し</string>
+	<string name="fast_forward">早送り</string>
+	<string name="play_pause">再生 / 一時停止</string>
+	<string name="stop">停止</string>
+	<string name="shuffle">シャッフル</string>
+	<string name="repeat">リピートモード</string>
+
+	<string-array name="theme_items">
+		<item>システムに合わせる</item>
+		<item>ライト</item>
+		<item>ダーク</item>
+	</string-array>
+	<string-array name="resamp_items">
+		<item>キュービックスプライン</item>
+		<item>ラグランジュ</item>
+		<item>ガウス</item>
+		<item>ニュートン</item>
+		<item>リニア</item>
+		<item>なし</item>
+	</string-array>
+	<string-array name="select_channel_items">
+		<item>1 (モノラルにダウンミックス)</item>
+		<item>1 (モノラル合成)</item>
+		<item>2 (ステレオ)</item>
+	</string-array>
+	<string-array name="select_bit_items">
+		<item>8 ビット</item>
+		<item>16 ビット</item>
+	</string-array>
+	<string-array name="select_verbosity_items">
+		<item>-1 (無音)</item>
+		<item>0 (標準)</item>
+		<item>1 (詳細)</item>
+		<item>2 (多め)</item>
+		<item>3 (デバッグ)</item>
+		<item>4 (デバッグ詳細)</item>
+	</string-array>
+
+</resources>

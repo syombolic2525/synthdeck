@@ -234,12 +234,19 @@ public final class SoundfontVault {
 		public final String relativePath;
 		public final String name;
 		public final long size;
+		/** Presets (SF2/SF3) or %font bank directives (.cfg); UNKNOWN if not read. */
+		public final int presets;
 
 		Entry(String uri, String relativePath, String name, long size) {
+			this(uri, relativePath, name, size, SoundfontInfo.UNKNOWN);
+		}
+
+		Entry(String uri, String relativePath, String name, long size, int presets) {
 			this.uri = uri;
 			this.relativePath = relativePath;
 			this.name = name;
 			this.size = size;
+			this.presets = presets;
 		}
 
 		@Override
@@ -276,6 +283,73 @@ public final class SoundfontVault {
 		}
 		if (root == null) return out;
 		walk(root, "", 0, out);
+		describe(c, out);
+		return out;
+	}
+
+	/**
+	 * Fills in preset counts for the first few dozen SoundFonts. Reading a
+	 * header is cheap, but a library can hold thousands of files and this runs
+	 * while the user waits for the picker, so the work is bounded.
+	 */
+	private static void describe(Context c, List<Entry> entries) {
+		int budget = 80;
+		for (int i = 0; i < entries.size() && budget > 0; i++) {
+			Entry e = entries.get(i);
+			int presets = countPresets(c, e);
+			if (presets == SoundfontInfo.UNKNOWN) continue;
+			entries.set(i, new Entry(e.uri, e.relativePath, e.name, e.size, presets));
+			budget--;
+		}
+	}
+
+	private static int countPresets(Context c, Entry e) {
+		if (e.size <= 0) return SoundfontInfo.UNKNOWN;
+		String lower = e.name.toLowerCase(Locale.US);
+		boolean sf2 = lower.endsWith(".sf2") || lower.endsWith(".sf3");
+		boolean cfg = lower.endsWith(".cfg");
+		if (!sf2 && !cfg) return SoundfontInfo.UNKNOWN;
+		if (cfg && e.size > 4L * 1024 * 1024) return SoundfontInfo.UNKNOWN;
+		InputStream in = null;
+		ParcelFileDescriptor pfd = null;
+		try {
+			if (sf2) {
+				// A seekable descriptor turns the multi-hundred-megabyte sdta
+				// skip into one lseek instead of a read of the whole chunk.
+				pfd = c.getContentResolver().openFileDescriptor(Uri.parse(e.uri), "r");
+				if (pfd == null) return SoundfontInfo.UNKNOWN;
+				in = new FileInputStream(pfd.getFileDescriptor());
+			} else {
+				in = c.getContentResolver().openInputStream(Uri.parse(e.uri));
+			}
+			if (in == null) return SoundfontInfo.UNKNOWN;
+			if (sf2) return SoundfontInfo.countSf2Presets(in);
+			byte[] data = readUpTo(in, (int) Math.min(e.size, 4L * 1024 * 1024));
+			return SoundfontInfo.countCfgFonts(data, data.length);
+		} catch (Exception ex) {
+			return SoundfontInfo.UNKNOWN;
+		} finally {
+			if (in != null) try {
+				in.close();
+			} catch (IOException ignored) {
+			}
+			if (pfd != null) try {
+				pfd.close();
+			} catch (IOException ignored) {
+			}
+		}
+	}
+
+	private static byte[] readUpTo(InputStream in, int cap) throws IOException {
+		byte[] buf = new byte[Math.max(cap, 64)];
+		int done = 0;
+		while (done < cap) {
+			int n = in.read(buf, done, cap - done);
+			if (n <= 0) break;
+			done += n;
+		}
+		byte[] out = new byte[done];
+		System.arraycopy(buf, 0, out, 0, done);
 		return out;
 	}
 

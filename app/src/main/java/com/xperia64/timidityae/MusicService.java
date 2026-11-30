@@ -882,7 +882,7 @@ public class MusicService extends Service {
 				handler.post(new Runnable() {
 					@Override
 					public void run() {
-						Toast.makeText(getApplicationContext(), "Error initializing AudioTrack. Try decreasing the buffer size.", Toast.LENGTH_LONG).show();
+						Toast.makeText(getApplicationContext(), getString(R.string.err_audiotrack), Toast.LENGTH_LONG).show();
 					}
 				});
 
@@ -1021,7 +1021,7 @@ public class MusicService extends Service {
 								handler.post(new Runnable() {
 									@Override
 									public void run() {
-										Toast.makeText(MusicService.this, "Error loading file: "+JNIHandler.errorReason, Toast.LENGTH_SHORT).show();
+										Toast.makeText(MusicService.this, getString(R.string.err_load_file, JNIHandler.errorReason), Toast.LENGTH_SHORT).show();
 									}
 								});
 								if(JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_SOX)

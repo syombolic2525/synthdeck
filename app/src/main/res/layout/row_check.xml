@@ -1,26 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-				android:layout_width="fill_parent"
-				android:layout_height="fill_parent"
-				android:descendantFocusability="blocksDescendants">
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+			  android:layout_width="match_parent"
+			  android:layout_height="wrap_content"
+			  android:descendantFocusability="blocksDescendants"
+			  android:gravity="center_vertical"
+			  android:minHeight="56dp"
+			  android:orientation="horizontal"
+			  android:paddingStart="16dp"
+			  android:paddingTop="8dp"
+			  android:paddingEnd="12dp"
+			  android:paddingBottom="8dp">
 
 	<TextView
 		android:id="@+id/checkText"
-		android:layout_width="fill_parent"
+		android:layout_width="0dp"
 		android:layout_height="wrap_content"
-		android:layout_toLeftOf="@+id/sfSwitch"
-		android:ellipsize="end"
-		android:padding="7dp"
+		android:layout_marginEnd="12dp"
+		android:layout_weight="1"
+		android:ellipsize="middle"
 		android:singleLine="true"
-		android:textSize="23sp"/>
+		android:textAppearance="?attr/textAppearanceBodyLarge"
+		android:textColor="?attr/colorOnSurface"/>
 
-	<ToggleButton
+	<com.google.android.material.materialswitch.MaterialSwitch
 		android:id="@+id/sfSwitch"
 		android:layout_width="wrap_content"
 		android:layout_height="wrap_content"
-		android:layout_alignBaseline="@+id/checkText"
-		android:layout_alignBottom="@+id/checkText"
-		android:layout_alignParentRight="true"
 		android:checked="false"/>
 
-</RelativeLayout>
+</LinearLayout>

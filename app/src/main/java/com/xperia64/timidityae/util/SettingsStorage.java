@@ -405,11 +405,11 @@ public class SettingsStorage {
 
 	public static void writeCfg(Context c, String path, ArrayList<String> soundfonts) {
 		if (path == null) {
-			Toast.makeText(c, "Configuration path null (3)", Toast.LENGTH_LONG).show();
+			Toast.makeText(c, c.getString(R.string.cfg_path_null), Toast.LENGTH_LONG).show();
 			return;
 		}
 		if (soundfonts == null) {
-			Toast.makeText(c, "Soundfonts null (4)", Toast.LENGTH_LONG).show();
+			Toast.makeText(c, c.getString(R.string.cfg_sf_null), Toast.LENGTH_LONG).show();
 			return;
 		}
 		// Turn SAF documents / moved libraries into paths the engine can open.

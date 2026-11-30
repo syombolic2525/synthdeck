@@ -21,6 +21,7 @@ import android.widget.EditText;
 import android.widget.Toast;
 
 import com.xperia64.timidityae.JNIHandler;
+import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.TimidityActivity;
 
 import java.io.File;
@@ -190,7 +191,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 								trueName = "Error";
 							}
 						}
-						Toast.makeText(context, "Wrote " + trueName, Toast.LENGTH_SHORT).show();
+						Toast.makeText(context, context.getString(R.string.saver_wrote, trueName), Toast.LENGTH_SHORT).show();
 						prog.dismiss();
 						Intent outgoingIntent = new Intent();
 						outgoingIntent.setAction(Constants.ta_rec);
