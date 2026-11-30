@@ -228,7 +228,7 @@ public class MusicService extends Service {
 			if (intent.getAction().equals(Intent.ACTION_MEDIA_BUTTON)) {
 
 				KeyEvent event = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
-				if (event.getAction() == KeyEvent.ACTION_DOWN) {
+				if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
 					switch (event.getKeyCode()) {
 						case KeyEvent.KEYCODE_MEDIA_PLAY:
 						case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
@@ -979,6 +979,9 @@ public class MusicService extends Service {
 								} catch (InterruptedException ignored) {}
 							}
 							if (!breakLoops) {
+								// The engine is now really playing: flip the MediaSession from
+								// NONE to PLAYING for the lockscreen / quick settings card.
+								updateMediaSession(currTitle, paused);
 								final Intent guiIntent = new Intent();
 								guiIntent.setAction(Constants.ta_rec);
 								guiIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_gui_play);
@@ -1135,6 +1138,11 @@ public class MusicService extends Service {
 			JNIHandler.stop();
 			if (fullStop) {
 				abandonAudioFocus();
+				if (audioSession != null) {
+					audioSession.setPlaybackState(new PlaybackState.Builder()
+							.setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_PAUSE)
+							.setState(PlaybackState.STATE_STOPPED, 0, 0f).build());
+				}
 				Globals.shouldRestore = false;
 				if (wl.isHeld())
 					wl.release();
@@ -1160,8 +1168,50 @@ public class MusicService extends Service {
 		}
 	}
 
+	/**
+	 * Mirrors the engine into the platform MediaSession: title, duration and
+	 * play state. The session backs the lockscreen, the quick-settings media
+	 * player and Bluetooth AVRCP metadata (audit C7).
+	 */
+	private void updateMediaSession(String title, boolean paused) {
+		if (audioSession == null)
+			return;
+		long durationMs = 0;
+		long positionMs = 0;
+		try {
+			boolean mediaPlayer = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER;
+			// TiMidity reports seconds; MediaPlayer reports milliseconds.
+			durationMs = mediaPlayer ? JNIHandler.maxTime : JNIHandler.maxTime * 1000L;
+			positionMs = mediaPlayer ? JNIHandler.currTime : JNIHandler.currTime * 1000L;
+		} catch (Exception ignored) {
+		}
+		int state;
+		if (paused)
+			state = PlaybackState.STATE_PAUSED;
+		else
+			state = JNIHandler.isActive() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_NONE;
+		PlaybackState.Builder pb = new PlaybackState.Builder()
+				.setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+						| PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
+						| PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+				.setState(state, positionMs, state == PlaybackState.STATE_PLAYING ? 1.0f : 0f);
+		audioSession.setPlaybackState(pb.build());
+		if (title == null)
+			title = currTitle;
+		if (title == null)
+			return;
+		MediaMetadata.Builder mb = new MediaMetadata.Builder()
+				.putString(MediaMetadata.METADATA_KEY_TITLE, title)
+				.putString(MediaMetadata.METADATA_KEY_ARTIST, getResources().getString(R.string.app_name))
+				.putString(MediaMetadata.METADATA_KEY_ALBUM, getResources().getString(R.string.app_name));
+		if (durationMs > 0)
+			mb.putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs);
+		audioSession.setMetadata(mb.build());
+	}
+
 	public void updateNotification(String title, boolean paused) {
 		// System.out.println("Updating notification");
+		updateMediaSession(title, paused);
 
 		remoteViews = new RemoteViews(getPackageName(), R.layout.music_notification);
 		remoteViews.setTextViewText(R.id.titley, title);
@@ -1225,7 +1275,24 @@ public class MusicService extends Service {
 			}
 		}
 
-		mBuilder = mBuilder.setContentTitle(getResources().getString(R.string.app_name)).setContentText(currTitle).setContentIntent(pendingIntent).setContent(remoteViews);
+		mBuilder = mBuilder.setContentTitle(getResources().getString(R.string.app_name)).setContentText(currTitle).setContentIntent(pendingIntent).setContent(remoteViews)
+				.setOnlyAlertOnce(true).setOngoing(true).setVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+
+		// A MediaStyle notification bound to the session is what makes the
+		// lockscreen, the quick settings media card and Bluetooth AVRCP see a
+		// real player instead of a bare remote-views notification (audit C7).
+		if (audioSession != null) {
+			mBuilder.addAction(new NotificationCompat.Action(R.drawable.ic_media_previous,
+					getString(R.string.notif_prev), PendingIntent.getBroadcast(this, 1, prevIntent, piFlags)));
+			mBuilder.addAction(new NotificationCompat.Action(paused ? R.drawable.ic_media_play : R.drawable.ic_media_pause,
+					getString(R.string.notif_play_pause), PendingIntent.getBroadcast(this, 2, playPauseIntent, piFlags)));
+			mBuilder.addAction(new NotificationCompat.Action(R.drawable.ic_media_next,
+					getString(R.string.notif_next), PendingIntent.getBroadcast(this, 3, nextIntent, piFlags)));
+			mBuilder.setStyle(new androidx.media.app.NotificationCompat.MediaStyle()
+					.setMediaSession(android.support.v4.media.session.MediaSessionCompat.Token
+							.fromToken(audioSession.getSessionToken()))
+					.setShowActionsInCompactView(0, 1, 2));
+		}
 
 		mainNotification = mBuilder.build();
 		mainNotification.flags |= Notification.FLAG_ONLY_ALERT_ONCE | Notification.FLAG_ONGOING_EVENT;

@@ -140,6 +140,11 @@
 	<string name="plist_ren2">Rename %s</string>
 	<string name="plist_ex">Playlist already exists</string>
 	<string name="plist_pnf">Playlist not found</string>
+	<string name="plist_bad_name">Playlist names cannot be empty or contain / \\</string>
+	<string name="plist_save_failed">Could not save the playlist</string>
+	<string name="notif_prev">Previous</string>
+	<string name="notif_play_pause">Play or pause</string>
+	<string name="notif_next">Next</string>
 	<string name="plist_modit">Modify Playlist Item</string>
 	<string name="plist_addcs">Add current song…</string>
 	<string name="plist_adds">Add song…</string>

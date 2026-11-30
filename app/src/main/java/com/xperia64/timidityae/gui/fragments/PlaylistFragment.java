@@ -56,6 +56,8 @@ import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 
@@ -514,7 +516,11 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 			});
 			alert.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
 				public void onClick(DialogInterface dialog, int whichButton) {
-					String value = input.getText().toString();
+					String value = sanitizePlaylistName(input.getText().toString());
+					if (value == null) {
+						Toast.makeText(getActivity(), R.string.plist_bad_name, Toast.LENGTH_SHORT).show();
+						return;
+					}
 					File f = new File(playlistDir + value + ".tpl");
 
 					if (!f.exists()) {
@@ -584,6 +590,14 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 			e.printStackTrace();
 		}
 
+		// Serialise the whole playlist before touching the target: the old code
+		// truncated the live file first, so a failure midway lost it (audit G13).
+		StringBuilder body = new StringBuilder();
+		for (String str : vola) {
+			body.append(str).append('\n');
+		}
+		String content = body.toString();
+
 		if (needLol != null) {
 
 			FileWriter writer = null;
@@ -609,12 +623,10 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 			{
 				return;
 			}
-			for (String str : vola) {
-				try {
-					writer.write(str + "\n");
-				} catch (IOException e) {
-					e.printStackTrace();
-				}
+			try {
+				writer.write(content);
+			} catch (IOException e) {
+				e.printStackTrace();
 			}
 			try {
 				writer.close();
@@ -623,29 +635,58 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 			}
 			DocumentFileUtils.renameDocumentFile(getActivity(), fileToWrite, needRename);
 		} else {
-			FileWriter writer = null;
-			if (new File(tmpName).exists())
-				DocumentFileUtils.tryToCreateFile(getActivity(), tmpName, "timidityae/tpl");
+			// Write a sibling .part file, fsync it and rename it over the old
+			// playlist. rename() is atomic on one filesystem, so the target is
+			// always either the previous playlist or the complete new one.
+			String partName = tmpName + ".part";
+			FileOutputStream fos = null;
+			OutputStreamWriter out = null;
+			IOException failure = null;
 			try {
-				writer = new FileWriter(tmpName);
-			} catch (IOException e1) {
-				e1.printStackTrace();
-			}
-			if(writer == null)
-			{
-				return;
-			}
-			for (String str : vola) {
+				fos = new FileOutputStream(partName, false);
+				out = new OutputStreamWriter(fos, StandardCharsets.UTF_8);
+				out.write(content);
+				out.flush();
+				fos.getFD().sync();
+				out.close();
+				out = null;
+				fos = null;
+			} catch (IOException e) {
+				failure = e;
+				e.printStackTrace();
+			} finally {
 				try {
-					writer.write(str + "\n");
-				} catch (IOException e) {
-					e.printStackTrace();
+					if (out != null)
+						out.close();
+				} catch (IOException ignored) {
+				}
+				try {
+					if (fos != null)
+						fos.close();
+				} catch (IOException ignored) {
 				}
 			}
-			try {
-				writer.close();
-			} catch (IOException e) {
-				e.printStackTrace();
+			if (failure == null) {
+				File part = new File(partName);
+				if (!part.renameTo(new File(tmpName))) {
+					// Same-directory rename should always work; keep a fallback for
+					// FAT/SDCardFS setups that refuse it.
+					try {
+						FileOutputStream direct = new FileOutputStream(tmpName, false);
+						try {
+							direct.write(content.getBytes(StandardCharsets.UTF_8));
+							direct.getFD().sync();
+						} finally {
+							direct.close();
+						}
+					} catch (IOException e) {
+						e.printStackTrace();
+					}
+					if (!part.delete())
+						part.deleteOnExit();
+				}
+			} else {
+				Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
 			}
 		}
 
@@ -654,6 +695,23 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 		} else {
 			refreshAfterWrite = true;
 		}
+	}
+
+	/**
+	 * A playlist name turns into a file name. Reject separators and dot names so
+	 * a typed name cannot walk out of the playlist folder (audit G13).
+	 */
+	private static String sanitizePlaylistName(String raw) {
+		if (raw == null)
+			return null;
+		String name = raw.trim();
+		if (name.isEmpty() || name.equals(".") || name.equals(".."))
+			return null;
+		if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('\0') >= 0)
+			return null;
+		if (name.length() > 100)
+			name = name.substring(0, 100);
+		return name;
 	}
 
 	// DynamicListCallback
@@ -740,7 +798,11 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 
 						alert.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
 							public void onClick(DialogInterface dialog, int whichButton) {
-								String value = input.getText().toString();
+								String value = sanitizePlaylistName(input.getText().toString());
+								if (value == null) {
+									Toast.makeText(getActivity(), R.string.plist_bad_name, Toast.LENGTH_SHORT).show();
+									return;
+								}
 								File f = new File(path.get(pos));
 								File f2 = new File(path.get(pos).substring(0, path.get(pos).lastIndexOf(File.separator) + 1) + value + ".tpl");
 								if (f.exists()) {
@@ -789,13 +851,14 @@ public class PlaylistFragment extends ListFragment implements FileBrowserDialogL
 
 					@Override
 					public void onClick(DialogInterface dialog, int which) {
-						if (input2.getText() != null) {
-							if (!input2.getText().toString().isEmpty()) {
-								tmpName = playlistDir + File.separator + input2.getText().toString() + ".tpl";
-								vola = currPlist;
-								write();
-							}
+						String value = sanitizePlaylistName(input2.getText().toString());
+						if (value == null) {
+							Toast.makeText(getActivity(), R.string.plist_bad_name, Toast.LENGTH_SHORT).show();
+							return;
 						}
+						tmpName = playlistDir + File.separator + value + ".tpl";
+						vola = currPlist;
+						write();
 					}
 				});
 			}

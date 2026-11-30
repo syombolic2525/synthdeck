@@ -148,6 +148,11 @@
 	<string name="plist_ren2">%s の名前を変更</string>
 	<string name="plist_ex">プレイリストは既に存在します</string>
 	<string name="plist_pnf">プレイリストが見つかりません</string>
+	<string name="plist_bad_name">プレイリスト名に空文字や / \\ は使えません</string>
+	<string name="plist_save_failed">プレイリストを保存できませんでした</string>
+	<string name="notif_prev">前の曲</string>
+	<string name="notif_play_pause">再生 / 一時停止</string>
+	<string name="notif_next">次の曲</string>
 	<string name="plist_modit">プレイリスト項目を編集</string>
 	<string name="plist_addcs">再生中の曲を追加…</string>
 	<string name="plist_adds">曲を追加…</string>

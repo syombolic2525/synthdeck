@@ -76,8 +76,8 @@ public class SearchableArrayAdapter extends ArrayAdapter<String> implements Sear
 				Globals.defaultListColor = Globals.getBackgroundColor(((TextView) view));
 			}
 			if (position == Globals.highlightMe) {
-				// TODO Choose a nicer color in settings?
-				view.setBackgroundColor(0xFF00CC00);
+				view.setBackgroundColor(com.google.android.material.color.MaterialColors.getColor(view,
+						com.google.android.material.R.attr.colorPrimaryContainer, 0xFF00CC00));
 			} else {
 				view.setBackgroundColor(Globals.defaultListColor);
 			}
