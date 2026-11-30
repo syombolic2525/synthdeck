@@ -12,6 +12,7 @@
 	extern void sendMaxVoice(int mv);
 	extern void setCurrLyric(char* lyric);
 	extern void setProgram(int ch, int prog);
+	extern void setBank(int ch, int bank);
 	extern void setDrum(int ch, int isDrum);
 	extern void setVol(int ch, int vol);
 	extern void sendTempo(int t, int tr);
@@ -19,4 +20,7 @@
 	extern int getVerbosity();
 	extern void andro_timidity_log_print(const char* tag, const char* fmt, ...);
 	extern void andro_timidity_cmsg_print(const char* msg);
+	extern void droid_set_channel_mute(int ch, int mute);
+	extern void droid_clear_channel_mutes(void);
+	extern int droid_channel_voice_count(int ch);
 #endif

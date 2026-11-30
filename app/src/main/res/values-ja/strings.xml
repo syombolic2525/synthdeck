@@ -112,6 +112,21 @@
 	<string name="trk_drum">ドラム</string>
 	<string name="trk_inst2">音色</string>
 	<string name="trk_form2">トラック %d の設定</string>
+	<string name="trk_header">MIDI チャンネル</string>
+	<string name="trk_unmute_all">ミュート解除</string>
+	<string name="trk_mute">このチャンネルをミュート</string>
+	<string name="trk_solo">このチャンネルだけを再生</string>
+	<string name="trk_mute_letter">M</string>
+	<string name="trk_solo_letter">S</string>
+	<string name="trk_ch">Ch %1$d</string>
+	<string name="trk_ch_drum">ドラム</string>
+	<string name="trk_bank">バンク %1$d</string>
+	<string name="trk_kit">キット %1$d</string>
+	<string name="trk_voices">%1$d 音</string>
+	<string name="trk_dkit">ドラムキット</string>
+	<string name="lyr_follow">自動スクロール</string>
+	<string name="lyr_encoding">文字コード: %1$s</string>
+	<string name="lyr_none">(歌詞なし)</string>
 
 	<string name="srv_fnf">ファイルが見つかりません</string>
 	<string name="srv_loading">読み込み中です</string>

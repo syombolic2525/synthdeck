@@ -125,21 +125,14 @@ public class PlayerFragment extends Fragment {
 			seekUpdation();
 		}
 	};
-	Runnable lyricUpdater = new Runnable() {
-		@Override
-		public void run() {
-			lyricUpdation();
-		}
-	};
-
 	public void lyricUpdation() {
-		if (JNIHandler.isActive()) {
-			if ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) && fragMode == 2) {
-				lyrical.updateLyrics();
-			}
-			seekHandler.postDelayed(lyricUpdater, 10);
+		/* The lyric view listens for engine events now; this only forces a
+		 * redraw when the player becomes visible or playback restarts. */
+		if (JNIHandler.isActive()
+				&& JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY
+				&& fragMode == 2 && lyrical != null) {
+		lyrical.updateLyrics();
 		}
-
 	}
 
 	public void seekUpdation() {

@@ -34,6 +34,13 @@ public final class TextDecoder {
 	private TextDecoder() {
 	}
 
+	/** Name of the charset that produced the most recent successful decode. */
+	private static volatile String lastEncoding = "ASCII";
+
+	public static String getLastEncoding() {
+		return lastEncoding;
+	}
+
 	public static String decode(byte[] data, int offset, int length) {
 		if (data == null || length <= 0) return "";
 		if (offset < 0 || offset + length > data.length) return "";
@@ -42,7 +49,9 @@ public final class TextDecoder {
 					.onMalformedInput(CodingErrorAction.REPORT)
 					.onUnmappableCharacter(CodingErrorAction.REPORT);
 			try {
-				return dec.decode(ByteBuffer.wrap(data, offset, length)).toString();
+			String out = dec.decode(ByteBuffer.wrap(data, offset, length)).toString();
+			lastEncoding = CANDIDATES[i].name();
+			return out;
 			} catch (CharacterCodingException ignored) {
 				// Try the next candidate.
 			}

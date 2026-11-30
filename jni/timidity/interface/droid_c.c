@@ -184,6 +184,9 @@ static void ctl_lyric(int lyricid)
 static void ctl_program(int ch, int prog, char *comm, unsigned int banks)
 {
 	setProgram(ch, prog);
+	/* 'banks' packs bank | bank_lsb << 8 | bank_msb << 16; the mixer only
+	 * shows the effective bank, which is what TiMidity actually plays. */
+	setBank(ch, (int)(banks & 0xff));
 }
 static void ctl_drumpart(int ch, int isdrum)
 {
@@ -298,6 +301,32 @@ static int cmsg(int type, int verbosity_level, char *fmt, ...)
 	free(buffer);
 	va_end(ap);
 	return 0;
+}
+/* Mixer/monitoring helpers used by the JNI bridge. They live here because
+ * this file already pulls in playmidi.h, which owns the channel bitmask and
+ * the live voice table. */
+void droid_set_channel_mute(int ch, int mute)
+{
+	if (ch < 0 || ch >= MAX_CHANNELS)
+		return;
+	if (mute)
+		SET_CHANNELMASK(channel_mute, ch);
+	else
+		UNSET_CHANNELMASK(channel_mute, ch);
+}
+void droid_clear_channel_mutes(void)
+{
+	CLEAR_CHANNELMASK(channel_mute);
+}
+int droid_channel_voice_count(int ch)
+{
+	int i, n = 0;
+	if (ch < 0 || ch >= MAX_CHANNELS || voice == NULL)
+		return 0;
+	for (i = 0; i < upper_voices; i++)
+		if (voice[i].status != VOICE_FREE && voice[i].channel == ch)
+			n++;
+	return n;
 }
 ControlMode *interface_r_loader(void)
 {

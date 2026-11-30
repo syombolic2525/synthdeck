@@ -8,274 +8,446 @@
  ******************************************************************************/
 package com.xperia64.timidityae.gui.fragments;
 
-import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
-import android.graphics.Color;
-import android.os.Build;
 import android.os.Bundle;
-import androidx.fragment.app.Fragment;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
-import android.widget.AdapterView.OnItemClickListener;
-import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
-import android.widget.CompoundButton.OnCheckedChangeListener;
 import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.SeekBar;
-import android.widget.SeekBar.OnSeekBarChangeListener;
 import android.widget.Spinner;
+import android.widget.TextView;
 
+import androidx.fragment.app.Fragment;
+
+import com.google.android.material.color.MaterialColors;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.util.Constants;
-import com.xperia64.timidityae.util.SettingsStorage;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+/**
+ * 32 channel MIDI mixer.
+ *
+ * <p>Every row shows the channel, its current program (or drum kit), the bank
+ * the program came from, the channel volume and a live "is this channel
+ * sounding" indicator. M and S toggle mute and solo, which are implemented
+ * with the engine's channel bitmask so ringing notes stop immediately.</p>
+ *
+ * <p>The 3.0.5 screen only offered a text list; the drum channels additionally
+ * opened a spinner filled with drum <em>notes</em> instead of kits, so picking
+ * an entry changed the kit to an unrelated number (audit G7).</p>
+ */
 public class TrackFragment extends Fragment {
 
-	private ArrayList<Integer> localInst = new ArrayList<>();
-	private ArrayList<Integer> localVol = new ArrayList<>();
+	private static final String[] EMPTY = new String[0];
 
-	private ArrayAdapter<String> trackListAdapter;
-	private boolean fromUser;
+	private MixerAdapter adapter;
 	private ListView trackList;
-	// int bigCounter=6;
 	private AlertDialog ddd;
+
+	private String[] instNames = EMPTY;
+	private String[] kitNames = EMPTY;
+
+	private final int[] voices = new int[JNIHandler.MAX_CHANNELS];
+	private final boolean[] active = new boolean[JNIHandler.MAX_CHANNELS];
+	private int lastSignature = Integer.MIN_VALUE;
 
 	@Override
 	public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
-		View v = inflater.inflate(R.layout.track_fragment, container, false);
-		trackList = (ListView) v.findViewById(R.id.trackList);
-		return v;
-
+		return inflater.inflate(R.layout.track_fragment, container, false);
 	}
 
 	@Override
 	public void onViewCreated(View view, Bundle savedInstanceState) {
-		reset();
+		instNames = getResources().getStringArray(R.array.midi_instruments);
+		kitNames = getResources().getStringArray(R.array.midi_drum_kits);
 
-		trackListAdapter = new ArrayAdapter<>(getActivity(), R.layout.row);
-		for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
-			trackListAdapter.add(String.format(getActivity().getResources().getString(R.string.trk_form), (getActivity().getResources().getString(JNIHandler.drums.get(i) ? R.string.trk_drum : R.string.trk_inst2)), (i + 1), JNIHandler.drums.get(i) ? 0 : localInst.get(i) + 1, localVol.get(i)));
-		}
-		trackList.setAdapter(trackListAdapter);
-		trackList.setOnItemClickListener(new OnItemClickListener() {
-
-			@SuppressLint({"InflateParams", "SetTextI18n"})
+		trackList = view.findViewById(R.id.trackList);
+		adapter = new MixerAdapter();
+		trackList.setAdapter(adapter);
+		trackList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
 			@Override
-			public void onItemClick(AdapterView<?> arg0, View arg1, final int arg2, long arg3) {
-				AlertDialog.Builder b = new AlertDialog.Builder(getActivity());
-				View v = getActivity().getLayoutInflater().inflate(R.layout.track_dialog, null);
-				final Spinner instSpin = (Spinner) v.findViewById(R.id.instSpin);
-				instSpin.setClickable(JNIHandler.custInst.get(arg2) && !JNIHandler.drums.get(arg2));
-				instSpin.setOnLongClickListener(null);
-				instSpin.setEnabled(JNIHandler.custInst.get(arg2) && !JNIHandler.drums.get(arg2));
-				List<String> arrayAdapter = new ArrayList<>();
-				final int offset = (!JNIHandler.drums.get(arg2)) ? 0 : 34;
-				if (!JNIHandler.drums.get(arg2)) {
-					Collections.addAll(arrayAdapter, getActivity().getResources().getStringArray(R.array.midi_instruments));
-				} else {
-					Collections.addAll(arrayAdapter, getActivity().getResources().getStringArray(R.array.midi_drums));
-				}
-				ArrayAdapter<String> dataAdapter = new ArrayAdapter<>(getActivity(), android.R.layout.simple_spinner_item, arrayAdapter);
-				if (Build.VERSION.SDK_INT < Build.VERSION_CODES.ICE_CREAM_SANDWICH) {
-					dataAdapter.setDropDownViewResource(android.R.layout.simple_spinner_item);
-				} else {
-					dataAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-				}
-
-				dataAdapter.setNotifyOnChange(false);
-				if (!JNIHandler.drums.get(arg2)) {
-					instSpin.setAdapter(dataAdapter);
-					instSpin.setSelection(localInst.get(arg2) - offset);
-				}
-				final EditText txtVol = (EditText) v.findViewById(R.id.txtVol);
-				txtVol.setText(Integer.toString(localVol.get(arg2)));
-				txtVol.setClickable(JNIHandler.custVol.get(arg2));
-				txtVol.setEnabled(JNIHandler.custVol.get(arg2));
-
-				final SeekBar volSeek = (SeekBar) v.findViewById(R.id.volSeek);
-				volSeek.setClickable(JNIHandler.custVol.get(arg2));
-				volSeek.setEnabled(JNIHandler.custVol.get(arg2));
-				volSeek.setMax(127);
-				volSeek.setProgress(localVol.get(arg2));
-				volSeek.setOnSeekBarChangeListener(new OnSeekBarChangeListener() {
-
-					@Override
-					public void onProgressChanged(SeekBar arg0, int arg1, boolean arg2) {
-						if (arg2 && !fromUser) {
-							fromUser = true;
-							txtVol.setText(Integer.toString(arg0.getProgress()));
-						} else {
-							fromUser = false;
-						}
-					}
-
-					@Override
-					public void onStartTrackingTouch(SeekBar arg0) {
-					}
-
-					@Override
-					public void onStopTrackingTouch(SeekBar arg0) {
-					}
-
-				});
-
-				txtVol.addTextChangedListener(new TextWatcher() {
-					public void afterTextChanged(Editable s) {
-						if (!fromUser) {
-							if (s.length() > 0) {
-								int numm = Integer.parseInt(s.toString());
-								if (numm > 127) {
-									fromUser = true;
-									numm = 127;
-								}
-								if (numm < 0) {
-									fromUser = true;
-									numm = 0;
-								}
-								if (fromUser) {
-									txtVol.setText(Integer.toString(numm));
-								}
-								fromUser = true;
-								volSeek.setProgress(numm);
-								fromUser = false;
-							}
-						} else {
-							fromUser = false;
-						}
-					}
-
-					public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-					}
-
-					public void onTextChanged(CharSequence s, int start, int before, int count) {
-					}
-				});
-				final CheckBox inst = (CheckBox) v.findViewById(R.id.defInstr);
-				inst.setEnabled(!JNIHandler.drums.get(arg2));
-				inst.setChecked(!JNIHandler.custInst.get(arg2));
-				inst.setOnCheckedChangeListener(new OnCheckedChangeListener() {
-
-					@Override
-					public void onCheckedChanged(CompoundButton arg0, boolean arg1) {
-
-						instSpin.setClickable(!arg1);
-						instSpin.setEnabled(!arg1);
-					}
-
-				});
-				final CheckBox vol = (CheckBox) v.findViewById(R.id.defVol);
-				vol.setChecked(!JNIHandler.custVol.get(arg2));
-				// System.out.println("Def inst:
-				// "+(!JNIHandler.custInst.get(arg2)?"true":"false")+" def vol:
-				// "+(!JNIHandler.custVol.get(arg2)?"true":"false"));
-				vol.setOnCheckedChangeListener(new OnCheckedChangeListener() {
-
-					@Override
-					public void onCheckedChanged(CompoundButton arg0, boolean arg1) {
-
-						volSeek.setClickable(!arg1);
-						volSeek.setEnabled(!arg1);
-						txtVol.setClickable(!arg1);
-						txtVol.setEnabled(!arg1);
-					}
-
-				});
-				if (Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.ICE_CREAM_SANDWICH)
-					v.setBackgroundColor(SettingsStorage.theme == 1 ? Color.WHITE : Color.BLACK);
-				b.setView(v);
-				b.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
-
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-
-						JNIHandler.custInst.set(arg2, !inst.isChecked());
-						JNIHandler.custVol.set(arg2, !vol.isChecked());
-						JNIHandler.setChannelVolumeTimidity(arg2 | (JNIHandler.custVol.get(arg2) ? Constants.jni_tim_holdmask : Constants.jni_tim_unholdmask), volSeek.getProgress());
-						JNIHandler.setChannelTimidity(arg2 | (JNIHandler.custInst.get(arg2) ? Constants.jni_tim_holdmask : Constants.jni_tim_unholdmask), instSpin.getSelectedItemPosition());
-						if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING)
-							JNIHandler.seekTo(JNIHandler.currTime);
-						// bigCounter=12;
-						updateList();
-					}
-				});
-
-				b.setNegativeButton(android.R.string.cancel, new DialogInterface.OnClickListener() {
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-					}
-				});
-				b.setTitle(String.format((getActivity().getResources().getString(R.string.trk_form2)), (arg2 + 1)));
-				ddd = b.create();
-				ddd.show();
+			public void onItemClick(AdapterView<?> parent, View v, int position, long id) {
+				showChannelDialog(position);
 			}
-
 		});
+		view.findViewById(R.id.trackUnmuteAll).setOnClickListener(new View.OnClickListener() {
+			@Override
+			public void onClick(View v) {
+				JNIHandler.clearChannelMutes();
+				adapter.notifyDataSetChanged();
+			}
+		});
+		reset();
+	}
+
+	@Override
+	public void onDestroyView() {
+		if (ddd != null && ddd.isShowing()) {
+			ddd.dismiss();
+		}
+		ddd = null;
+		trackList = null;
+		super.onDestroyView();
 	}
 
 	public void reset() {
-		localInst = new ArrayList<>();
-		localVol = new ArrayList<>();
-		if (ddd != null) {
-			if (ddd.isShowing()) {
-				ddd.dismiss();
-				ddd = null;
-			}
+		if (ddd != null && ddd.isShowing()) {
+			ddd.dismiss();
+			ddd = null;
 		}
-		for (Integer x : JNIHandler.programs) {
-			localInst.add(x);
-		}
-		for (Integer x : JNIHandler.volumes) {
-			localVol.add(x);
+		lastSignature = Integer.MIN_VALUE;
+		if (adapter != null) {
+			adapter.notifyDataSetChanged();
 		}
 	}
 
+	/**
+	 * Called from the player's seek updater. Cheap unless something actually
+	 * changed: the row text only depends on programs/volumes/banks and on the
+	 * set of channels that are currently sounding.
+	 */
 	public void updateList() {
-		if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) {
-			// if(++bigCounter>4)
-			// {
-			// bigCounter=0;
-			boolean needUpdate = false;
+		if (adapter == null || trackList == null) return;
+		if (JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_TIMIDITY) return;
 
-			for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
-				if (i < localInst.size()) {
-					if (!localInst.get(i).equals(JNIHandler.programs.get(i))) {
-						localInst.set(i, JNIHandler.programs.get(i));
-						needUpdate = true;
-					}
-				}
-				if (i < localVol.size()) {
-					if (!localVol.get(i).equals(JNIHandler.volumes.get(i))) {
-						localVol.set(i, JNIHandler.volumes.get(i));
-						needUpdate = true;
-					}
-				}
-			}
-			if (needUpdate) {
-				// System.out.println("Need an update");
-				// Prevents 'clear()' from clearing/resetting the listview
-				trackListAdapter.setNotifyOnChange(false);
-				trackListAdapter.clear();
-				for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
-					trackListAdapter.add(String.format(getActivity().getResources().getString(R.string.trk_form),
-							(getActivity().getResources().getString(JNIHandler.drums.get(i) ? R.string.trk_drum : R.string.trk_inst2)),
-							(i + 1), JNIHandler.drums.get(i) ? 0 : localInst.get(i) + 1,
-							localVol.get(i)));
-				}
-				trackListAdapter.notifyDataSetChanged();
-			}
-			// }
+		try {
+			JNIHandler.getChannelActivity(voices);
+		} catch (Throwable ignored) {
+			// The engine is not loaded yet; leave the indicators dark.
 		}
+		for (int i = 0; i < active.length; i++) {
+		}
+
+		int sig = 1;
+		for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
+			sig = sig * 31 + valueAt(JNIHandler.programs, i);
+			sig = sig * 31 + valueAt(JNIHandler.volumes, i);
+			sig = sig * 31 + valueAt(JNIHandler.banks, i);
+			sig = sig * 31 + (isDrum(i) ? 1 : 0);
+			sig = sig * 31 + (JNIHandler.isChannelMuted(i) ? 1 : 0);
+		}
+		if (sig != lastSignature) {
+			lastSignature = sig;
+			adapter.notifyDataSetChanged();
+		} else {
+			/* Redrawing the rows is enough for the activity dots. A
+			 * notifyDataSetChanged() several times a second would reset the
+			 * list's touch mode and swallow every tap on a row. */
+			refreshIndicators();
+		}
+	}
+
+	private static int valueAt(ArrayList<Integer> list, int index) {
+		return index < list.size() ? list.get(index) : 0;
+	}
+
+	private boolean isDrum(int ch) {
+		return ch < JNIHandler.drums.size() && JNIHandler.drums.get(ch);
+	}
+
+	private int programOf(int ch) {
+		return valueAt(JNIHandler.programs, ch);
+	}
+
+	private int volumeOf(int ch) {
+		return valueAt(JNIHandler.volumes, ch);
+	}
+
+	private int bankOf(int ch) {
+		return valueAt(JNIHandler.banks, ch);
+	}
+
+	private String programLabel(int ch) {
+		int prog = programOf(ch);
+		if (isDrum(ch)) {
+			if (prog >= 0 && prog < kitNames.length) {
+				return kitNames[prog];
+			}
+			return getString(R.string.trk_kit, prog);
+		}
+		if (prog >= 0 && prog < instNames.length) {
+			return instNames[prog];
+		}
+		return Integer.toString(prog);
+	}
+
+	private String secondLine(int position) {
+		StringBuilder second = new StringBuilder(getString(R.string.trk_bank, bankOf(position)));
+		if (isDrum(position)) {
+			second.insert(0, getString(R.string.trk_ch_drum) + " · ");
+		}
+		if (position < voices.length && voices[position] > 0) {
+			second.append(" · ").append(getString(R.string.trk_voices, voices[position]));
+		}
+		return second.toString();
+	}
+
+	/**
+	 * Updates just the activity dot and the voice counter of the rows that are
+	 * on screen. Deliberately avoids notifyDataSetChanged(): while a song is
+	 * playing the set of sounding channels changes constantly, and a relayout
+	 * at that rate cancels the pressed state of every tap on the list.
+	 */
+	private void refreshIndicators() {
+		if (trackList == null) return;
+		int first = trackList.getFirstVisiblePosition();
+		for (int i = 0; i < trackList.getChildCount(); i++) {
+			View child = trackList.getChildAt(i);
+			Object tag = child.getTag();
+			if (!(tag instanceof ViewHolder)) continue;
+			ViewHolder holder = (ViewHolder) tag;
+			int position = first + i;
+			if (position < 0 || position >= active.length) continue;
+			float want = active[position] ? 1f : 0.12f;
+			if (holder.dot.getAlpha() != want) {
+				holder.dot.setAlpha(want);
+			}
+			String line = secondLine(position);
+			if (!line.contentEquals(holder.bank.getText())) {
+				holder.bank.setText(line);
+			}
+		}
+	}
+
+	private void showChannelDialog(final int ch) {
+		final boolean drum = isDrum(ch);
+		AlertDialog.Builder b = new AlertDialog.Builder(getActivity());
+		View v = getActivity().getLayoutInflater().inflate(R.layout.track_dialog, null);
+		TextView label = v.findViewById(R.id.instTxt);
+		if (label != null) {
+			label.setText(drum ? R.string.trk_dkit : R.string.trk_inst);
+		}
+
+		final Spinner instSpin = v.findViewById(R.id.instSpin);
+		final boolean canPick = isOverride(JNIHandler.custInst, ch);
+		instSpin.setEnabled(canPick);
+		List<String> items = new ArrayList<>();
+		if (drum) {
+			Collections.addAll(items, kitNames);
+		} else {
+			Collections.addAll(items, instNames);
+		}
+		android.widget.ArrayAdapter<String> dataAdapter = new android.widget.ArrayAdapter<>(
+				getActivity(), android.R.layout.simple_spinner_item, items);
+		dataAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+		instSpin.setAdapter(dataAdapter);
+		int prog = programOf(ch);
+		if (prog >= 0 && prog < items.size()) {
+			instSpin.setSelection(prog);
+		}
+
+		final EditText txtVol = v.findViewById(R.id.txtVol);
+		final SeekBar volSeek = v.findViewById(R.id.volSeek);
+		final boolean canVol = isOverride(JNIHandler.custVol, ch);
+		final int startVol = volumeOf(ch);
+		txtVol.setText(Integer.toString(startVol));
+		txtVol.setEnabled(canVol);
+		volSeek.setEnabled(canVol);
+		volSeek.setMax(127);
+		volSeek.setProgress(Math.max(0, Math.min(127, startVol)));
+
+		final boolean[] ignore = new boolean[1];
+		volSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+			@Override
+			public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+				if (fromUser && !ignore[0]) {
+					ignore[0] = true;
+					txtVol.setText(Integer.toString(progress));
+					ignore[0] = false;
+				}
+			}
+
+			@Override
+			public void onStartTrackingTouch(SeekBar seekBar) {
+			}
+
+			@Override
+			public void onStopTrackingTouch(SeekBar seekBar) {
+			}
+		});
+		txtVol.addTextChangedListener(new TextWatcher() {
+			@Override
+			public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+			}
+
+			@Override
+			public void onTextChanged(CharSequence s, int start, int before, int count) {
+			}
+
+			@Override
+			public void afterTextChanged(Editable s) {
+				if (ignore[0]) return;
+				int value;
+				try {
+					value = Integer.parseInt(s.toString());
+				} catch (NumberFormatException e) {
+					return;
+				}
+				if (value > 127) value = 127;
+				if (value < 0) value = 0;
+				ignore[0] = true;
+				volSeek.setProgress(value);
+				ignore[0] = false;
+			}
+		});
+
+		final CheckBox inst = v.findViewById(R.id.defInstr);
+		inst.setEnabled(!drum);
+		inst.setChecked(!canPick);
+		inst.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+			@Override
+			public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+				instSpin.setEnabled(!isChecked);
+			}
+		});
+
+		final CheckBox vol = v.findViewById(R.id.defVol);
+		vol.setChecked(!canVol);
+		vol.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+			@Override
+			public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+				volSeek.setEnabled(!isChecked);
+				txtVol.setEnabled(!isChecked);
+			}
+		});
+
+		b.setView(v);
+		b.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+			@Override
+			public void onClick(DialogInterface dialog, int which) {
+				boolean customInst = !inst.isChecked();
+				boolean customVol = !vol.isChecked();
+				ensureSize(JNIHandler.custInst, ch + 1, false);
+				ensureSize(JNIHandler.custVol, ch + 1, false);
+				JNIHandler.custInst.set(ch, customInst);
+				JNIHandler.custVol.set(ch, customVol);
+				JNIHandler.setChannelVolumeTimidity(ch | (customVol ? Constants.jni_tim_holdmask : Constants.jni_tim_unholdmask), volSeek.getProgress());
+				JNIHandler.setChannelTimidity(ch | (customInst ? Constants.jni_tim_holdmask : Constants.jni_tim_unholdmask), instSpin.getSelectedItemPosition());
+				if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING) {
+					JNIHandler.seekTo(JNIHandler.currTime);
+				}
+				adapter.notifyDataSetChanged();
+			}
+		});
+		b.setNegativeButton(android.R.string.cancel, null);
+		b.setTitle(getString(R.string.trk_form2, ch + 1));
+		ddd = b.create();
+		ddd.show();
+	}
+
+	private static boolean isOverride(ArrayList<Boolean> list, int ch) {
+		return ch < list.size() && list.get(ch);
+	}
+
+	private static void ensureSize(ArrayList<Boolean> list, int size, boolean value) {
+		while (list.size() < size) {
+			list.add(value);
+		}
+	}
+
+	private final class MixerAdapter extends BaseAdapter {
+
+		private final LayoutInflater inflater = LayoutInflater.from(getActivity());
+		private final int activeColor = MaterialColors.getColor(
+				requireContext(), com.google.android.material.R.attr.colorPrimary, 0);
+
+		@Override
+		public int getCount() {
+			return JNIHandler.MAX_CHANNELS;
+		}
+
+		@Override
+		public Object getItem(int position) {
+			return position;
+		}
+
+		@Override
+		public long getItemId(int position) {
+			return position;
+		}
+
+		@Override
+		public View getView(final int position, View convertView, ViewGroup parent) {
+			ViewHolder holder;
+			if (convertView == null) {
+				convertView = inflater.inflate(R.layout.track_row, parent, false);
+				holder = new ViewHolder();
+				holder.dot = convertView.findViewById(R.id.actDot);
+				holder.dot.setBackgroundColor(activeColor);
+				holder.dot.setBackgroundTintList(android.content.res.ColorStateList.valueOf(activeColor));
+				holder.ch = convertView.findViewById(R.id.chText);
+				holder.prog = convertView.findViewById(R.id.progText);
+				holder.bank = convertView.findViewById(R.id.bankText);
+				holder.vol = convertView.findViewById(R.id.volText);
+				holder.mute = convertView.findViewById(R.id.muteBtn);
+				holder.solo = convertView.findViewById(R.id.soloBtn);
+				convertView.setTag(holder);
+			} else {
+				holder = (ViewHolder) convertView.getTag();
+			}
+
+			final boolean drum = isDrum(position);
+			holder.ch.setText(getString(R.string.trk_ch, position + 1));
+			holder.prog.setText(programLabel(position));
+			StringBuilder second = new StringBuilder(getString(R.string.trk_bank, bankOf(position)));
+			if (drum) {
+				second.insert(0, getString(R.string.trk_ch_drum) + " · ");
+			}
+			if (position < voices.length && voices[position] > 0) {
+				second.append(" · ").append(getString(R.string.trk_voices, voices[position]));
+			}
+			holder.bank.setText(secondLine(position));
+			holder.vol.setText(Integer.toString(volumeOf(position)));
+			holder.dot.setAlpha(position < active.length && active[position] ? 1f : 0.12f);
+
+			boolean muted = JNIHandler.isChannelMuted(position);
+			convertView.setOnClickListener(new View.OnClickListener() {
+				@Override
+				public void onClick(View v) {
+					showChannelDialog(position);
+				}
+			});
+			holder.mute.setActivated(muted);
+			holder.mute.setOnClickListener(new View.OnClickListener() {
+				@Override
+				public void onClick(View v) {
+					JNIHandler.setChannelMuted(position, !JNIHandler.isChannelMuted(position));
+					notifyDataSetChanged();
+				}
+			});
+			holder.solo.setOnClickListener(new View.OnClickListener() {
+				@Override
+				public void onClick(View v) {
+					for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
+						JNIHandler.setChannelMuted(i, i != position);
+					}
+					notifyDataSetChanged();
+				}
+			});
+			return convertView;
+		}
+	}
+
+	private static final class ViewHolder {
+		View dot;
+		TextView ch;
+		TextView prog;
+		TextView bank;
+		TextView vol;
+		TextView mute;
+		TextView solo;
 	}
 }

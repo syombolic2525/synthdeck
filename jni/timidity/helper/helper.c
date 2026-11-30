@@ -66,6 +66,7 @@ static jmethodID updateSeekId;
 static jmethodID pushLyricId;
 static jmethodID updateMaxChanId;
 static jmethodID updateProgId;
+static jmethodID updateBankId;
 static jmethodID updateVolId;
 static jmethodID updateDrumId;
 static jmethodID updateTempoId;
@@ -268,6 +269,7 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 		pushLyricId=(*env)->GetStaticMethodID(env, pushClazz, "updateLyrics", "([B)V");
 		updateMaxChanId=(*env)->GetStaticMethodID(env, pushClazz, "updateMaxChannels", "(I)V");
 		updateProgId=(*env)->GetStaticMethodID(env, pushClazz, "updateProgramInfo", "(II)V");
+		updateBankId=(*env)->GetStaticMethodID(env, pushClazz, "updateBankInfo", "(II)V");
 		updateVolId=(*env)->GetStaticMethodID(env, pushClazz, "updateVolInfo", "(II)V");
 		updateDrumId=(*env)->GetStaticMethodID(env, pushClazz, "updateDrumInfo", "(II)V");
 		updateTempoId=(*env)->GetStaticMethodID(env, pushClazz, "updateTempo", "(II)V");
@@ -373,6 +375,30 @@ Java_com_xperia64_timidityae_JNIHandler_setChannelTimidity(JNIEnv * env, jobject
 Java_com_xperia64_timidityae_JNIHandler_setChannelVolumeTimidity(JNIEnv * env, jobject  obj, jint jchan, jint jvol)
 {
 	midi_volume_change((int)jchan, (int)jvol);
+}
+	JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_JNIHandler_setChannelMuteTimidity(JNIEnv * env, jobject  obj, jint jchan, jint jmute)
+{
+	droid_set_channel_mute((int)jchan, (int)jmute);
+}
+	JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_JNIHandler_clearChannelMutesTimidity(JNIEnv * env, jobject  obj)
+{
+	(void)env;
+	(void)obj;
+	droid_clear_channel_mutes();
+}
+	JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_JNIHandler_getChannelActivity(JNIEnv * env, jobject  obj, jintArray out)
+{
+	jint buf[MAX_CHANNELS];
+	int i;
+	(void)obj;
+	if (out == NULL || (*env)->GetArrayLength(env, out) < MAX_CHANNELS)
+		return;
+	for (i = 0; i < MAX_CHANNELS; i++)
+		buf[i] = (jint)droid_channel_voice_count(i);
+	(*env)->SetIntArrayRegion(env, out, 0, MAX_CHANNELS, buf);
 }
 char* getConfig()
 {
@@ -486,6 +512,12 @@ void setProgram(int ch, int prog)
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
 	if (theGoodEnv == NULL || pushClazz == NULL)	return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateProgId, ch, prog);
+}
+void setBank(int ch, int bank)
+{
+	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
+	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateBankId, ch, bank);
 }
 void setVol(int ch, int vol)
 {

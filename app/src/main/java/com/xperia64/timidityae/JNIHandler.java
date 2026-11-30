@@ -51,6 +51,15 @@ public class JNIHandler {
 
 	public static native void setChannelVolumeTimidity(int jchan, int jvol);
 
+	/** Mutes or unmutes one engine channel; the mixer UI drives this. */
+	public static native void setChannelMuteTimidity(int jchan, int jmute);
+
+	/** Clears every channel mute in the engine. */
+	public static native void clearChannelMutesTimidity();
+
+	/** Fills out with the number of voices sounding on each channel. */
+	public static native void getChannelActivity(int[] out);
+
 	private static native boolean timidityReady();
 
 	public static native int setResampleTimidity(int jcustResamp);
@@ -91,7 +100,13 @@ public class JNIHandler {
 	public static ArrayList<Integer> volumes = new ArrayList<>();
 	public static ArrayList<Boolean> custVol = new ArrayList<>();
 	public static ArrayList<Boolean> drums = new ArrayList<>();
+	public static ArrayList<Integer> banks = new ArrayList<>();
+	public static ArrayList<Boolean> muted = new ArrayList<>();
+	public static int[] channelVoices = new int[MAX_CHANNELS];
 	public static String currentLyric = "";
+	/** Engine trace text (cmsg). Kept apart from the lyrics so the lyric view
+	 * can show it only when the song has none, instead of mixing the two. */
+	public static String engineLog = "";
 	private static int overwriteLyricAt = 0;
 	public static int exceptional = 0;
 	public static int playbackPercentage;
@@ -528,6 +543,8 @@ public class JNIHandler {
 				drums.add(i == 9);
 				custInst.add(false);
 				custVol.add(false);
+			banks.add(0);
+			muted.add(false);
 			}
 			channelMode = mono;
 			rate = r;
@@ -554,6 +571,8 @@ public class JNIHandler {
 			keyOffset = 0;
 			tempoCount = 0;
 			currentLyric = "";
+			engineLog = "";
+			notifyLyricChanged();
 			overwriteLyricAt = 0;
 			dataWritten = false;
 			shouldPlayNow = true;
@@ -563,6 +582,8 @@ public class JNIHandler {
 				drums.set(i, i == 9);
 				custInst.set(i, false);
 				custVol.set(i, false);
+			banks.set(i, 0);
+			muted.set(i, false);
 			}
 		}
 	}
@@ -828,16 +849,62 @@ public class JNIHandler {
 			overwriteLyricAt = stb.length();
 		}
 		currentLyric = stb.toString();
+		notifyLyricChanged();
+	}
+
+	/**
+	 * Listeners are told whenever the engine appends new lyric text. The old
+	 * UI polled {@link #currentLyric} 100 times a second (audit G2); this is
+	 * event driven and always fires on the main thread.
+	 */
+	public interface LyricListener {
+		void onLyricChanged();
+	}
+
+	private static final java.util.List<LyricListener> lyricListeners =
+		new java.util.concurrent.CopyOnWriteArrayList<>();
+	private static final android.os.Handler lyricHandler =
+		new android.os.Handler(android.os.Looper.getMainLooper());
+	private static boolean lyricNotifyPending;
+
+	public static void addLyricListener(LyricListener l) {
+		if (l != null && !lyricListeners.contains(l)) {
+			lyricListeners.add(l);
+		}
+	}
+
+	public static void removeLyricListener(LyricListener l) {
+		lyricListeners.remove(l);
+	}
+
+	private static void notifyLyricChanged() {
+		if (lyricListeners.isEmpty() || lyricNotifyPending) {
+			return;
+		}
+		lyricNotifyPending = true;
+		lyricHandler.post(new Runnable() {
+			@Override
+			public void run() {
+				lyricNotifyPending = false;
+				for (LyricListener l : lyricListeners) {
+					l.onLyricChanged();
+				}
+			}
+		});
 	}
 
 	public static void updateCmsg(byte[] b)
 	{
-		final StringBuilder stb = new StringBuilder(currentLyric);
+		StringBuilder stb = new StringBuilder(engineLog);
+		if (stb.length() > 16000) {
+			stb.delete(0, stb.length() - 8000);
+		}
 		int len = 0;
 		while (len < b.length && b[len] != 0) len++;
 		stb.append(com.xperia64.timidityae.util.TextDecoder.decode(b, 0, len));
 		stb.append("\n");
-		currentLyric = stb.toString();
+		engineLog = stb.toString();
+		notifyLyricChanged();
 	}
 
 	// Used by native (TiMidity++)
@@ -851,6 +918,33 @@ public class JNIHandler {
 	public static void updateProgramInfo(int ch, int prog) {
 		if (ch < MAX_CHANNELS)
 			programs.set(ch, prog);
+	}
+
+	/** Used by native (TiMidity++): the effective bank of a channel. */
+	@SuppressWarnings("unused")
+	public static void updateBankInfo(int ch, int bank) {
+		if (ch < MAX_CHANNELS)
+			banks.set(ch, bank);
+	}
+
+	/** Mute state is owned by the mixer UI and mirrored into the engine. */
+	public static void setChannelMuted(int ch, boolean mute) {
+		if (ch < 0 || ch >= MAX_CHANNELS)
+			return;
+		while (muted.size() <= ch)
+			muted.add(false);
+		muted.set(ch, mute);
+		setChannelMuteTimidity(ch, mute ? 1 : 0);
+	}
+
+	public static boolean isChannelMuted(int ch) {
+		return ch >= 0 && ch < muted.size() && muted.get(ch);
+	}
+
+	public static void clearChannelMutes() {
+		for (int i = 0; i < muted.size(); i++)
+			muted.set(i, false);
+		clearChannelMutesTimidity();
 	}
 
 	// Used by native (TiMidity++)

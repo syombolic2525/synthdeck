@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:minHeight="52dp"
+    android:orientation="horizontal"
+    android:paddingStart="8dp"
+    android:paddingEnd="4dp">
+
+    <View
+        android:id="@+id/actDot"
+        android:layout_width="6dp"
+        android:layout_height="30dp"
+        android:layout_marginEnd="8dp"
+        android:background="@drawable/track_activity" />
+
+    <TextView
+        android:id="@+id/chText"
+        android:layout_width="62dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:layout_height="wrap_content"
+        android:textAppearance="?attr/textAppearanceLabelMedium" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/progText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="?attr/textAppearanceBodyMedium" />
+
+        <TextView
+            android:id="@+id/bankText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:alpha="0.7"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="?attr/textAppearanceBodySmall" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/volText"
+        android:layout_width="42dp"
+        android:layout_height="wrap_content"
+        android:gravity="end"
+        android:textAppearance="?attr/textAppearanceBodyMedium" />
+
+    <TextView
+        android:id="@+id/muteBtn"
+        android:layout_width="40dp"
+        android:layout_height="44dp"
+        android:background="@drawable/track_toggle"
+        android:contentDescription="@string/trk_mute"
+        android:gravity="center"
+        android:text="@string/trk_mute_letter"
+        android:textAppearance="?attr/textAppearanceLabelMedium" />
+
+    <TextView
+        android:id="@+id/soloBtn"
+        android:layout_width="40dp"
+        android:layout_height="44dp"
+        android:background="@drawable/track_toggle"
+        android:contentDescription="@string/trk_solo"
+        android:gravity="center"
+        android:text="@string/trk_solo_letter"
+        android:textAppearance="?attr/textAppearanceLabelMedium" />
+
+</LinearLayout>
