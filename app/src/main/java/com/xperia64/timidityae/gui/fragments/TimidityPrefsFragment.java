@@ -185,9 +185,9 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 					boolean sxb = sixteen.equals("16");
 					SparseIntArray mmm = SettingsStorage.validBuffers(SettingsStorage.validRates(sb, sxb), sb, sxb);
 					if (mmm != null) {
-						int minBuff = mmm.get(Integer.parseInt(rates.getValue()));
+						int minBuff = mmm.get(parseIntOr(rates.getValue(), 0));
 
-						int buff = Integer.parseInt(bufferSize.getText());
+						int buff = parseIntOr(bufferSize.getText(), 0);
 						if (buff < minBuff) {
 							s.prefs.edit().putString("tplusBuff", Integer.toString(minBuff)).commit();
 							bufferSize.setText(Integer.toString(minBuff));
@@ -212,9 +212,9 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 					boolean sxb = sixteen.equals("16");
 					SparseIntArray mmm = SettingsStorage.validBuffers(SettingsStorage.validRates(sb, sxb), sb, sxb);
 					if (mmm != null) {
-						int minBuff = mmm.get(Integer.parseInt((String) newValue));
+						int minBuff = mmm.get(parseIntOr((String) newValue, 0));
 
-						int buff = Integer.parseInt(bufferSize.getText());
+						int buff = parseIntOr(bufferSize.getText(), 0);
 						if (buff < minBuff) {
 							s.prefs.edit().putString("tplusBuff", Integer.toString(minBuff)).commit();
 							bufferSize.setText(Integer.toString(minBuff));
@@ -236,7 +236,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 					String txt = (String) newValue;
 					if (txt != null) {
 						if (!txt.isEmpty()) {
-							int volume = Integer.parseInt(txt);
+							int volume = parseIntOr(txt, -1);
 							if(volume < 0 || volume > 800)
 							{
 								Toast.makeText(s, "Invalid volume. Must be between 0 and 800", Toast.LENGTH_SHORT).show();
@@ -265,9 +265,9 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 							boolean sxb = sixteen.equals("16");
 							SparseIntArray mmm = SettingsStorage.validBuffers(SettingsStorage.validRates(sb, sxb), sb, sxb);
 							if (mmm != null) {
-								int minBuff = mmm.get(Integer.parseInt(rates.getValue()));
+								int minBuff = mmm.get(parseIntOr(rates.getValue(), 0));
 
-								int buff = Integer.parseInt(txt);
+								int buff = parseIntOr(txt, 0);
 								if (buff < minBuff) {
 									s.prefs.edit().putString("tplusBuff", Integer.toString(minBuff)).commit();
 									((EditTextPreference) preference).setText(Integer.toString(minBuff));
@@ -661,5 +661,19 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 	@Override
 	public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
 
+	}
+
+	/**
+	 * Lenient parse for text preferences: a user can type anything into an
+	 * EditTextPreference (audit G9). Invalid input falls back instead of
+	 * throwing NumberFormatException on the preference callback.
+	 */
+	private static int parseIntOr(String value, int fallback) {
+		if (value == null) return fallback;
+		try {
+			return Integer.parseInt(value.trim());
+		} catch (NumberFormatException e) {
+			return fallback;
+		}
 	}
 }

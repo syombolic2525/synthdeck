@@ -11,3 +11,6 @@ This app uses an android-support-v4-preferencefragment Library which can be foun
 https://github.com/Machinarius/PreferenceFragment-Compat
 
 Version 2.7.4
+
+Reborn fork (com.xperia64.timidityae.reborn, 4.0.0): see REBORN.md for the
+build gates, the two-engine seam and the in-place SAF soundfont design.
