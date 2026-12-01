@@ -349,7 +349,7 @@ Java_com_xperia64_timidityae_JNIHandler_loadSongTimidity(JNIEnv * env, jobject  
 	return 0;
 }
 	JNIEXPORT int JNICALL
-Java_com_xperia64_timidityae_JNIHandler_setResampleTimidity(JNIEnv * env, jobject  obj, jint jcustResamp)
+Java_com_xperia64_timidityae_JNIHandler_setResampleTimidityNative(JNIEnv * env, jobject  obj, jint jcustResamp)
 {
 	return set_current_resampler(jcustResamp);
 }
@@ -367,22 +367,22 @@ Java_com_xperia64_timidityae_JNIHandler_decompressSFArk(JNIEnv * env, jobject  o
 }
 
 	JNIEXPORT void JNICALL
-Java_com_xperia64_timidityae_JNIHandler_setChannelTimidity(JNIEnv * env, jobject  obj, jint jchan, jint jprog)
+Java_com_xperia64_timidityae_JNIHandler_setChannelTimidityNative(JNIEnv * env, jobject  obj, jint jchan, jint jprog)
 {
 	midi_program_change((int)jchan, (int)jprog);
 }
 	JNIEXPORT void JNICALL
-Java_com_xperia64_timidityae_JNIHandler_setChannelVolumeTimidity(JNIEnv * env, jobject  obj, jint jchan, jint jvol)
+Java_com_xperia64_timidityae_JNIHandler_setChannelVolumeTimidityNative(JNIEnv * env, jobject  obj, jint jchan, jint jvol)
 {
 	midi_volume_change((int)jchan, (int)jvol);
 }
 	JNIEXPORT void JNICALL
-Java_com_xperia64_timidityae_JNIHandler_setChannelMuteTimidity(JNIEnv * env, jobject  obj, jint jchan, jint jmute)
+Java_com_xperia64_timidityae_JNIHandler_setChannelMuteTimidityNative(JNIEnv * env, jobject  obj, jint jchan, jint jmute)
 {
 	droid_set_channel_mute((int)jchan, (int)jmute);
 }
 	JNIEXPORT void JNICALL
-Java_com_xperia64_timidityae_JNIHandler_clearChannelMutesTimidity(JNIEnv * env, jobject  obj)
+Java_com_xperia64_timidityae_JNIHandler_clearChannelMutesTimidityNative(JNIEnv * env, jobject  obj)
 {
 	(void)env;
 	(void)obj;
@@ -436,7 +436,7 @@ int nativePush(char* buf, int nframes)
 	return 0;
 }
 	JNIEXPORT void JNICALL
-Java_com_xperia64_timidityae_JNIHandler_controlTimidity(JNIEnv*env, jobject obj, jint jcmd, jint jcmdArg)
+Java_com_xperia64_timidityae_JNIHandler_controlTimidityNative(JNIEnv*env, jobject obj, jint jcmd, jint jcmdArg)
 {
 	int cmd = (int)jcmd;
 	int arg = (int)jcmdArg;

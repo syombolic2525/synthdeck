@@ -31,6 +31,7 @@
 #include <errno.h>
 
 #include <fluidsynth.h>
+#include <fluidsynth/gen.h>
 
 #define TAG "FluidSynthJNI"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -409,6 +410,54 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerStop(JNIEnv *env, j
     (void) clazz;
     fs_handle_t *h = as_handle(handle);
     if (h != NULL && h->player != NULL) fluid_player_stop(h->player);
+}
+
+/* Playback tempo in beats per minute. The Java side adds the same bpm deltas
+ * the TiMidity++ path takes, so the two engines respond to the tempo buttons
+ * identically; EXTERNAL_BPM deliberately supersedes any tempo event inside
+ * the file, which is what a manual speed control is expected to do. */
+JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerSetTempo(JNIEnv *env, jclass clazz,
+                                                                     jlong handle, jint bpm)
+{
+    (void) env;
+    (void) clazz;
+    fs_handle_t *h = as_handle(handle);
+    if (h == NULL || h->player == NULL) return;
+    if (bpm < 1) bpm = 1;
+    if (bpm > 1000) bpm = 1000;
+    fluid_player_set_tempo(h->player, FLUID_PLAYER_TEMPO_EXTERNAL_BPM, (double) bpm);
+}
+
+/* Coarse tuning on every channel. Applied to voices started after the call;
+ * notes already sounding keep their pitch, which is the same behaviour the
+ * TiMidity++ key shift has. */
+JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSynthSetTranspose(JNIEnv *env, jclass clazz,
+                                                                        jlong handle, jint semitones)
+{
+    (void) env;
+    (void) clazz;
+    fs_handle_t *h = as_handle(handle);
+    if (h == NULL || h->synth == NULL) return;
+    if (semitones < -24) semitones = -24;
+    if (semitones > 24) semitones = 24;
+    for (int c = 0; c < 16; c++)
+        fluid_synth_set_gen(h->synth, c, GEN_COARSETUNE, (float) semitones);
+}
+
+/* Mixer program change. fluid_synth_program_change keeps the bank the channel
+ * already selected, which is what the track dialog expects. */
+JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeProgramChange(JNIEnv *env, jclass clazz,
+                                                                    jlong handle, jint chan, jint program)
+{
+    (void) env;
+    (void) clazz;
+    fs_handle_t *h = as_handle(handle);
+    if (h == NULL || h->synth == NULL) return;
+    if (chan < 0 || chan > 15) return;
+    fluid_synth_program_change(h->synth, chan, program);
 }
 
 JNIEXPORT void JNICALL

@@ -95,6 +95,15 @@ final class FluidSynthJNI {
 	/** @return the MIDI file's ticks-per-quarter-note, 0 if unknown. */
 	static native int nativePlayerDivision(long handle);
 
+	/** Sets the playback tempo in bpm, superseding tempo events in the file. */
+	static native void nativePlayerSetTempo(long handle, int bpm);
+
+	/** Coarse tuning generator for every channel, in semitones (-24..24). */
+	static native void nativeSynthSetTranspose(long handle, int semitones);
+
+	/** Program change on the channel's current bank (no bank select). */
+	static native void nativeProgramChange(long handle, int chan, int program);
+
 	static native void nativePlayerStop(long handle);
 
 	static native void nativePlayerClose(long handle);

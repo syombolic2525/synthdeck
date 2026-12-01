@@ -46,4 +46,37 @@ public interface SynthesisEngine {
 	void seekTo(int time);
 
 	boolean isActive();
+
+	/**
+	 * Retimes playback by {@code steps} of 2^(1/24) each, the unit the
+	 * {@code jni_tim_speedup}/{@code jni_tim_speeddown} pair has always used
+	 * (TiMidity++'s SPEED_CHANGE_RATE). Negative steps slow down. Engines that
+	 * cannot retime a running song ignore it.
+	 */
+	default void changeTempo(int steps) {
+	}
+
+	/** Transposes by a signed number of semitones ({@code jni_tim_keyup/down}). */
+	default void shiftKey(int semitones) {
+	}
+
+	/** Mixer program change for one 0-based channel. */
+	default void setChannelProgram(int channel, int program) {
+	}
+
+	/** Mixer volume (0-127) for one 0-based channel. */
+	default void setChannelVolume(int channel, int volume) {
+	}
+
+	/** Mutes one channel without losing the volume it was set to. */
+	default void setChannelMute(int channel, boolean mute) {
+	}
+
+	/** Restores every muted channel. */
+	default void clearChannelMutes() {
+	}
+
+	/** Resampling quality selector; only TiMidity++ has a meaningful value. */
+	default void setResample(int index) {
+	}
 }

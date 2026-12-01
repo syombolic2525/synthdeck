@@ -59,6 +59,20 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	private volatile int bpm = 120;
 	private volatile int division = 480;
 
+	/** Tempo written in the file, restored when a song changes. */
+	private volatile int baseBpm = 120;
+	/** Current tempo multiplier; 1.0 plays at the file's tempo. */
+	private volatile double tempoFactor = 1.0;
+	/** Cumulative transposition in semitones. */
+	private volatile int transpose;
+
+	/** Volume last set by the mixer per channel, so unmute can restore it. */
+	private final int[] channelVolume = new int[16];
+
+	public FluidSynthSynthesisEngine() {
+		for (int i = 0; i < channelVolume.length; i++) channelVolume[i] = 100;
+	}
+
 	@Override
 	public String id() {
 		return EngineManager.ID_FLUIDSYNTH;
@@ -244,6 +258,8 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 		// so total_ticks is still 0 here. renderLoop() picks the geometry up as
 		// soon as it is known and publishes the length to the seek bar then.
 		totalTicks = 0;
+		tempoFactor = 1.0;
+		transpose = 0;
 		JNIHandler.initSeekBar(1);
 		stopping = false;
 		renderLoop();
@@ -271,7 +287,15 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 				if (total > 0) {
 					totalTicks = total;
 					int b = FluidSynthJNI.nativePlayerBpm(handle);
-					if (b > 0) bpm = b;
+					if (b > 0) {
+						bpm = b;
+						baseBpm = b;
+						// Feed the TiMidity++-shaped UI fields so the options dialog
+						// shows the real bpm instead of the 0 it drew when only the
+						// native engine updated them.
+						JNIHandler.updateTempo(60000000 / b, 100);
+						JNIHandler.updateKey(transpose);
+					}
 					int d = FluidSynthJNI.nativePlayerDivision(handle);
 					if (d > 0) division = d;
 					JNIHandler.initSeekBar(Math.max(1, tickToSeconds(totalTicks)));
@@ -340,6 +364,69 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	@Override
 	public boolean isActive() {
 		return handle != 0;
+	}
+
+	@Override
+	public void changeTempo(int steps) {
+		if (steps == 0 || handle == 0) return;
+		// Same unit as TiMidity++'s RC_SPEEDUP: one step is 2^(1/24).
+		double next = tempoFactor * Math.pow(2.0, steps / 24.0);
+		if (next < 0.1) next = 0.1;
+		if (next > 10.0) next = 10.0;
+		tempoFactor = next;
+		int target = Math.max(1, (int) Math.round(baseBpm * next));
+		FluidSynthJNI.nativePlayerSetTempo(handle, target);
+		JNIHandler.updateTempo(60000000 / Math.max(1, baseBpm), (int) Math.round(next * 100.0));
+		Log.i(TAG, "tempo: " + steps + " steps -> " + target + " bpm ("
+				+ Math.round(next * 100.0) + "%)");
+	}
+
+	@Override
+	public void shiftKey(int semitones) {
+		if (semitones == 0 || handle == 0) return;
+		int next = transpose + semitones;
+		if (next < -24) next = -24;
+		if (next > 24) next = 24;
+		transpose = next;
+		FluidSynthJNI.nativeSynthSetTranspose(handle, next);
+		JNIHandler.updateKey(next);
+		Log.i(TAG, "transpose: " + next + " semitones");
+	}
+
+	@Override
+	public void setChannelVolume(int channel, int volume) {
+		if (handle == 0) return;
+		int ch = channel & 0xF;
+		int vol = Math.max(0, Math.min(127, volume));
+		channelVolume[ch] = vol;
+		FluidSynthJNI.nativeControlChange(handle, ch, 7, vol);
+	}
+
+	@Override
+	public void setChannelMute(int channel, boolean mute) {
+		if (handle == 0) return;
+		int ch = channel & 0xF;
+		FluidSynthJNI.nativeControlChange(handle, ch, 7, mute ? 0 : channelVolume[ch]);
+	}
+
+	@Override
+	public void clearChannelMutes() {
+		if (handle == 0) return;
+		for (int ch = 0; ch < 16; ch++) {
+			FluidSynthJNI.nativeControlChange(handle, ch, 7, channelVolume[ch]);
+		}
+	}
+
+	@Override
+	public void setChannelProgram(int channel, int program) {
+		if (handle == 0) return;
+		FluidSynthJNI.nativeProgramChange(handle, channel & 0xF, program);
+	}
+
+	@Override
+	public void setResample(int index) {
+		// FluidSynth resamples internally at one quality; the TiMidity++
+		// selector has no equivalent, so this deliberately does nothing.
 	}
 
 	/** Tears the synth down; called before re-init and when the app exits. */

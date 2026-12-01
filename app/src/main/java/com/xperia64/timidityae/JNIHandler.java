@@ -48,18 +48,81 @@ public class JNIHandler {
 	private static native int loadSongTimidity(String filename);
 
 	// See globals for commands
-	public static native void controlTimidity(int jcmd, int jcmdArg);
+	public static native void controlTimidityNative(int jcmd, int jcmdArg);
+
+	/**
+	 * Engine-neutral command entry point. The TiMidity++ command word stays the
+	 * wire format because every caller already speaks it; when FluidSynth owns
+	 * playback the retiming and transposition subset is translated instead of
+	 * poking TiMidity++ globals that no longer drive anything (5B-2).
+	 */
+	public static void controlTimidity(int jcmd, int jcmdArg) {
+		SynthesisEngine engine = fluidEngine;
+		if (engine != null) {
+			switch (jcmd) {
+				case Constants.jni_tim_speedup:
+				case Constants.jni_tim_speeddown:
+					engine.changeTempo(jcmdArg);
+					return;
+				case Constants.jni_tim_keyup:
+				case Constants.jni_tim_keydown:
+					engine.shiftKey(jcmdArg);
+					return;
+				default:
+					break;
+			}
+		}
+		controlTimidityNative(jcmd, jcmdArg);
+	}
 
 	// -------------------------
-	public static native void setChannelTimidity(int jchan, int jprog);
+	public static native void setChannelTimidityNative(int jchan, int jprog);
 
-	public static native void setChannelVolumeTimidity(int jchan, int jvol);
+	/** Program change; the high bits carry the hold/unhold mask. */
+	public static void setChannelTimidity(int jchan, int jprog) {
+		SynthesisEngine engine = fluidEngine;
+		if (engine != null) {
+			engine.setChannelProgram(jchan & 0xF, jprog);
+			return;
+		}
+		setChannelTimidityNative(jchan, jprog);
+	}
+
+	public static native void setChannelVolumeTimidityNative(int jchan, int jvol);
+
+	/** Channel volume; the high bits carry the hold/unhold mask. */
+	public static void setChannelVolumeTimidity(int jchan, int jvol) {
+		SynthesisEngine engine = fluidEngine;
+		if (engine != null) {
+			engine.setChannelVolume(jchan & 0xF, jvol);
+			return;
+		}
+		setChannelVolumeTimidityNative(jchan, jvol);
+	}
 
 	/** Mutes or unmutes one engine channel; the mixer UI drives this. */
-	public static native void setChannelMuteTimidity(int jchan, int jmute);
+	public static native void setChannelMuteTimidityNative(int jchan, int jmute);
+
+	public static void setChannelMuteTimidity(int jchan, int jmute) {
+		SynthesisEngine engine = fluidEngine;
+		if (engine != null) {
+			engine.setChannelMute(jchan & 0xF, jmute != 0);
+			return;
+		}
+		setChannelMuteTimidityNative(jchan, jmute);
+	}
 
 	/** Clears every channel mute in the engine. */
-	public static native void clearChannelMutesTimidity();
+	public static native void clearChannelMutesTimidityNative();
+
+	public static void clearChannelMutesTimidity() {
+		SynthesisEngine engine = fluidEngine;
+		if (engine != null) {
+			engine.clearChannelMutes();
+			return;
+		}
+		clearChannelMutesTimidityNative();
+	}
 
 	/** Fills out with the number of voices sounding on each channel. */
 	public static native void getChannelActivity(int[] out);
@@ -68,7 +131,17 @@ public class JNIHandler {
 
 	private static native boolean timidityReady();
 
-	public static native int setResampleTimidity(int jcustResamp);
+	public static native int setResampleTimidityNative(int jcustResamp);
+
+	/** Resampler selector; FluidSynth renders at one fixed rate by design. */
+	public static int setResampleTimidity(int jcustResamp) {
+		SynthesisEngine engine = fluidEngine;
+		if (engine != null) {
+			engine.setResample(jcustResamp);
+			return 0;
+		}
+		return setResampleTimidityNative(jcustResamp);
+	}
 
 	public static native int decompressSFArk(String from, String to);
 

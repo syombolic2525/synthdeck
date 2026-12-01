@@ -9,6 +9,7 @@
 package com.xperia64.timidityae.synth;
 
 import com.xperia64.timidityae.JNIHandler;
+import com.xperia64.timidityae.util.Constants;
 
 /**
  * Thin adapter over the existing {@link JNIHandler} static surface. It adds no
@@ -74,5 +75,44 @@ public final class TimiditySynthesisEngine implements SynthesisEngine {
 	@Override
 	public boolean isActive() {
 		return JNIHandler.isActive();
+	}
+
+	@Override
+	public void changeTempo(int deltaBpm) {
+		if (deltaBpm == 0) return;
+		JNIHandler.controlTimidityNative(
+				deltaBpm > 0 ? Constants.jni_tim_speedup : Constants.jni_tim_speeddown, deltaBpm);
+	}
+
+	@Override
+	public void shiftKey(int semitones) {
+		if (semitones == 0) return;
+		JNIHandler.controlTimidityNative(
+				semitones > 0 ? Constants.jni_tim_keyup : Constants.jni_tim_keydown, semitones);
+	}
+
+	@Override
+	public void setChannelProgram(int channel, int program) {
+		JNIHandler.setChannelTimidityNative(channel, program);
+	}
+
+	@Override
+	public void setChannelVolume(int channel, int volume) {
+		JNIHandler.setChannelVolumeTimidityNative(channel, volume);
+	}
+
+	@Override
+	public void setChannelMute(int channel, boolean mute) {
+		JNIHandler.setChannelMuteTimidityNative(channel, mute ? 1 : 0);
+	}
+
+	@Override
+	public void clearChannelMutes() {
+		JNIHandler.clearChannelMutesTimidityNative();
+	}
+
+	@Override
+	public void setResample(int index) {
+		JNIHandler.setResampleTimidityNative(index);
 	}
 }
