@@ -51,7 +51,21 @@ final class FluidSynthJNI {
 
 	static native String nativeVersion();
 
-	static native long nativeCreate(int rate, int gainPermille);
+	/**
+	 * @param blockBankSelect 1 to ignore the MIDI bank-select bytes and keep
+	 *                        the default bank resolution (a config that only
+	 *                        lists {@code soundfont} files), 0 when the GUS
+	 *                        element table drives bank selection instead.
+	 */
+	static native long nativeCreate(int rate, int gainPermille, int blockBankSelect);
+
+	/**
+	 * Installs the GUS element table. Both arrays are flat records of four
+	 * ints: melodic {toneBank, program, sfBank, sfPreset} and drum
+	 * {drumset, note, sfBank, sfPreset}. Passing empty arrays leaves the
+	 * default FluidSynth program handling in place.
+	 */
+	static native void nativeSetGusMap(long handle, int[] melodic, int[] drums);
 
 	static native void nativeDelete(long handle);
 

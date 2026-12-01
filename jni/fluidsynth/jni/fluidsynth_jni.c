@@ -37,6 +37,13 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
+/* MIDI status bytes; the public FluidSynth headers do not export the event
+ * type enum (it lives in src/midi/fluid_midi.h), and these values are fixed
+ * by the MIDI spec. */
+#define MIDI_EV_NOTE_ON 0x90
+#define MIDI_EV_CONTROL_CHANGE 0xB0
+#define MIDI_EV_PROGRAM_CHANGE 0xC0
+
 /* One Java-visible synth instance. */
 typedef struct
 {
@@ -45,6 +52,15 @@ typedef struct
     fluid_player_t *player;
     int16_t *block;      /* interleaved stereo scratch buffer */
     int block_frames;
+    /* GUS/timidity %font element map (see GusToneMap.java). Empty for the
+     * plain "soundfont" form, where the MIDI bank select is ignored. */
+    int block_bank_select;
+    int *gus_mel;        /* {toneBank, program, sfBank, sfPreset} */
+    int gus_mel_count;
+    int *gus_drum;       /* {drumset, note, sfBank, sfPreset} */
+    int gus_drum_count;
+    int bank_msb[16];    /* last MIDI CC0 per channel (the GUS tone bank) */
+    int bank_lsb[16];    /* last MIDI CC32 per channel (variation map) */
 } fs_handle_t;
 
 /** Copy of a Java string in a scratch buffer, released by free_utf(). */
@@ -109,6 +125,119 @@ static fs_handle_t *as_handle(jlong h)
     return (fs_handle_t *) (intptr_t) h;
 }
 
+/* Looks up {toneBank, program} in the melodic table, falling back to tone
+ * bank 0 exactly like TiMidity's "if(bank == NULL) bank = tonebank[0]". */
+static int gus_mel_lookup(fs_handle_t *h, int bank, int program, int *sf_bank, int *sf_preset)
+{
+    for (int pass = 0; pass < 2; pass++)
+    {
+        int want = pass == 0 ? bank : 0;
+        for (int i = 0; i < h->gus_mel_count; i++)
+        {
+            const int *e = h->gus_mel + i * 4;
+            if (e[0] == want && e[1] == program)
+            {
+                *sf_bank = e[2];
+                *sf_preset = e[3];
+                return 1;
+            }
+        }
+        if (bank == 0) break;
+    }
+    return 0;
+}
+
+/* Same fallback for drumsets (unknown drumset -> drumset 0). */
+static int gus_drum_lookup(fs_handle_t *h, int drumset, int note, int *sf_bank, int *sf_preset)
+{
+    for (int pass = 0; pass < 2; pass++)
+    {
+        int want = pass == 0 ? drumset : 0;
+        for (int i = 0; i < h->gus_drum_count; i++)
+        {
+            const int *e = h->gus_drum + i * 4;
+            if (e[0] == want && e[1] == note)
+            {
+                *sf_bank = e[2];
+                *sf_preset = e[3];
+                return 1;
+            }
+        }
+        if (drumset == 0) break;
+    }
+    return 0;
+}
+
+/**
+ * MIDI router installed on fluid_player.
+ *
+ * FluidSynth's GS bank-select style makes the SF2 bank CC0<<7|CC32, while
+ * TiMidity uses CC0 as the tone bank and CC32 only as a variation map. A MIDI
+ * file that asks for "bank 43" then resolves to the config's bank 0 element,
+ * not to a substituted preset. This callback reproduces that: it owns bank
+ * selection when a GUS element table is present, and otherwise leaves the
+ * synth in GM bank-select mode (block_bank_select), which ignores the bytes.
+ */
+static int gus_midi_cb(void *data, fluid_midi_event_t *evt)
+{
+    fs_handle_t *h = (fs_handle_t *) data;
+    if (h == NULL || h->synth == NULL) return FLUID_FAILED;
+    int type = fluid_midi_event_get_type(evt);
+    int chan = fluid_midi_event_get_channel(evt);
+    if (chan < 0 || chan > 15) return fluid_synth_handle_midi_event(h->synth, evt);
+
+    if (type == MIDI_EV_CONTROL_CHANGE)
+    {
+        int cc = fluid_midi_event_get_control(evt);
+        int value = fluid_midi_event_get_value(evt) & 0x7F;
+        if (cc == 0) h->bank_msb[chan] = value;
+        else if (cc == 32) h->bank_lsb[chan] = value;
+        /* The player's bank selection is done at program-change time; letting
+         * the synth see these would reintroduce the CC0<<7|CC32 bank. */
+        if (!h->block_bank_select && (cc == 0 || cc == 32)) return FLUID_OK;
+        return fluid_synth_handle_midi_event(h->synth, evt);
+    }
+
+    if (type == MIDI_EV_PROGRAM_CHANGE)
+    {
+        int program = fluid_midi_event_get_program(evt);
+        if (!h->block_bank_select)
+        {
+            int sf_bank, sf_preset;
+            if (chan == 9)
+            {
+                /* Drum kits are chosen per note below; keep a defined kit
+                 * selected so a stray program change cannot blank the channel. */
+                fluid_synth_bank_select(h->synth, chan, 128);
+                fluid_synth_program_change(h->synth, chan, program);
+                return FLUID_OK;
+            }
+            if (gus_mel_lookup(h, h->bank_msb[chan], program, &sf_bank, &sf_preset))
+            {
+                fluid_synth_bank_select(h->synth, chan, sf_bank);
+                fluid_synth_program_change(h->synth, chan, sf_preset);
+                return FLUID_OK;
+            }
+            /* No element anywhere: TiMidity falls back to tone bank 0. */
+            fluid_synth_bank_select(h->synth, chan, 0);
+        }
+        return fluid_synth_handle_midi_event(h->synth, evt);
+    }
+
+    if (type == MIDI_EV_NOTE_ON && chan == 9 && !h->block_bank_select)
+    {
+        int sf_bank, sf_preset;
+        int note = fluid_midi_event_get_key(evt);
+        if (gus_drum_lookup(h, h->bank_msb[chan], note, &sf_bank, &sf_preset))
+        {
+            fluid_synth_bank_select(h->synth, chan, sf_bank);
+            fluid_synth_program_change(h->synth, chan, sf_preset);
+        }
+    }
+
+    return fluid_synth_handle_midi_event(h->synth, evt);
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeVersion(JNIEnv *env, jclass clazz)
 {
@@ -118,7 +247,8 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeVersion(JNIEnv *env, jcla
 
 JNIEXPORT jlong JNICALL
 Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeCreate(JNIEnv *env, jclass clazz,
-                                                              jint rate, jint gainPermille)
+                                                              jint rate, jint gainPermille,
+                                                              jint blockBankSelect)
 {
     (void) env;
     (void) clazz;
@@ -139,6 +269,12 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeCreate(JNIEnv *env, jclas
     fluid_settings_setint(h->settings, "synth.polyphony", 256);
     fluid_settings_setint(h->settings, "synth.reverb.active", 1);
     fluid_settings_setint(h->settings, "synth.chorus.active", 0);
+    /* With no GUS element table there is nothing to remap: ignore the MIDI
+     * bank select the way TiMidity does for a config that only defines the
+     * default bank. With a table, gus_midi_cb() selects the bank itself. */
+    h->block_bank_select = blockBankSelect != 0;
+    fluid_settings_setstr(h->settings, "synth.midi-bank-select",
+                          h->block_bank_select ? "gm" : "gs");
     /* No audio driver exists in this build; make sure nothing tries. */
     fluid_settings_setstr(h->settings, "audio.file.name", "");
     h->synth = new_fluid_synth(h->settings);
@@ -163,8 +299,55 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeDelete(JNIEnv *env, jclas
     if (h->player != NULL) delete_fluid_player(h->player);
     if (h->synth != NULL) delete_fluid_synth(h->synth);
     if (h->settings != NULL) delete_fluid_settings(h->settings);
+    free(h->gus_mel);
+    free(h->gus_drum);
     free(h->block);
     free(h);
+}
+
+JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetGusMap(JNIEnv *env, jclass clazz,
+                                                                 jlong handle, jintArray melodic,
+                                                                 jintArray drums)
+{
+    (void) clazz;
+    fs_handle_t *h = as_handle(handle);
+    if (h == NULL) return;
+    free(h->gus_mel);
+    h->gus_mel = NULL;
+    h->gus_mel_count = 0;
+    free(h->gus_drum);
+    h->gus_drum = NULL;
+    h->gus_drum_count = 0;
+    if (melodic != NULL)
+    {
+        jsize n = (*env)->GetArrayLength(env, melodic);
+        if (n >= 4 && n % 4 == 0)
+        {
+            h->gus_mel = (int *) malloc(sizeof(int) * (size_t) n);
+            if (h->gus_mel != NULL)
+            {
+                (*env)->GetIntArrayRegion(env, melodic, 0, n, (jint *) h->gus_mel);
+                h->gus_mel_count = n / 4;
+            }
+        }
+    }
+    if (drums != NULL)
+    {
+        jsize n = (*env)->GetArrayLength(env, drums);
+        if (n >= 4 && n % 4 == 0)
+        {
+            h->gus_drum = (int *) malloc(sizeof(int) * (size_t) n);
+            if (h->gus_drum != NULL)
+            {
+                (*env)->GetIntArrayRegion(env, drums, 0, n, (jint *) h->gus_drum);
+                h->gus_drum_count = n / 4;
+            }
+        }
+    }
+    LOGI("gus map: %d melodic, %d drum elements, bank select %s",
+         h->gus_mel_count, h->gus_drum_count,
+         h->block_bank_select ? "ignored" : "from config");
 }
 
 JNIEXPORT jint JNICALL
@@ -313,6 +496,8 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerOpen(JNIEnv *env, j
     int ok = -1;
     if (h->player != NULL)
     {
+        /* Route MIDI through the GUS bank/program resolver (gus_midi_cb). */
+        fluid_player_set_playback_callback(h->player, gus_midi_cb, h);
         ok = fluid_player_add(h->player, path);
         if (ok == FLUID_OK) fluid_player_set_loop(h->player, loop);
     }
@@ -457,7 +642,20 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeProgramChange(JNIEnv *env
     fs_handle_t *h = as_handle(handle);
     if (h == NULL || h->synth == NULL) return;
     if (chan < 0 || chan > 15) return;
-    fluid_synth_program_change(h->synth, chan, program);
+    int sf_bank, sf_preset;
+    if (!h->block_bank_select && chan != 9
+            && gus_mel_lookup(h, h->bank_msb[chan], program, &sf_bank, &sf_preset))
+    {
+        /* The track dialog selects GM programs; a GUS config decides which
+         * SF2 preset that program really means, for the same reason playback
+         * does. */
+        fluid_synth_bank_select(h->synth, chan, sf_bank);
+        fluid_synth_program_change(h->synth, chan, sf_preset);
+    }
+    else
+    {
+        fluid_synth_program_change(h->synth, chan, program);
+    }
 }
 
 JNIEXPORT void JNICALL

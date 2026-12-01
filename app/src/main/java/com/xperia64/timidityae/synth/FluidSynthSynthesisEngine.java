@@ -54,6 +54,9 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	private int sampleRate = 44100;
 	private volatile boolean stopping;
 
+	/** GUS element map of the active config; empty for a plain font list. */
+	private GusToneMap toneMap = GusToneMap.parse(null);
+
 	/** Tick geometry of the loaded MIDI, used for the seek bar. */
 	private volatile int totalTicks;
 	private volatile int bpm = 120;
@@ -107,17 +110,27 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 		if (!isAvailable()) return -1;
 		release();
 		sampleRate = rate > 0 ? rate : 44100;
+		// The map decides how MIDI bank selects are resolved, and FluidSynth
+		// reads synth.midi-bank-select at synth creation, so it is parsed first.
+		toneMap = loadToneMap(path, file);
 		synchronized (lock) {
-			handle = FluidSynthJNI.nativeCreate(sampleRate, 1000);
+			handle = FluidSynthJNI.nativeCreate(sampleRate, 1000, toneMap.isMapped() ? 0 : 1);
 		}
 		if (handle == 0) {
 			Log.e(TAG, "nativeCreate failed (rate " + sampleRate + ")");
 			return -1;
 		}
+		FluidSynthJNI.nativeSetGusMap(handle, toneMap.melodicTable(), toneMap.drumTable());
 		int fonts = loadSoundfonts(path, file);
 		Log.i(TAG, "init: rate " + sampleRate + ", " + fonts + " soundfont(s), fluid "
 				+ FluidSynthJNI.nativeVersion());
 		return fonts > 0 ? 0 : -1;
+	}
+
+	/** Parses the GUS element map of the config that drives this instance. */
+	private static GusToneMap loadToneMap(String dir, String cfgName) {
+		File entry = new File(dir == null ? "" : dir, cfgName == null ? "timidity.cfg" : cfgName);
+		return GusToneMap.parse(entry);
 	}
 
 	/**
