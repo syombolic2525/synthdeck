@@ -56,9 +56,16 @@ public final class MidiEventParser {
 			return;
 		}
 		if (inSysex) {
-			if (b == 0xF7) inSysex = false;
-			else if (b >= 0xF0) inSysex = false; // a new system message aborts sysex
-			return;
+			if (b == 0xF7) {
+				inSysex = false;
+				return;
+			}
+			if (b < 0x80) {
+				return;
+			}
+			// MIDI 1.0: any non-realtime status byte aborts an unterminated SysEx
+			// and must be processed as the start of the new message.
+			inSysex = false;
 		}
 		if (b >= 0xF0) {
 			// System common or sysex start. They have no meaning for the synth

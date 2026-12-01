@@ -112,11 +112,10 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 				needRename = parent.substring(parent.indexOf(probablyTheRoot) + probablyTheRoot.length()) + configFileName;
 				configFileName = probablyTheDirectory + '/' + configFileName;
 			} else {
-				configFileName = Environment.getExternalStorageDirectory().getAbsolutePath() + '/' + configFileName;
-				return;
+				configFileName = SettingsStorage.dataFolder + configFileName;
 			}
 		} else {
-			configFileName = Environment.getExternalStorageDirectory().getAbsolutePath() + '/' + configFileName;
+			configFileName = SettingsStorage.dataFolder + configFileName;
 		}
 		final String finalval = configFileName;
 		final boolean canWrite = canReallyWrite;

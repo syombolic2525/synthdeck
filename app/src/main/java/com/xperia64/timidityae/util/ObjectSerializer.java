@@ -116,18 +116,35 @@ public class ObjectSerializer {
 			throw new IOException("Serialized payload too large: " + str.length());
 		}
 		byte[] data = decodeBytes(str);
-		if (!looksSafe(data)) {
-			throw new IOException("Refusing to deserialize an unexpected class graph");
-		}
 		try {
 			ByteArrayInputStream serialObj = new ByteArrayInputStream(data);
-			// The class allow-list above already rejects anything unexpected
-			// on every API level; ObjectInputFilter is not part of the Android
-			// SDK surface this project compiles against.
-			ObjectInputStream objStream = new ObjectInputStream(serialObj);
-			Object result = objStream.readObject();
-			objStream.close();
-			return result;
+			// Enforce class allow-list inside resolveClass() instead of scanning
+			// raw payload bytes (which rejected valid legacy lists containing
+			// filenames with '.' such as 8Rock11e.sf2).
+			ObjectInputStream objStream = new ObjectInputStream(serialObj) {
+				@Override
+				protected Class<?> resolveClass(java.io.ObjectStreamClass desc)
+						throws IOException, ClassNotFoundException {
+					String name = desc.getName();
+					if (!ALLOWED_CLASSES.contains(name)) {
+						Log.w(TAG, "Rejecting disallowed serialized class: " + name);
+						throw new IOException("Disallowed serialized class: " + name);
+					}
+					return super.resolveClass(desc);
+				}
+
+				@Override
+				protected Class<?> resolveProxyClass(String[] interfaces) throws IOException {
+					throw new IOException("Proxy deserialization is disabled");
+				}
+			};
+			try {
+				return objStream.readObject();
+			} finally {
+				try {
+					objStream.close();
+				} catch (IOException ignored) {}
+			}
 		} catch (IOException e) {
 			throw e;
 		} catch (Exception e) {

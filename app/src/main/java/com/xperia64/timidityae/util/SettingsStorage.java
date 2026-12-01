@@ -18,6 +18,7 @@ import android.content.SharedPreferences.Editor;
 import android.content.res.AssetManager;
 import android.content.res.Configuration;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.os.AsyncTask;
 import android.os.Build;
@@ -220,13 +221,13 @@ public class SettingsStorage {
 		homeFolder = prefs.getString(Constants.sett_home_folder, Environment.getExternalStorageDirectory().getAbsolutePath());
 		// App-private default: /sdcard/Android/data/<pkg>/files/TimidityAE/ needs no
 		// permission on any supported Android version, unlike /sdcard/TimidityAE/.
-		dataFolder = prefs.getString(Constants.sett_data_folder, getDefaultDataRoot(c).getAbsolutePath() + "/");
+		dataFolder = normalizeDir(prefs.getString(Constants.sett_data_folder, getDefaultDataRoot(c).getAbsolutePath() + "/"));
 		manualConfig = prefs.getBoolean(Constants.sett_man_config, false);
 		JNIHandler.currsamp = defaultResamp = parseIntPref(Constants.sett_default_resamp, 0);
 		channelMode = parseIntPref(Constants.sett_channel_mode, 2);
-		audioRate = parseIntPref(Constants.sett_audio_rate, AudioTrack.getNativeOutputSampleRate(AudioTrack.MODE_STREAM));
+		audioRate = parseIntPref(Constants.sett_audio_rate, AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC));
 		volume = parseIntPref(Constants.sett_vol, 70);
-		bufferSize = parseIntPref(Constants.sett_buffer_size, 192000);
+		bufferSize = parseIntPref(Constants.sett_buffer_size, recommendedBufferSize(audioRate, channelMode == 2));
 		showVideos = prefs.getBoolean(Constants.sett_show_videos, true);
 		shouldExtStorageNag = prefs.getBoolean(Constants.sett_should_ext_storage_nag, true);
 		verbosity = parseIntPref(Constants.sett_t_verbosity, -1);
@@ -271,23 +272,52 @@ public class SettingsStorage {
 	}
 	// -----------------------------------
 
+	public static String normalizeDir(String dir) {
+		if (dir == null || dir.isEmpty()) return "/";
+		String cleaned = dir.replaceAll(Globals.repeatedSeparatorString, "/");
+		return cleaned.endsWith("/") ? cleaned : cleaned + "/";
+	}
+
+	public static int recommendedBufferSize(int rate, boolean stereo) {
+		int r = rate > 0 ? rate : 44100;
+		int chMask = stereo ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
+		int minBuf = AudioTrack.getMinBufferSize(r, chMask, AudioFormat.ENCODING_PCM_16BIT);
+		if (minBuf <= 0) minBuf = 8192;
+		int target = Math.max(minBuf * 2, stereo ? 16384 : 8192);
+		int frame = stereo ? 4 : 2;
+		return ((target + frame - 1) / frame) * frame;
+	}
+
+	private static void postToast(final Context c, final String msg) {
+		if (c == null || msg == null) return;
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			Toast.makeText(c, msg, Toast.LENGTH_LONG).show();
+		} else {
+			new android.os.Handler(Looper.getMainLooper()).post(new Runnable() {
+				@Override
+				public void run() {
+					Toast.makeText(c.getApplicationContext(), msg, Toast.LENGTH_LONG).show();
+				}
+			});
+		}
+	}
+
 	public static int[] updateRates() {
 		if (prefs != null) {
 			int[] values = validRates(prefs.getString(Constants.sett_channel_mode, "2").equals("2"), true);
-			//CharSequence[] hz = new CharSequence[values.length];
 			CharSequence[] hzItems = new CharSequence[values.length];
 			boolean validRate = false;
+			int nativeMusicRate = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);
 			for (int i = 0; i < values.length; i++) {
-				//hz[i] = Integer.toString(values[i]) + "Hz";
 				hzItems[i] = Integer.toString(values[i]);
-				if (prefs.getString("tplusRate", Integer.toString(AudioTrack.getNativeOutputSampleRate(AudioTrack.MODE_STREAM))).equals(hzItems[i])) {
+				if (prefs.getString("tplusRate", Integer.toString(nativeMusicRate)).equals(hzItems[i])) {
 					validRate = true;
 					break;
 				}
 			}
 
 			if (!validRate)
-				prefs.edit().putString("tplusRate", Integer.toString(AudioTrack.getNativeOutputSampleRate(AudioTrack.MODE_STREAM))).commit();
+				prefs.edit().putString("tplusRate", Integer.toString(nativeMusicRate)).apply();
 
 			return values;
 		}
@@ -297,9 +327,9 @@ public class SettingsStorage {
 	public static boolean updateBuffers(int[] rata) {
 		if (rata != null) {
 			SparseIntArray buffMap = validBuffers(rata, prefs.getString(Constants.sett_channel_mode, "2").equals("2"), true);
-			int realMin = buffMap.get(parseIntPref(Constants.sett_audio_rate, AudioTrack.getNativeOutputSampleRate(AudioTrack.MODE_STREAM)));
+			int realMin = buffMap.get(parseIntPref(Constants.sett_audio_rate, AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC)));
 			if (bufferSize < realMin) {
-				prefs.edit().putString(Constants.sett_buffer_size, Integer.toString(bufferSize = realMin)).commit();
+				prefs.edit().putString(Constants.sett_buffer_size, Integer.toString(bufferSize = realMin)).apply();
 				return false;
 			}
 		}
@@ -332,9 +362,8 @@ public class SettingsStorage {
 				sfDir.mkdir();
 			}
 			updateBuffers(updateRates());
-			audioRate = parseIntPref("tplusRate", AudioTrack.getNativeOutputSampleRate(AudioTrack.MODE_STREAM));
-			// This is usually a safe number, but should probably do a test or something
-			bufferSize = parseIntPref("tplusBuff", 192000);
+			audioRate = parseIntPref("tplusRate", AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC));
+			bufferSize = parseIntPref("tplusBuff", recommendedBufferSize(audioRate, channelMode == 2));
 			migrateFrom1X(rootStorage);
 			final Editor eee = prefs.edit();
 			firstRun = false;
@@ -352,7 +381,7 @@ public class SettingsStorage {
 					} catch (FileNotFoundException e) {
 						e.printStackTrace();
 					}
-					// Get the object of DataInputStream
+					if (fstream != null) {
 					DataInputStream in = new DataInputStream(fstream);
 					BufferedReader br = new BufferedReader(new InputStreamReader(in));
 					// Read File Line By Line
@@ -390,6 +419,7 @@ public class SettingsStorage {
 						in.close();
 					} catch (IOException e) {
 						e.printStackTrace();
+					}
 					}
 					try {
 						eee.putString(Constants.sett_soundfonts, ObjectSerializer.serialize(soundfonts));
@@ -478,9 +508,10 @@ public class SettingsStorage {
 	// This can probably be removed soon.
 	private static void migrateFrom1X(File newData) {
 		File oldPlists = new File(Environment.getExternalStorageDirectory().getAbsolutePath() + "/Android/data/com.xperia64.timidityae/playlists/");
-		if (oldPlists.exists()) {
-			if (oldPlists.isDirectory()) {
-				for (File f : oldPlists.listFiles()) {
+		if (oldPlists.exists() && oldPlists.isDirectory()) {
+			File[] list = oldPlists.listFiles();
+			if (list != null) {
+				for (File f : list) {
 					if (f.getName().toLowerCase(Locale.US).endsWith(".tpl")) {
 						f.renameTo(new File(newData.getAbsolutePath() + "/playlists/" + f.getName()));
 					}
@@ -488,9 +519,10 @@ public class SettingsStorage {
 			}
 		}
 		File oldSoundfonts = new File(Environment.getExternalStorageDirectory().getAbsolutePath() + "/Android/data/com.xperia64.timidityae/soundfonts/");
-		if (oldSoundfonts.exists()) {
-			if (oldSoundfonts.isDirectory()) {
-				for (File f : oldSoundfonts.listFiles()) {
+		if (oldSoundfonts.exists() && oldSoundfonts.isDirectory()) {
+			File[] list = oldSoundfonts.listFiles();
+			if (list != null) {
+				for (File f : list) {
 					if (f.getName().toLowerCase(Locale.US).endsWith(".sf2") || f.getName().toLowerCase(Locale.US).endsWith(".sfark")) {
 						f.renameTo(new File(newData.getAbsolutePath() + "/soundfonts/" + f.getName()));
 					}
@@ -501,11 +533,11 @@ public class SettingsStorage {
 
 	public static void writeCfg(Context c, String path, ArrayList<String> soundfonts) {
 		if (path == null) {
-			Toast.makeText(c, c.getString(R.string.cfg_path_null), Toast.LENGTH_LONG).show();
+			postToast(c, c.getString(R.string.cfg_path_null));
 			return;
 		}
 		if (soundfonts == null) {
-			Toast.makeText(c, c.getString(R.string.cfg_sf_null), Toast.LENGTH_LONG).show();
+			postToast(c, c.getString(R.string.cfg_sf_null));
 			return;
 		}
 		// Turn SAF documents / moved libraries into paths the engine can open.
@@ -544,33 +576,19 @@ public class SettingsStorage {
 						}
 					}
 
-					java.io.Writer fw = null;
-					try {
-						fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(value, false), java.nio.charset.StandardCharsets.UTF_8);
-					} catch (IOException e) {
-						e.printStackTrace();
-					}
-					try {
-						fw.write(Globals.autoSoundfontHeader + "\n" + dspCfgLines());
-					} catch (IOException e) {
-						e.printStackTrace();
-					}
-
-					for (String s : soundfonts) {
-						try {
-							fw.write(cfgSoundfontLine(s));
-						} catch (IOException e) {
-							e.printStackTrace();
+					try (java.io.Writer fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(value, false), java.nio.charset.StandardCharsets.UTF_8)) {
+						fw.write(Globals.autoSoundfontHeader + "\n");
+						for (String s : soundfonts) {
+							if (s != null) fw.write(cfgSoundfontLine(s));
 						}
-					}
-					try {
-						fw.close();
+						fw.write(dspCfgLines());
 					} catch (IOException e) {
 						e.printStackTrace();
+						return;
 					}
 					DocumentFileUtils.renameDocumentFile(c, value, needRename);
 				} else {
-					Toast.makeText(c, "Could not write configuration file. Does Timidity AE have write access to the data folder? (1)", Toast.LENGTH_LONG).show();
+					postToast(c, "Could not write configuration file. Does Timidity AE have write access to the data folder? (1)");
 				}
 
 			} else {
@@ -579,53 +597,34 @@ public class SettingsStorage {
 				if (theConfig.exists()) // It should exist if we got here.
 				{
 					if (!theConfig.canWrite()) {
-						Toast.makeText(c, "Could not write configuration file. Does Timidity AE have write access to the data folder? (2)", Toast.LENGTH_LONG).show();
+						postToast(c, "Could not write configuration file. Does Timidity AE have write access to the data folder? (2)");
 						return;
 					}
-					if (cfgIsAuto(path) || theConfig.length() <= 0) // Negative file length? Who knows.
-					{
-						theConfig.delete(); // Auto config, safe to delete
+					if (cfgIsAuto(path) || theConfig.length() <= 0) {
+						theConfig.delete();
 					} else {
-						Toast.makeText(c, "Renaming manually edited cfg... (6)", Toast.LENGTH_LONG).show();
-						theConfig.renameTo(new File(path + ".manualTimidityCfg." + Long.toString(System.currentTimeMillis()))); // manual config, rename for later
+						postToast(c, "Renaming manually edited cfg... (6)");
+						theConfig.renameTo(new File(path + ".manualTimidityCfg." + System.currentTimeMillis()));
 					}
 				} else {
-					File parent = new File(path.substring(0, path.lastIndexOf(File.separator)));
-					if (!parent.mkdirs() && !parent.isDirectory()) {
-						Toast.makeText(c, "Error writing config. Make sure data directory is writable (7)", Toast.LENGTH_LONG).show();
-						return;
+					int sep = path.lastIndexOf(File.separator);
+					if (sep > 0) {
+						File parent = new File(path.substring(0, sep));
+						if (!parent.mkdirs() && !parent.isDirectory()) {
+							postToast(c, "Error writing config. Make sure data directory is writable (7)");
+							return;
+						}
 					}
 				}
-				java.io.Writer fw = null;
-				try {
-					fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(path, false), java.nio.charset.StandardCharsets.UTF_8);
-				} catch (IOException e) {
-
-					e.printStackTrace();
-				}
-				if (fw == null) {
-					Toast.makeText(c, "Error writing config. Make sure data directory is writable (8)", Toast.LENGTH_LONG).show();
-					return;
-				}
-				try {
-					fw.write(Globals.autoSoundfontHeader + "\n" + dspCfgLines());
-				} catch (IOException e) {
-					e.printStackTrace();
-				}
-
-				for (String s : soundfonts) {
-					if (s == null)
-						continue;
-					try {
-						fw.write(cfgSoundfontLine(s));
-					} catch (IOException e) {
-						e.printStackTrace();
+				try (java.io.Writer fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(path, false), java.nio.charset.StandardCharsets.UTF_8)) {
+					fw.write(Globals.autoSoundfontHeader + "\n");
+					for (String s : soundfonts) {
+						if (s != null) fw.write(cfgSoundfontLine(s));
 					}
-				}
-				try {
-					fw.close();
+					fw.write(dspCfgLines());
 				} catch (IOException e) {
 					e.printStackTrace();
+					postToast(c, "Error writing config. Make sure data directory is writable (8)");
 				}
 			}
 		}
@@ -683,6 +682,9 @@ public class SettingsStorage {
 		}
 		if (polyphony > 0) {
 			sb.append("#extension opt --polyphony=").append(Math.max(8, Math.min(1024, polyphony))).append('\n');
+		}
+		if (volume > 100) {
+			sb.append("#extension opt --noise-shaping=2\n");
 		}
 		return sb.toString();
 	}
@@ -757,7 +759,6 @@ public class SettingsStorage {
 	public static void refreshCfg(Context c) {
 		if (c == null || manualConfig) return;
 		ArrayList<String> list = getSoundfontList(c);
-		if (list.isEmpty()) return;
 		String path = dataFolder + "/timidity/timidity.cfg";
 		path = path.replaceAll(Globals.repeatedSeparatorString, "/");
 		try {

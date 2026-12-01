@@ -61,17 +61,24 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 		lolPref = findPreference("lolWrite");
 		//lolNag = (CheckBoxPreference) findPreference("shouldLolNag");
 
-		themePref.setEnabled(Build.VERSION.SDK_INT >= Build.VERSION_CODES.ICE_CREAM_SANDWICH);
+		themePref.setEnabled(true);
+		Preference dynPref = findPreference(com.xperia64.timidityae.util.ThemeController.sett_dynamic_color);
+		if (dynPref != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+			dynPref.setVisible(false);
+		}
 
 		if (lolPref != null) {
 			lolPref.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 				@RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
 				public boolean onPreferenceClick(Preference preference) {
-					// dialog code here
-					List<UriPermission> permissions = s.getContentResolver().getPersistedUriPermissions();
-					if (!permissions.isEmpty()) {
-						for (UriPermission p : permissions) {
-							s.getContentResolver().releasePersistableUriPermission(p.getUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+					// Only release the previous external-storage tree grant; never revoke
+					// SoundFont Vault or Batch Export persisted URI grants.
+					if (com.xperia64.timidityae.util.DocumentFileUtils.docFileDevice != null) {
+						try {
+							s.getContentResolver().releasePersistableUriPermission(
+									com.xperia64.timidityae.util.DocumentFileUtils.docFileDevice,
+									Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+						} catch (SecurityException ignored) {
 						}
 					}
 					Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -82,30 +89,21 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 		}
 
 		themePref.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
-
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
 				SettingsStorage.theme = Integer.parseInt((String) newValue);
-
-				// Just to be safe
-				try {
-					s.prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(s.tmpSounds)).commit();
-				} catch (IOException e) {
-					e.printStackTrace();
+				if (s.tmpSounds != null) {
+					try {
+						s.prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(s.tmpSounds)).commit();
+					} catch (IOException e) {
+						e.printStackTrace();
+					}
 				}
-
-				Intent intent = s.getIntent();
-				intent.putExtra("returnToDisp", true);
-				s.finish();
-				startActivity(intent);
+				restartSettingsToDisplay();
 				return true;
 			}
-
 		});
 
-		// Dynamic colour and AMOLED only change how the theme is resolved, so a
-		// recreate of this screen is enough; the rest of the app follows on the
-		// next activity creation.
 		restartOnChange(com.xperia64.timidityae.util.ThemeController.sett_dynamic_color);
 		restartOnChange(com.xperia64.timidityae.util.ThemeController.sett_amoled);
 
@@ -119,6 +117,16 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 		});
 	}
 
+	private void restartSettingsToDisplay() {
+		if (s == null) return;
+		Intent intent = new Intent(s, SettingsActivity.class);
+		intent.putExtra("returnToDisp", true);
+		intent.putExtra("needRestart", s.needRestart);
+		intent.putExtra("needUpdateSf", s.needUpdateSf);
+		s.finish();
+		startActivity(intent);
+	}
+
 	@Override
 	public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
 
@@ -130,15 +138,7 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 		p.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				// Same restart path as the theme list: recreate() left the
-				// activity invisible for long enough that Android reported a
-				// "top resumed state loss" timeout.
-				if (s != null) {
-					Intent intent = s.getIntent();
-					intent.putExtra("returnToDisp", true);
-					s.finish();
-					startActivity(intent);
-				}
+				restartSettingsToDisplay();
 				return true;
 			}
 		});

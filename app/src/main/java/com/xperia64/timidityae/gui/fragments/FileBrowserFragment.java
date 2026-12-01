@@ -147,9 +147,6 @@ public class FileBrowserFragment extends ListFragment {
 	 */
 	public void getDir(String dirPath) {
 		if (dirPath == null) return;
-		// The readability probes are disk access: scanDir() does them on the
-		// worker and returns null for a folder that cannot be listed.
-		currPath = dirPath;
 		final String requested = dirPath;
 		final Activity activity = mActivity;
 		if (activity == null) return;
@@ -163,17 +160,41 @@ public class FileBrowserFragment extends ListFragment {
 					public void run() {
 						if (generation != loadGeneration) return;
 						if (!isAdded() || mActivity == null || getView() == null) return;
-						applyListing(listing);
+						applyListing(listing, requested);
 					}
 				});
 			}
 		}, "timidity-file-browser").start();
 	}
 
-	private void applyListing(Listing listing) {
+	private void applyListing(Listing listing, String requested) {
 		if (listing == null) {
-			if (currPath != null) warnUnreadable(new File(currPath));
+			warnUnreadable(new File(requested));
 			return;
+		}
+		currPath = requested;
+		View root = getView();
+		if (root != null) {
+			android.widget.TextView pathView = root.findViewById(R.id.path);
+			if (pathView != null) pathView.setText(currPath);
+			View homeBtn = root.findViewById(R.id.fbHomeBtn);
+			if (homeBtn != null) {
+				homeBtn.setOnClickListener(new View.OnClickListener() {
+					@Override
+					public void onClick(View v) {
+						getDir(SettingsStorage.homeFolder);
+					}
+				});
+			}
+			View refreshBtn = root.findViewById(R.id.fbRefreshBtn);
+			if (refreshBtn != null) {
+				refreshBtn.setOnClickListener(new View.OnClickListener() {
+					@Override
+					public void onClick(View v) {
+						refresh();
+					}
+				});
+			}
 		}
 		path = listing.paths;
 		isDir = listing.dirs;

@@ -3,15 +3,15 @@
  * <p>
  * This program and the accompanying materials are made available under the
  * terms of the GNU Public License v2.0 which accompanies this distribution,
- * and available at http://www.gnu.org/licenses/gpl.html
+ * and is available at http://www.gnu.org/licenses/gpl.html
  ******************************************************************************/
 package com.xperia64.timidityae.synth;
 
 import android.content.Context;
-import android.media.midi.MidiDeviceInfo;
 import android.media.midi.MidiDevice;
-import android.media.midi.MidiInputPort;
+import android.media.midi.MidiDeviceInfo;
 import android.media.midi.MidiManager;
+import android.media.midi.MidiOutputPort;
 import android.media.midi.MidiReceiver;
 import android.os.Build;
 import android.os.Handler;
@@ -22,17 +22,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * One live MIDI input stream (5B-1): a class-compliant USB keyboard or a BLE
- * MIDI controller feeding the active synthesis engine.
- *
- * <p>The framework delivers raw bytes on a binder thread, so the stream is fed
- * through {@link MidiEventParser} (running status, sysex, realtime) before any
- * engine call. Only one device is open at a time: a second controller would
- * fight the first for the same 16 channels, and this app has no routing UI.</p>
- *
- * <p>Playback does not need to be running. FluidSynth keeps its synth alive
- * between songs, so notes played while the transport is stopped still sound;
- * that is the expected behaviour of a live keyboard.</p>
+ * One live MIDI input stream: receives MIDI from a USB keyboard or BLE MIDI
+ * controller (which exposes a {@code TYPE_OUTPUT} port to send events into
+ * Android) and feeds {@link MidiEventParser} -> active {@link SynthesisEngine}.
  */
 public final class LiveMidiInput {
 
@@ -40,7 +32,6 @@ public final class LiveMidiInput {
 		void onChannelMessage(int status, int data1, int data2);
 	}
 
-	/** Tells the caller whether the framework actually opened the port. */
 	public interface OpenCallback {
 		void onOpened(LiveMidiInput input, boolean ok);
 	}
@@ -50,13 +41,15 @@ public final class LiveMidiInput {
 
 	private final HandlerThread thread;
 	private final String deviceName;
+	private final MidiReceiver receiver;
 	private volatile MidiDevice device;
-	private volatile MidiInputPort port;
+	private volatile MidiOutputPort port;
 	private volatile boolean closed;
 
-	private LiveMidiInput(HandlerThread thread, String deviceName) {
+	private LiveMidiInput(HandlerThread thread, String deviceName, MidiReceiver receiver) {
 		this.thread = thread;
 		this.deviceName = deviceName;
+		this.receiver = receiver;
 	}
 
 	public String deviceName() {
@@ -67,7 +60,6 @@ public final class LiveMidiInput {
 		return current;
 	}
 
-	/** @return every MIDI device the framework reports, USB and Bluetooth. */
 	public static List<MidiDeviceInfo> devices(Context context) {
 		List<MidiDeviceInfo> out = new ArrayList<>();
 		MidiManager manager = (MidiManager) context.getSystemService(Context.MIDI_SERVICE);
@@ -75,25 +67,34 @@ public final class LiveMidiInput {
 		try {
 			MidiDeviceInfo[] found = manager.getDevices();
 			if (found != null) {
-				for (MidiDeviceInfo info : found) out.add(info);
+				for (MidiDeviceInfo info : found) {
+					if (findSourcePort(info) != null) out.add(info);
+				}
 			}
 		} catch (SecurityException e) {
-			// Bluetooth MIDI needs BLUETOOTH_CONNECT on 12+; the caller turns
-			// this into a permission prompt instead of an empty list message.
 			Log.w(TAG, "MIDI device scan denied", e);
 			throw e;
 		}
 		return out;
 	}
 
-	/** True when Bluetooth MIDI may be scanned on this OS version/permission. */
+	/** In Android's MIDI API, a controller sending notes to our app exposes TYPE_OUTPUT. */
+	private static MidiDeviceInfo.PortInfo findSourcePort(MidiDeviceInfo info) {
+		if (info == null) return null;
+		for (MidiDeviceInfo.PortInfo p : info.getPorts()) {
+			if (p.getType() == MidiDeviceInfo.PortInfo.TYPE_OUTPUT) {
+				return p;
+			}
+		}
+		return null;
+	}
+
 	public static boolean canScanBluetooth(Context context) {
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
 		return context.checkSelfPermission("android.permission.BLUETOOTH_CONNECT")
 				== android.content.pm.PackageManager.PERMISSION_GRANTED;
 	}
 
-	/** Human name plus transport, for the device picker. */
 	public static String describe(MidiDeviceInfo info) {
 		if (info == null) return "?";
 		String name = null;
@@ -120,31 +121,18 @@ public final class LiveMidiInput {
 		return name + " (" + transport + ")";
 	}
 
-	/**
-	 * Opens the first input port of {@code info}. Any previously opened stream
-	 * is closed first, so this doubles as the device switch.
-	 *
-	 * @return the stream, or null when the device has no input port or the
-	 * framework refused to open it.
-	 */
 	public static LiveMidiInput open(Context context, MidiDeviceInfo info, final Listener listener,
 									 final OpenCallback callback) {
 		closeCurrent();
 		if (info == null) return null;
 		MidiManager manager = (MidiManager) context.getSystemService(Context.MIDI_SERVICE);
 		if (manager == null) return null;
-		MidiDeviceInfo.PortInfo input = null;
-		for (MidiDeviceInfo.PortInfo p : info.getPorts()) {
-			if (p.getType() == MidiDeviceInfo.PortInfo.TYPE_INPUT) {
-				input = p;
-				break;
-			}
-		}
-		if (input == null) {
-			Log.w(TAG, "no input port on " + describe(info));
+		MidiDeviceInfo.PortInfo output = findSourcePort(info);
+		if (output == null) {
+			Log.w(TAG, "no MIDI output (source) port on " + describe(info));
 			return null;
 		}
-		final int portNumber = input.getPortNumber();
+		final int portNumber = output.getPortNumber();
 		HandlerThread thread = new HandlerThread("live-midi");
 		thread.start();
 		final MidiEventParser parser = new MidiEventParser(new MidiEventParser.Sink() {
@@ -153,13 +141,13 @@ public final class LiveMidiInput {
 				if (listener != null) listener.onChannelMessage(status, data1, data2);
 			}
 		});
-		MidiReceiver receiver = new MidiReceiver() {
+		final MidiReceiver receiver = new MidiReceiver() {
 			@Override
 			public void onSend(byte[] data, int offset, int count, long timestamp) {
 				parser.feed(data, offset, count);
 			}
 		};
-		final LiveMidiInput stream = new LiveMidiInput(thread, describe(info));
+		final LiveMidiInput stream = new LiveMidiInput(thread, describe(info), receiver);
 		Handler handler = new Handler(thread.getLooper());
 		try {
 			manager.openDevice(info, new MidiManager.OnDeviceOpenedListener() {
@@ -167,30 +155,38 @@ public final class LiveMidiInput {
 				public void onDeviceOpened(MidiDevice opened) {
 					if (opened == null) {
 						Log.w(TAG, "framework refused " + stream.deviceName);
+						stream.close();
 						if (callback != null) callback.onOpened(stream, false);
 						return;
 					}
-					MidiInputPort openedPort;
+					if (stream.closed) {
+						try {
+							opened.close();
+						} catch (Exception ignored) {}
+						return;
+					}
+					MidiOutputPort openedPort;
 					try {
-						openedPort = opened.openInputPort(portNumber);
+						openedPort = opened.openOutputPort(portNumber);
 					} catch (Throwable t) {
-						Log.w(TAG, "cannot open port on " + stream.deviceName, t);
+						Log.w(TAG, "cannot open output port on " + stream.deviceName, t);
 						openedPort = null;
 					}
 					if (openedPort == null) {
 						try {
 							opened.close();
-						} catch (Exception ignored) {
-						}
+						} catch (Exception ignored) {}
+						stream.close();
 						if (callback != null) callback.onOpened(stream, false);
 						return;
 					}
-					try {
-						openedPort.flush();
-					} catch (Exception ignored) {
-					}
+					openedPort.connect(receiver);
 					stream.device = opened;
 					stream.port = openedPort;
+					SynthesisEngine active = EngineManager.active(context);
+					if (active != null && active.supportsLiveMidi()) {
+						active.setLiveMidiActive(true);
+					}
 					Log.i(TAG, "listening on " + stream.deviceName);
 					if (callback != null) callback.onOpened(stream, true);
 				}
@@ -213,17 +209,30 @@ public final class LiveMidiInput {
 	public void close() {
 		if (closed) return;
 		closed = true;
+		if (current == this) current = null;
 		try {
-			MidiInputPort p = port;
-			if (p != null) p.close();
+			MidiOutputPort p = port;
+			port = null;
+			if (p != null) {
+				p.disconnect(receiver);
+				p.close();
+			}
 		} catch (Exception e) {
 			Log.w(TAG, "port close failed", e);
 		}
 		try {
 			MidiDevice d = device;
+			device = null;
 			if (d != null) d.close();
 		} catch (Exception e) {
 			Log.w(TAG, "device close failed", e);
+		}
+		android.content.Context ctx = com.xperia64.timidityae.TimidityApplication.appContext();
+		if (ctx != null) {
+			SynthesisEngine active = EngineManager.active(ctx);
+			if (active != null && active.supportsLiveMidi()) {
+				active.setLiveMidiActive(false);
+			}
 		}
 		thread.quitSafely();
 	}

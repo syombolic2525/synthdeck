@@ -114,10 +114,12 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 			}
 			rates.setEntries(hz);
 			rates.setEntryValues(hzItems);
-			rates.setDefaultValue(Integer.toString(AudioTrack.getNativeOutputSampleRate(AudioTrack.MODE_STREAM)));
-			rates.setValue(s.prefs.getString("tplusRate", Integer.toString(AudioTrack.getNativeOutputSampleRate(AudioTrack.MODE_STREAM))));
+			String nativeRate = Integer.toString(AudioTrack.getNativeOutputSampleRate(android.media.AudioManager.STREAM_MUSIC));
+			rates.setDefaultValue(nativeRate);
+			rates.setValue(s.prefs.getString("tplusRate", nativeRate));
 		}
 
+		sfPref.setEnabled(!manTcfg.isChecked());
 		manTcfg.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference arg0, Object arg1) {
@@ -125,9 +127,6 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 				sfPref.setEnabled(!manual);
 				s.needRestart = true;
 				s.needUpdateSf = !manual;
-				if (!manual) {
-					s.needUpdateSf = true;
-				}
 				return true;
 			}
 		});
@@ -163,37 +162,30 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		});
 
 		resampMode.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
-
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				if (!(resampMode.getValue()).equals(newValue)) {
+				if (!String.valueOf(resampMode.getValue()).equals(String.valueOf(newValue))) {
 					s.needRestart = true;
 				}
 				return true;
 			}
-
 		});
 
 		stereoMode.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				if (!stereoMode.getValue().equals(newValue)) {
+				if (!String.valueOf(stereoMode.getValue()).equals(String.valueOf(newValue))) {
 					s.needRestart = true;
 					String stereo = (String) newValue;
-					String sixteen = "16"; // s.bitMode.getValue();
 					boolean sb = stereo == null || stereo.equals("2");
-					boolean sxb = sixteen.equals("16");
-					SparseIntArray mmm = SettingsStorage.validBuffers(SettingsStorage.validRates(sb, sxb), sb, sxb);
+					SparseIntArray mmm = SettingsStorage.validBuffers(SettingsStorage.validRates(sb, true), sb, true);
 					if (mmm != null) {
 						int minBuff = mmm.get(parseIntOr(rates.getValue(), 0));
-
 						int buff = parseIntOr(bufferSize.getText(), 0);
 						if (buff < minBuff) {
 							s.prefs.edit().putString("tplusBuff", Integer.toString(minBuff)).commit();
 							bufferSize.setText(Integer.toString(minBuff));
 							Toast.makeText(s, getResources().getString(R.string.invalidbuff), Toast.LENGTH_SHORT).show();
-							//((BaseAdapter) TimidityPrefsFragment.this.getPreferenceScreen().getRootAdapter()).notifyDataSetChanged();
-							//((BaseAdapter) TimidityPrefsFragment.this.getPreferenceScreen().getRootAdapter()).notifyDataSetInvalidated();
 						}
 					}
 				}
@@ -204,23 +196,18 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		rates.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				if (!(rates.getValue()).equals(newValue)) {
+				if (!String.valueOf(rates.getValue()).equals(String.valueOf(newValue))) {
 					s.needRestart = true;
 					String stereo = stereoMode.getValue();
-					String sixteen = "16";// s.bitMode.getValue();
 					boolean sb = stereo == null || stereo.equals("2");
-					boolean sxb = sixteen.equals("16");
-					SparseIntArray mmm = SettingsStorage.validBuffers(SettingsStorage.validRates(sb, sxb), sb, sxb);
+					SparseIntArray mmm = SettingsStorage.validBuffers(SettingsStorage.validRates(sb, true), sb, true);
 					if (mmm != null) {
 						int minBuff = mmm.get(parseIntOr((String) newValue, 0));
-
 						int buff = parseIntOr(bufferSize.getText(), 0);
 						if (buff < minBuff) {
 							s.prefs.edit().putString("tplusBuff", Integer.toString(minBuff)).commit();
 							bufferSize.setText(Integer.toString(minBuff));
 							Toast.makeText(s, getResources().getString(R.string.invalidbuff), Toast.LENGTH_SHORT).show();
-							//((BaseAdapter) TimidityPrefsFragment.this.getPreferenceScreen().getRootAdapter()).notifyDataSetChanged();
-							//((BaseAdapter) TimidityPrefsFragment.this.getPreferenceScreen().getRootAdapter()).notifyDataSetInvalidated();
 						}
 					}
 				}
@@ -231,19 +218,16 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		volume.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				if (!volume.getText().equals(newValue)) {
-					s.needRestart = true;
+				if (!String.valueOf(volume.getText()).equals(String.valueOf(newValue))) {
 					String txt = (String) newValue;
-					if (txt != null) {
-						if (!txt.isEmpty()) {
-							int volume = parseIntOr(txt, -1);
-							if(volume < 0 || volume > 800)
-							{
-								Toast.makeText(s, "Invalid volume. Must be between 0 and 800", Toast.LENGTH_SHORT).show();
-								return false;
-							}
-							return true;
+					if (txt != null && !txt.isEmpty()) {
+						int vol = parseIntOr(txt, -1);
+						if (vol < 0 || vol > 800) {
+							Toast.makeText(s, R.string.sett_vol_invalid, Toast.LENGTH_SHORT).show();
+							return false;
 						}
+						s.needRestart = true;
+						return true;
 					}
 					return false;
 				}
@@ -254,7 +238,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		bufferSize.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference preference, final Object newValue) {
-				if (!bufferSize.getText().equals(newValue)) {
+				if (!String.valueOf(bufferSize.getText()).equals(String.valueOf(newValue))) {
 					s.needRestart = true;
 					String txt = (String) newValue;
 					if (txt != null) {
@@ -361,7 +345,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		manDataFolder.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				if (!(manDataFolder.getText()).equals(newValue)) {
+				if (!String.valueOf(manDataFolder.getText()).equals(String.valueOf(newValue))) {
 					s.needRestart = true;
 				}
 				return true;
@@ -589,10 +573,11 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 						}, new LiveMidiInput.OpenCallback() {
 							@Override
 							public void onOpened(final LiveMidiInput input, final boolean ok) {
-								if (s == null) return;
+								if (s == null || s.isFinishing() || s.isDestroyed()) return;
 								s.runOnUiThread(new Runnable() {
 									@Override
 									public void run() {
+										if (!isAdded() || s == null) return;
 										Toast.makeText(s, ok
 												? getString(R.string.live_midi_listening, input.deviceName())
 												: getString(R.string.live_midi_failed),
@@ -613,7 +598,14 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 	@Override
 	public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
 		super.onRequestPermissionsResult(code, permissions, results);
-		if (code == REQ_BT_MIDI) showLiveMidiPicker();
+		if (code == REQ_BT_MIDI && isAdded() && s != null) {
+			if (results != null && results.length > 0
+					&& results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+				showLiveMidiPicker();
+			} else {
+				Toast.makeText(s, R.string.live_midi_bt_denied, Toast.LENGTH_LONG).show();
+			}
+		}
 	}
 
 	@Override

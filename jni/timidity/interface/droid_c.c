@@ -39,6 +39,7 @@
 #include "instrum.h"
 #include "playmidi.h"
 #include "readmidi.h"
+#include "aq.h"
 
 #include "helper.h"
 
@@ -295,11 +296,14 @@ static int cmsg(int type, int verbosity_level, char *fmt, ...)
 	}
 	va_list ap;
 	va_start(ap, fmt);
-	char *buffer;
-	vasprintf(&buffer, fmt, ap);
-	andro_timidity_cmsg_print(buffer);
-	free(buffer);
+	char *buffer = NULL;
+	int printed = vasprintf(&buffer, fmt, ap);
 	va_end(ap);
+	if (printed >= 0 && buffer != NULL)
+	{
+		andro_timidity_cmsg_print(buffer);
+		free(buffer);
+	}
 	return 0;
 }
 /* Mixer/monitoring helpers used by the JNI bridge. They live here because
@@ -349,4 +353,22 @@ void droid_fill_active_notes(int *out)
 		if (ch < 0 || ch >= MAX_CHANNELS || note < 0 || note >= 128) continue;
 		out[ch * 4 + (note >> 5)] |= 1 << (note & 31);
 	}
+}
+
+/* Exact speaker-synced MIDI time in original-tempo milliseconds for lookahead
+ * piano roll synchronisation: subtracts buffered AudioTrack latency so notes
+ * strike the keyboard at the exact instant the sound is heard. */
+extern int32 current_sample;
+
+long long droid_playback_time_ms(void)
+{
+	if (play_mode == NULL || play_mode->rate <= 0) return -1LL;
+	double ratio = midi_time_ratio > 0.0 ? midi_time_ratio : 1.0;
+	int32 filled = aq_filled();
+	if (filled < 0) filled = 0;
+	int32 max_clamp = play_mode->rate * 2;
+	if (filled > max_clamp) filled = max_clamp;
+	double audible = (double)current_sample - (double)filled;
+	if (audible < 0.0) audible = 0.0;
+	return (long long)(audible * 1000.0 / (ratio * (double)play_mode->rate));
 }

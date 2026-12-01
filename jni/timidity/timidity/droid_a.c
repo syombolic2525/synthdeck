@@ -58,6 +58,10 @@ static int open_output(void)
 	{	
 		dpm.encoding |= PE_MONO;
 	}
+	else
+	{
+		dpm.encoding &= ~PE_MONO;
+	}
 	if(getSixteen())
 	{
 		dpm.encoding |= PE_16BIT;
@@ -119,32 +123,28 @@ static int acntl(int request, void *arg)
 		break;
 	case PM_REQ_DISCARD:
 		samples=0;
-		//samples_helper=getBuffer();
-		//flushIt();
-		//discard();
+		position=0;
+		flushIt();
 		break;
 	case PM_REQ_FLUSH:
-		//samples_helper=getBuffer();
-		//flushIt();
-		//samples=0;
 		samples=0;
-		//discard();
 		break;
 	case PM_REQ_GETFILLED:
-
-		//sprintf(b1, "%d", position);
-		//sprintf(b2, "%i", getBuffer());
-		//__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", b1);
-		//__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", b2);
-		/*i = samples_helper;
-		if(!(dpm.encoding & PE_MONO)) i >>= 1;
-		if(dpm.encoding & PE_16BIT) i >>= 1;
-		*((int *)arg) = position-g;*/
 		{
-			int64_t filled = position - (int64_t)(getBuffer()+5);
-			if (filled > 0x7fffffffLL) filled = 0x7fffffffLL;
-			if (filled < 0) filled = 0;
-			*((int *)arg) = (int)filled;
+			/* aq.c expects PM_REQ_GETFILLED in sample frames, not raw bytes.
+			 * getBuffer() returns -1 while exporting to WAV so aq_flush() does
+			 * not stall waiting for a hardware AudioTrack drain. */
+			int64_t playedBytes = (int64_t)getBuffer();
+			int64_t bps = (int64_t)(((dpm.encoding&PE_16BIT)?2:1)*((dpm.encoding&PE_MONO)?1:2));
+			int64_t filledFrames = 0;
+			if (playedBytes >= 0 && bps > 0) {
+				int64_t filledBytes = position - playedBytes;
+				if (filledBytes > 0)
+					filledFrames = filledBytes / bps;
+			}
+			if (filledFrames > 0x7fffffffLL) filledFrames = 0x7fffffffLL;
+			if (filledFrames < 0) filledFrames = 0;
+			*((int *)arg) = (int)filledFrames;
 		}
 		break;
 	case PM_REQ_PLAY_END:

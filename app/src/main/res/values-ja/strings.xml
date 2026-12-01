@@ -45,7 +45,7 @@
 	<string name="sett_amoled_sum">ダークテーマ時に背景を完全な黒で描画します (AMOLED)</string>
 	<string name="plist_drag_handle">並び替え</string>
 	<string name="meter_poly">同時発音数: %1$d / %2$d</string>
-	<string name="meter_native">レベルメーターは TiMidity++ エンジンでのみ表示できます。</string>
+	<string name="meter_native">レベルメーターは MIDI シンセ再生時に表示されます。</string>
 	<string name="meter_view_desc">チャンネルごとの発音メーター</string>
 	<string name="piano_roll_view_desc">演奏中の音を表示するピアノロール</string>
 	<string name="spectrum_view_desc">エンジン出力の音声スペクトル</string>
@@ -392,5 +392,35 @@
 	<string name="batch_export_cancel">キャンセル</string>
 	<string name="batch_export_cancelled">一括エクスポートを中止しました</string>
 	<string name="batch_export_busy">一括エクスポートを実行中です</string>
+
+	<!-- Studio MIDI Deck & Playlist Import -->
+	<string name="player_ready">MIDI または音声ファイルを選択してください</string>
+	<string name="stage_art">アート</string>
+	<string name="stage_piano">ピアノ</string>
+	<string name="stage_mixer">ミキサー</string>
+	<string name="stage_spectrum">FFT</string>
+	<string name="stage_meters">メーター</string>
+	<string name="stage_lyrics">歌詞</string>
+	<string name="chip_key">キー %1$s</string>
+	<string name="plist_crea_short">新規作成</string>
+	<string name="plist_import_btn">.tpl / .m3u を取込</string>
+	<string name="plist_import_done">%1$s を取り込みました（%2$d 曲）</string>
+	<string name="plist_import_empty">プレイリストに曲が見つかりませんでした</string>
+	<string name="plist_import_failed">プレイリストを取り込めませんでした</string>
+	<string name="fb_empty">このフォルダーに再生可能なファイルはありません</string>
+	<string name="sett_verb">ログ詳細度</string>
+	<string name="sett_verb_sum">TiMidity++ エンジンの出力詳細度</string>
+	<string name="sett_vol_invalid">音量は 0〜800 の範囲で入力してください</string>
+	<string name="wav_canceled">WAV 変換を中止しました</string>
+	<string name="wav_copying">コピー中… しばらくお待ちください…</string>
+	<string name="wav_error">エラー</string>
+	<string name="wav_wrote">%1$s を書き出しました</string>
+	<string name="cfg_loaded">読み込み完了</string>
+	<string name="helpt">MIDI・一般ヘルプ</string>
+	<string name="helps">SoX エフェクトヘルプ</string>
+	<string name="thelper">・ファイル / プレイリストから MIDI・MOD・音声ファイルを選んで再生できます。\n・プレーヤー上部のチップでエンジン・テンポ・移調・同時発音数・A-B ループを素早く操作できます。\n・ステージ切替タブで「アート / ピアノロール / 32ch ミキサー / FFT / VU メーター / 歌詞」を 1 タップで切り替えられます。\n・設定 → シンセ設定から SoundFont (.sf2 / .sf3 / GUS .cfg) や TiMidity++ / FluidSynth エンジンを切り替えられます。</string>
+	<string name="shelper">SoX エフェクトは速度・テンポ・ピッチ・ディレイや手動エフェクトチェーンを音声ファイル再生時に適用します。\n詳細は SoX マニュアルをご参照ください: http://sox.sourceforge.net/sox.html</string>
+	<string name="piano_orient_horiz">← 横スクロール</string>
+	<string name="piano_orient_vert">↓ 縦フォール</string>
 
 </resources>

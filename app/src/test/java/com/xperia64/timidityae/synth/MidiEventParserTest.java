@@ -86,4 +86,11 @@ public class MidiEventParserTest {
 		feed(62, 101);
 		assertEquals(1, events.size());
 	}
+
+	@Test
+	public void unterminatedSysexEndsOnChannelStatusByte() {
+		feed(0xF0, 0x7E, 0x01, 0x90, 64, 110);
+		assertEquals(1, events.size());
+		assertArrayEquals(new int[]{0x90, 64, 110}, events.get(0));
+	}
 }

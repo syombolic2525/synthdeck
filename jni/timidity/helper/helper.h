@@ -6,6 +6,7 @@
 	extern void controller(int aa);
 	extern int nativePush(char* buf, int nframes);
 	extern int getBuffer();
+	extern void flushIt(void);
 	extern void finishAE();
 	extern void setMaxTime(int time);
 	extern void setCurrTime(int time, int v);
@@ -24,4 +25,5 @@
 	extern void droid_clear_channel_mutes(void);
 	extern int droid_channel_voice_count(int ch);
 	extern void droid_fill_active_notes(int *out);
+	extern long long droid_playback_time_ms(void);
 #endif

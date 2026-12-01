@@ -110,6 +110,10 @@ static int midi_streaming = 0;
 int volatile stream_max_compute = 500; /* compute time limit (in msec) when streaming */
 static int prescanning_flag;
 static int32 midi_restart_time = 0;
+static int paused_seek_pending = 0;
+#ifdef __ANDROID_API__
+extern int droid_desired_pause;
+#endif
 Channel channel[MAX_CHANNELS];
 int max_voices = DEFAULT_VOICES;
 Voice *voice = NULL;
@@ -6385,6 +6389,25 @@ static int apply_controls(void)
     /* ASCII renditions of CD player pictograms indicate approximate effect */
     do
     {
+#ifdef __ANDROID_API__
+	{
+	    int want_pause = __atomic_load_n(&droid_desired_pause, __ATOMIC_ACQUIRE);
+	    if (want_pause != play_pause_flag) {
+		play_pause_flag = want_pause;
+		if (!play_pause_flag && paused_seek_pending) {
+		    paused_seek_pending = 0;
+		    aq_flush(1);
+		    if (midi_restart_time >= sample_count)
+			return RC_TUNE_END;
+		    skip_to(midi_restart_time);
+		    ctl_updatetime(midi_restart_time);
+		    ctl_pause_event(0, midi_restart_time);
+		    return RC_JUMP;
+		}
+		ctl_pause_event(play_pause_flag, 0);
+	    }
+	}
+#endif
 	switch(rc=ctl->read(&val))
 	{
 	  case RC_STOP:
@@ -6431,6 +6454,7 @@ static int apply_controls(void)
 	    if(play_pause_flag)
 	    {
 		midi_restart_time = 0;
+		paused_seek_pending = 1;
 		ctl_pause_event(1, 0);
 		continue;
 	    }
@@ -6439,18 +6463,16 @@ static int apply_controls(void)
 	    ctl_updatetime(0);
 	    jump_flag = 1;
 		midi_restart_time = 0;
+		paused_seek_pending = 0;
 	    continue;
 
 	  case RC_JUMP:
 		jumping=1;
 		realjumping=1;
-		//__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "Seeking to: %d out of %d",val, sample_count);
-		//val&=0xFFFFFF; //This shouldn't be huge.
-		//if(val>100000000||val<0) // Wat.
-		//	val=0;
 	    if(play_pause_flag)
 	    {
 		midi_restart_time = val;
+		paused_seek_pending = 1;
 		ctl_pause_event(1, val);
 		continue;
 	    }
@@ -6467,6 +6489,7 @@ static int apply_controls(void)
 		midi_restart_time += val;
 		if(midi_restart_time > sample_count)
 		    midi_restart_time = sample_count;
+		paused_seek_pending = 1;
 		ctl_pause_event(1, midi_restart_time);
 		continue;
 	    }
@@ -6486,6 +6509,7 @@ static int apply_controls(void)
 		midi_restart_time -= val;
 		if(midi_restart_time < 0)
 		    midi_restart_time = 0;
+		paused_seek_pending = 1;
 		ctl_pause_event(1, midi_restart_time);
 		continue;
 	    }
@@ -6525,7 +6549,17 @@ static int apply_controls(void)
 	    jump_flag = 1;
 #else
 		  play_pause_flag = !play_pause_flag;
-	ctl_pause_event(play_pause_flag, 0);
+		  if (!play_pause_flag && paused_seek_pending) {
+			paused_seek_pending = 0;
+			aq_flush(1);
+			if (midi_restart_time >= sample_count)
+				return RC_TUNE_END;
+			skip_to(midi_restart_time);
+			ctl_updatetime(midi_restart_time);
+			ctl_pause_event(0, midi_restart_time);
+			return RC_JUMP;
+		  }
+		  ctl_pause_event(play_pause_flag, 0);
 #endif
 	    continue;
 
@@ -6697,7 +6731,7 @@ static int apply_controls(void)
 	if(intr)
 	    return RC_QUIT;
 	if(play_pause_flag)
-	    usleep(300000);
+	    usleep(30000);
     } while (rc != RC_NONE || play_pause_flag);
     return jump_flag ? RC_JUMP : RC_NONE;
 }
@@ -8631,6 +8665,7 @@ int play_midi_file(char *fn)
 
     /* Reset restart offset */
     midi_restart_time = 0;
+    paused_seek_pending = 0;
 
 #ifdef REDUCE_VOICE_TIME_TUNING
     /* Reset voice reduction stuff */
@@ -8909,6 +8944,7 @@ void playmidi_stream_init(void)
 	if (temper_type_mute & 1)
 		FILL_CHANNELMASK(channel_mute);
     midi_restart_time = 0;
+    paused_seek_pending = 0;
     if(first)
     {
 	first = 0;

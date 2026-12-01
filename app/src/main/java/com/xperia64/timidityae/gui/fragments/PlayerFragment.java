@@ -69,17 +69,27 @@ public class PlayerFragment extends Fragment {
 	//
 	//private Random random = new Random(System.currentTimeMillis());
 	// UI Elements
-	private ImageButton previousButton; // |<
-	private ImageButton rewindButton; // <<
-	private ImageButton playButton; // >
-	private ImageButton fastForwardButton; // >>
-	private ImageButton nextButton; // >|
+	private ImageButton previousButton;
+	private ImageButton rewindButton;
+	private ImageButton playButton;
+	private ImageButton fastForwardButton;
+	private ImageButton nextButton;
 	private ImageButton shuffleButton;
 	private ImageButton loopButton;
 	private ImageButton stopButton;
+	private ImageButton controlsButton;
 	private SeekBar trackBar;
 	private TextView songTitle;
+	private TextView songSubtitle;
+	private TextView timeElapsed;
 	private TextView timeCounter;
+	// Studio telemetry chips & 6-view direct switcher
+	private TextView chipEngine;
+	private TextView chipTempo;
+	private TextView chipKey;
+	private TextView chipVoices;
+	private TextView chipAB;
+	private TextView[] modePills;
 	private ArtFragment artsy;
 	private TrackFragment tracky;
 	private LyricFragment lyrical;
@@ -90,17 +100,14 @@ public class PlayerFragment extends Fragment {
 	private int totalSeconds;
 	private int currMinutes;
 	private int currSeconds;
-	private int fragMode = 0; // 0 = AlbumArt, 1 = midi controls, 2 = Karaoke, 3 = Meters, 4 = Piano roll
+	private int fragMode = 0; // 0=Art, 1=Mixer, 2=Lyrics, 3=Meters, 4=PianoRoll, 5=Spectrum
 	private boolean ffrw = false;
 	private boolean enabledControls = false;
 	public boolean canEnablePlay = true;
 	private boolean shouldUpdateSeekBar = false;
-	// A-B repeat. abA < 0 means the feature is idle; abB <= abA means A has
-	// been set but B has not.
 	private int abA = -1;
 	private int abB = -1;
 	private long lastAbSeek = 0L;
-	//
 	public AlertDialog midiInfoDialog;
 	private TextView tempo;
 	private TextView pitch;
@@ -130,6 +137,15 @@ public class PlayerFragment extends Fragment {
 	public void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
 		mActivity = (TimidityActivity) getActivity();
+		if (savedInstanceState != null) {
+			fragMode = savedInstanceState.getInt("state_frag_mode", 0);
+		}
+	}
+
+	@Override
+	public void onSaveInstanceState(Bundle outState) {
+		super.onSaveInstanceState(outState);
+		outState.putInt("state_frag_mode", fragMode);
 	}
 
 	Handler seekHandler = new Handler();
@@ -151,34 +167,34 @@ public class PlayerFragment extends Fragment {
 	}
 
 	public void seekUpdation() {
-		if (JNIHandler.isActive() && isAdded()) {
+		if (JNIHandler.isActive() && isAdded() && getActivity() != null) {
 			if ((JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_MEDIAPLAYER)) {
 				if (JNIHandler.mAudioTrack != null) {
 					if ((JNIHandler.exceptional & 1) != 0) {
 						Toast.makeText(getActivity(), "Error initializing AudioTrack. Try decreasing the buffer size.", Toast.LENGTH_LONG).show();
 						canEnablePlay = true;
-						mActivity.stop();
+						if (mActivity != null) mActivity.stop();
 					}
 					try {
-						if (!enabledControls && (JNIHandler.mAudioTrack.getPlaybackHeadPosition() >= 500)) {
+						if (!enabledControls && (JNIHandler.mAudioTrack.getPlaybackHeadPosition() >= 500 || JNIHandler.currTime > 0)) {
 							enabledControls = true;
 							canEnablePlay = true;
-							fastForwardButton.setEnabled(true);
-							rewindButton.setEnabled(true);
-							trackBar.setEnabled(true);
-							playButton.setEnabled(true);
+							if (fastForwardButton != null) fastForwardButton.setEnabled(true);
+							if (rewindButton != null) rewindButton.setEnabled(true);
+							if (trackBar != null) trackBar.setEnabled(true);
+							if (playButton != null) playButton.setEnabled(true);
 						}
 					} catch (Exception ignored) {}
 				}
 			} else {
 				enabledControls = true;
 				canEnablePlay = true;
-				fastForwardButton.setEnabled(true);
-				rewindButton.setEnabled(true);
-				trackBar.setEnabled(true);
-				playButton.setEnabled(true);
+				if (fastForwardButton != null) fastForwardButton.setEnabled(true);
+				if (rewindButton != null) rewindButton.setEnabled(true);
+				if (trackBar != null) trackBar.setEnabled(true);
+				if (playButton != null) playButton.setEnabled(true);
 			}
-			if (fragMode == 1) {
+			if (fragMode == 1 && tracky != null) {
 				tracky.updateList();
 			}
 			if (midiInfoDialog != null && midiInfoDialog.isShowing()) {
@@ -193,27 +209,21 @@ public class PlayerFragment extends Fragment {
 				if (voices != null)
 					voices.setText(String.format(getResources().getString(R.string.mop_voice), JNIHandler.voice, JNIHandler.maxvoice));
 			}
-			try { // NOPE
-				if (JNIHandler.mMediaPlayer != null && (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER) && JNIHandler.mMediaPlayer.isPlaying()) // Are these evaluated in order? I hope so
-				{
+			try {
+				if (JNIHandler.mMediaPlayer != null && (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER) && JNIHandler.mMediaPlayer.isPlaying()) {
 					JNIHandler.currTime = JNIHandler.mMediaPlayer.getCurrentPosition();
 				}
 			} catch (Exception ignored) {}
 			checkABRepeat();
 			if (getActivity() != null && !changingTime) {
 				shouldUpdateSeekBar = false;
-				totalMinutes = 0;
-				totalSeconds = JNIHandler.maxTime;
-				currMinutes = 0;
-				currSeconds = JNIHandler.currTime;
+				totalSeconds = Math.max(0, JNIHandler.maxTime);
+				currSeconds = Math.max(0, JNIHandler.currTime);
 				if ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER)) {
-					totalSeconds /= 1000; // ms to s
+					totalSeconds /= 1000;
 					currSeconds /= 1000;
 				}
 				if (totalSeconds > 0 && currSeconds > totalSeconds) {
-					// The engine runs a release tail a second or two past the
-					// MIDI length. The counter should settle at 3:00/3:00, not
-					// drift to 3:02/3:00 before the transport stops.
 					currSeconds = totalSeconds;
 				}
 				totalMinutes = totalSeconds / 60;
@@ -223,14 +233,19 @@ public class PlayerFragment extends Fragment {
 				getActivity().runOnUiThread(new Runnable() {
 					@Override
 					public void run() {
+						if (!isAdded() || trackBar == null) return;
 						trackBar.setMax(JNIHandler.maxTime);
 						trackBar.setProgress(JNIHandler.currTime);
-						trackBar.invalidate();
-
-						timeCounter.setText(String.format(Locale.US, "%1$d:%2$02d/%3$d:%4$02d", currMinutes, currSeconds, totalMinutes, totalSeconds));
-						timeCounter.invalidate();
+						if (timeElapsed != null) {
+							timeElapsed.setText(String.format(Locale.US, "%d:%02d", currMinutes, currSeconds));
+						}
+						if (timeCounter != null) {
+							timeCounter.setText(String.format(Locale.US, "%d:%02d", totalMinutes, totalSeconds));
+						}
+						updateTelemetryChips();
 					}
 				});
+				seekHandler.removeCallbacks(seekbarUpdater);
 				seekHandler.postDelayed(seekbarUpdater, 500);
 			} else {
 				shouldUpdateSeekBar = true;
@@ -238,10 +253,109 @@ public class PlayerFragment extends Fragment {
 		}
 	}
 
+	private void updateTelemetryChips() {
+		if (!isAdded() || getContext() == null) return;
+		if (chipEngine != null) {
+			String eng = com.xperia64.timidityae.synth.EngineManager.active(getContext()).displayName();
+			int rate = JNIHandler.getRate();
+			if (rate <= 0) rate = SettingsStorage.audioRate;
+			String khz = (rate % 1000 == 0) ? (rate / 1000) + "kHz" : String.format(Locale.US, "%.1fkHz", rate / 1000.0);
+			chipEngine.setText(eng + " · " + khz);
+		}
+		boolean isMidiEngine = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY;
+		if (chipTempo != null) {
+			chipTempo.setVisibility(isMidiEngine ? View.VISIBLE : View.GONE);
+			int pct = JNIHandler.playbackPercentage > 0 ? JNIHandler.playbackPercentage : 100;
+			chipTempo.setText(displayBpm() + " BPM" + (pct != 100 ? " (" + pct + "%)" : ""));
+			chipTempo.setActivated(pct != 100);
+		}
+		if (chipKey != null) {
+			chipKey.setVisibility(isMidiEngine ? View.VISIBLE : View.GONE);
+			int k = JNIHandler.keyOffset;
+			chipKey.setText(getString(R.string.chip_key, (k > 0 ? "+" : "") + k));
+			chipKey.setActivated(k != 0);
+		}
+		if (chipVoices != null) {
+			chipVoices.setVisibility(isMidiEngine ? View.VISIBLE : View.GONE);
+			chipVoices.setText(JNIHandler.voice + "/" + Math.max(1, JNIHandler.maxvoice));
+		}
+		if (chipAB != null) {
+			if (abA >= 0 && abB > abA) {
+				chipAB.setText("A-B " + formatTime(abA) + "-" + formatTime(abB));
+				chipAB.setActivated(true);
+			} else if (abA >= 0) {
+				chipAB.setText("A " + formatTime(abA) + "…");
+				chipAB.setActivated(true);
+			} else {
+				chipAB.setText("A-B");
+				chipAB.setActivated(false);
+			}
+		}
+		if (songSubtitle != null && getContext() != null) {
+			String sf = com.xperia64.timidityae.util.SoundfontVault.activeSummary(getContext());
+			songSubtitle.setText(sf);
+		}
+	}
+
+	private void syncModePills() {
+		if (modePills == null) return;
+		// modePills order: [0:Art(0), 1:Piano(4), 2:Mixer(1), 3:FFT(5), 4:Meters(3), 5:Lyrics(2)]
+		final int[] modeForPill = {0, 4, 1, 5, 3, 2};
+		for (int i = 0; i < modePills.length; i++) {
+			if (modePills[i] != null) {
+				modePills[i].setSelected(fragMode == modeForPill[i]);
+			}
+		}
+	}
+
+	private void updateLoopButtonIcon() {
+		if (loopButton == null || getContext() == null) return;
+		int primary = com.google.android.material.color.MaterialColors.getColor(
+				loopButton, com.google.android.material.R.attr.colorPrimary, Color.WHITE);
+		int muted = com.google.android.material.color.MaterialColors.getColor(
+				loopButton, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY);
+		switch (loopMode) {
+			case 0:
+				loopButton.setImageResource(R.drawable.ic_studio_repeat);
+				loopButton.setImageTintList(android.content.res.ColorStateList.valueOf(muted));
+				loopButton.setAlpha(0.45f);
+				break;
+			case 1:
+				loopButton.setImageResource(R.drawable.ic_studio_repeat);
+				loopButton.setImageTintList(android.content.res.ColorStateList.valueOf(primary));
+				loopButton.setAlpha(1.0f);
+				break;
+			case 2:
+				loopButton.setImageResource(R.drawable.ic_studio_repeat_one);
+				loopButton.setImageTintList(android.content.res.ColorStateList.valueOf(primary));
+				loopButton.setAlpha(1.0f);
+				break;
+		}
+	}
+
+	private void updateShuffleButtonIcon() {
+		if (shuffleButton == null || getContext() == null) return;
+		int primary = com.google.android.material.color.MaterialColors.getColor(
+				shuffleButton, com.google.android.material.R.attr.colorPrimary, Color.WHITE);
+		int muted = com.google.android.material.color.MaterialColors.getColor(
+				shuffleButton, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY);
+		shuffleButton.setImageResource(R.drawable.ic_studio_shuffle);
+		if (shuffleMode == 0) {
+			shuffleButton.setImageTintList(android.content.res.ColorStateList.valueOf(muted));
+			shuffleButton.setAlpha(0.45f);
+		} else {
+			shuffleButton.setImageTintList(android.content.res.ColorStateList.valueOf(primary));
+			shuffleButton.setAlpha(1.0f);
+		}
+	}
+
 	@Override
 	public void onAttach(Context activity) {
 		super.onAttach(activity);
-		if (Globals.shouldRestore) {
+		if (activity instanceof TimidityActivity) {
+			mActivity = (TimidityActivity) activity;
+		}
+		if (Globals.shouldRestore && getActivity() != null) {
 			Intent new_intent = new Intent();
 			new_intent.setAction(Constants.msrv_rec);
 			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_get_info);
@@ -252,43 +366,79 @@ public class PlayerFragment extends Fragment {
 	@Override
 	public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
 		View v = inflater.inflate(R.layout.player, container, false);
-		previousButton = (ImageButton) v.findViewById(R.id.previousButton);
-		rewindButton = (ImageButton) v.findViewById(R.id.rewindButton);
-		playButton = (ImageButton) v.findViewById(R.id.playButton);
-		fastForwardButton = (ImageButton) v.findViewById(R.id.fastForwardButton);
-		nextButton = (ImageButton) v.findViewById(R.id.nextButton);
-		shuffleButton = (ImageButton) v.findViewById(R.id.shuffleButton);
-		loopButton = (ImageButton) v.findViewById(R.id.loopButton);
-		stopButton = (ImageButton) v.findViewById(R.id.stopButton);
-		trackBar = (SeekBar) v.findViewById(R.id.seekBar);
-		songTitle = (TextView) v.findViewById(R.id.songTitle);
-		timeCounter = (TextView) v.findViewById(R.id.timeCount);
+		previousButton = v.findViewById(R.id.previousButton);
+		rewindButton = v.findViewById(R.id.rewindButton);
+		playButton = v.findViewById(R.id.playButton);
+		fastForwardButton = v.findViewById(R.id.fastForwardButton);
+		nextButton = v.findViewById(R.id.nextButton);
+		shuffleButton = v.findViewById(R.id.shuffleButton);
+		loopButton = v.findViewById(R.id.loopButton);
+		stopButton = v.findViewById(R.id.stopButton);
+		controlsButton = v.findViewById(R.id.controlsButton);
+		trackBar = v.findViewById(R.id.seekBar);
+		songTitle = v.findViewById(R.id.songTitle);
+		songSubtitle = v.findViewById(R.id.songSubtitle);
+		timeElapsed = v.findViewById(R.id.timeElapsed);
+		timeCounter = v.findViewById(R.id.timeCount);
+		chipEngine = v.findViewById(R.id.chipEngine);
+		chipTempo = v.findViewById(R.id.chipTempo);
+		chipKey = v.findViewById(R.id.chipKey);
+		chipVoices = v.findViewById(R.id.chipVoices);
+		chipAB = v.findViewById(R.id.chipAB);
+		modePills = new TextView[]{
+				v.findViewById(R.id.modeArt),
+				v.findViewById(R.id.modeRoll),
+				v.findViewById(R.id.modeMixer),
+				v.findViewById(R.id.modeSpectrum),
+				v.findViewById(R.id.modeMeters),
+				v.findViewById(R.id.modeLyrics)
+		};
 		return v;
 	}
 
-	public void pauseStop(boolean cmd, final boolean arg) {
-		if (cmd) // pause
-		{
-			getActivity().runOnUiThread(new Runnable() {
-				@Override
-				public void run() {
-					playButton.setImageResource((arg) ? R.drawable.ic_media_play : R.drawable.ic_media_pause);
-				}
-			});
+	@Override
+	public void onDestroyView() {
+		seekHandler.removeCallbacks(seekbarUpdater);
+		if (midiInfoDialog != null && midiInfoDialog.isShowing()) {
+			try { midiInfoDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		midiInfoDialog = null;
+		super.onDestroyView();
+	}
 
-		} else { // stop
+	public void pauseStop(boolean cmd, final boolean arg) {
+		if (getActivity() == null) return;
+		if (cmd) {
 			getActivity().runOnUiThread(new Runnable() {
 				@Override
 				public void run() {
-					trackBar.setProgress(0);
-					trackBar.setMax(0);
-					trackBar.setEnabled(false);
-					rewindButton.setEnabled(false);
-					fastForwardButton.setEnabled(false);
-					if (canEnablePlay) {
+					if (playButton != null) {
+						playButton.setImageResource(arg ? R.drawable.ic_studio_play : R.drawable.ic_studio_pause);
 						playButton.setEnabled(true);
 					}
-					playButton.setImageResource(R.drawable.ic_media_play);
+					if (mActivity != null) mActivity.updateMiniPlayerState(!arg);
+				}
+			});
+		} else {
+			seekHandler.removeCallbacks(seekbarUpdater);
+			getActivity().runOnUiThread(new Runnable() {
+				@Override
+				public void run() {
+					if (trackBar != null) {
+						trackBar.setProgress(0);
+						trackBar.setMax(0);
+						trackBar.setEnabled(false);
+					}
+					if (timeElapsed != null) timeElapsed.setText("0:00");
+					if (timeCounter != null) timeCounter.setText("0:00");
+					if (rewindButton != null) rewindButton.setEnabled(false);
+					if (fastForwardButton != null) fastForwardButton.setEnabled(false);
+					if (playButton != null) {
+						if (canEnablePlay) playButton.setEnabled(true);
+						playButton.setImageResource(R.drawable.ic_studio_play);
+					}
+					updateTelemetryChips();
+					if (mActivity != null) mActivity.updateMiniPlayerState(false);
 				}
 			});
 		}
@@ -298,12 +448,61 @@ public class PlayerFragment extends Fragment {
 	@Override
 	public void onViewCreated(View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
-		FragmentManager fm = getFragmentManager();
-		FragmentTransaction ft = fm.beginTransaction();
+		if (songTitle != null) songTitle.setSelected(true);
+		setInterface(fragMode);
+		updateTelemetryChips();
+		updateLoopButtonIcon();
+		updateShuffleButtonIcon();
 
-		artsy = new ArtFragment();
-		ft.replace(R.id.midiContainer, artsy);
-		ft.commit();
+		final int[] modeForPill = {0, 4, 1, 5, 3, 2};
+		if (modePills != null) {
+			for (int i = 0; i < modePills.length; i++) {
+				final int targetMode = modeForPill[i];
+				if (modePills[i] != null) {
+					modePills[i].setOnClickListener(new OnClickListener() {
+						@Override
+						public void onClick(View v) {
+							setInterface(targetMode);
+						}
+					});
+				}
+			}
+		}
+		OnClickListener openControls = new OnClickListener() {
+			@Override
+			public void onClick(View v) {
+				if (JNIHandler.isActive()) {
+					if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) {
+						showMidiDialog();
+					} else if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_SOX) {
+						showSoxDialog();
+					}
+				} else {
+					showSoxDialog();
+				}
+			}
+		};
+		if (chipEngine != null) chipEngine.setOnClickListener(openControls);
+		if (chipTempo != null) chipTempo.setOnClickListener(openControls);
+		if (chipKey != null) chipKey.setOnClickListener(openControls);
+		if (controlsButton != null) controlsButton.setOnClickListener(openControls);
+		if (chipVoices != null) {
+			chipVoices.setOnClickListener(new OnClickListener() {
+				@Override
+				public void onClick(View v) {
+					setInterface(3);
+				}
+			});
+		}
+		if (chipAB != null) {
+			chipAB.setOnClickListener(new OnClickListener() {
+				@Override
+				public void onClick(View v) {
+					toggleABRepeat();
+					updateTelemetryChips();
+				}
+			});
+		}
 		previousButton.setOnClickListener(new OnClickListener() {
 			@Override
 			public void onClick(View arg0) {
@@ -435,87 +634,59 @@ public class PlayerFragment extends Fragment {
 		shuffleButton.setOnClickListener(new OnClickListener() {
 			@Override
 			public void onClick(View arg0) {
-				if (++shuffleMode > 2)
-					shuffleMode = 0;
-				int shufRes = R.drawable.ic_menu_forward;
-				switch (shuffleMode) {
-					case 0:
-						shufRes = R.drawable.ic_menu_forward;
-						break;
-					case 1:
-						shufRes = R.drawable.ic_menu_shuffle;
-						break;
-					case 2:
-						shufRes = R.drawable.ic_menu_revert;
-						break;
-				}
-				((ImageButton) arg0).setImageResource(shufRes);
-				mActivity.shuffle(shuffleMode);
+				if (++shuffleMode > 2) shuffleMode = 0;
+				updateShuffleButtonIcon();
+				if (mActivity != null) mActivity.shuffle(shuffleMode);
 			}
 		});
 		loopButton.setOnClickListener(new OnClickListener() {
 			@Override
 			public void onClick(final View arg0) {
-				if (++loopMode > 2) {
-					loopMode = 0;
-				}
-				getActivity().runOnUiThread(new Runnable() {
-					@Override
-					public void run() {
-						switch (loopMode) {
-							case 0:
-								((ImageButton) arg0).setImageResource(R.drawable.ic_menu_forward);
-								break;
-							case 1:
-								((ImageButton) arg0).setImageResource(R.drawable.ic_menu_refresh);
-								break;
-							case 2:
-								((ImageButton) arg0).setImageResource(R.drawable.ic_menu_rotate);
-								break;
-						}
-					}
-				});
-				mActivity.loop(loopMode);
+				if (++loopMode > 2) loopMode = 0;
+				updateLoopButtonIcon();
+				if (mActivity != null) mActivity.loop(loopMode);
 			}
 		});
 		stopButton.setOnClickListener(new OnClickListener() {
 			@Override
 			public void onClick(View arg0) {
 				canEnablePlay = true;
-				mActivity.stop();
+				if (mActivity != null) mActivity.stop();
 			}
 		});
 		trackBar.setEnabled(false);
 		trackBar.setOnSeekBarChangeListener(new OnSeekBarChangeListener() {
-
 			@Override
 			public void onProgressChanged(SeekBar arg0, int arg1, boolean arg2) {
 				if (arg2 || ffrw) {
 					if (arg0.isEnabled() && ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER) || ffrw)) {
-						mActivity.seek(arg1);
+						if (mActivity != null) mActivity.seek(arg1);
 					}
 					if (!fastForwardButton.isPressed() && !rewindButton.isPressed())
 						ffrw = false;
-					totalMinutes = 0;
-					totalSeconds = arg0.getMax();
-					currMinutes = 0;
-					currSeconds = arg1;
+					totalSeconds = Math.max(0, arg0.getMax());
+					currSeconds = Math.max(0, arg1);
 					if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER) {
-						totalSeconds /= 1000; // ms to s
+						totalSeconds /= 1000;
 						currSeconds /= 1000;
 					}
 					totalMinutes = totalSeconds / 60;
 					totalSeconds %= 60;
 					currMinutes = currSeconds / 60;
 					currSeconds %= 60;
-					getActivity().runOnUiThread(new Runnable() {
-						@Override
-						public void run() {
-
-							timeCounter.setText(String.format(Locale.US, "%1$d:%2$02d/%3$d:%4$02d", currMinutes, currSeconds, totalMinutes, totalSeconds));
-							timeCounter.invalidate();
-						}
-					});
+					if (getActivity() != null) {
+						getActivity().runOnUiThread(new Runnable() {
+							@Override
+							public void run() {
+								if (timeElapsed != null) {
+									timeElapsed.setText(String.format(Locale.US, "%d:%02d", currMinutes, currSeconds));
+								}
+								if (timeCounter != null) {
+									timeCounter.setText(String.format(Locale.US, "%d:%02d", totalMinutes, totalSeconds));
+								}
+							}
+						});
+					}
 				}
 			}
 
@@ -540,193 +711,117 @@ public class PlayerFragment extends Fragment {
 	}
 
 	public void play(final int seekBarTime, final String title, final int shuffleMode, final int loopMode) {
-		enabledControls = false;
-		abA = abB = -1;
-		canEnablePlay = false;
-		playButton.setEnabled(false);
-		if (tracky != null)
-			tracky.reset();
-
-		if (midiInfoDialog != null) {
-			if (midiInfoDialog.isShowing()) {
-				midiInfoDialog.dismiss();
-				midiInfoDialog = null;
-			}
-		}
 		this.shuffleMode = shuffleMode;
 		this.loopMode = loopMode;
+		play(seekBarTime, title);
 		if (getActivity() != null) {
 			getActivity().runOnUiThread(new Runnable() {
 				@Override
 				public void run() {
-					playButton.setImageResource(R.drawable.ic_media_pause);
-					trackBar.setMax(seekBarTime);
-					trackBar.setProgress(0);
-					songTitle.setText(title);
-					seekUpdation();
-					if ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY))
-						lyricUpdation();
-					switch (loopMode) {
-						case 0:
-							loopButton.setImageResource(R.drawable.ic_menu_forward);
-							break;
-						case 1:
-							loopButton.setImageResource(R.drawable.ic_menu_refresh);
-							break;
-						case 2:
-							loopButton.setImageResource(R.drawable.ic_menu_rotate);
-							break;
-					}
-					int shufRes = R.drawable.ic_menu_forward;
-					switch (shuffleMode) {
-						case 0:
-							shufRes = R.drawable.ic_menu_forward;
-							break;
-						case 1:
-							shufRes = R.drawable.ic_menu_shuffle;
-							break;
-						case 2:
-							shufRes = R.drawable.ic_menu_revert;
-							break;
-					}
-					shuffleButton.setImageResource(shufRes);
+					updateLoopButtonIcon();
+					updateShuffleButtonIcon();
 				}
 			});
-			if ((JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_TIMIDITY) && fragMode != 0) {
-				FragmentManager fm = getFragmentManager();
-				FragmentTransaction ft = fm.beginTransaction();
-				fragMode = 0;
-				artsy = new ArtFragment();
-				ft.replace(R.id.midiContainer, artsy);
-				ft.commitAllowingStateLoss();
-			}
 		}
 	}
 
 	public void play(final int seekBarTime, final String title) {
+		seekHandler.removeCallbacks(seekbarUpdater);
 		enabledControls = false;
 		abA = abB = -1;
 		canEnablePlay = false;
-		playButton.setEnabled(false);
-		if (tracky != null)
-			tracky.reset();
-
-		if (midiInfoDialog != null) {
-			if (midiInfoDialog.isShowing()) {
-				midiInfoDialog.dismiss();
-				midiInfoDialog = null;
-			}
+		if (playButton != null) playButton.setEnabled(false);
+		if (tracky != null) tracky.reset();
+		if (midiInfoDialog != null && midiInfoDialog.isShowing()) {
+			try { midiInfoDialog.dismiss(); } catch (Exception ignored) {}
+			midiInfoDialog = null;
 		}
 		if (getActivity() != null) {
 			getActivity().runOnUiThread(new Runnable() {
 				@Override
 				public void run() {
-					playButton.setImageResource(R.drawable.ic_media_pause);
-					trackBar.setProgress(0);
-					trackBar.setMax(seekBarTime);
-					songTitle.setText(title);
+					boolean paused = JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED;
+					if (playButton != null) {
+						playButton.setImageResource(paused ? R.drawable.ic_studio_play : R.drawable.ic_studio_pause);
+						if (paused) playButton.setEnabled(true);
+					}
+					if (trackBar != null) {
+						trackBar.setMax(seekBarTime);
+						trackBar.setProgress(Math.max(0, JNIHandler.currTime));
+					}
+					if (songTitle != null && title != null) {
+						songTitle.setText(title);
+						songTitle.setSelected(true);
+					}
+					updateTelemetryChips();
 					seekUpdation();
-					if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY)
+					if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) {
 						lyricUpdation();
+					}
+					if (mActivity != null) mActivity.updateMiniPlayer(title, !paused);
 				}
 			});
 		}
-		if ((JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_TIMIDITY) && fragMode != 0) {
-			FragmentManager fm = getFragmentManager();
-			FragmentTransaction ft = fm.beginTransaction();
-			fragMode = 0;
-			artsy = new ArtFragment();
-			ft.replace(R.id.midiContainer, artsy);
-			ft.commitAllowingStateLoss();
+		if ((JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_TIMIDITY) && fragMode != 0 && fragMode != 5) {
+			setInterface(0);
 		}
 	}
 
 	public void incrementInterface() {
-		FragmentManager fm = getFragmentManager();
-		FragmentTransaction ft = fm.beginTransaction();
-
-		if ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) && JNIHandler.isActive()) {
-			if (++fragMode > 5)
-				fragMode = 0;
-		} else {
-			fragMode = 0;
+		final int[] cycle = {0, 4, 1, 5, 3, 2};
+		int next = 0;
+		for (int i = 0; i < cycle.length; i++) {
+			if (cycle[i] == fragMode) {
+				next = cycle[(i + 1) % cycle.length];
+				break;
+			}
 		}
-		switch (fragMode) {
-			case 0:
-				artsy = new ArtFragment();
-				ft.replace(R.id.midiContainer, artsy);
-				ft.commitAllowingStateLoss();
-				break;
-			case 1:
-				tracky = new TrackFragment();
-				ft.replace(R.id.midiContainer, tracky);
-				ft.commitAllowingStateLoss();
-				break;
-			case 2:
-				lyrical = new LyricFragment();
-				ft.replace(R.id.midiContainer, lyrical);
-				ft.commitAllowingStateLoss();
-				break;
-			case 3:
-				metery = new MeterFragment();
-				ft.replace(R.id.midiContainer, metery);
-				ft.commitAllowingStateLoss();
-				break;
-			case 4:
-				rollFrag = new PianoRollFragment();
-				ft.replace(R.id.midiContainer, rollFrag);
-				ft.commitAllowingStateLoss();
-				break;
-			case 5:
-				specFrag = new SpectrumFragment();
-				ft.replace(R.id.midiContainer, specFrag);
-				ft.commitAllowingStateLoss();
-				break;
-		}
+		setInterface(next);
 	}
 
 	public void setInterface(int which) {
-		FragmentManager fm = getFragmentManager();
-		FragmentTransaction ft = fm.beginTransaction();
-		fragMode = which;
-		if ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) && JNIHandler.isActive()) {
-			if (fragMode > 5)
-				fragMode = 0;
-		} else {
-			fragMode = 0;
+		if (!isAdded() || getView() == null) {
+			fragMode = which;
+			return;
 		}
+		int target = which;
+		if (target < 0 || target > 5) target = 0;
+		boolean isMidi = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY;
+		// Allow Art (0) and Spectrum (5) for all backends; MIDI visualizers/mixer on MIDI backend
+		if (!isMidi && target != 0 && target != 5) {
+			target = 0;
+		}
+		fragMode = target;
+		syncModePills();
+		FragmentManager fm = getChildFragmentManager();
+		FragmentTransaction ft = fm.beginTransaction();
 		switch (fragMode) {
 			case 0:
 				artsy = new ArtFragment();
 				ft.replace(R.id.midiContainer, artsy);
-				ft.commitAllowingStateLoss();
 				break;
 			case 1:
 				tracky = new TrackFragment();
 				ft.replace(R.id.midiContainer, tracky);
-				ft.commitAllowingStateLoss();
 				break;
 			case 2:
 				lyrical = new LyricFragment();
 				ft.replace(R.id.midiContainer, lyrical);
-				ft.commitAllowingStateLoss();
 				break;
 			case 3:
 				metery = new MeterFragment();
 				ft.replace(R.id.midiContainer, metery);
-				ft.commitAllowingStateLoss();
 				break;
 			case 4:
 				rollFrag = new PianoRollFragment();
 				ft.replace(R.id.midiContainer, rollFrag);
-				ft.commitAllowingStateLoss();
 				break;
 			case 5:
 				specFrag = new SpectrumFragment();
 				ft.replace(R.id.midiContainer, specFrag);
-				ft.commitAllowingStateLoss();
 				break;
 		}
+		ft.commitAllowingStateLoss();
 	}
 
 	/*

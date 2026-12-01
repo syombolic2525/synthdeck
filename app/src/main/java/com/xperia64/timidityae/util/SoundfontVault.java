@@ -560,18 +560,27 @@ public final class SoundfontVault {
 		// A plain-ASCII stand-in keeps the engine on its normal file path and
 		// also makes the path safe for the generated timidity.cfg, whatever
 		// characters the real folder name contains.
-		if (!writeFdRef(link, fd)) return null;
+		if (!writeFdRef(link, fd)) {
+			try {
+				pfd.close();
+			} catch (IOException ignored) {}
+			return null;
+		}
 		ParcelFileDescriptor previous = openFds.put(key, pfd);
 		if (previous != null) {
 			retiredFds.add(previous);
 		}
-		// Sanity check: the stand-in itself must be readable. The document
-		// behind it is validated by the native layer when it dups the fd.
 		FileInputStream probe = null;
 		try {
 			probe = new FileInputStream(link);
 		} catch (IOException e) {
 			Log.w(TAG, "Link is not readable: " + link, e);
+			ParcelFileDescriptor cur = openFds.remove(key);
+			if (cur != null) {
+				try {
+					cur.close();
+				} catch (IOException ignored) {}
+			}
 			return null;
 		} finally {
 			if (probe != null) {
@@ -662,7 +671,11 @@ public final class SoundfontVault {
 	 * @return absolute path of the staged config, or null when unreadable.
 	 */
 	public static String stageCfg(Context c, String stored) {
-		if (stored == null || stored.isEmpty()) return null;
+		return stageCfgInternal(c, stored, new java.util.HashSet<String>(), 0);
+	}
+
+	private static String stageCfgInternal(Context c, String stored, java.util.Set<String> seen, int depth) {
+		if (stored == null || stored.isEmpty() || depth > 8 || !seen.add(stored)) return null;
 		String cfgName = prettyName(c, stored);
 		if (cfgName == null || cfgName.isEmpty()) cfgName = "config.cfg";
 		File dir = new File(c.getFilesDir(), "sf-cfg/" + sha1(stored));
@@ -675,8 +688,6 @@ public final class SoundfontVault {
 			Log.w(TAG, "Cannot read config " + stored);
 			return null;
 		}
-		// Decode defensively so a CP932/Latin-1 config still produces names
-		// that match the UTF-8 file names a modern device reports (audit C9).
 		String text = TextDecoder.decode(raw, 0, raw.length);
 		File stagedCfg = new File(dir, cfgName);
 		FileOutputStream fos = null;
@@ -701,7 +712,9 @@ public final class SoundfontVault {
 				Log.w(TAG, "Config references a file that is not in the library: " + ref);
 				continue;
 			}
-			String target = materialize(c, Uri.parse(match.uri));
+			String target = isCfgName(match.name)
+					? stageCfgInternal(c, match.uri, seen, depth + 1)
+					: materialize(c, Uri.parse(match.uri));
 			if (target == null) continue;
 			linkInto(dir, ref, target);
 		}
@@ -835,6 +848,17 @@ public final class SoundfontVault {
 		String rel = ref.replace('\\', '/');
 		while (rel.startsWith("/")) rel = rel.substring(1);
 		File link = new File(dir, rel);
+		try {
+			String baseCanon = dir.getCanonicalPath() + File.separator;
+			String linkCanon = link.getCanonicalPath();
+			if (!linkCanon.startsWith(baseCanon)) {
+				Log.w(TAG, "Refusing path-traversal reference in cfg: " + ref);
+				return;
+			}
+		} catch (IOException e) {
+			Log.w(TAG, "Cannot canonicalize cfg reference: " + ref, e);
+			return;
+		}
 		File parent = link.getParentFile();
 		if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return;
 		if (link.exists()) {
@@ -945,6 +969,32 @@ public final class SoundfontVault {
 		}
 		int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
 		return slash >= 0 ? s.substring(slash + 1) : s;
+	}
+
+	/** Short summary of the currently enabled SoundFont(s) for the Studio Deck subtitle. */
+	@SuppressWarnings("unchecked")
+	public static String activeSummary(Context c) {
+		if (c == null) return "";
+		try {
+			String raw = SettingsStorage.prefs(c).getString("tplusSoundfonts", "");
+			if (raw == null || raw.isEmpty()) return "";
+			Object obj = ObjectSerializer.deserialize(raw);
+			if (!(obj instanceof java.util.List)) return "";
+			java.util.List<?> list = (java.util.List<?>) obj;
+			String first = null;
+			int activeCount = 0;
+			for (Object o : list) {
+				if (!(o instanceof String)) continue;
+				String entry = (String) o;
+				if (entry.isEmpty() || entry.startsWith("#")) continue;
+				if (first == null) first = prettyName(c, entry);
+				activeCount++;
+			}
+			if (first == null) return "";
+			return activeCount > 1 ? first + " +" + (activeCount - 1) : first;
+		} catch (Exception ignored) {
+			return "";
+		}
 	}
 
 	public static String extensionOf(String name) {

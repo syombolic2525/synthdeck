@@ -86,7 +86,7 @@ public class MeterFragment extends Fragment {
 		boolean engine = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY;
 		if (engine) {
 			try {
-				JNIHandler.getChannelActivity(voices);
+				JNIHandler.fetchChannelActivity(voices);
 			} catch (Throwable ignored) {
 				java.util.Arrays.fill(voices, 0);
 			}

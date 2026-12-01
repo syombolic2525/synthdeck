@@ -1,164 +1,398 @@
 <?xml version="1.0" encoding="utf-8"?>
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-				android:layout_width="match_parent"
-				android:layout_height="match_parent"
-				android:paddingLeft="8dp"
-				android:paddingRight="8dp">
+<!-- Next-Gen Studio MIDI Deck: Live Telemetry Chips + 6-View Direct Switcher + Rounded Stage + Precision Transport -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:paddingHorizontal="14dp"
+    android:paddingTop="8dp"
+    android:paddingBottom="10dp">
 
-	<FrameLayout
-		android:id="@+id/midiContainer"
-		android:layout_width="match_parent"
-		android:layout_height="wrap_content"
-		android:layout_above="@+id/seekBar"
-		android:layout_alignParentLeft="true"
-		android:layout_alignParentRight="true"
-		android:layout_below="@+id/loopButton"
-		android:paddingBottom="8dp"/>
+    <!-- Live Studio Telemetry & Quick Action Strip -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:scrollbars="none">
 
-	<ImageButton
-		android:id="@+id/previousButton"
-		android:layout_width="48dp"
-		android:layout_height="48dp"
-		android:layout_alignParentBottom="true"
-		android:layout_alignParentLeft="true"
-		android:background="?attr/selectableItemBackgroundBorderless"
-		android:contentDescription="@string/previous"
-		android:scaleType="centerInside"
-		android:src="@drawable/ic_media_previous"
-		android:tint="?attr/colorOnSurface"/>
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-	<ImageButton
-		android:id="@+id/rewindButton"
-		android:layout_width="48dp"
-		android:layout_height="48dp"
-		android:layout_alignParentBottom="true"
-		android:layout_toRightOf="@+id/previousButton"
-		android:background="?attr/selectableItemBackgroundBorderless"
-		android:contentDescription="@string/rewind"
-		android:scaleType="centerInside"
-		android:src="@drawable/ic_media_rew"
-		android:tint="?attr/colorOnSurface"/>
+            <TextView
+                android:id="@+id/chipEngine"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="TiMidity++"
+                android:textAppearance="?attr/textAppearanceLabelSmall"
+                android:textColor="?attr/colorOnSurface" />
 
-	<ImageButton
-		android:id="@+id/nextButton"
-		android:layout_width="48dp"
-		android:layout_height="48dp"
-		android:layout_alignParentBottom="true"
-		android:layout_alignParentRight="true"
-		android:background="?attr/selectableItemBackgroundBorderless"
-		android:contentDescription="@string/next"
-		android:scaleType="centerInside"
-		android:src="@drawable/ic_media_next"
-		android:tint="?attr/colorOnSurface"/>
+            <TextView
+                android:id="@+id/chipTempo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="120 BPM"
+                android:textAppearance="?attr/textAppearanceLabelSmall"
+                android:textColor="?attr/colorOnSurface" />
 
-	<ImageButton
-		android:id="@+id/shuffleButton"
-		android:layout_width="48dp"
-		android:layout_height="48dp"
-		android:layout_alignParentRight="true"
-		android:layout_alignTop="@+id/loopButton"
-		android:background="?attr/selectableItemBackgroundBorderless"
-		android:contentDescription="@string/shuffle"
-		android:scaleType="centerInside"
-		android:src="@drawable/ic_menu_forward"
-		android:tint="?attr/colorOnSurface"/>
+            <TextView
+                android:id="@+id/chipKey"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="Key 0"
+                android:textAppearance="?attr/textAppearanceLabelSmall"
+                android:textColor="?attr/colorOnSurface" />
 
-	<ImageButton
-		android:id="@+id/stopButton"
-		android:layout_width="48dp"
-		android:layout_height="48dp"
-		android:layout_alignTop="@+id/loopButton"
-		android:layout_centerHorizontal="true"
-		android:background="?attr/selectableItemBackgroundBorderless"
-		android:contentDescription="@string/stop"
-		android:scaleType="centerInside"
-		android:src="@drawable/ic_media_stop"
-		android:tint="?attr/colorOnSurface"/>
+            <TextView
+                android:id="@+id/chipVoices"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="0/256"
+                android:textAppearance="?attr/textAppearanceLabelSmall"
+                android:textColor="?attr/colorOnSurface" />
 
-	<SeekBar
-		android:id="@+id/seekBar"
-		android:layout_width="match_parent"
-		android:layout_height="wrap_content"
-		android:layout_above="@+id/previousButton"
-		android:layout_alignParentLeft="true"
-		android:layout_toLeftOf="@+id/timeCount"/>
+            <TextView
+                android:id="@+id/chipAB"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="A-B"
+                android:textAppearance="?attr/textAppearanceLabelSmall"
+                android:textColor="?attr/colorOnSurface" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
-	<ImageButton
-		android:id="@+id/playButton"
-		android:layout_width="56dp"
-		android:layout_height="56dp"
-		android:layout_alignParentBottom="true"
-		android:layout_centerHorizontal="true"
-		android:background="?attr/selectableItemBackgroundBorderless"
-		android:contentDescription="@string/play_pause"
-		android:scaleType="centerInside"
-		android:src="@drawable/ic_media_play"
-		android:tint="?attr/colorOnSurface"/>
+    <!-- Direct 6-View Stage Switcher (Art / Piano / Mixer / FFT / Meters / Lyrics) -->
+    <HorizontalScrollView
+        android:id="@+id/stageSwitcherScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:overScrollMode="never"
+        android:scrollbars="none">
 
-	<ImageButton
-		android:id="@+id/fastForwardButton"
-		android:layout_width="48dp"
-		android:layout_height="48dp"
-		android:layout_alignParentBottom="true"
-		android:layout_toLeftOf="@+id/nextButton"
-		android:background="?attr/selectableItemBackgroundBorderless"
-		android:contentDescription="@string/fast_forward"
-		android:scaleType="centerInside"
-		android:src="@drawable/ic_media_ff"
-		android:tint="?attr/colorOnSurface"/>
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-	<LinearLayout
-		android:id="@+id/textWorkaround"
-		android:layout_width="match_parent"
-		android:layout_height="wrap_content"
-		android:layout_alignParentTop="true"
-		android:orientation="horizontal">
+            <TextView
+                android:id="@+id/modeArt"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="@string/stage_art"
+                android:textAppearance="?attr/textAppearanceLabelMedium"
+                android:textColor="?attr/colorOnSurface" />
 
-		<TextView
-			android:id="@+id/songTitle"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:ellipsize="marquee"
-			android:focusable="true"
-			android:focusableInTouchMode="true"
-			android:gravity="center"
-			android:marqueeRepeatLimit="marquee_forever"
-			android:paddingTop="8dp"
-			android:scrollHorizontally="true"
-			android:singleLine="true"
-			android:text=""
-			android:textColor="?attr/colorOnSurface"
-			android:textSize="22sp">
+            <TextView
+                android:id="@+id/modeRoll"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="@string/stage_piano"
+                android:textAppearance="?attr/textAppearanceLabelMedium"
+                android:textColor="?attr/colorOnSurface" />
 
-			<requestFocus/>
-		</TextView>
+            <TextView
+                android:id="@+id/modeMixer"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="@string/stage_mixer"
+                android:textAppearance="?attr/textAppearanceLabelMedium"
+                android:textColor="?attr/colorOnSurface" />
 
-	</LinearLayout>
+            <TextView
+                android:id="@+id/modeSpectrum"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="@string/stage_spectrum"
+                android:textAppearance="?attr/textAppearanceLabelMedium"
+                android:textColor="?attr/colorOnSurface" />
 
-	<ImageButton
-		android:id="@+id/loopButton"
-		android:layout_width="48dp"
-		android:layout_height="48dp"
-		android:layout_below="@+id/textWorkaround"
-		android:layout_toLeftOf="@+id/rewindButton"
-		android:background="?attr/selectableItemBackgroundBorderless"
-		android:contentDescription="@string/repeat"
-		android:scaleType="centerInside"
-		android:src="@drawable/ic_menu_refresh"
-		android:tint="?attr/colorOnSurface"/>
+            <TextView
+                android:id="@+id/modeMeters"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="@string/stage_meters"
+                android:textAppearance="?attr/textAppearanceLabelMedium"
+                android:textColor="?attr/colorOnSurface" />
 
-	<TextView
-		android:id="@+id/timeCount"
-		android:layout_width="wrap_content"
-		android:layout_height="wrap_content"
-		android:layout_above="@+id/nextButton"
-		android:layout_alignParentRight="true"
-		android:layout_alignTop="@+id/seekBar"
-		android:gravity="center"
-		android:paddingRight="5dp"
-		android:text="0:00/0:00"
-		android:textColor="?attr/colorOnSurfaceVariant"
-		android:textSize="16sp"/>
+            <TextView
+                android:id="@+id/modeLyrics"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_studio_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="@string/stage_lyrics"
+                android:textAppearance="?attr/textAppearanceLabelMedium"
+                android:textColor="?attr/colorOnSurface" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
-</RelativeLayout>
+    <!-- Studio Stage Viewport (Art / Piano Roll / 32ch Mixer / FFT / VU / Lyrics) -->
+    <FrameLayout
+        android:id="@+id/midiContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="10dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_studio_card"
+        android:clipToOutline="true" />
 
+    <!-- Track Title & Subtitle -->
+    <LinearLayout
+        android:id="@+id/textWorkaround"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/songTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="marquee"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:gravity="center"
+            android:marqueeRepeatLimit="marquee_forever"
+            android:scrollHorizontally="true"
+            android:singleLine="true"
+            android:text="@string/player_ready"
+            android:textAppearance="?attr/textAppearanceTitleLarge"
+            android:textColor="?attr/colorOnSurface"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/songSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
+
+    <!-- Precision SeekBar & Tabular Timestamps -->
+    <SeekBar
+        android:id="@+id/seekBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:paddingHorizontal="6dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="-2dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp">
+
+        <TextView
+            android:id="@+id/timeElapsed"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="0:00"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="12sp" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/timeCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="0:00"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Primary Hero Transport Controls -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/previousButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/previous"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_studio_prev"
+            app:tint="?attr/colorOnSurface" />
+
+        <ImageButton
+            android:id="@+id/rewindButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/rewind"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_studio_rew"
+            app:tint="?attr/colorOnSurface" />
+
+        <ImageButton
+            android:id="@+id/playButton"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:layout_marginHorizontal="16dp"
+            android:background="@drawable/bg_studio_play_fab"
+            android:contentDescription="@string/play_pause"
+            android:elevation="4dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_studio_play"
+            app:tint="?attr/colorOnPrimary" />
+
+        <ImageButton
+            android:id="@+id/fastForwardButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginEnd="8dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/fast_forward"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_studio_ff"
+            app:tint="?attr/colorOnSurface" />
+
+        <ImageButton
+            android:id="@+id/nextButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/next"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_studio_next"
+            app:tint="?attr/colorOnSurface" />
+    </LinearLayout>
+
+    <!-- Secondary Studio Utility Row: Loop / Shuffle / MIDI Controls / Stop -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/loopButton"
+            android:layout_width="48dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/repeat"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_studio_repeat"
+            app:tint="?attr/colorPrimary" />
+
+        <ImageButton
+            android:id="@+id/shuffleButton"
+            android:layout_width="48dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/shuffle"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_studio_shuffle"
+            app:tint="?attr/colorOnSurfaceVariant" />
+
+        <ImageButton
+            android:id="@+id/controlsButton"
+            android:layout_width="48dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/playback"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_studio_tune"
+            app:tint="?attr/colorOnSurfaceVariant" />
+
+        <ImageButton
+            android:id="@+id/stopButton"
+            android:layout_width="48dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/stop"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_studio_stop"
+            app:tint="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
+
+</LinearLayout>

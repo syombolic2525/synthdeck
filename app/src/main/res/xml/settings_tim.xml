@@ -75,7 +75,7 @@
 			android:summary="@string/sett_vol_sum"
 			android:title="@string/sett_vol"/>
 		<EditTextPreference
-			android:defaultValue="192000"
+			android:defaultValue="16384"
 			android:inputType="number"
 			android:maxLines="1"
 			android:key="tplusBuff"
@@ -86,8 +86,8 @@
 			android:entries="@array/select_verbosity_items"
 			android:entryValues="@array/background_verbosity_items"
 			android:key="timidityVerbosity"
-			android:summary="TiMidity++ command line output"
-			android:title="Verbosity"/>
+			android:summary="@string/sett_verb_sum"
+			android:title="@string/sett_verb"/>
 	</PreferenceCategory>
 	<PreferenceCategory android:title="@string/sett_dat">
 
@@ -131,7 +131,8 @@
 			android:key="dspReverbLevel"
 			android:max="127"
 			android:title="@string/dsp_reverb_level"
-			app:min="0"/>
+			app:min="0"
+			app:showSeekBarValue="true"/>
 		<ListPreference
 			android:defaultValue="1"
 			android:entries="@array/dsp_chorus_items"
@@ -144,7 +145,8 @@
 			android:key="dspChorusLevel"
 			android:max="127"
 			android:title="@string/dsp_chorus_level"
-			app:min="0"/>
+			app:min="0"
+			app:showSeekBarValue="true"/>
 		<ListPreference
 			android:defaultValue="0"
 			android:entries="@array/dsp_delay_items"
@@ -157,13 +159,15 @@
 			android:key="dspDelayMs"
 			android:max="50"
 			android:title="@string/dsp_delay_ms"
-			app:min="1"/>
+			app:min="1"
+			app:showSeekBarValue="true"/>
 		<SeekBarPreference
 			android:defaultValue="0"
 			android:key="dspPolyphony"
 			android:summary="@string/dsp_polyphony_sum"
 			android:title="@string/dsp_polyphony"
 			android:max="1024"
-			app:min="0"/>
+			app:min="0"
+			app:showSeekBarValue="true"/>
 	</PreferenceCategory>
 </PreferenceScreen>

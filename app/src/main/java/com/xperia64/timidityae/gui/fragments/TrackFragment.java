@@ -120,15 +120,16 @@ public class TrackFragment extends Fragment {
 	 * set of channels that are currently sounding.
 	 */
 	public void updateList() {
-		if (adapter == null || trackList == null) return;
+		if (adapter == null || trackList == null || !isAdded()) return;
 		if (JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_TIMIDITY) return;
 
 		try {
-			JNIHandler.getChannelActivity(voices);
+			JNIHandler.fetchChannelActivity(voices);
 		} catch (Throwable ignored) {
-			// The engine is not loaded yet; leave the indicators dark.
+			java.util.Arrays.fill(voices, 0);
 		}
 		for (int i = 0; i < active.length; i++) {
+			active[i] = voices[i] > 0;
 		}
 
 		int sig = 1;
@@ -222,7 +223,19 @@ public class TrackFragment extends Fragment {
 		}
 	}
 
+	private static boolean isChannelSoloed(int ch) {
+		if (JNIHandler.isChannelMuted(ch)) return false;
+		boolean anyOtherMuted = false;
+		for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
+			if (i == ch) continue;
+			if (!JNIHandler.isChannelMuted(i)) return false;
+			anyOtherMuted = true;
+		}
+		return anyOtherMuted;
+	}
+
 	private void showChannelDialog(final int ch) {
+		if (getActivity() == null || !isAdded()) return;
 		final boolean drum = isDrum(ch);
 		AlertDialog.Builder b = new AlertDialog.Builder(getActivity());
 		View v = getActivity().getLayoutInflater().inflate(R.layout.track_dialog, null);
@@ -305,7 +318,6 @@ public class TrackFragment extends Fragment {
 		});
 
 		final CheckBox inst = v.findViewById(R.id.defInstr);
-		inst.setEnabled(!drum);
 		inst.setChecked(!canPick);
 		inst.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
 			@Override
@@ -386,8 +398,7 @@ public class TrackFragment extends Fragment {
 				convertView = inflater.inflate(R.layout.track_row, parent, false);
 				holder = new ViewHolder();
 				holder.dot = convertView.findViewById(R.id.actDot);
-				holder.dot.setBackgroundColor(activeColor);
-				holder.dot.setBackgroundTintList(android.content.res.ColorStateList.valueOf(activeColor));
+				androidx.core.view.ViewCompat.setBackgroundTintList(holder.dot, android.content.res.ColorStateList.valueOf(activeColor));
 				holder.ch = convertView.findViewById(R.id.chText);
 				holder.prog = convertView.findViewById(R.id.progText);
 				holder.bank = convertView.findViewById(R.id.bankText);
@@ -399,21 +410,14 @@ public class TrackFragment extends Fragment {
 				holder = (ViewHolder) convertView.getTag();
 			}
 
-			final boolean drum = isDrum(position);
 			holder.ch.setText(getString(R.string.trk_ch, position + 1));
 			holder.prog.setText(programLabel(position));
-			StringBuilder second = new StringBuilder(getString(R.string.trk_bank, bankOf(position)));
-			if (drum) {
-				second.insert(0, getString(R.string.trk_ch_drum) + " · ");
-			}
-			if (position < voices.length && voices[position] > 0) {
-				second.append(" · ").append(getString(R.string.trk_voices, voices[position]));
-			}
 			holder.bank.setText(secondLine(position));
 			holder.vol.setText(Integer.toString(volumeOf(position)));
-			holder.dot.setAlpha(position < active.length && active[position] ? 1f : 0.12f);
+			holder.dot.setAlpha(position < active.length && active[position] ? 1f : 0.14f);
 
 			boolean muted = JNIHandler.isChannelMuted(position);
+			boolean soloed = isChannelSoloed(position);
 			convertView.setOnClickListener(new View.OnClickListener() {
 				@Override
 				public void onClick(View v) {
@@ -428,11 +432,16 @@ public class TrackFragment extends Fragment {
 					notifyDataSetChanged();
 				}
 			});
+			holder.solo.setActivated(soloed);
 			holder.solo.setOnClickListener(new View.OnClickListener() {
 				@Override
 				public void onClick(View v) {
-					for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
-						JNIHandler.setChannelMuted(i, i != position);
+					if (isChannelSoloed(position)) {
+						JNIHandler.clearChannelMutes();
+					} else {
+						for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
+							JNIHandler.setChannelMuted(i, i != position);
+						}
 					}
 					notifyDataSetChanged();
 				}

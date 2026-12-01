@@ -81,7 +81,8 @@ public final class TimiditySynthesisEngine implements SynthesisEngine {
 	public void changeTempo(int deltaBpm) {
 		if (deltaBpm == 0) return;
 		JNIHandler.controlTimidityNative(
-				deltaBpm > 0 ? Constants.jni_tim_speedup : Constants.jni_tim_speeddown, deltaBpm);
+				deltaBpm > 0 ? Constants.jni_tim_speedup : Constants.jni_tim_speeddown,
+				Math.abs(deltaBpm));
 	}
 
 	@Override

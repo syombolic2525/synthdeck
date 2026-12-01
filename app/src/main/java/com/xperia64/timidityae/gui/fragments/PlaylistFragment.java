@@ -13,7 +13,10 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -24,6 +27,9 @@ import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.ItemTouchHelper;
@@ -74,12 +80,24 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	private int scrollPosition = -1;
 
 	private EditText searchTxt;
+	private View actionBar;
+	private View newBtn;
+	private View importBtn;
 	private String oldSearchTxt = "";
 	private PlaylistAdapter ada;
 	private RecyclerView recycler;
 	private ItemTouchHelper dragHelper;
 	private boolean dragMoved = false;
 	private int playlistLoadGeneration;
+
+	private final ActivityResultLauncher<String[]> importLauncher = registerForActivityResult(
+			new ActivityResultContracts.OpenDocument(),
+			new ActivityResultCallback<Uri>() {
+				@Override
+				public void onActivityResult(Uri uri) {
+					if (uri != null) importPlaylistFromUri(uri);
+				}
+			});
 
 	boolean shouldUseDragNDrop() {
 		return SettingsStorage.enableDragNDrop;
@@ -104,8 +122,19 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		if (getArguments() != null) {
 			playlistDir = getArguments().getString(Constants.currPlistDirectory);
 			if (playlistDir == null)
-				playlistDir = File.separator; // TODO this should not be root
+				playlistDir = SettingsStorage.dataFolder + "/playlists/";
 		}
+		if (savedInstanceState != null) {
+			isPlaylist = savedInstanceState.getBoolean("state_is_playlist", false);
+			plistName = savedInstanceState.getString("state_plist_name", null);
+		}
+	}
+
+	@Override
+	public void onSaveInstanceState(@NonNull Bundle outState) {
+		super.onSaveInstanceState(outState);
+		outState.putBoolean("state_is_playlist", isPlaylist);
+		outState.putString("state_plist_name", plistName);
 	}
 
 	public synchronized void updateFilter(CharSequence cs) {
@@ -116,6 +145,25 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	@Override
 	public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
 		View root = inflater.inflate(R.layout.plist, container, false);
+		actionBar = root.findViewById(R.id.plistActionBar);
+		newBtn = root.findViewById(R.id.plistNewBtn);
+		importBtn = root.findViewById(R.id.plistImportBtn);
+		if (newBtn != null) {
+			newBtn.setOnClickListener(new View.OnClickListener() {
+				@Override
+				public void onClick(View v) {
+					add();
+				}
+			});
+		}
+		if (importBtn != null) {
+			importBtn.setOnClickListener(new View.OnClickListener() {
+				@Override
+				public void onClick(View v) {
+					launchPlaylistImport();
+				}
+			});
+		}
 		searchTxt = root.findViewById(R.id.searchText);
 		if (!isPlaylist) {
 			searchTxt.setVisibility(View.GONE);
@@ -189,6 +237,9 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 				}
 			} else if (searchTxt != null) {
 				searchTxt.setVisibility(View.VISIBLE);
+			}
+			if (actionBar != null) {
+				actionBar.setVisibility(which == null ? View.VISIBLE : View.GONE);
 			}
 			loadPlaylists(which);
 		} finally {
@@ -444,46 +495,98 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		return plist;
 	}
 
+	public void launchPlaylistImport() {
+		try {
+			importLauncher.launch(new String[]{"*/*"});
+		} catch (Exception e) {
+			if (getActivity() != null) {
+				Toast.makeText(getActivity(), R.string.plist_import_failed, Toast.LENGTH_SHORT).show();
+			}
+		}
+	}
+
+	private void importPlaylistFromUri(Uri uri) {
+		if (getActivity() == null || uri == null) return;
+		String displayName = "imported";
+		try (Cursor cursor = getActivity().getContentResolver().query(
+				uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+			if (cursor != null && cursor.moveToFirst()) {
+				String n = cursor.getString(0);
+				if (n != null && !n.trim().isEmpty()) displayName = n.trim();
+			}
+		} catch (Exception ignored) {}
+		int dot = displayName.lastIndexOf('.');
+		if (dot > 0) displayName = displayName.substring(0, dot);
+		String safe = sanitizePlaylistName(displayName);
+		if (safe == null) safe = "imported";
+		ArrayList<String> lines = new ArrayList<>();
+		try (BufferedReader br = new BufferedReader(new InputStreamReader(
+				getActivity().getContentResolver().openInputStream(uri), StandardCharsets.UTF_8))) {
+			String line;
+			while ((line = br.readLine()) != null) {
+				String trimmed = line.trim();
+				if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+				lines.add(trimmed);
+			}
+		} catch (Exception e) {
+			Toast.makeText(getActivity(), R.string.plist_import_failed, Toast.LENGTH_SHORT).show();
+			return;
+		}
+		if (lines.isEmpty()) {
+			Toast.makeText(getActivity(), R.string.plist_import_empty, Toast.LENGTH_SHORT).show();
+			return;
+		}
+		File dir = new File(playlistDir);
+		if (!dir.exists()) dir.mkdirs();
+		File target = new File(dir, safe + ".tpl");
+		int suffix = 2;
+		while (target.exists() && suffix < 100) {
+			target = new File(dir, safe + "_" + suffix++ + ".tpl");
+		}
+		tmpName = target.getAbsolutePath();
+		vola = lines;
+		refreshAfterWrite = true;
+		write();
+		Toast.makeText(getActivity(), getString(R.string.plist_import_done, target.getName(), lines.size()), Toast.LENGTH_SHORT).show();
+	}
+
 	@Override
 	public void setItem(String path, int type) {
-
+		if (vola == null) vola = new ArrayList<>();
+		if (loki < 0) loki = 0;
+		if (loki > vola.size()) loki = vola.size();
 		switch (type) {
 			case -1:
-				vola.remove(loki);
+				if (loki >= 0 && loki < vola.size()) vola.remove(loki);
 				break;
 			case 0:
-				vola.add(loki++, path);
+				if (path != null) vola.add(loki++, path);
 				break;
 			case 1:
+				if (path == null) break;
 				File f = new File(path);
 				if (f.exists() && f.isDirectory()) {
 					File[] files = f.listFiles();
+					if (files == null) break;
 					Arrays.sort(files, new FileComparator());
 					for (File ff : files) {
-						if (ff != null) {
-							if (ff.isFile()) {
-								if (Globals.hasSupportedExtension(ff)) {
-									vola.add(loki++, ff.getAbsolutePath());
-								}
-							}
+						if (ff != null && ff.isFile() && Globals.hasSupportedExtension(ff)) {
+							vola.add(loki++, ff.getAbsolutePath());
 						}
 					}
 				}
 				break;
 			case 2:
+				if (path == null) break;
 				ArrayList<File> fff = recurseFolder(new File(path));
+				if (fff == null) break;
 				for (File foo : fff) {
-					if (foo != null) {
-						if (foo.isFile()) {
-							if (Globals.hasSupportedExtension(foo)) {
-								vola.add(loki++, foo.getAbsolutePath());
-							}
-						}
+					if (foo != null && foo.isFile() && Globals.hasSupportedExtension(foo)) {
+						vola.add(loki++, foo.getAbsolutePath());
 					}
 				}
 				break;
 		}
-
 	}
 
 	public void add() {
@@ -615,8 +718,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	}
 
 	public void write() {
-		// Serialise the whole playlist before touching the target: the old code
-		// truncated the live file first, so a failure midway lost it (audit G13).
+		if (vola == null || tmpName == null) return;
 		StringBuilder body = new StringBuilder();
 		for (String str : vola) {
 			body.append(str).append('\n');
@@ -791,6 +893,10 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 						final EditText input = new EditText(getActivity());
 						input.setInputType(InputType.TYPE_CLASS_TEXT);
+						if (fname != null && menuPos >= 0 && menuPos < fname.size()) {
+							input.setText(fname.get(menuPos));
+							input.setSelection(input.getText().length());
+						}
 						alert.setView(input);
 
 						alert.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {

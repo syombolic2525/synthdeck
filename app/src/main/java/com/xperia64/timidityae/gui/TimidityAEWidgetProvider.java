@@ -69,51 +69,24 @@ public class TimidityAEWidgetProvider extends AppWidgetProvider {
 		super.onReceive(context, intent);
 	}
 
-	public static Bitmap scaleDownBitmap(Bitmap photo) {
+	private static final int MAX_WIDGET_ART_PX = 256;
 
-		int currSize;
-		if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.HONEYCOMB_MR1) {
-			 currSize = photo.getByteCount();
-		}else{
-			currSize = photo.getRowBytes() * photo.getHeight();
-		}
-		if (currSize > maxBitmap) {
-			int h = (int) (Math.sqrt(maxBitmap)) / (photo.getRowBytes() / photo.getWidth());
-			int w = (int) (h * photo.getWidth() / ((double) photo.getHeight()));
-			return Bitmap.createScaledBitmap(photo, w, h, true);
-		} else {
+	public static Bitmap scaleDownBitmap(Bitmap photo) {
+		if (photo == null || photo.isRecycled()) return null;
+		int srcW = photo.getWidth();
+		int srcH = photo.getHeight();
+		if (srcW <= 0 || srcH <= 0) return null;
+		if (srcW <= MAX_WIDGET_ART_PX && srcH <= MAX_WIDGET_ART_PX) {
 			return photo;
 		}
-	}
-
-	/*public void onAppWidgetOptionsChanged(Context context, AppWidgetManager appWidgetManager, int appWidgetId, Bundle newOptions)
-	{
-		System.out.println("I am resized");
-	}*/
-	@SuppressLint("NewApi")
-	@SuppressWarnings("deprecation")
-	private static Point getDisplaySize(final Display display) {
-		final Point point = new Point();
-		try {
-			display.getSize(point);
-		} catch (NoSuchMethodError ignore) { // Older device
-			point.x = display.getWidth();
-			point.y = display.getHeight();
-		}
-		return point;
+		float scale = Math.min((float) MAX_WIDGET_ART_PX / srcW, (float) MAX_WIDGET_ART_PX / srcH);
+		int w = Math.max(1, Math.round(srcW * scale));
+		int h = Math.max(1, Math.round(srcH * scale));
+		return Bitmap.createScaledBitmap(photo, w, h, true);
 	}
 
 	@Override
 	public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-		//System.out.println("Update was called");
-		if (maxBitmap == -1) {
-			WindowManager wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
-			Display display = wm.getDefaultDisplay();
-			Point size = getDisplaySize(display);
-			maxBitmap = size.x * size.y * 1.5;
-			if ((Build.VERSION.SDK_INT > Build.VERSION_CODES.HONEYCOMB_MR1)) // TODO Seems safe
-				maxBitmap *= 4;
-		}
 
 		// Perform this loop procedure for each App Widget that belongs to this provider
 		for (int appWidgetId : appWidgetIds) {
@@ -124,13 +97,12 @@ public class TimidityAEWidgetProvider extends AppWidgetProvider {
 			RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_layout);
 			views.setTextViewText(R.id.titley_widget, currTitle);
 			views.setImageViewResource(R.id.notPause_widget, (paused) ? R.drawable.ic_media_play : R.drawable.ic_media_pause);
-			if (art)
-				if (Globals.currArt != null) {
-					views.setImageViewBitmap(R.id.art_widget, scaleDownBitmap(Globals.currArt));
-				} else
-					views.setImageViewResource(R.id.art_widget, R.drawable.timidity);
-			else
+			Bitmap scaledArt = (art && Globals.currArt != null) ? scaleDownBitmap(Globals.currArt) : null;
+			if (scaledArt != null) {
+				views.setImageViewBitmap(R.id.art_widget, scaledArt);
+			} else {
 				views.setImageViewResource(R.id.art_widget, R.drawable.timidity);
+			}
 
 			//retrieve a ref to the manager so we can pass a view update
 

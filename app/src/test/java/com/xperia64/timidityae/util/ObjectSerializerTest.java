@@ -83,5 +83,24 @@ public class ObjectSerializerTest {
 			// rejected
 		}
 	}
+
+	@Test
+	public void legacySoundfontListWithDotsDeserializesSafely() throws IOException {
+		ArrayList<String> orig = new ArrayList<>();
+		orig.add("/sdcard/TimidityAE/soundfonts/8Rock11e.sf2");
+		orig.add("/sdcard/TimidityAE/ESFM_4.cfg");
+		java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+		java.io.ObjectOutputStream oos = new java.io.ObjectOutputStream(baos);
+		oos.writeObject(orig);
+		oos.close();
+		byte[] raw = baos.toByteArray();
+		StringBuilder legacy = new StringBuilder(raw.length * 2);
+		for (byte b : raw) {
+			legacy.append((char) (((b >> 4) & 0xF) + 'a'));
+			legacy.append((char) ((b & 0xF) + 'a'));
+		}
+		Object decoded = ObjectSerializer.deserialize(legacy.toString());
+		assertEquals(orig, decoded);
+	}
 }
 

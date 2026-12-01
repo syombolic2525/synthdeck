@@ -45,6 +45,12 @@ extern int got_a_configuration;
 extern FLOAT_T midi_time_ratio;
 extern int opt_preserve_silence;
 extern int32_t amplification;
+extern int voices;
+extern int max_voices;
+extern int opt_reverb_control;
+extern int opt_chorus_control;
+extern int opt_surround_chorus;
+extern int effect_lr_mode;
 
 char* configFile;
 char* configFile2;
@@ -53,6 +59,7 @@ int mono;
 int outputOpen = 0;
 int shouldFreeInsts = 1;
 int verbosity = -1;
+int droid_desired_pause = 0;
 
 static jclass pushClazz;
 static jmethodID pushBuffit;
@@ -166,31 +173,21 @@ static JNIEnv* Android_JNI_GetEnv(void)
 			__android_log_print(ANDROID_LOG_ERROR, HELPER_LOG_TAG, "Failed to attach thread");
 			return NULL;
 		}
+		/* Only register pthread detach on threads that native code attached.
+		 * Registering on JNI_OK (ART-managed Java threads) detaches a thread
+		 * ART still owns and can abort at thread exit. */
 		android_jni_attach_thread_once();
 		if (sThreadKeyCreated && pthread_getspecific(sThreadKey) == NULL)
 			pthread_setspecific(sThreadKey, (void*) env);
-	} else if (status == JNI_OK) {
-		android_jni_attach_thread_once();
-		if (sThreadKeyCreated && pthread_getspecific(sThreadKey) == NULL)
-			pthread_setspecific(sThreadKey, (void*) env);
-	} else {
+	} else if (status != JNI_OK) {
 		return NULL;
 	}
 	return env;
 }
 static int Android_JNI_SetupThread(void)
 {
-	/* From http://developer.android.com/guide/practices/jni.html
-	 * Threads attached through JNI must call DetachCurrentThread before they exit. If coding this directly is awkward,
-	 * in Android 2.0 (Eclair) and higher you can use pthread_key_create to define a destructor function that will be
-	 * called before the thread exits, and call DetachCurrentThread from there. (Use that key with pthread_setspecific
-	 * to store the JNIEnv in thread-local-storage; that way it'll be passed into your destructor as the argument.)
-	 * Note: The destructor is not called unless the stored value is != NULL
-	 * Note: You can call this function any number of times for the same thread, there's no harm in it
-	 *       (except for some lost CPU cycles)
-	 */
 	JNIEnv *env = Android_JNI_GetEnv();
-	return 1;
+	return env != NULL ? 1 : 0;
 }
 extern jint JNI_OnLoad(JavaVM* vm, void* reserved)
 {
@@ -200,12 +197,7 @@ extern jint JNI_OnLoad(JavaVM* vm, void* reserved)
 	{
 		return -1;
 	}
-	/*
-	 * Create mThreadKey so we can keep track of the JNIEnv assigned to each thread
-	 * Refer to http://developer.android.com/guide/practices/design/jni.html for the rationale behind this
-	 */
-	Android_JNI_SetupThread();
-
+	android_jni_attach_thread_once();
 	return JNI_VERSION_1_4;
 }
 extern void JNI_OnUnload(JavaVM *vm, void *reserved)
@@ -303,6 +295,16 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 	verbosity = (int)jverbosity;
 	{
 		int err = 0;
+		/* Reset polyphony/DSP globals and apply UI amplification before config
+		 * loading so resetting a setting back to default takes effect on reload
+		 * while manual timidity.cfg #extension opt -A still wins if present. */
+		voices = 256;
+		max_voices = 256;
+		opt_reverb_control = 3;
+		opt_chorus_control = 1;
+		opt_surround_chorus = 0;
+		effect_lr_mode = -1;
+		amplification = (int32_t)volume;
 		timidity_start_initialize();
 		if ((err = timidity_pre_load_configuration()) != 0)
 			return err;
@@ -310,7 +312,6 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 			return -121;
 	}
 	opt_preserve_silence = (int)jPresSil;
-	amplification = (int32_t)volume;
 	timidity_init_player();
 	set_current_resampler((int)jcustResamp);
 
@@ -331,6 +332,8 @@ void finishAE()
 	JNIEXPORT int JNICALL
 Java_com_xperia64_timidityae_JNIHandler_loadSongTimidity(JNIEnv * env, jobject  obj, jstring song)
 {
+	if (song == NULL)
+		return -1;
 	// Must be called once to open output. Thank you mac_main for the NULL file list thing	
 	if(!outputOpen)
 	{	
@@ -338,11 +341,13 @@ Java_com_xperia64_timidityae_JNIHandler_loadSongTimidity(JNIEnv * env, jobject  
 		timidity_play_main(0, NULL);
 		outputOpen=1;
 	}
-	int main_ret;
 	char *filez[1];
 	jboolean isCopy;
 	filez[0]=(char*)(*env)->GetStringUTFChars(env, song, &isCopy);
-	int plret = play_list(1,filez);
+	if (filez[0] == NULL)
+		return -1;
+	__atomic_store_n(&droid_desired_pause, 0, __ATOMIC_RELEASE);
+	play_list(1,filez);
 	(*env)->ReleaseStringUTFChars(env, song, filez[0]);
 	finishAE();
 
@@ -357,9 +362,16 @@ Java_com_xperia64_timidityae_JNIHandler_setResampleTimidityNative(JNIEnv * env, 
 	JNIEXPORT int JNICALL
 Java_com_xperia64_timidityae_JNIHandler_decompressSFArk(JNIEnv * env, jobject  obj, jstring jfrom, jstring jto)
 {
+	if (jfrom == NULL || jto == NULL)
+		return -1;
 	jboolean isCopy;
 	const char* from = (*env)->GetStringUTFChars(env, jfrom, &isCopy); 
 	const char* to = (*env)->GetStringUTFChars(env, jto, &isCopy); 
+	if (from == NULL || to == NULL) {
+		if (from != NULL) (*env)->ReleaseStringUTFChars(env, jfrom, from);
+		if (to != NULL) (*env)->ReleaseStringUTFChars(env, jto, to);
+		return -1;
+	}
 	int x = sfkl_Decode(from, to);
 	(*env)->ReleaseStringUTFChars(env, jfrom, from);
 	(*env)->ReleaseStringUTFChars(env, jto, to);
@@ -411,6 +423,11 @@ Java_com_xperia64_timidityae_JNIHandler_getActiveNotes(JNIEnv * env, jobject  ob
 	droid_fill_active_notes((int *)buf);
 	(*env)->SetIntArrayRegion(env, out, 0, MAX_CHANNELS * 4, buf);
 }
+	JNIEXPORT jlong JNICALL
+Java_com_xperia64_timidityae_JNIHandler_getPlaybackTimeMsTimidityNative(JNIEnv * env, jobject obj)
+{
+	return (jlong)droid_playback_time_ms();
+}
 char* getConfig()
 {
 	return configFile;
@@ -426,10 +443,13 @@ int getFreeInsts()
 int nativePush(char* buf, int nframes)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	{
+	if (theGoodEnv == NULL || pushClazz == NULL || buf == NULL || nframes <= 0)	{
 		return -1;
 	}
 	jbyteArray byteArr = (*theGoodEnv)->NewByteArray(theGoodEnv, nframes);
+	if (byteArr == NULL) {
+		return -1;
+	}
 	(*theGoodEnv)->SetByteArrayRegion(theGoodEnv, byteArr , 0, nframes, (jbyte *)buf);
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, pushBuffit, byteArr, nframes);
 	(*theGoodEnv)->DeleteLocalRef(theGoodEnv, byteArr);
@@ -440,6 +460,19 @@ Java_com_xperia64_timidityae_JNIHandler_controlTimidityNative(JNIEnv*env, jobjec
 {
 	int cmd = (int)jcmd;
 	int arg = (int)jcmdArg;
+	/* Dedicated idempotent pause/resume channel so AudioTrack blocking or
+	 * concurrent seeks can never drop or invert pause polarity. */
+	if (cmd == 9) {
+		__atomic_store_n(&droid_desired_pause, 1, __ATOMIC_RELEASE);
+		return;
+	}
+	if (cmd == 10) {
+		__atomic_store_n(&droid_desired_pause, 0, __ATOMIC_RELEASE);
+		return;
+	}
+	if (cmd == 1 || cmd == 2 || cmd == 11 || cmd == 14 || cmd == 30) {
+		__atomic_store_n(&droid_desired_pause, 0, __ATOMIC_RELEASE);
+	}
 	if(cmd==6) // When else are samples even used w/JNI?
 	{
 		arg *= (int)(midi_time_ratio*getSampleRate()); // I'm not syncing that nasty float to the java side.
@@ -509,10 +542,12 @@ int getSampleRate()
 
 void setCurrLyric(char* lyric)
 {
-	int len = strlen(lyric);
+	if (lyric == NULL) return;
+	int len = (int)strlen(lyric);
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
 	if (theGoodEnv == NULL || pushClazz == NULL)	return;
 	jbyteArray byteArr = (*theGoodEnv)->NewByteArray(theGoodEnv, len);
+	if (byteArr == NULL) return;
 	(*theGoodEnv)->SetByteArrayRegion(theGoodEnv, byteArr , 0, len, (jbyte *)lyric);
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, pushLyricId, byteArr);
 	(*theGoodEnv)->DeleteLocalRef(theGoodEnv, byteArr);
@@ -568,13 +603,15 @@ int getVerbosity()
 
 void andro_timidity_cmsg_print(const char* msg)
 {
-	int len = strlen(msg);
+	if (msg == NULL) return;
+	int len = (int)strlen(msg);
 	/* Also surface TiMidity's own diagnostics in logcat: before this they
 	 * only went into the lyric buffer, which made engine problems invisible. */
 	__android_log_print(ANDROID_LOG_INFO, "TiMidity", "%s", msg);
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
 	if (theGoodEnv == NULL || pushClazz == NULL)	return;
 	jbyteArray byteArr = (*theGoodEnv)->NewByteArray(theGoodEnv, len);
+	if (byteArr == NULL) return;
 	(*theGoodEnv)->SetByteArrayRegion(theGoodEnv, byteArr , 0, len, (const jbyte *)msg);
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, pushCmsgId, byteArr);
 	(*theGoodEnv)->DeleteLocalRef(theGoodEnv, byteArr);

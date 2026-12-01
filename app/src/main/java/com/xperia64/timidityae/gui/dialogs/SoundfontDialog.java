@@ -174,10 +174,11 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 			@Override
 			public void run() {
 				final List<SoundfontVault.Entry> entries = SoundfontVault.listLibrary(appContext);
-				if (activity.isFinishing()) return;
+				if (activity.isFinishing() || activity.isDestroyed()) return;
 				activity.runOnUiThread(new Runnable() {
 					@Override
 					public void run() {
+						if (activity.isFinishing() || activity.isDestroyed()) return;
 						try {
 							pd.dismiss();
 						} catch (Exception ignored) {
@@ -194,9 +195,23 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		}, "sf-library-scan").start();
 	}
 
+	private static String stripComment(String entry) {
+		if (entry == null) return "";
+		return entry.startsWith("#") ? entry.substring(1) : entry;
+	}
+
+	private int findEntryIndex(String rawPathOrUri) {
+		String target = stripComment(rawPathOrUri);
+		for (int i = 0; i < sfList.size(); i++) {
+			if (stripComment(sfList.get(i)).equals(target)) return i;
+		}
+		return -1;
+	}
+
 	private void showEntryChooser(final List<SoundfontVault.Entry> entries) {
 		final String[] labels = new String[entries.size()];
 		final boolean[] checked = new boolean[entries.size()];
+		final boolean isFluid = EngineManager.ID_FLUIDSYNTH.equals(EngineManager.active(context).id());
 		for (int i = 0; i < entries.size(); i++) {
 			SoundfontVault.Entry e = entries.get(i);
 			StringBuilder extra = new StringBuilder();
@@ -216,7 +231,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 			}
 			labels[i] = extra.length() == 0 ? e.relativePath
 					: context.getString(R.string.sf_entry_details, e.relativePath, extra.toString());
-			checked[i] = sfList.contains(e.uri);
+			checked[i] = findEntryIndex(e.uri) >= 0;
 		}
 		new AlertDialog.Builder(context)
 				.setTitle(context.getString(R.string.sf_library))
@@ -229,11 +244,27 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 				.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
 					@Override
 					public void onClick(DialogInterface d, int which) {
+						boolean warnedSf3 = false;
 						for (int i = 0; i < entries.size(); i++) {
-							String uri = entries.get(i).uri;
-							if (checked[i] && !sfList.contains(uri)) {
-								sfList.add(uri);
+							SoundfontVault.Entry entry = entries.get(i);
+							String uri = entry.uri;
+							int idx = findEntryIndex(uri);
+							if (checked[i]) {
+								String lower = entry.name.toLowerCase(Locale.US);
+								if (lower.endsWith(".sf3") && !isFluid) {
+									warnedSf3 = true;
+									continue;
+								}
+								if (idx < 0) {
+									sfList.add(uri);
+								}
+							} else if (idx >= 0) {
+								sfList.remove(idx);
 							}
+						}
+						if (warnedSf3) {
+							Toast.makeText(context, context.getString(R.string.sf_sf3_needs_fluidsynth),
+									Toast.LENGTH_LONG).show();
 						}
 						refreshList();
 					}
@@ -371,7 +402,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		ArrayList<String> added = tmpList;
 		tmpList = new ArrayList<>();
 		for (String s : added) {
-			if (s != null && !sfList.contains(s)) sfList.add(s);
+			if (s != null && findEntryIndex(s) < 0) sfList.add(s);
 		}
 		refreshList();
 	}

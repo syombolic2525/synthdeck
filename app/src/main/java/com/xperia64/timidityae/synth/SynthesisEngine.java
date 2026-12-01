@@ -86,4 +86,21 @@ public interface SynthesisEngine {
 	 */
 	default void feedLiveMidi(int status, int data1, int data2) {
 	}
+
+	/** Optional live audio pump for external USB/BT MIDI when transport is idle. */
+	default void setLiveMidiActive(boolean active) {
+	}
+
+	/** Optional per-channel active voice counts for the mixer/meter UI. */
+	default void getChannelActivity(int[] out) {
+	}
+
+	/** Optional 128-bit active-note mask per channel for the piano roll UI. */
+	default void getActiveNotes(int[] out) {
+	}
+
+	/** Exact speaker-synced MIDI playback time in ms, or -1 if unavailable. */
+	default long getPlaybackTimeMs() {
+		return -1L;
+	}
 }

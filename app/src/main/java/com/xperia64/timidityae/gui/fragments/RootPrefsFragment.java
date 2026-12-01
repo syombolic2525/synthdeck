@@ -47,27 +47,13 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 		disp = findPreference("dsKey");
 		tplus = findPreference("tplusKey");
 		sox = findPreference("soxKey");
-		// Show the active SoX chain right on the settings row so the user can
-		// tell at a glance whether effects are in force (and which ones).
-		String soxChain = SettingsStorage.soxEffStr == null ? "" : SettingsStorage.soxEffStr.trim();
-		if (!soxChain.isEmpty()) {
-			sox.setSummary(soxChain);
-		}
-
-		//reShuffle = (CheckBoxPreference) findPreference("reShuffle");
-		//nativeMidi = (CheckBoxPreference) findPreference("nativeMidiSwitch");
-		//nativeMedia = (CheckBoxPreference) findPreference("nativeMediaSwitch");
-		//unsafeSox = (CheckBoxPreference) findPreference("unsafeSoxSwitch");
-		//keepWav = (CheckBoxPreference) findPreference("keepPartialWav");
-		//useDefBack = (CheckBoxPreference) findPreference("useDefBack");
-		//compressCfg = (CheckBoxPreference) findPreference("compressCfg");
+		refreshSoxSummary();
 
 		disp.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 			@Override
 			public boolean onPreferenceClick(Preference preference) {
-
 				FragmentTransaction mFragmentTransaction = s.mFragmentManager.beginTransaction();
-				mFragmentTransaction.replace(android.R.id.content, new DisplayPrefsFragment());
+				mFragmentTransaction.replace(R.id.settings_container, new DisplayPrefsFragment());
 				mFragmentTransaction.addToBackStack(SettingsActivity.ROOT_PREFS).commit();
 				return true;
 			}
@@ -76,9 +62,8 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 		tplus.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 			@Override
 			public boolean onPreferenceClick(Preference preference) {
-
 				FragmentTransaction mFragmentTransaction = s.mFragmentManager.beginTransaction();
-				mFragmentTransaction.replace(android.R.id.content, new TimidityPrefsFragment());
+				mFragmentTransaction.replace(R.id.settings_container, new TimidityPrefsFragment());
 				mFragmentTransaction.addToBackStack(SettingsActivity.ROOT_PREFS).commit();
 				return true;
 			}
@@ -87,21 +72,24 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 		sox.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 			@Override
 			public boolean onPreferenceClick(Preference preference) {
-
-				/*FragmentTransaction mFragmentTransaction = s.mFragmentManager.beginTransaction();
-				mFragmentTransaction.replace(android.R.id.content, new SoxPrefsFragment());
-				mFragmentTransaction.addToBackStack(SettingsActivity.ROOT_PREFS).commit();*/
-				new SoxEffectsDialog().create(getActivity(), getActivity().getLayoutInflater());
+				if (getActivity() != null) {
+					new SoxEffectsDialog().create(getActivity(), getActivity().getLayoutInflater(), new Runnable() {
+						@Override
+						public void run() {
+							refreshSoxSummary();
+						}
+					});
+				}
 				return true;
 			}
 		});
 
 		try {
 			s.tmpSounds = (ArrayList<String>) ObjectSerializer.deserialize(s.prefs.getString("tplusSoundfonts", ObjectSerializer.serialize(new ArrayList<String>())));
-			System.out.println("We have tmpSounds of size: " + s.tmpSounds.size());
-			for (int i = 0; i < s.tmpSounds.size(); i++) {
-				if (s.tmpSounds.get(i) == null)
-					s.tmpSounds.remove(i);
+			if (s.tmpSounds != null) {
+				for (int i = s.tmpSounds.size() - 1; i >= 0; i--) {
+					if (s.tmpSounds.get(i) == null) s.tmpSounds.remove(i);
+				}
 			}
 		} catch (IOException e) {
 			e.printStackTrace();
@@ -113,10 +101,22 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 		if (s.loadDispSettings) {
 			s.loadDispSettings = false;
 			FragmentTransaction mFragmentTransaction = s.mFragmentManager.beginTransaction();
-			mFragmentTransaction.replace(android.R.id.content, new DisplayPrefsFragment());
+			mFragmentTransaction.replace(R.id.settings_container, new DisplayPrefsFragment());
 			mFragmentTransaction.addToBackStack(SettingsActivity.ROOT_PREFS);
 			mFragmentTransaction.commit();
 		}
+	}
+
+	private void refreshSoxSummary() {
+		if (sox == null || !isAdded()) return;
+		String soxChain = SettingsStorage.soxEffStr == null ? "" : SettingsStorage.soxEffStr.trim();
+		sox.setSummary(soxChain.isEmpty() ? getString(R.string.sett_sox_sum) : soxChain);
+	}
+
+	@Override
+	public void onResume() {
+		super.onResume();
+		refreshSoxSummary();
 	}
 
 	@Override

@@ -8,41 +8,40 @@
  ******************************************************************************/
 package com.xperia64.timidityae;
 
-import com.xperia64.timidityae.util.AppBroadcast;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import androidx.preference.PreferenceManager;
+import android.view.MenuItem;
+import android.view.View;
+import android.widget.Toast;
+
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.RequiresApi;
-import androidx.fragment.app.FragmentManager;
-import androidx.fragment.app.FragmentTransaction;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.OnApplyWindowInsetsListener;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.fragment.app.FragmentManager;
+import androidx.fragment.app.FragmentTransaction;
 import androidx.preference.EditTextPreference;
 import androidx.preference.PreferenceScreen;
-import android.util.Log;
-import android.view.MenuItem;
-import android.view.View;
-import android.widget.BaseAdapter;
-import android.widget.Toast;
 
+import com.google.android.material.appbar.MaterialToolbar;
 import com.xperia64.timidityae.gui.dialogs.FileBrowserDialog.FileBrowserDialogListener;
 import com.xperia64.timidityae.gui.dialogs.SoundfontDialog.SoundfontDialogListener;
 import com.xperia64.timidityae.gui.fragments.RootPrefsFragment;
+import com.xperia64.timidityae.util.AppBroadcast;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.DocumentFileUtils;
 import com.xperia64.timidityae.util.ObjectSerializer;
 import com.xperia64.timidityae.util.SettingsStorage;
 import com.xperia64.timidityae.util.SoundfontVault;
 import com.xperia64.timidityae.util.ThemeController;
-
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -54,6 +53,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 
 	public boolean needRestart = false;
 	public boolean needUpdateSf = false;
+	private boolean flushedOnExit = false;
 
 	public SharedPreferences prefs;
 	public FragmentManager mFragmentManager;
@@ -70,95 +70,122 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
-
 		ThemeController.applyActivityTheme(this);
 		super.onCreate(savedInstanceState);
+		WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+		setContentView(R.layout.activity_settings);
+
+		final MaterialToolbar toolbar = findViewById(R.id.settings_toolbar);
+		setSupportActionBar(toolbar);
 		if (getSupportActionBar() != null) {
 			getSupportActionBar().setDisplayHomeAsUpEnabled(true);
 		}
-		// Edge-to-edge is enforced from Android 15; keep the preference list
-		// clear of the system bars.
-		WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-		final View content = findViewById(android.R.id.content);
-		ViewCompat.setOnApplyWindowInsetsListener(content, new OnApplyWindowInsetsListener() {
+		toolbar.setNavigationOnClickListener(new View.OnClickListener() {
+			@Override
+			public void onClick(View v) {
+				handleBackNavigation();
+			}
+		});
+
+		final View container = findViewById(R.id.settings_container);
+		ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.settings_root), new OnApplyWindowInsetsListener() {
 			@Override
 			public WindowInsetsCompat onApplyWindowInsets(View v, WindowInsetsCompat insets) {
 				Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
 						| WindowInsetsCompat.Type.displayCutout());
-				v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+				toolbar.setPadding(bars.left, bars.top, bars.right, 0);
+				container.setPadding(bars.left, 0, bars.right, bars.bottom);
 				return insets;
 			}
 		});
 
-		// Display the fragment as the main content.
-		prefs = com.xperia64.timidityae.util.SettingsStorage.prefs(this);
+		prefs = SettingsStorage.prefs(this);
 		mFragmentManager = getSupportFragmentManager();
-		FragmentTransaction mFragmentTransaction = mFragmentManager.beginTransaction();
-		mFragmentTransaction.replace(android.R.id.content, new RootPrefsFragment());
-		mFragmentTransaction.commit();
+		needRestart = getIntent().getBooleanExtra("needRestart", false);
+		needUpdateSf = getIntent().getBooleanExtra("needUpdateSf", false);
 		loadDispSettings = getIntent().getBooleanExtra("returnToDisp", false);
+
+		if (savedInstanceState == null) {
+			FragmentTransaction tx = mFragmentManager.beginTransaction();
+			tx.replace(R.id.settings_container, new RootPrefsFragment());
+			tx.commit();
+		}
+
+		getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+			@Override
+			public void handleOnBackPressed() {
+				handleBackNavigation();
+			}
+		});
 	}
 
 	@Override
 	public boolean onOptionsItemSelected(MenuItem item) {
 		if (item.getItemId() == android.R.id.home) {
-			onBackPressed();
+			handleBackNavigation();
 			return true;
 		}
-		return false;
+		return super.onOptionsItemSelected(item);
 	}
 
 	@Override
-	public void onBackPressed() {
-		// Store the soundfonts
-		if(mFragmentManager.getBackStackEntryCount() > 0)
-		{
+	protected void onPause() {
+		super.onPause();
+		if (!isChangingConfigurations() && !flushedOnExit && (needUpdateSf || needRestart)) {
+			flushPendingChanges();
+		}
+	}
+
+	public void handleBackNavigation() {
+		if (mFragmentManager.getBackStackEntryCount() > 0) {
 			mFragmentManager.popBackStack();
 			return;
 		}
-		try {
-			prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(tmpSounds)).commit();
-		} catch (IOException e) {
-			e.printStackTrace();
+		flushPendingChanges();
+		flushedOnExit = true;
+		setResult(3, new Intent());
+		finish();
+	}
+
+	public void flushPendingChanges() {
+		if (tmpSounds != null) {
+			try {
+				prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(tmpSounds)).commit();
+			} catch (IOException e) {
+				e.printStackTrace();
+			}
 		}
 		SettingsStorage.reloadSettings(this, this.getAssets());
-		if (needUpdateSf) {
-			SettingsStorage.writeCfg(SettingsActivity.this, SettingsStorage.dataFolder + "/timidity/timidity.cfg", tmpSounds); // TODO																						// ??
+		if (needUpdateSf && tmpSounds != null) {
+			SettingsStorage.writeCfg(SettingsActivity.this, SettingsStorage.dataFolder + "/timidity/timidity.cfg", tmpSounds);
+			needUpdateSf = false;
 		}
-
 		if (needRestart) {
+			needRestart = false;
 			Intent new_intent = new Intent();
 			new_intent.setAction(Constants.msrv_rec);
 			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_reload_libs);
 			AppBroadcast.send(SettingsActivity.this, new_intent);
 		}
-		Intent returnIntent = new Intent();
-		setResult(3, returnIntent);
-		this.finish();
 	}
 
 	@Override
 	public void setItem(String path, int type) {
-		if (path != null) {
-			if (!path.isEmpty()) {
-				switch (type) {
-					case 3:
-						prefs.edit().putString("defaultPath", path).commit();
-						tmpItemEdit.setText(path);
-						SettingsStorage.homeFolder = path;
-						//((BaseAdapter) tmpItemScreen.getRootAdapter()).notifyDataSetChanged();
-						break;
-					case 4:
-						prefs.edit().putString("dataDir", path).commit();
-						tmpItemEdit.setText(path);
-						//((BaseAdapter) tmpItemScreen.notifyChanged().getRootAdapter()).notifyDataSetChanged();
-						break;
-					case 5:
-						// soundfont fun
-						break;
-				}
-				return;
+		if (path != null && !path.isEmpty()) {
+			switch (type) {
+				case 3:
+					prefs.edit().putString("defaultPath", path).commit();
+					if (tmpItemEdit != null) tmpItemEdit.setText(path);
+					SettingsStorage.homeFolder = path;
+					break;
+				case 4:
+					prefs.edit().putString("dataDir", path).commit();
+					if (tmpItemEdit != null) tmpItemEdit.setText(path);
+					break;
+				case 5:
+					break;
 			}
+			return;
 		}
 		Toast.makeText(this, getResources().getString(R.string.invalidfold), Toast.LENGTH_SHORT).show();
 	}
@@ -166,14 +193,15 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	@RequiresApi(api = Build.VERSION_CODES.KITKAT)
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+		super.onActivityResult(requestCode, resultCode, data);
 		if (SoundfontVault.handleActivityResult(this, requestCode, resultCode, data)) {
 			return;
 		}
-		// Check which request we're responding to
 		if (requestCode == 42) {
-			if (resultCode == RESULT_OK) {
+			if (resultCode == RESULT_OK && data != null && data.getData() != null) {
 				Uri treeUri = data.getData();
-				getContentResolver().takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+				getContentResolver().takePersistableUriPermission(treeUri,
+						Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
 				DocumentFileUtils.docFileDevice = treeUri;
 			} else {
 				DocumentFileUtils.docFileDevice = null;
@@ -191,6 +219,8 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 
 	@Override
 	public void writeSoundfonts(ArrayList<String> l) {
+		if (l == null) return;
+		if (tmpSounds == null) tmpSounds = new ArrayList<>();
 		if (l.size() == tmpSounds.size()) {
 			for (int i = 0; i < l.size(); i++) {
 				if (!l.get(i).equals(tmpSounds.get(i))) {
@@ -205,13 +235,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		}
 		if (needUpdateSf) {
 			tmpSounds.clear();
-			for (String foo : l) {
-				tmpSounds.add(foo);
-			}
-			// Apply now. The old flow only wrote the list (and timidity.cfg) in
-			// onBackPressed(), so leaving Settings any other way - HOME, a task
-			// switch, process death - silently kept the previous soundfonts.
-			// The ESFM acceptance run hit exactly this trap.
+			tmpSounds.addAll(l);
 			try {
 				prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(tmpSounds)).commit();
 			} catch (IOException e) {

@@ -1,84 +1,91 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-			android:id="@+id/midi_opt_dlg"
-			android:layout_width="fill_parent"
-			android:layout_height="fill_parent"
-			android:descendantFocusability="beforeDescendants"
-			android:focusableInTouchMode="true">
+    android:id="@+id/midi_opt_dlg"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:descendantFocusability="beforeDescendants"
+    android:focusableInTouchMode="true">
 
-	<RelativeLayout
-		android:layout_width="match_parent"
-		android:layout_height="wrap_content"
-		android:orientation="vertical">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
 
-		<Spinner
-			android:id="@+id/instSpin"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:layout_alignParentLeft="true"
-			android:paddingLeft="40dp"
-			android:layout_below="@+id/defInstr"/>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-		<CheckBox
-			android:id="@+id/defInstr"
-			android:layout_width="wrap_content"
-			android:layout_height="wrap_content"
-			android:layout_alignLeft="@+id/defVol"
-			android:layout_alignParentTop="true"
-			android:layout_alignStart="@+id/defVol"
-			android:checked="true"
-			android:text="@string/trk_dinst"/>
+            <TextView
+                android:id="@+id/instTxt"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/trk_inst"
+                android:textAppearance="?attr/textAppearanceTitleSmall" />
 
-		<TextView
-			android:id="@+id/instTxt"
-			android:layout_width="wrap_content"
-			android:layout_height="wrap_content"
-			android:layout_alignBaseline="@+id/defInstr"
-			android:layout_alignBottom="@+id/defInstr"
-			android:layout_toLeftOf="@+id/defInstr"
-			android:layout_toStartOf="@+id/defInstr"
-			android:text="@string/trk_inst"/>
+            <CheckBox
+                android:id="@+id/defInstr"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="@string/trk_dinst" />
+        </LinearLayout>
 
-		<CheckBox
-			android:id="@+id/defVol"
-			android:layout_width="wrap_content"
-			android:layout_height="wrap_content"
-			android:layout_below="@+id/instSpin"
-			android:layout_centerHorizontal="true"
-			android:checked="true"
-			android:text="@string/trk_dvol"/>
+        <Spinner
+            android:id="@+id/instSpin"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="4dp" />
 
-		<TextView
-			android:id="@+id/volTxt"
-			android:layout_width="wrap_content"
-			android:layout_height="wrap_content"
-			android:layout_alignBaseline="@+id/defVol"
-			android:layout_alignBottom="@+id/defVol"
-			android:layout_alignLeft="@+id/instTxt"
-			android:layout_alignStart="@+id/instTxt"
-			android:text="@string/trk_vol"/>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-		<EditText
-			android:id="@+id/txtVol"
-			android:layout_width="wrap_content"
-			android:layout_height="wrap_content"
-			android:layout_alignParentBottom="true"
-			android:layout_below="@+id/defVol"
-			android:layout_toRightOf="@+id/defInstr"
-			android:ems="10"
-			android:gravity="center_vertical|center_horizontal"
-			android:inputType="number"
-			android:text="127"
-			android:maxLines="1"/>
+            <TextView
+                android:id="@+id/volTxt"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/trk_vol"
+                android:textAppearance="?attr/textAppearanceTitleSmall" />
 
-		<SeekBar
-			android:id="@+id/volSeek"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:layout_alignBottom="@+id/txtVol"
-			android:layout_alignTop="@+id/txtVol"
-			android:layout_toLeftOf="@+id/txtVol"/>
+            <CheckBox
+                android:id="@+id/defVol"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="@string/trk_dvol" />
+        </LinearLayout>
 
-	</RelativeLayout>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <SeekBar
+                android:id="@+id/volSeek"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1" />
+
+            <EditText
+                android:id="@+id/txtVol"
+                android:layout_width="68dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:gravity="center"
+                android:inputType="number"
+                android:maxLines="1"
+                android:text="127" />
+        </LinearLayout>
+    </LinearLayout>
 
 </ScrollView>

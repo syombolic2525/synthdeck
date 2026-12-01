@@ -99,6 +99,10 @@ public class SoxEffectsDialog {
 	}
 
 	public void create(final Activity c, final LayoutInflater f) {
+		create(c, f, null);
+	}
+
+	public void create(final Activity c, final LayoutInflater f, final Runnable onDismissed) {
 
 		context = c;
 		AlertDialog.Builder b = new AlertDialog.Builder(context);
@@ -418,16 +422,9 @@ public class SoxEffectsDialog {
 
 		manCmd.addTextChangedListener(delayWatcher);
 
-		b.setPositiveButton(c.getResources().getString(R.string.done), new DialogInterface.OnClickListener() {
+		final Runnable restoreSnapshot = new Runnable() {
 			@Override
-			public void onClick(DialogInterface dialog, int which) {
-				persist(context);
-			}
-		});
-
-		b.setNegativeButton(android.R.string.cancel, new DialogInterface.OnClickListener() {
-			@Override
-			public void onClick(DialogInterface dialog, int which) {
+			public void run() {
 				SettingsStorage.soxEnableSpeed = snapSpeedEn;
 				SettingsStorage.soxSpeedVal = snapSpeedVal;
 				SettingsStorage.soxEnableTempo = snapTempoEn;
@@ -440,6 +437,22 @@ public class SoxEffectsDialog {
 				SettingsStorage.soxManCmd = snapManCmd;
 				SettingsStorage.soxEffStr = snapEffStr;
 			}
+		};
+
+		b.setPositiveButton(c.getResources().getString(R.string.done), new DialogInterface.OnClickListener() {
+			@Override
+			public void onClick(DialogInterface dialog, int which) {
+				persist(context);
+				if (onDismissed != null) onDismissed.run();
+			}
+		});
+
+		b.setNegativeButton(android.R.string.cancel, new DialogInterface.OnClickListener() {
+			@Override
+			public void onClick(DialogInterface dialog, int which) {
+				restoreSnapshot.run();
+				if (onDismissed != null) onDismissed.run();
+			}
 		});
 
 		b.setNeutralButton(c.getResources().getString(R.string.sox_save), new DialogInterface.OnClickListener() {
@@ -447,6 +460,15 @@ public class SoxEffectsDialog {
 			public void onClick(DialogInterface dialog, int which) {
 				persist(context);
 				Toast.makeText(context, R.string.sox_saved, Toast.LENGTH_SHORT).show();
+				if (onDismissed != null) onDismissed.run();
+			}
+		});
+
+		b.setOnCancelListener(new DialogInterface.OnCancelListener() {
+			@Override
+			public void onCancel(DialogInterface dialog) {
+				restoreSnapshot.run();
+				if (onDismissed != null) onDismissed.run();
 			}
 		});
 

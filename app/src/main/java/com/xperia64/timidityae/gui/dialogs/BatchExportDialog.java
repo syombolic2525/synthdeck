@@ -233,6 +233,11 @@ public class BatchExportDialog {
 	private void startQueue() {
 		if (running) return;
 		running = true;
+		cancelled = false;
+		if (activity.isFinishing() || activity.isDestroyed()) {
+			running = false;
+			return;
+		}
 		progress = new ProgressDialog(activity);
 		progress.setTitle(activity.getString(R.string.batch_export_title));
 		progress.setMessage(activity.getString(R.string.batch_export_preparing));
@@ -347,6 +352,11 @@ public class BatchExportDialog {
 	}
 
 	private boolean renderOne(String staged, Uri doc, int index) {
+		// Ensure any prior playback/export has completely finished before starting.
+		if (JNIHandler.isActive()) {
+			JNIHandler.stop();
+			JNIHandler.waitForStop();
+		}
 		Log.i(TAG, "render request for " + staged + " (exists=" + new File(staged).exists() + ")");
 		sendWrite(staged, doc);
 		long startDeadline = System.currentTimeMillis() + 30000;
@@ -359,9 +369,10 @@ public class BatchExportDialog {
 			sleep(50);
 		}
 		Log.i(TAG, "render running for " + staged);
-		while (JNIHandler.isActive()) {
+		while (JNIHandler.isActive() || JNIHandler.state == JNIHandler.PlaybackState.STATE_STOPPING) {
 			if (cancelled) {
 				JNIHandler.stop();
+				JNIHandler.waitForStop();
 				return false;
 			}
 			final int max = JNIHandler.maxTime;
@@ -370,13 +381,17 @@ public class BatchExportDialog {
 			ui.post(new Runnable() {
 				@Override
 				public void run() {
-					if (progress != null) progress.setProgress(index * 100 + sub);
+					if (progress != null && !activity.isFinishing() && !activity.isDestroyed()) {
+						progress.setProgress(index * 100 + sub);
+					}
 				}
 			});
 			sleep(100);
 		}
+		// Guarantee playThread finished WavWriter.finishOutput() and closed outputPfd.
+		JNIHandler.waitForStop();
 		Log.i(TAG, "render finished for " + staged);
-		return true;
+		return JNIHandler.state != JNIHandler.PlaybackState.STATE_ERROR;
 	}
 
 	/** @return true when the provider reports the document as non-empty. */

@@ -11,59 +11,74 @@ package com.xperia64.timidityae.gui.fragments;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.os.Bundle;
-import androidx.fragment.app.Fragment;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
+import android.widget.TextView;
 
+import androidx.fragment.app.Fragment;
+
+import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
+import com.xperia64.timidityae.synth.EngineManager;
 import com.xperia64.timidityae.util.Globals;
+import com.xperia64.timidityae.util.SettingsStorage;
 
 public class ArtFragment extends Fragment {
 	private ImageView mImg;
+	private TextView badge;
 	private boolean artOk = false;
 
 	@Override
 	public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
 		View v = inflater.inflate(R.layout.art_fragment, container, false);
-		mImg = (ImageView) v.findViewById(R.id.albumArt);
+		mImg = v.findViewById(R.id.albumArt);
+		badge = v.findViewById(R.id.artBadge);
 		return v;
 	}
 
 	@Override
 	public void onViewCreated(View view, Bundle savedInstanceState) {
-		// If the view is set up, we can set the album art
 		artOk = true;
 		setArt(Globals.currArt, getActivity());
 	}
 
 	public void setArt(final Bitmap art, Activity a) {
 		if (artOk && mImg != null && a != null) {
-			if (art != null) {
-				a.runOnUiThread(new Runnable() {
-					@Override
-					public void run() {
+			a.runOnUiThread(new Runnable() {
+				@Override
+				public void run() {
+					if (mImg == null) return;
+					if (art != null) {
+						mImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
 						mImg.setImageBitmap(art);
-						mImg.invalidate();
-					}
-				});
-			} else {
-				a.runOnUiThread(new Runnable() {
-					@Override
-					public void run() {
+					} else {
+						mImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
 						mImg.setImageResource(R.drawable.timidity);
-						mImg.invalidate();
 					}
-				});
-			}
+					mImg.invalidate();
+					refreshBadge();
+				}
+			});
 		}
+	}
+
+	private void refreshBadge() {
+		if (badge == null || getContext() == null) return;
+		String engineName = EngineManager.active(getContext()).displayName();
+		int rate = JNIHandler.getRate();
+		if (rate <= 0) rate = SettingsStorage.audioRate;
+		String khz = (rate % 1000 == 0) ? (rate / 1000) + "kHz" : String.format(java.util.Locale.US, "%.1fkHz", rate / 1000.0);
+		badge.setText(engineName + "  ·  " + khz);
+		badge.setVisibility(View.VISIBLE);
 	}
 
 	@Override
 	public void onDestroyView() {
 		artOk = false;
 		mImg = null;
+		badge = null;
 		super.onDestroyView();
 	}
 }

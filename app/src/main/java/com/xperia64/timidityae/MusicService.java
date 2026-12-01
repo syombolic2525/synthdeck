@@ -85,15 +85,16 @@ public class MusicService extends MediaSessionService {
 	public int currSongNumber = -1;
 	public int realSongNumber = -1;
 	//public boolean shouldStart; // In case I ever enable loading but not immediately playing a song.
-	public boolean shouldAdvance = true;
+	public volatile boolean shouldAdvance = true;
 	public String currFold;
 	public int loopMode = 1;
 	public int shuffleMode = 0;
-	public boolean paused;
-	public boolean fullStop = false;
+	public volatile boolean paused;
+	public volatile boolean fullStop = false;
 	public boolean foreground = false;
 	public boolean fixedShuffle = true;
-	boolean breakLoops = false;
+	volatile boolean breakLoops = false;
+	private final java.util.concurrent.atomic.AtomicLong playGeneration = new java.util.concurrent.atomic.AtomicLong(0);
 	boolean phonepause = false;
 	PowerManager.WakeLock wl;
 	/** Media playback wake lock lifetime; refreshed every notification update. */
@@ -126,7 +127,7 @@ public class MusicService extends MediaSessionService {
 		}
 	}
 
-	private Handler handler;
+	private final Handler handler = new Handler(android.os.Looper.getMainLooper());
 
 	@SuppressLint("NewApi")
 	@Override
@@ -143,9 +144,8 @@ public class MusicService extends MediaSessionService {
 
 	@Override
 	public int onStartCommand(Intent intent, int flags, int startId) {
-		handler = new Handler();
+		super.onStartCommand(intent, flags, startId);
 		return START_NOT_STICKY;
-		// return super.onStartCommand(intent, flags, startId);
 	}
 
 	/**
@@ -162,17 +162,23 @@ public class MusicService extends MediaSessionService {
 				public void onAudioFocusChange(int change) {
 					switch (change) {
 						case AudioManager.AUDIOFOCUS_LOSS:
+							pausedByFocusLoss = false;
+							if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
+									&& !(JNIHandler.currentWavWriter != null && !JNIHandler.currentWavWriter.finishedWriting)) {
+								pauseIfPlaying();
+							}
+							break;
 						case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
 							if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
 									&& !(JNIHandler.currentWavWriter != null && !JNIHandler.currentWavWriter.finishedWriting)) {
 								pausedByFocusLoss = true;
-								pause();
+								pauseIfPlaying();
 							}
 							break;
 						case AudioManager.AUDIOFOCUS_GAIN:
-							if (pausedByFocusLoss && JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
+							if (pausedByFocusLoss && paused && JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
 								pausedByFocusLoss = false;
-								pause();
+								resumeOrPlay();
 							}
 							break;
 						default:
@@ -399,27 +405,29 @@ public class MusicService extends MediaSessionService {
 						AppBroadcast.send(getApplicationContext(), outgoingIntent);
 						break;
 					case Constants.msrv_cmd_get_info: // Request player info
+						if (playList == null || currSongNumber < 0 || currSongNumber >= playList.size()) break;
 						outgoingIntent.setAction(Constants.ta_rec);
 						outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_gui_play_full);
 						outgoingIntent.putExtra(Constants.ta_startt, JNIHandler.maxTime);
 						outgoingIntent.putExtra(Constants.ta_shufmode, shuffleMode);
 						outgoingIntent.putExtra(Constants.ta_loopmode, loopMode);
 						outgoingIntent.putExtra(Constants.ta_songttl, currTitle);
-						if (shuffleMode == 1) {
-							outgoingIntent.putExtra(Constants.ta_filename, playList.get(shuffledIndices.get(currSongNumber)));
-						} else {
-							outgoingIntent.putExtra(Constants.ta_filename, playList.get(currSongNumber));
+						outgoingIntent.putExtra(Constants.ta_pausea, paused);
+						int infoIdx = (shuffleMode == 1 && shuffledIndices != null) ? shuffledIndices.get(currSongNumber, currSongNumber) : currSongNumber;
+						if (infoIdx >= 0 && infoIdx < playList.size()) {
+							outgoingIntent.putExtra(Constants.ta_filename, playList.get(infoIdx));
 						}
-
 						AppBroadcast.send(getApplicationContext(), outgoingIntent);
 						break;
 					case Constants.msrv_cmd_get_plist: // Request playlist
+						if (playList == null) break;
 						outgoingIntent.setAction(Constants.ta_rec);
 						outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_copy_plist);
-						if (shuffleMode == 1) {
+						if (shuffleMode == 1 && shuffledIndices != null) {
 							Globals.tmpplist = new ArrayList<>();
 							for (int i = 0; i < playList.size(); i++) {
-								Globals.tmpplist.add(playList.get(shuffledIndices.get(i)));
+								int si = shuffledIndices.get(i, i);
+								if (si >= 0 && si < playList.size()) Globals.tmpplist.add(playList.get(si));
 							}
 						} else {
 							Globals.tmpplist = playList;
@@ -438,14 +446,7 @@ public class MusicService extends MediaSessionService {
 						shouldAdvance = false;
 						Globals.hardStop = true;
 						stop();
-						// TODO: Consider replacing with "waitForStop"
-						while (JNIHandler.state != JNIHandler.PlaybackState.STATE_IDLE) {
-							try {
-								Thread.sleep(10);
-							} catch (InterruptedException e) {
-								e.printStackTrace();
-							}
-						}
+						JNIHandler.waitForStop();
 						final String input = intent.getStringExtra(Constants.msrv_infile);
 						String output = intent.getStringExtra(Constants.msrv_outfile);
 						String outputUri = intent.getStringExtra(Constants.msrv_outuri);
@@ -468,9 +469,10 @@ public class MusicService extends MediaSessionService {
 							outputReady = true;
 						}
 						if (outputReady) {
-							// We are calling JNIHandler.play(), not play() so we must
 							breakLoops = false;
-							JNIHandler.play(input);
+							if (JNIHandler.play(input) != 0) {
+								JNIHandler.abortOutputFile();
+							}
 						}
 						new Thread(new Runnable() {
 
@@ -514,11 +516,7 @@ public class MusicService extends MediaSessionService {
 									loadCfgIntent.putExtra(Constants.msrv_reset, true);
 									AppBroadcast.send(getApplicationContext(), loadCfgIntent);
 								}
-								while (JNIHandler.isActive()) {
-									try {
-										Thread.sleep(25);
-									} catch (InterruptedException ignored) {}
-								}
+								JNIHandler.waitForPlaybackEnd();
 								Intent outgoingIntent = new Intent();
 								outgoingIntent.setAction(Constants.ta_rec);
 								outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
@@ -528,46 +526,37 @@ public class MusicService extends MediaSessionService {
 						}).start();
 						// play();
 						break;
-					case Constants.msrv_cmd_write_curr: // We want to write an output file while playing.
+					case Constants.msrv_cmd_write_curr: // Write current playing song off the UI thread
 						shouldAdvance = false;
-						if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
-							JNIHandler.pause(); // Unpause
-							JNIHandler.waitUntilReady(50);
-						}
-						JNIHandler.seekTo(0); // Why is this async. Seriously.
-						JNIHandler.pause(); // Pause
-						JNIHandler.waitUntilReady();
-						String output2 = intent.getStringExtra(Constants.msrv_outfile);
-						if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED && output2 != null) {
-							JNIHandler.setupOutputFile(output2);
-							JNIHandler.pause(); // Unpause
-						}else{
-							return;
-						}
+						final String output2 = intent.getStringExtra(Constants.msrv_outfile);
+						if (output2 == null) break;
 						new Thread(new Runnable() {
 							@Override
 							public void run() {
-								// TODO: Abstract into "waitForState"
-								while (JNIHandler.state != JNIHandler.PlaybackState.STATE_PLAYING) {
-									try {
-										Thread.sleep(10);
-									} catch (InterruptedException ignored) {}
+								if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
+									JNIHandler.pause();
+									JNIHandler.waitUntilReady(25);
 								}
-								while (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING) {
-									try {
-										Thread.sleep(25);
-									} catch (InterruptedException ignored) {}
+								JNIHandler.seekTo(0);
+								JNIHandler.waitUntilReady(25);
+								JNIHandler.pause();
+								JNIHandler.waitUntilReady(25);
+								if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
+									JNIHandler.setupOutputFile(output2);
+									JNIHandler.pause();
+									JNIHandler.waitForPlaybackEnd();
 								}
-								Intent outgoingIntent = new Intent();
-								outgoingIntent.setAction(Constants.ta_rec);
-								outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
-								AppBroadcast.send(getApplicationContext(), outgoingIntent);
-								outgoingIntent.setAction(Constants.ta_rec);
-								outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
-								outgoingIntent.putExtra(Constants.ta_pause, false);
-								AppBroadcast.send(getApplicationContext(), outgoingIntent);
+								Intent doneIntent = new Intent();
+								doneIntent.setAction(Constants.ta_rec);
+								doneIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
+								AppBroadcast.send(getApplicationContext(), doneIntent);
+								Intent stopUi = new Intent();
+								stopUi.setAction(Constants.ta_rec);
+								stopUi.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
+								stopUi.putExtra(Constants.ta_pause, false);
+								AppBroadcast.send(getApplicationContext(), stopUi);
 							}
-						}).start();
+						}, "timidity-write-curr").start();
 						break;
 					case Constants.msrv_cmd_save_cfg: // store midi settings
 						boolean wasPaused = JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED;
@@ -724,29 +713,19 @@ public class MusicService extends MediaSessionService {
 						}
 						break;
 					case Constants.msrv_cmd_reload_libs: // Reload native libs
-						if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) {
+						if (JNIHandler.isActive()) {
 							fullStop = true;
 							Globals.hardStop = true;
 							shouldAdvance = false;
 							stop();
 							JNIHandler.waitForStop();
 						}
-						// The engine is linked into the app's own library, so it can no
-						// longer be unloaded independently; re-initialisation below is what
-						// actually reloads the configuration/SoundFont state.
-						int logRet = JNIHandler.unloadLib();
-						Log.d("TIMIDITY", "Unloading: " + logRet);
-						JNIHandler.PlaybackState oldstate = JNIHandler.state;
+						JNIHandler.unloadLib();
 						JNIHandler.state = JNIHandler.PlaybackState.STATE_UNINIT;
-						JNIHandler.volumes = new ArrayList<>();
-						JNIHandler.programs = new ArrayList<>();
-						JNIHandler.drums = new ArrayList<>();
-						JNIHandler.custInst = new ArrayList<>();
-						JNIHandler.custVol = new ArrayList<>();
-						logRet = JNIHandler.loadLib(Globals.getLibDir(MusicService.this) + "libtimidityplusplus.so");
-						Log.d("TIMIDITY", "Reloading: " + logRet);
+						JNIHandler.loadLib(Globals.getLibDir(MusicService.this) + "libtimidityplusplus.so");
 						SettingsStorage.refreshCfg(MusicService.this);
-						int x = JNIHandler.init(SettingsStorage.dataFolder + "timidity/", "timidity.cfg", SettingsStorage.channelMode, SettingsStorage.defaultResamp,
+						String cfgDir = SettingsStorage.normalizeDir(SettingsStorage.dataFolder) + "timidity/";
+						int x = JNIHandler.init(cfgDir, "timidity.cfg", SettingsStorage.channelMode, SettingsStorage.defaultResamp,
 								SettingsStorage.bufferSize, SettingsStorage.audioRate, SettingsStorage.preserveSilence, true, SettingsStorage.freeInsts, SettingsStorage.verbosity, SettingsStorage.volume);
 						if (x != 0 && x != -99) {
 							SettingsStorage.onlyNative = SettingsStorage.nativeMidi = true;
@@ -756,7 +735,7 @@ public class MusicService extends MediaSessionService {
 							outgoingIntent16.putExtra(Constants.ta_cmd, Constants.ta_cmd_refresh_filebrowser);
 							AppBroadcast.send(getApplicationContext(), outgoingIntent16);
 						}
-						JNIHandler.state = oldstate;
+						JNIHandler.state = JNIHandler.PlaybackState.STATE_IDLE;
 						break;
 				}
 			}
@@ -835,11 +814,9 @@ public class MusicService extends MediaSessionService {
 		if (shouldDoWidget)
 			widgetIds = AppWidgetManager.getInstance(getApplication()).getAppWidgetIds(new ComponentName(getApplication(), TimidityAEWidgetProvider.class));
 
-		requestAudioFocus();
-		// foreground=false;
+		// Acquire audio focus only when playback actually begins, not on app launch.
 		if (wl.isHeld())
 			wl.release();
-
 		stopForeground(true);
 
 	}
@@ -902,12 +879,30 @@ public class MusicService extends MediaSessionService {
 
 	@Override
 	public void onDestroy() {
-		super.onDestroy();
-		unregisterReceiver(serviceReceiver);
+		handler.removeCallbacks(sessionTicker);
+		fullStop = true;
+		shouldAdvance = false;
+		breakLoops = true;
+		if (JNIHandler.isActive()) {
+			JNIHandler.stop();
+		}
+		abandonAudioFocus();
+		if (wl != null && wl.isHeld()) {
+			wl.release();
+		}
+		metadataExecutor.shutdownNow();
+		try {
+			unregisterReceiver(serviceReceiver);
+		} catch (IllegalArgumentException ignored) {}
 		if (audioSession != null) {
 			audioSession.release();
 			audioSession = null;
 		}
+		if (media3Player != null) {
+			media3Player.release();
+			media3Player = null;
+		}
+		super.onDestroy();
 	}
 
 	public void toastErrorCode(final int code) {
@@ -1043,12 +1038,77 @@ public class MusicService extends MediaSessionService {
 	/** Widget artwork for the song that is now current. */
 	private void updateWidgetArt() {
 		if (!shouldDoWidget) return;
-		Intent intent = new Intent(this, TimidityAEWidgetProvider.class);
-		intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
 		widgetIds = AppWidgetManager.getInstance(getApplication()).getAppWidgetIds(
 				new ComponentName(getApplication(), TimidityAEWidgetProvider.class));
+		if (widgetIds == null || widgetIds.length == 0) return;
+		Intent intent = new Intent(this, TimidityAEWidgetProvider.class);
+		intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
+		intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, widgetIds);
 		intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.onlyart", true);
 		AppBroadcast.send(getApplicationContext(), intent);
+	}
+
+	/** Unique identifier for Media3 timeline diffing (avoids duplicate-title collisions). */
+	String currentMediaUid() {
+		if (playList != null && realSongNumber >= 0 && realSongNumber < playList.size()) {
+			return playList.get(realSongNumber) + "#" + currSongNumber;
+		}
+		return currTitle;
+	}
+
+	/** Concise subtitle for Media3 lockscreen / quick-settings card. */
+	String currentSubtitle() {
+		String eng = JNIHandler.isUsingFluidSynth() ? "FluidSynth" : "TiMidity++";
+		int sr = JNIHandler.getRate();
+		String rateLabel = (sr % 1000 == 0) ? (sr / 1000) + " kHz" : String.format(java.util.Locale.US, "%.1f kHz", sr / 1000.0);
+		if (playList != null && playList.size() > 1 && currSongNumber >= 0) {
+			return eng + " · " + rateLabel + " · " + (currSongNumber + 1) + "/" + playList.size();
+		}
+		return eng + " · " + rateLabel;
+	}
+
+	void syncSessionPosition() {
+		sessionPushWall = SystemClock.elapsedRealtime();
+		sessionPushPos = enginePositionMs();
+	}
+
+	/** Idempotent resume-from-pause or start-from-idle for Media3 & transport buttons. */
+	public void resumeOrPlay() {
+		if (JNIHandler.isActive()) {
+			if (paused || JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
+				requestAudioFocus();
+				paused = false;
+				if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
+					JNIHandler.pause();
+				}
+				Intent newIntent = new Intent();
+				newIntent.setAction(Constants.ta_rec);
+				newIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
+				newIntent.putExtra(Constants.ta_pause, true);
+				newIntent.putExtra(Constants.ta_pausea, false);
+				AppBroadcast.send(getApplicationContext(), newIntent);
+				updateNotification(currTitle, false);
+			}
+		} else {
+			play();
+		}
+	}
+
+	/** Idempotent pause for Media3 & AudioFocus (never accidentally resumes). */
+	public void pauseIfPlaying() {
+		if (JNIHandler.isActive() && (!paused || JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING)) {
+			paused = true;
+			if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING) {
+				JNIHandler.pause();
+			}
+			Intent newIntent = new Intent();
+			newIntent.setAction(Constants.ta_rec);
+			newIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
+			newIntent.putExtra(Constants.ta_pause, true);
+			newIntent.putExtra(Constants.ta_pausea, true);
+			AppBroadcast.send(getApplicationContext(), newIntent);
+			updateNotification(currTitle, true);
+		}
 	}
 
 	public void play() {
@@ -1086,6 +1146,8 @@ public class MusicService extends MediaSessionService {
 			AppBroadcast.send(getApplicationContext(), outgoingIntent);
 				shouldAdvance = true;
 				paused = false;
+			requestAudioFocus();
+			final long myGen = playGeneration.incrementAndGet();
 			final int x = JNIHandler.play(fileName, info.exists);
 				if (x != 0) {
 					toastErrorCode(x);
@@ -1171,9 +1233,9 @@ public class MusicService extends MediaSessionService {
 								stopIntent.putExtra(Constants.ta_en_play, true);
 								AppBroadcast.send(getApplicationContext(), stopIntent);
 							}
-							if (shouldAdvance && !breakLoops) {
+							if (myGen == playGeneration.get() && shouldAdvance && !breakLoops) {
 								shouldAdvance = false;
-								if (playList.size() > 1 && (((songIndex + 1 < playList.size() && loopMode == 0)) || loopMode == 1)) {
+								if (playList.size() > 1 && (((currSongNumber + 1 < playList.size() && loopMode == 0)) || loopMode == 1)) {
 									final Intent nextIntent = new Intent();
 									nextIntent.setAction(Constants.msrv_rec);
 									nextIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_next);
@@ -1214,18 +1276,11 @@ public class MusicService extends MediaSessionService {
 	}
 
 	public void pause() {
-		if (playList != null && currSongNumber >= 0) {
-			if (JNIHandler.isActive()) {
-				paused = !paused;
-				JNIHandler.pause();
-				Intent newIntent = new Intent();
-				newIntent.setAction(Constants.ta_rec);
-				newIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
-				newIntent.putExtra(Constants.ta_pause, true);
-				newIntent.putExtra(Constants.ta_pausea, paused);
-				AppBroadcast.send(getApplicationContext(), newIntent);
-				updateNotification(currTitle, paused);
-
+		if (playList != null && currSongNumber >= 0 && JNIHandler.isActive()) {
+			if (paused || JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
+				resumeOrPlay();
+			} else {
+				pauseIfPlaying();
 			}
 		}
 	}
@@ -1390,7 +1445,7 @@ public class MusicService extends MediaSessionService {
 		// newIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
 		playPauseIntent.setPackage(getPackageName());
 		playPauseIntent.setAction(Constants.msrv_rec);
-		playPauseIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_pause);
+		playPauseIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_play_or_pause);
 		pendingNotificationIntent = PendingIntent.getBroadcast(this, 2, playPauseIntent, piFlags);
 		remoteViews.setOnClickPendingIntent(R.id.notPause, pendingNotificationIntent);
 		// Next
@@ -1435,12 +1490,19 @@ public class MusicService extends MediaSessionService {
 			}
 		}
 
-		mBuilder = mBuilder.setContentTitle(getResources().getString(R.string.app_name)).setContentText(currTitle).setContentIntent(pendingIntent).setContent(remoteViews)
-				.setOnlyAlertOnce(true).setOngoing(true).setVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+		String sub = currentSubtitle();
+		mBuilder = mBuilder.setContentTitle(title)
+				.setContentText(sub != null ? sub : getString(R.string.app_name))
+				.setContentIntent(pendingIntent)
+				.setOnlyAlertOnce(true)
+				.setOngoing(!paused)
+				.setVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+		if (Globals.currArt != null && !Globals.currArt.isRecycled()) {
+			mBuilder.setLargeIcon(Globals.currArt);
+		}
 
-		// A MediaStyle notification bound to the session is what makes the
-		// lockscreen, the quick settings media card and Bluetooth AVRCP see a
-		// real player instead of a bare remote-views notification (audit C7).
+		// Pure MediaStyle on Android O+ renders cleanly in both Light and Dark
+		// themes (mixing setContent(remoteViews) caused black text on dark shade).
 		if (audioSession != null) {
 			mBuilder.addAction(new NotificationCompat.Action(R.drawable.ic_media_previous,
 					getString(R.string.notif_prev), PendingIntent.getBroadcast(this, 1, prevIntent, piFlags)));
@@ -1450,50 +1512,47 @@ public class MusicService extends MediaSessionService {
 					getString(R.string.notif_next), PendingIntent.getBroadcast(this, 3, nextIntent, piFlags)));
 			mBuilder.setStyle(new MediaStyleNotificationHelper.MediaStyle(audioSession)
 					.setShowActionsInCompactView(0, 1, 2));
+		} else {
+			mBuilder.setContent(remoteViews);
 		}
 
 		mainNotification = mBuilder.build();
-		mainNotification.flags |= Notification.FLAG_ONLY_ALERT_ONCE | Notification.FLAG_ONGOING_EVENT;
+		mainNotification.flags |= Notification.FLAG_ONLY_ALERT_ONCE;
+		if (!paused) {
+			mainNotification.flags |= Notification.FLAG_ONGOING_EVENT;
+		}
 		if (!foreground || forceForeground) {
 			foreground = true;
-			// Dear Google,
-			// Your terrible Marshmallow power management had better not break this.
-			// If it does, I am using REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.
-			// If you ban me for using it, there will be consequences.
-			// Typed foreground start (Android 10+); plain call on older systems.
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 				ServiceCompat.startForeground(this, Globals.NOTIFICATION_ID, mainNotification,
 						ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
 			} else {
 				startForeground(Globals.NOTIFICATION_ID, mainNotification);
 			}
-			if (!wl.isHeld()) {
-				wl.acquire(PLAYBACK_WAKE_LOCK_MS);
-			}
-			requestAudioFocus();
 		} else {
-			if (!wl.isHeld()) {
-				wl.acquire(PLAYBACK_WAKE_LOCK_MS);
-			}
-
 			try {
 				mNotificationManager.notify(Globals.NOTIFICATION_ID, mainNotification);
 			} catch (SecurityException e) {
-				// POST_NOTIFICATIONS denied: playback itself is unaffected.
 				Log.w("TIMIDITY", "Cannot post the media notification", e);
 			}
 		}
+		if (!paused && JNIHandler.isActive()) {
+			if (wl != null && !wl.isHeld()) wl.acquire(PLAYBACK_WAKE_LOCK_MS);
+		} else {
+			if (wl != null && wl.isHeld()) wl.release();
+		}
 		if (shouldDoWidget) {
-			Intent intent = new Intent(this, TimidityAEWidgetProvider.class);
-			intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
-			// Use an array and EXTRA_APPWIDGET_IDS instead of AppWidgetManager.EXTRA_APPWIDGET_ID,
-			// since it seems the onUpdate() is only fired on that:
-			// intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-			intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, widgetIds);
-			intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.paused", paused);
-			intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.title", currTitle);
-			intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.onlyart", true);
-			AppBroadcast.send(getApplicationContext(), intent);
+			widgetIds = AppWidgetManager.getInstance(getApplication()).getAppWidgetIds(
+					new ComponentName(getApplication(), TimidityAEWidgetProvider.class));
+			if (widgetIds != null && widgetIds.length > 0) {
+				Intent intent = new Intent(this, TimidityAEWidgetProvider.class);
+				intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
+				intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, widgetIds);
+				intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.paused", paused);
+				intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.title", currTitle);
+				intent.putExtra("com.xperia64.timidityae.timidityaewidgetprovider.onlyart", false);
+				AppBroadcast.send(getApplicationContext(), intent);
+			}
 		}
 	}
 

@@ -13,8 +13,12 @@ static int startwrite(sox_format_t *ft)
 	p->buffer_size = sox_globals.bufsiz;
 	p->buf = (int16_t*)lsx_malloc(p->buffer_size * sizeof(int16_t)); // 16 bit = 2 bytes per sample;
 
-	ft->signal.channels = 2;
-	ft->signal.rate = 44100;
+	if (ft->signal.channels == 0) {
+		ft->signal.channels = 2;
+	}
+	if (ft->signal.rate <= 0) {
+		ft->signal.rate = 44100;
+	}
 	ft->encoding.bits_per_sample = 16;
 	ft->encoding.encoding = SOX_ENCODING_SIGN2;
 	return SOX_SUCCESS;
@@ -24,10 +28,18 @@ static size_t write_samples(sox_format_t *ft, const sox_sample_t *buf, size_t ns
 {
 	priv_t * p = (priv_t *)ft->priv;
 	SOX_SAMPLE_LOCALS;
-	size_t i = nsamp; // Please always be less than bufsiz
+	if (nsamp > p->buffer_size) {
+		int16_t *grown = (int16_t *)realloc(p->buf, nsamp * sizeof(int16_t));
+		if (grown == NULL) {
+			return 0;
+		}
+		p->buf = grown;
+		p->buffer_size = nsamp;
+	}
+	size_t i = nsamp;
 	int16_t * buf1 = p->buf;
-	while(i--) *buf1++ = SOX_SAMPLE_TO_SIGNED_16BIT(*buf++, ft->clips); // I could do this on the Java side, but this seems more correct
-	nativePush((const int16_t*) p->buf, nsamp);
+	while(i--) *buf1++ = SOX_SAMPLE_TO_SIGNED_16BIT(*buf++, ft->clips);
+	nativePush((const int16_t*) p->buf, (int)nsamp);
 	return nsamp;
 }
 

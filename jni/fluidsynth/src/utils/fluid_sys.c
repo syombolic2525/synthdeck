@@ -316,13 +316,23 @@ error_recovery:
      * multi-gigabyte SoundFonts readable in place. */
     if (filename != NULL && strncmp(filename, "fd://", 5) == 0)
     {
-        int src = (int) strtol(filename + 5, NULL, 10);
-        int duplicate = dup(src);
+        char *endptr = NULL;
+        long src = strtol(filename + 5, &endptr, 10);
+        int duplicate;
         FILE *wrapped;
+        if (endptr == filename + 5 || (*endptr != '\0' && *endptr != '\n' && *endptr != '\r')
+                || src < 0 || src >= 65536)
+        {
+            return NULL;
+        }
+        duplicate = dup((int) src);
         if (duplicate < 0)
         {
             return NULL;
         }
+        /* dup() shares the kernel file-offset with the vault's ParcelFileDescriptor;
+         * rewind so repeated opens (reloads/probes) always read from byte 0. */
+        lseek(duplicate, 0, SEEK_SET);
         wrapped = fdopen(duplicate, mode);
         if (wrapped == NULL)
         {

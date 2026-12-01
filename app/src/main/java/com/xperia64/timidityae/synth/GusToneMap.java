@@ -114,7 +114,7 @@ public final class GusToneMap {
 	}
 
 	private void collect(File cfg, int depth, Set<String> seen) {
-		if (cfg == null || depth > 2 || !cfg.isFile()) return;
+		if (cfg == null || depth > 8 || !cfg.isFile()) return;
 		String key;
 		try {
 			key = cfg.getCanonicalPath();
@@ -125,6 +125,8 @@ public final class GusToneMap {
 		String text = readText(cfg);
 		if (text == null) return;
 		File base = cfg.getParentFile();
+		List<File> searchDirs = new ArrayList<>();
+		if (base != null) searchDirs.add(base);
 		int bank = 0;
 		boolean drumSection = false;
 		for (String raw : text.split("\r?\n")) {
@@ -133,6 +135,13 @@ public final class GusToneMap {
 			if (hash >= 0) line = line.substring(0, hash);
 			String[] tok = tokenize(line);
 			if (tok.length == 0) continue;
+			if ("dir".equals(tok[0])) {
+				if (tok.length > 1) {
+					File d = resolve(base, tok[1]);
+					if (d.isDirectory()) searchDirs.add(0, d);
+				}
+				continue;
+			}
 			if ("bank".equals(tok[0]) || "drumset".equals(tok[0])) {
 				if (tok.length > 1 && isNumber(tok[1])) {
 					bank = Integer.parseInt(tok[1]);
@@ -141,7 +150,10 @@ public final class GusToneMap {
 				continue;
 			}
 			if ("source".equals(tok[0]) || "trysource".equals(tok[0])) {
-				if (tok.length > 1) collect(resolve(base, tok[1]), depth + 1, seen);
+				if (tok.length > 1) {
+					File sub = resolveInDirs(searchDirs, base, tok[1]);
+					collect(sub, depth + 1, seen);
+				}
 				continue;
 			}
 			int at = isNumber(tok[0]) ? 1 : 0;
@@ -159,6 +171,16 @@ public final class GusToneMap {
 			}
 			mapped = true;
 		}
+	}
+
+	/** Resolves relative entries against dir directives first, then the config's directory. */
+	private static File resolveInDirs(List<File> dirs, File base, String name) {
+		if (name.startsWith("/") || dirs == null || dirs.isEmpty()) return resolve(base, name);
+		for (File d : dirs) {
+			File candidate = new File(d, name);
+			if (candidate.isFile()) return candidate;
+		}
+		return resolve(base, name);
 	}
 
 	/** Resolves relative entries against the config's directory. */

@@ -67,19 +67,28 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		followBox = view.findViewById(R.id.lyricFollow);
 		encodingLabel = view.findViewById(R.id.lyricEncoding);
 
-		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(getActivity());
+		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(requireContext());
 		follow = prefs.getBoolean(PREF_FOLLOW, true);
 		followBox.setChecked(follow);
 		followBox.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
 			@Override
 			public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
 				follow = isChecked;
-				PreferenceManager.getDefaultSharedPreferences(getActivity())
-						.edit().putBoolean(PREF_FOLLOW, isChecked).apply();
+				if (getContext() != null) {
+					PreferenceManager.getDefaultSharedPreferences(getContext())
+							.edit().putBoolean(PREF_FOLLOW, isChecked).apply();
+				}
 				if (isChecked) {
 					userScrolled = false;
 					scrollToBottom();
 				}
+			}
+		});
+		encodingLabel.setOnClickListener(new View.OnClickListener() {
+			@Override
+			public void onClick(View v) {
+				TextDecoder.cycleOverrideMode();
+				render(true);
 			}
 		});
 

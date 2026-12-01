@@ -14,15 +14,12 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 
 /**
- * Decodes the raw bytes TiMidity hands us for lyrics and messages.
- *
- * <p>The 3.0.5 code did {@code (char) b[i]}, which sign-extends every byte
- * above 0x7F into the U+FF80..U+FFFF range. All Japanese karaoke lyrics
- * (Shift-JIS/CP932, EUC-JP, UTF-8) were therefore unreadable garbage
- * (audit G1). Karaoke MIDI files in the wild are overwhelmingly CP932, with
- * newer ones in UTF-8, so both are tried before falling back.</p>
+ * Decodes raw lyric/message bytes from the synth engine with automatic
+ * UTF-8 / Shift_JIS / EUC-JP detection plus optional user override.
  */
 public final class TextDecoder {
+
+	public static final String[] MODES = new String[]{"AUTO", "Shift_JIS", "UTF-8", "EUC-JP"};
 
 	private static final Charset[] CANDIDATES = new Charset[]{
 			Charset.forName("UTF-8"),
@@ -34,29 +31,52 @@ public final class TextDecoder {
 	private TextDecoder() {
 	}
 
-	/** Name of the charset that produced the most recent successful decode. */
-	private static volatile String lastEncoding = "ASCII";
+	private static volatile String lastEncoding = "AUTO";
+	private static volatile String overrideMode = "AUTO";
 
 	public static String getLastEncoding() {
-		return lastEncoding;
+		return "AUTO".equals(overrideMode) ? lastEncoding : overrideMode;
+	}
+
+	public static String getOverrideMode() {
+		return overrideMode;
+	}
+
+	public static String cycleOverrideMode() {
+		int idx = 0;
+		for (int i = 0; i < MODES.length; i++) {
+			if (MODES[i].equals(overrideMode)) {
+				idx = (i + 1) % MODES.length;
+				break;
+			}
+		}
+		overrideMode = MODES[idx];
+		return overrideMode;
 	}
 
 	public static String decode(byte[] data, int offset, int length) {
 		if (data == null || length <= 0) return "";
 		if (offset < 0 || offset + length > data.length) return "";
+		String mode = overrideMode;
+		if (mode != null && !"AUTO".equals(mode)) {
+			try {
+				Charset cs = Charset.forName(mode);
+				lastEncoding = cs.name();
+				return new String(data, offset, length, cs);
+			} catch (Exception ignored) {
+			}
+		}
 		for (int i = 0; i < CANDIDATES.length; i++) {
 			CharsetDecoder dec = CANDIDATES[i].newDecoder()
 					.onMalformedInput(CodingErrorAction.REPORT)
 					.onUnmappableCharacter(CodingErrorAction.REPORT);
 			try {
-			String out = dec.decode(ByteBuffer.wrap(data, offset, length)).toString();
-			lastEncoding = CANDIDATES[i].name();
-			return out;
+				String out = dec.decode(ByteBuffer.wrap(data, offset, length)).toString();
+				lastEncoding = CANDIDATES[i].name();
+				return out;
 			} catch (CharacterCodingException ignored) {
-				// Try the next candidate.
 			}
 		}
 		return new String(data, offset, length, Charset.forName("ISO-8859-1"));
 	}
 }
-

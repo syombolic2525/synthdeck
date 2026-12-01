@@ -42,7 +42,7 @@
 	<string name="sett_amoled_sum">In the dark theme, draw surfaces in true black (AMOLED)</string>
 	<string name="plist_drag_handle">Reorder</string>
 	<string name="meter_poly">Voices: %1$d / %2$d</string>
-	<string name="meter_native">Level meters are available with the TiMidity++ engine.</string>
+	<string name="meter_native">Level meters are available during MIDI synth playback.</string>
 	<string name="meter_view_desc">Channel activity meters</string>
 	<string name="piano_roll_view_desc">Live piano roll of playing notes</string>
 	<string name="spectrum_view_desc">Live audio spectrum of the engine output</string>
@@ -659,5 +659,31 @@
 	<string name="batch_export_cancel">Cancel</string>
 	<string name="batch_export_cancelled">Batch export cancelled</string>
 	<string name="batch_export_busy">A batch export is already running</string>
+
+	<!-- Studio MIDI Deck & Playlist Import -->
+	<string name="player_ready">Select a MIDI or audio file</string>
+	<string name="stage_art">Art</string>
+	<string name="stage_piano">Piano</string>
+	<string name="stage_mixer">Mixer</string>
+	<string name="stage_spectrum">FFT</string>
+	<string name="stage_meters">Meters</string>
+	<string name="stage_lyrics">Lyrics</string>
+	<string name="chip_key">Key %1$s</string>
+	<string name="plist_crea_short">New</string>
+	<string name="plist_import_btn">Import .tpl / .m3u</string>
+	<string name="plist_import_done">Imported %1$s (%2$d tracks)</string>
+	<string name="plist_import_empty">No tracks found in that playlist file</string>
+	<string name="plist_import_failed">Could not import playlist</string>
+	<string name="fb_empty">No playable files in this folder</string>
+	<string name="sett_verb">Verbosity</string>
+	<string name="sett_verb_sum">TiMidity++ engine log output level</string>
+	<string name="sett_vol_invalid">Invalid volume. Must be between 0 and 800</string>
+	<string name="wav_canceled">Conversion canceled</string>
+	<string name="wav_copying">Copying… Please wait…</string>
+	<string name="wav_error">Error</string>
+	<string name="wav_wrote">Wrote %1$s</string>
+	<string name="cfg_loaded">Loaded</string>
+	<string name="piano_orient_horiz">← Scroll</string>
+	<string name="piano_orient_vert">↓ Falling</string>
 
 </resources>

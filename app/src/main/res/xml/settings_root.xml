@@ -41,7 +41,7 @@
 			android:title="@string/sett_sox_unsafe"/>
 		<CheckBoxPreference
 			android:defaultValue="false"
-			android:key="keepPartialWav"
+			android:key="keepPartialWave"
 			android:summary="@string/sett_kpw_sum"
 			android:title="@string/sett_kpw"/>
 		<CheckBoxPreference

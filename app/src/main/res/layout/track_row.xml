@@ -57,22 +57,24 @@
 
     <TextView
         android:id="@+id/muteBtn"
-        android:layout_width="40dp"
-        android:layout_height="44dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginStart="4dp"
         android:background="@drawable/track_toggle"
         android:contentDescription="@string/trk_mute"
         android:gravity="center"
         android:text="@string/trk_mute_letter"
-        android:textAppearance="?attr/textAppearanceLabelMedium" />
+        android:textAppearance="?attr/textAppearanceLabelLarge" />
 
     <TextView
         android:id="@+id/soloBtn"
-        android:layout_width="40dp"
-        android:layout_height="44dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginStart="4dp"
         android:background="@drawable/track_toggle"
         android:contentDescription="@string/trk_solo"
         android:gravity="center"
         android:text="@string/trk_solo_letter"
-        android:textAppearance="?attr/textAppearanceLabelMedium" />
+        android:textAppearance="?attr/textAppearanceLabelLarge" />
 
 </LinearLayout>

@@ -34,7 +34,7 @@ import java.util.Locale;
 public class WavSaver implements TimidityActivity.SpecialAction {
 	private Activity context;
 	private String currSongName;
-	private boolean localfinished;
+	private volatile boolean localfinished;
 	private AlertDialog exportAlert;
 	private boolean playingExport; // export while playing
 
@@ -168,22 +168,35 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
-				while (!localfinished && prog.isShowing()) {
-					prog.setMax(JNIHandler.maxTime);
-					prog.setProgress(JNIHandler.currTime);
+				while (!localfinished && prog.isShowing() && !context.isFinishing() && !context.isDestroyed()) {
+					final int max = JNIHandler.maxTime;
+					final int cur = JNIHandler.currTime;
+					context.runOnUiThread(new Runnable() {
+						@Override
+						public void run() {
+							if (prog.isShowing()) {
+								prog.setMax(max);
+								prog.setProgress(cur);
+							}
+						}
+					});
 					try {
-
-						Thread.sleep(25);
-					} catch (InterruptedException ignored) {}
+						Thread.sleep(60);
+					} catch (InterruptedException ignored) {
+						break;
+					}
 				}
 				if (!localfinished) {
 					JNIHandler.stop();
+					JNIHandler.waitForStop();
 					context.runOnUiThread(new Runnable() {
 						public void run() {
-							Toast.makeText(context, "Conversion canceled", Toast.LENGTH_SHORT).show();
+							if (!context.isFinishing() && !context.isDestroyed()) {
+								Toast.makeText(context, R.string.wav_canceled, Toast.LENGTH_SHORT).show();
+							}
 							if (!SettingsStorage.keepPartialWav) {
-								if (new File(finalval).exists())
-									new File(finalval).delete();
+								File out = new File(finalval);
+								if (out.exists()) out.delete();
 							} else {
 								Intent outgoingIntent = new Intent();
 								outgoingIntent.setAction(Constants.ta_rec);
@@ -192,34 +205,35 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 							}
 						}
 					});
-
 				} else {
 					context.runOnUiThread(new Runnable() {
 						@Override
 						public void run() {
-							if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+							if (prog.isShowing()) {
 								TextView messageView = (TextView) prog.findViewById(android.R.id.message);
-								messageView.setText("Copying... Please wait...");
-								messageView.invalidate();
+								if (messageView != null) {
+									messageView.setText(R.string.wav_copying);
+								}
 							}
 						}
 					});
 					String trueName = finalval;
 					if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && DocumentFileUtils.docFileDevice != null && needToRename != null) {
-
 						if (DocumentFileUtils.renameDocumentFile(context, finalval, needToRename)) {
 							trueName = needToRename;
 						} else {
-							trueName = "Error";
+							trueName = context.getString(R.string.wav_error);
 						}
 					}
 					final String tn = trueName;
 					context.runOnUiThread(new Runnable() {
 						public void run() {
-
-
-							prog.dismiss();
-							Toast.makeText(context, "Wrote " + tn, Toast.LENGTH_SHORT).show();
+							try {
+								if (prog.isShowing()) prog.dismiss();
+							} catch (IllegalArgumentException ignored) {}
+							if (!context.isFinishing() && !context.isDestroyed()) {
+								Toast.makeText(context, context.getString(R.string.wav_wrote, tn), Toast.LENGTH_SHORT).show();
+							}
 							Intent outgoingIntent = new Intent();
 							outgoingIntent.setAction(Constants.ta_rec);
 							outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_refresh_filebrowser);
@@ -228,7 +242,7 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 					});
 				}
 			}
-		}).start();
+		}, "timidity-wav-progress").start();
 	}
 
 	@Override

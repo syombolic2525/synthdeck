@@ -153,13 +153,12 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 		holder.menu.setVisibility(highlight ? View.GONE : View.VISIBLE);
 		holder.grip.setVisibility(showHandle ? View.VISIBLE : View.GONE);
 		if (highlight) {
-			if (Globals.defaultListColor == -1) {
-				Globals.defaultListColor = Globals.getBackgroundColor(holder.text);
-			}
-			holder.itemView.setBackgroundColor(position == Globals.highlightMe
-					? com.google.android.material.color.MaterialColors.getColor(holder.itemView,
-					com.google.android.material.R.attr.colorPrimaryContainer, 0xFF00CC00)
-					: Globals.defaultListColor);
+			int realPos = currentToReal(position);
+			int normalBg = com.google.android.material.color.MaterialColors.getColor(
+					holder.itemView, com.google.android.material.R.attr.colorSurface, android.graphics.Color.TRANSPARENT);
+			int activeBg = com.google.android.material.color.MaterialColors.getColor(
+					holder.itemView, com.google.android.material.R.attr.colorPrimaryContainer, 0xFF0B57D0);
+			holder.itemView.setBackgroundColor(realPos == Globals.highlightMe ? activeBg : normalBg);
 		}
 		holder.itemView.setOnClickListener(new View.OnClickListener() {
 			@Override
