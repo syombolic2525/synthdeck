@@ -89,6 +89,7 @@
 	<string name="sett_fancy_plist">Drag and Drop Playlist Reordering</string>
 	<string name="sett_fancy_plist_sum">Enable reordering of playlist items via drag and drop</string>
 	<string name="intErr1">File not found/unsupported format</string>
+	<string name="err_file_scope">Can\'t open %1$s: the file is outside this app\'s storage access. Pick the folder in the app, or share the file to Timidity AE.</string>
 	<string name="intErr2">Unsupported protocol; Timidity AE does not support streaming</string>
 	<string name="refreshfld">Refresh Folder</string>
 	<string name="refreshpls">Refresh Playlist(s)</string>

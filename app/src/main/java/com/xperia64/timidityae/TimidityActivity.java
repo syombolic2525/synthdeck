@@ -685,11 +685,34 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
-				if (!new File(data).exists()) {
+				final File song = new File(data);
+				if (!song.exists()) {
+					// Scoped storage hides other apps' shared-storage files from
+					// plain File scans, so exists() is false for a file that is
+					// really there. Say that instead of "not found".
+					final boolean shared = isSharedStoragePath(data);
 					runOnUiThread(new Runnable() {
 						@Override
 						public void run() {
-							Toast.makeText(TimidityActivity.this, getResources().getString(R.string.srv_fnf), Toast.LENGTH_SHORT).show();
+							if (shared) {
+								Toast.makeText(TimidityActivity.this,
+										getString(R.string.err_file_scope, data), Toast.LENGTH_LONG).show();
+							} else {
+								Toast.makeText(TimidityActivity.this, getResources().getString(R.string.srv_fnf), Toast.LENGTH_SHORT).show();
+							}
+						}
+					});
+					return;
+				}
+				if (!song.canRead()) {
+					// Scoped storage: a plain /sdcard path can exist but be
+					// unreadable for the app. Saying so beats doing nothing.
+					final String blocked = data;
+					runOnUiThread(new Runnable() {
+						@Override
+						public void run() {
+							Toast.makeText(TimidityActivity.this,
+									getString(R.string.err_file_scope, blocked), Toast.LENGTH_LONG).show();
 						}
 					});
 					return;
@@ -705,6 +728,17 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				});
 			}
 		}, "timidity-intent-scan").start();
+	}
+
+	/** True for paths under shared/external storage that scoped storage can hide. */
+	private static boolean isSharedStoragePath(String path) {
+		if (path == null || path.isEmpty()) return false;
+		if (path.equals("/sdcard") || path.startsWith("/sdcard/")) return true;
+		final String ext = Environment.getExternalStorageDirectory().getAbsolutePath();
+		if (!ext.isEmpty() && (path.equals(ext) || path.startsWith(ext + '/'))) return true;
+		// Removable volumes: /storage/XXXX-XXXX/...
+		return path.startsWith("/storage/") && !path.startsWith("/storage/emulated/")
+				&& !path.startsWith("/storage/self/");
 	}
 
 	/** @return index of matchPath in files, -1 when absent, -2 when unreadable. */
@@ -724,7 +758,17 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	private void finishFileIntent(String dir, ArrayList<String> files, int position) {
-		if (position == -2) return;
+		if (position == -2) {
+			// The folder may exist on the user's device but this app cannot
+			// list it; staying silent makes a VIEW intent look like a dead
+			// button.
+			if (isSharedStoragePath(dir)) {
+				Toast.makeText(this, getString(R.string.err_file_scope, dir), Toast.LENGTH_LONG).show();
+			} else {
+				Toast.makeText(this, getResources().getString(R.string.srv_fnf), Toast.LENGTH_SHORT).show();
+			}
+			return;
+		}
 		if (position == -1) {
 			Toast.makeText(this, getResources().getString(R.string.intErr1), Toast.LENGTH_SHORT).show();
 			return;
@@ -746,7 +790,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	/** Copies a content:// share into the cache on a worker, then plays it. */
-	private void importContentIntent(final Uri uri) {
+	private void importContentIntent(final Uri uri, final String mime) {
 		String name = null;
 		Cursor cursor = null;
 		try {
@@ -759,6 +803,19 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 		if (name == null) name = uri.getLastPathSegment();
 		if (name != null) name = new File(name).getName();
+		final boolean audioMime = mime != null && mime.startsWith("audio/");
+		if ((name == null || name.isEmpty() || !Globals.hasSupportedExtension(name)) && !audioMime) {
+			// A content:// share with neither a playable name nor an audio
+			// type is not something the engine can render; say so instead of
+			// importing an arbitrary blob into the cache.
+			runOnUiThread(new Runnable() {
+				@Override
+				public void run() {
+					Toast.makeText(TimidityActivity.this, R.string.intErr1, Toast.LENGTH_SHORT).show();
+				}
+			});
+			return;
+		}
 		if (name == null || name.isEmpty()) name = "shared.mid";
 		final String filename = name;
 		final String cacheDir = Globals.getExternalCacheDir(this).getAbsolutePath();
@@ -824,12 +881,15 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					}
 
 					// TODO: Better hereustics on content:// type
-				} else if (in.getData().getScheme().equals("content") && (data.contains("downloads") || data.contains("audio"))) {
+				} else if (in.getData().getScheme().equals("content")) {
+					// Accept any shared document, not just Downloads/audio paths:
+					// file managers hand out content:// document URIs on 11+.
 					final Uri contentUri = in.getData();
+					final String contentMime = in.getType();
 					new Thread(new Runnable() {
 						@Override
 						public void run() {
-							importContentIntent(contentUri);
+							importContentIntent(contentUri, contentMime);
 						}
 					}, "timidity-intent-import").start();
 				} else {

@@ -93,6 +93,7 @@
 	<string name="sett_fancy_plist_sum">プレイリスト項目をドラッグ＆ドロップで並べ替えます</string>
 
 	<string name="intErr1">ファイルが見つからないか、対応していない形式です</string>
+	<string name="err_file_scope">%1$s を開けません。このアプリがアクセスできない場所にあります。アプリ内でフォルダを選ぶか、ファイルを Timidity AE に共有してください。</string>
 	<string name="intErr2">未対応のプロトコルです。Timidity AE はストリーミングに対応していません</string>
 	<string name="refreshfld">フォルダを更新</string>
 	<string name="refreshpls">プレイリストを更新</string>
