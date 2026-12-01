@@ -205,6 +205,11 @@
 	<string name="sf_allfiles_sum">Lets the engine open SoundFonts by plain path. The app works without it; pick a library folder instead.</string>
 	<string name="sf_allfiles_on">Granted</string>
 	<string name="sf_allfiles_off">Not granted</string>
+	<string name="synth_engine">Synthesis engine</string>
+	<string name="synth_engine_sum">Which software synthesizer renders your songs</string>
+	<string name="synth_engine_timidity">TiMidity++ (all formats)</string>
+	<string name="synth_engine_fluidsynth">FluidSynth (not built in yet)</string>
+	<string name="synth_engine_unavailable">That engine is not built into this APK yet.</string>
 	<string name="sf_rem">Remove Soundfont</string>
 	<string name="sf_rem2">Remove</string>
 	<string name="sf_com">Really remove %s from cfg?</string>
@@ -329,6 +334,14 @@
 		<item>3</item>
 		<item>4</item>
 		<item>5</item>
+	</string-array>
+	<string-array name="synth_engine_items">
+		<item>@string/synth_engine_timidity</item>
+		<item>@string/synth_engine_fluidsynth</item>
+	</string-array>
+	<string-array name="synth_engine_values">
+		<item>timidity</item>
+		<item>fluidsynth</item>
 	</string-array>
 	<string-array name="select_channel_items">
 		<item>1 (Downmixed Mono)</item>

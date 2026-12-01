@@ -29,6 +29,8 @@ import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
 import com.xperia64.timidityae.gui.dialogs.FileBrowserDialog;
 import com.xperia64.timidityae.gui.dialogs.SoundfontDialog;
+import com.xperia64.timidityae.synth.EngineManager;
+import com.xperia64.timidityae.synth.SynthesisEngine;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
@@ -51,6 +53,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 	private EditTextPreference volume; // Amplification. Default 70, max 800
 	private EditTextPreference bufferSize; // Buffer size, in something. I use 192000 by default.
 	private ListPreference verbosity;
+	private ListPreference synthEngine; // TiMidity++ or FluidSynth (5B seam)
 
 	// TiMidity++ DSP controls (rendered into timidity.cfg on the way back)
 	private ListPreference dspPreset;
@@ -90,6 +93,8 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		reinstallSoundfont = findPreference("reSF");
 		dataFoldPreference = findPreference("defData");
 		manDataFolder = (EditTextPreference) findPreference("dataDir");
+
+		bindSynthEnginePref();
 
 		SettingsStorage.updateBuffers(SettingsStorage.updateRates());
 		int[] values = SettingsStorage.updateRates();
@@ -469,6 +474,38 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 				}
 			});
 		}
+	}
+
+	/**
+	 * Engine seam (master plan 5B): the list shows every registered synthesis
+	 * engine, but selection is refused while an engine reports itself as not
+	 * built in, so the pref can never point at a backend that would fail at
+	 * play time.
+	 */
+	private void bindSynthEnginePref() {
+		synthEngine = (ListPreference) findPreference(Constants.sett_synth_engine);
+		if (synthEngine == null) return;
+		updateSynthEngineSummary(synthEngine.getValue());
+		synthEngine.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
+			@Override
+			public boolean onPreferenceChange(Preference pref, Object value) {
+				SynthesisEngine engine = EngineManager.byId(String.valueOf(value));
+				if (engine == null || !engine.isAvailable()) {
+					Toast.makeText(s, R.string.synth_engine_unavailable, Toast.LENGTH_SHORT).show();
+					return false;
+				}
+				updateSynthEngineSummary(String.valueOf(value));
+				s.needRestart = true;
+				return true;
+			}
+		});
+	}
+
+	private void updateSynthEngineSummary(String id) {
+		if (synthEngine == null) return;
+		SynthesisEngine engine = EngineManager.byId(id);
+		synthEngine.setSummary(engine != null ? engine.displayName()
+				: getString(R.string.synth_engine_sum));
 	}
 
 	@Override

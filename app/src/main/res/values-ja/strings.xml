@@ -215,6 +215,11 @@
 	<string name="sf_allfiles_sum">エンジンがサウンドフォントを通常のパスで開けるようになります。なくても動作します。フォルダを選んでください。</string>
 	<string name="sf_allfiles_on">許可済み</string>
 	<string name="sf_allfiles_off">未許可</string>
+	<string name="synth_engine">シンセサイザーエンジン</string>
+	<string name="synth_engine_sum">曲を鳴らすソフトウェアシンセサイザー</string>
+	<string name="synth_engine_timidity">TiMidity++ (全形式)</string>
+	<string name="synth_engine_fluidsynth">FluidSynth (未組み込み)</string>
+	<string name="synth_engine_unavailable">このエンジンはまだこの APK に組み込まれていません。</string>
 	<string name="sf_rem">サウンドフォントを削除</string>
 	<string name="sf_rem2">削除</string>
 	<string name="sf_com">%s を cfg から削除しますか？</string>

@@ -25,6 +25,14 @@
 			android:summary="@string/sf_allfiles_sum"
 			android:title="@string/sf_allfiles"/>
 
+		<ListPreference
+			android:defaultValue="timidity"
+			android:entries="@array/synth_engine_items"
+			android:entryValues="@array/synth_engine_values"
+			android:key="synthEngine"
+			android:summary="@string/synth_engine_sum"
+			android:title="@string/synth_engine"/>
+
 		<CheckBoxPreference
 			android:defaultValue="true"
 			android:key="tplusSilKey"

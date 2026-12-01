@@ -118,6 +118,9 @@ public class Constants {
 	public static final String sett_dsp_delay_ms = "dspDelayMs";
 	public static final String sett_dsp_polyphony = "dspPolyphony";
 
+	/** Synthesis engine selection (TiMidity++ now, FluidSynth in 5B). */
+	public static final String sett_synth_engine = "synthEngine";
+
 	public static final String sett_native_media = "nativeMediaSwitch";
 
 	public static final String sett_sox_speed = "soxSpeed";
