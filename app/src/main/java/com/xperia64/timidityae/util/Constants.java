@@ -25,6 +25,8 @@ public class Constants {
 	public static final String msrv_seektime = msrv + "_SeekTime";
 	public static final String msrv_infile = msrv + "_InputFile";
 	public static final String msrv_outfile = msrv + "_OutputFile";
+	/** SAF document the WAV is written to; takes precedence over msrv_outfile. */
+	public static final String msrv_outuri = msrv + "_OutputUri";
 	public static final String msrv_reset = msrv + "_Reset";
 	public static final String msrv_cpplist = msrv + "_CopyPlist";
 

@@ -70,6 +70,7 @@ import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
 import com.xperia64.timidityae.util.ThemeController;
 import com.xperia64.timidityae.util.WavSaver;
+import com.xperia64.timidityae.gui.dialogs.BatchExportDialog;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -296,6 +297,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	final int PERMISSION_REQUEST = 177;
 	final int PERMISSION_REQUEST_NOTIFICATIONS = 178;
+	/** Live batch export, if the user opened one; result routing goes through it. */
+	private BatchExportDialog batchExport;
 
 	/**
 	 * Android 11+ has no usable "read the whole SD card" permission: the app
@@ -995,6 +998,16 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	@Override
 	public boolean onOptionsItemSelected(MenuItem item) {
+		if (item.getItemId() == R.id.abatch) {
+			batchExport = new BatchExportDialog(this, new BatchExportDialog.Host() {
+				@Override
+				public void pickFolder(int requestCode) {
+					startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), requestCode);
+				}
+			});
+			batchExport.start();
+			return true;
+		}
 		if (item.getItemId() == R.id.abRepeat) {
 			if (playFrag != null) {
 				if (pageId(viewPager.getCurrentItem()) != 1) showPage(1, true);
@@ -1307,6 +1320,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
 		if (com.xperia64.timidityae.util.SoundfontVault.handleActivityResult(this, requestCode, resultCode, data)) {
+			return;
+		}
+		if (batchExport != null && batchExport.onActivityResult(requestCode, resultCode, data)) {
 			return;
 		}
 		// Check which request we're responding to

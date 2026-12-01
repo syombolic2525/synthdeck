@@ -94,7 +94,7 @@ public class Globals {
 	}
 
 	// Requires TiMidity to be loaded to play these files:
-	private static final String TIMIDITY_FILES = "*.mid*.smf*.kar*.mod*.xm*.s3m*.it*.669*.amf*.dsm*.far*.gdm*.imf*.med*.mtm*.stm*.stx*.ult*.uni*";
+	private static final String TIMIDITY_FILES = "*.mid*.midi*.smf*.kar*.mod*.xm*.s3m*.it*.669*.amf*.dsm*.far*.gdm*.imf*.med*.mtm*.stm*.stx*.ult*.uni*";
 	private static final String MEDIA_FILES = "*.mp3*.m4a*.wav*.ogg*.flac*.mid*.smf*.kar*";
 	private static final String VIDEO_FILES = "*.mp4*.3gp*";
 
@@ -203,10 +203,20 @@ public class Globals {
 	}
 
 	public static boolean isMidi(String songFileName) {
-		String ext = getFileExtension(songFileName);
+		return !SettingsStorage.nativeMidi && isTimidityRenderable(songFileName);
+	}
+
+	/**
+	 * True for everything the bundled TiMidity++ engine can render, regardless
+	 * of the playback routing preference. The batch exporter uses this so a
+	 * "native MIDI" routing choice does not hide files it could still render.
+	 */
+	public static boolean isTimidityRenderable(String fileName) {
+		if (fileName == null) return false;
+		String ext = getFileExtension(fileName);
 		if(ext!=null)
 		{
-			return !SettingsStorage.nativeMidi&&TIMIDITY_FILES.contains("*"+ext.toLowerCase(Locale.US)+"*");
+			return TIMIDITY_FILES.contains("*"+ext.toLowerCase(Locale.US)+"*");
 		}
 		return false;
 	}

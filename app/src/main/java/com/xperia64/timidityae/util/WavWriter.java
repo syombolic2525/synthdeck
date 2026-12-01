@@ -8,9 +8,13 @@
  ******************************************************************************/
 package com.xperia64.timidityae.util;
 
+import android.system.Os;
+import android.util.Log;
+
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -21,6 +25,12 @@ public class WavWriter {
 	//private boolean writeToFile = false;
 	private long filesize = 0;
 	private String fileToWrite = "";
+	/**
+	 * Non-null when the destination is a SAF document: the bytes go through
+	 * this descriptor and the two size fields of the header are patched with
+	 * pwrite instead of reopening a path (SAF paths are not writable files).
+	 */
+	private FileDescriptor fd = null;
 	public boolean finishedWriting = false;
 	//public boolean dataWritten = false;
 	private DataOutputStream outFile;
@@ -41,50 +51,83 @@ public class WavWriter {
 		return new byte[]{(byte) (data & 0xff), (byte) ((data >>> 8) & 0xff)};
 	}
 
+	/**
+	 * Builds the 44-byte PCM header. Both size fields are left at zero and are
+	 * patched when the data is complete, so a crash leaves a file the player
+	 * can still scan instead of one with a bogus length.
+	 */
+	public static byte[] wavHeader(boolean mono, long mySampleRate, int dataSize) {
+		byte[] h = new byte[44];
+		long myChannels = (mono) ? 1 : 2;
+		long myByteRate = mySampleRate * myChannels * 16 / 8;
+		int myBlockAlign = (int) (myChannels * 16 / 8);
+		int chunkSize = 36 + dataSize;
+		putAscii(h, 0, "RIFF");
+		putInt(h, 4, chunkSize);
+		putAscii(h, 8, "WAVE");
+		putAscii(h, 12, "fmt ");
+		putInt(h, 16, 16);
+		putShort(h, 20, 1);
+		putShort(h, 22, (int) myChannels);
+		putInt(h, 24, (int) mySampleRate);
+		putInt(h, 28, (int) myByteRate);
+		putShort(h, 32, myBlockAlign);
+		putShort(h, 34, 16);
+		putAscii(h, 36, "data");
+		putInt(h, 40, dataSize);
+		return h;
+	}
+
+	private static void putAscii(byte[] h, int at, String s) {
+		for (int i = 0; i < s.length(); i++) h[at + i] = (byte) s.charAt(i);
+	}
+
+	private static void putInt(byte[] h, int at, int v) {
+		h[at] = (byte) (v & 0xFF);
+		h[at + 1] = (byte) ((v >> 8) & 0xFF);
+		h[at + 2] = (byte) ((v >> 16) & 0xFF);
+		h[at + 3] = (byte) ((v >> 24) & 0xFF);
+	}
+
+	private static void putShort(byte[] h, int at, int v) {
+		h[at] = (byte) (v & 0xFF);
+		h[at + 1] = (byte) ((v >> 8) & 0xFF);
+	}
+
 	public void setupOutputFile(String filename, boolean mono, long mySampleRate) {
 		//this.sampleRate = sampleRate;
 		this.mono = mono;
 		finishedWriting = false;
 		fileToWrite = filename;
+		this.fd = null;
 		filesize = 0;
 		try {
-			long mySubChunk1Size = 16;
-			int myBitsPerSample = 16;
-			int myFormat = 1;
-			long myChannels = ((mono) ? 1 : 2);
-			//long mySampleRate = sampleRate;
-			long myByteRate = mySampleRate * myChannels * myBitsPerSample / 8;
-			int myBlockAlign = (int) (myChannels * myBitsPerSample / 8);
-
-			// byte[] clipData = getBytesFromFile(fileToConvert);
-
-			// long myDataSize = clipData.length; // this changes
-			// long myChunk2Size = myDataSize * myChannels * myBitsPerSample/8;
-			// long myChunkSize = 36 + myChunk2Size;
-
 			OutputStream os;
 			os = new FileOutputStream(new File(fileToWrite));
 			BufferedOutputStream bos = new BufferedOutputStream(os);
 			outFile = new DataOutputStream(bos);
+			outFile.write(wavHeader(mono, mySampleRate, 0));
 
-			outFile.writeBytes("RIFF"); // 00 - RIFF
-			outFile.write(intToByteArray(0/* (int)myChunkSize */), 0, 4); // 04 - how big is the rest of this file?
-			outFile.writeBytes("WAVE"); // 08 - WAVE
-			outFile.writeBytes("fmt "); // 12 - fmt
-			outFile.write(intToByteArray((int) mySubChunk1Size), 0, 4); // 16 - size of this chunk
-			outFile.write(shortToByteArray((short) myFormat), 0, 2); // 20 - what is the audio format? 1 for PCM = Pulse Code Modulation
-			outFile.write(shortToByteArray((short) myChannels), 0, 2); // 22 - mono or stereo? 1 or 2? (or 5 or ???)
-			outFile.write(intToByteArray((int) mySampleRate), 0, 4); // 24 - samples per second (numbers per second)
-			outFile.write(intToByteArray((int) myByteRate), 0, 4); // 28 - bytes per second
-			outFile.write(shortToByteArray((short) myBlockAlign), 0, 2); // 32 - # of bytes in one sample, for all channels
-			outFile.write(shortToByteArray((short) myBitsPerSample), 0, 2); // 34 - how many bits in a sample(number)? usually 16 or 24
-			outFile.writeBytes("data"); // 36 - data
-			outFile.write(intToByteArray(0/* (int)myChunkSize */), 0, 4); // 40 - how big is this data chunk
-			// outFile.write(clipData); // 44 - the actual data itself - just a long string of numbers
+		} catch (IOException e) {
+			e.printStackTrace();
+		}
+	}
 
-			// outFile.flush();
-			// outFile.close();
-
+	/**
+	 * Same as the path variant, but the destination is held as a descriptor
+	 * (a SAF document or any other caller-owned {@link FileDescriptor}). The
+	 * caller keeps ownership and must keep the descriptor open until
+	 * {@link #finishOutput()} returns.
+	 */
+	public void setupOutputFile(FileDescriptor fd, boolean mono, long mySampleRate) {
+		this.mono = mono;
+		finishedWriting = false;
+		fileToWrite = "";
+		this.fd = fd;
+		filesize = 0;
+		try {
+			outFile = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(fd)));
+			outFile.write(wavHeader(mono, mySampleRate, 0));
 		} catch (IOException e) {
 			e.printStackTrace();
 		}
@@ -97,20 +140,39 @@ public class WavWriter {
 		}
 		try {
 			outFile.flush();
-			outFile.close();
+			// A descriptor-backed stream must stay open until the header patch
+			// below runs: closing the stream closes the descriptor, and every
+			// pwrite afterwards fails with EBADF. The caller owns the
+			// descriptor (JNIHandler closes the ParcelFileDescriptor), so only
+			// a flush is needed here before patching.
+			if (fd == null)
+				outFile.close();
 		} catch (IOException e1) {
 			e1.printStackTrace();
 		}
 		outFile = null;
 		finishedWriting = true;
 		long myDataSize = filesize; // this changes
-		int myBitsPerSample = 16;
 		// filesize already counts every byte written (all channels, 16 bit),
 		// so multiplying by channels/bytes-per-sample again produced a header
 		// that claimed 2x (stereo) or 4x (mono) the real amount of PCM data
 		// and made the file unplayable past the first seconds (audit C2).
 		long myChunk2Size = myDataSize;
 		long myChunkSize = 36 + myChunk2Size;
+
+		if (fd != null) {
+			// SAF output: no path to reopen, so patch the two size fields with
+			// positioned writes. If the provider rejects that (rare), the file
+			// keeps zero sizes but the PCM is intact; log so it is diagnosable.
+			try {
+				byte[] h = wavHeader(mono, 0, (int) myDataSize);
+				Os.pwrite(fd, h, 4, 4, 4);
+				Os.pwrite(fd, h, 40, 4, 40);
+			} catch (Exception e) {
+				Log.w("WavWriter", "Could not patch the WAV header on the descriptor", e);
+			}
+			return;
+		}
 
 		RandomAccessFile raf = null;
 		try {

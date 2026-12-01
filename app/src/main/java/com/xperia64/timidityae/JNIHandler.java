@@ -379,8 +379,35 @@ public class JNIHandler {
 	}
 
 	public static void setupOutputFile(String filename) {
+		closeOutputPfd();
 		currentWavWriter = new WavWriter();
 		currentWavWriter.setupOutputFile(filename, (channelMode < 2), rate);
+	}
+
+	/**
+	 * SAF destination: the WAV is written through the descriptor and the
+	 * header is patched with pwrite, so an export never has to land in app
+	 * storage first. The writer patches the sizes before this closes.
+	 */
+	public static void setupOutputFile(android.os.ParcelFileDescriptor pfd) {
+		closeOutputPfd();
+		outputPfd = pfd;
+		currentWavWriter = new WavWriter();
+		currentWavWriter.setupOutputFile(pfd.getFileDescriptor(), (channelMode < 2), rate);
+	}
+
+	/** Descriptor backing a SAF export, closed when the render finishes. */
+	private static android.os.ParcelFileDescriptor outputPfd = null;
+
+	static void closeOutputPfd() {
+		android.os.ParcelFileDescriptor p = outputPfd;
+		outputPfd = null;
+		if (p != null) {
+			try {
+				p.close();
+			} catch (java.io.IOException ignored) {
+			}
+		}
 	}
 
 	// Output parameters of the currently open AudioTrack, kept so a route
@@ -745,6 +772,7 @@ public class JNIHandler {
 
 								if (currentWavWriter != null && !currentWavWriter.finishedWriting)
 									currentWavWriter.finishOutput();
+								closeOutputPfd();
 							}
 						});
 						playThread.setPriority(Thread.MAX_PRIORITY);

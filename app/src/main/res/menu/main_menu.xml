@@ -22,6 +22,11 @@
 		android:titleCondensed="@string/action_help">
 	</item>
 	<item
+		android:id="@+id/abatch"
+		android:title="@string/action_batch_export"
+		android:titleCondensed="@string/action_batch_export">
+	</item>
+	<item
 		android:id="@+id/abRepeat"
 		android:title="@string/action_ab"
 		android:titleCondensed="@string/action_ab">

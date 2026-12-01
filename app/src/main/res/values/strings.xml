@@ -622,5 +622,17 @@
 		<item>2</item>
 		<item>3</item>
 	</string-array>
+	<string name="action_batch_export">Batch export\u2026</string>
+	<string name="batch_export_title">Batch export</string>
+	<string name="batch_export_scanning">Scanning folder\u2026</string>
+	<string name="batch_export_empty">No MIDI files that TiMidity can render were found in that folder</string>
+	<string name="batch_export_select_title">Choose files to render</string>
+	<string name="batch_export_start">Export</string>
+	<string name="batch_export_none_selected">No files selected</string>
+	<string name="batch_export_preparing">Preparing\u2026</string>
+	<string name="batch_export_rendering">Rendering %1$d/%2$d: %3$s</string>
+	<string name="batch_export_done">Exported %1$d of %2$d files</string>
+	<string name="batch_export_cancel">Cancel</string>
+	<string name="batch_export_cancelled">Batch export cancelled</string>
 
 </resources>

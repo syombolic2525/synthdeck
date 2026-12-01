@@ -27,10 +27,12 @@ import android.content.IntentFilter;
 import android.graphics.BitmapFactory;
 import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
+import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
@@ -446,8 +448,26 @@ public class MusicService extends MediaSessionService {
 						}
 						final String input = intent.getStringExtra(Constants.msrv_infile);
 						String output = intent.getStringExtra(Constants.msrv_outfile);
-						if (input != null && output != null) {
+						String outputUri = intent.getStringExtra(Constants.msrv_outuri);
+						boolean outputReady = false;
+						if (input != null && outputUri != null) {
+							// SAF destination (batch export): hand the descriptor
+							// to the writer; nothing is buffered in app storage.
+							try {
+								ParcelFileDescriptor pfd = getContentResolver()
+										.openFileDescriptor(Uri.parse(outputUri), "rw");
+								if (pfd != null) {
+									JNIHandler.setupOutputFile(pfd);
+									outputReady = true;
+								}
+							} catch (Exception e) {
+								Log.w("MusicService", "Cannot open the export destination " + outputUri, e);
+							}
+						} else if (input != null && output != null) {
 							JNIHandler.setupOutputFile(output);
+							outputReady = true;
+						}
+						if (outputReady) {
 							// We are calling JNIHandler.play(), not play() so we must
 							breakLoops = false;
 							JNIHandler.play(input);

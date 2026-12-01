@@ -1,0 +1,62 @@
+package com.xperia64.timidityae.util;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+
+import org.junit.Test;
+
+/**
+ * The 44-byte header is shared by the path writer and the SAF descriptor
+ * writer. A wrong field here produces a WAV that plays for two seconds and
+ * then stops, which is exactly the bug fixed in audit C2.
+ */
+public class WavWriterHeaderTest {
+
+	private static int le32(byte[] h, int at) {
+		return (h[at] & 0xFF) | ((h[at + 1] & 0xFF) << 8)
+				| ((h[at + 2] & 0xFF) << 16) | ((h[at + 3] & 0xFF) << 24);
+	}
+
+	private static int le16(byte[] h, int at) {
+		return (h[at] & 0xFF) | ((h[at + 1] & 0xFF) << 8);
+	}
+
+	private static String ascii(byte[] h, int at, int len) {
+		return new String(h, at, len, java.nio.charset.StandardCharsets.US_ASCII);
+	}
+
+	@Test
+	public void stereoHeaderHasThePublishedFieldValues() {
+		byte[] h = WavWriter.wavHeader(false, 48000, 0);
+		assertEquals(44, h.length);
+		assertEquals("RIFF", ascii(h, 0, 4));
+		assertEquals(36, le32(h, 4));
+		assertEquals("WAVE", ascii(h, 8, 4));
+		assertEquals("fmt ", ascii(h, 12, 4));
+		assertEquals(16, le32(h, 16));
+		assertEquals(1, le16(h, 20));
+		assertEquals(2, le16(h, 22));
+		assertEquals(48000, le32(h, 24));
+		assertEquals(192000, le32(h, 28));
+		assertEquals(4, le16(h, 32));
+		assertEquals(16, le16(h, 34));
+		assertEquals("data", ascii(h, 36, 4));
+		assertEquals(0, le32(h, 40));
+	}
+
+	@Test
+	public void monoHeaderUsesHalfTheByteRate() {
+		byte[] h = WavWriter.wavHeader(true, 22050, 1000);
+		assertEquals(1, le16(h, 22));
+		assertEquals(44100, le32(h, 28));
+		assertEquals(2, le16(h, 32));
+		assertEquals(1036, le32(h, 4));
+		assertEquals(1000, le32(h, 40));
+	}
+
+	@Test
+	public void sizesStartAtZeroUntilTheWriterPatchesThem() {
+		byte[] h = WavWriter.wavHeader(false, 44100, 0);
+		assertFalse(le32(h, 40) != 0);
+	}
+}
