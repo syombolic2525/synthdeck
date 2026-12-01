@@ -50,7 +50,6 @@ import java.util.ArrayList;
 @SuppressLint("CommitPrefEdits")
 public class SettingsActivity extends AppCompatActivity implements FileBrowserDialogListener, SoundfontDialogListener {
 
-	public static SettingsActivity mInstance = null;
 	public ArrayList<String> tmpSounds;
 
 	public boolean needRestart = false;
@@ -72,7 +71,6 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
 
-		mInstance = this;
 		ThemeController.applyActivityTheme(this);
 		super.onCreate(savedInstanceState);
 		if (getSupportActionBar() != null) {
