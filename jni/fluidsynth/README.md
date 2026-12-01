@@ -51,9 +51,12 @@ needs a second engine.
 
 The vault hands the engine a tiny ASCII stand-in containing `fd://<n>` instead
 of copying a font into app storage. `nativeLoadSoundfont` and
-`nativePlayerOpen` resolve that to `/proc/self/fd/<n>` before calling into
-FluidSynth, so a multi-gigabyte SF2 is read in place through the descriptor the
-SAF bookmark already granted. Ordinary paths pass through untouched.
+`nativePlayerOpen` recognise that token and pass it through, and
+`fluid_fopen()` wraps a `dup()` of the descriptor (see the marked TiMidity AE
+patch in `src/utils/fluid_sys.c`). Opening `/proc/self/fd/<n>` instead was
+tried first and is refused with `EACCES` by Android's FUSE storage daemon, so a
+multi-gigabyte SF2 would never have loaded through it. Ordinary paths pass
+through untouched.
 
 A `.cfg` is resolved by loading every soundfont it references and letting
 FluidSynth apply its standard bank mapping (melodic bank 0, drums bank 128).

@@ -307,6 +307,30 @@ error_recovery:
 
     return file;
 #else
+#ifdef __ANDROID__
+    /* TiMidity AE patch (not upstream): a prompt to File Explorer or a SAF
+     * bookmark gives the app a descriptor, not a path it may reopen. Opening
+     * /proc/self/fd/<n> from here is refused with EACCES by the FUSE daemon on
+     * Android 11+, so the vault writes a tiny "fd://<n>" stand-in instead and
+     * the descriptor is duplicated and wrapped directly. This keeps
+     * multi-gigabyte SoundFonts readable in place. */
+    if (filename != NULL && strncmp(filename, "fd://", 5) == 0)
+    {
+        int src = (int) strtol(filename + 5, NULL, 10);
+        int duplicate = dup(src);
+        FILE *wrapped;
+        if (duplicate < 0)
+        {
+            return NULL;
+        }
+        wrapped = fdopen(duplicate, mode);
+        if (wrapped == NULL)
+        {
+            close(duplicate);
+        }
+        return wrapped;
+    }
+#endif
     return fopen(filename, mode);
 #endif
 }

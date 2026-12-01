@@ -89,6 +89,12 @@ final class FluidSynthJNI {
 
 	static native int nativePlayerCurrentTick(long handle);
 
+	/** @return the player's current tempo in beats per minute, 0 if unknown. */
+	static native int nativePlayerBpm(long handle);
+
+	/** @return the MIDI file's ticks-per-quarter-note, 0 if unknown. */
+	static native int nativePlayerDivision(long handle);
+
 	static native void nativePlayerStop(long handle);
 
 	static native void nativePlayerClose(long handle);

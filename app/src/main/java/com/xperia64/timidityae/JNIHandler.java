@@ -8,6 +8,7 @@
  ******************************************************************************/
 package com.xperia64.timidityae;
 
+import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -23,6 +24,8 @@ import com.xperia64.timidityae.gui.AudioTap;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
 import com.xperia64.timidityae.util.WavWriter;
+import com.xperia64.timidityae.synth.EngineManager;
+import com.xperia64.timidityae.synth.SynthesisEngine;
 
 import java.io.File;
 import java.io.IOException;
@@ -121,6 +124,13 @@ public class JNIHandler {
 
 	static volatile boolean dataWritten = false;
 
+	/**
+	 * Resolved once by {@link #init}, because the engine choice only changes
+	 * across a restart (the settings screen flags needRestart). Null means the
+	 * TiMidity++ path, which is every existing call site.
+	 */
+	private static volatile SynthesisEngine fluidEngine;
+
 	static volatile boolean shouldPlayNow = true;
 
 	public static String errorReason;
@@ -163,7 +173,10 @@ public class JNIHandler {
 						state = STATE_PLAYING;
 						break;
 					case FMT_TIMIDITY:
-						controlTimidity(Constants.jni_tim_toggle_pause, 0);
+						// FluidSynth has nothing to toggle: its render loop parks
+						// itself while the state is PAUSED, and the AudioTrack
+						// pause below is what actually silences the output.
+						if (fluidEngine == null) controlTimidity(Constants.jni_tim_toggle_pause, 0);
 						if (!(currentWavWriter != null && !currentWavWriter.finishedWriting) && mAudioTrack != null) {
 							try {
 								mAudioTrack.play();
@@ -190,7 +203,7 @@ public class JNIHandler {
 						}
 						break;
 					case FMT_TIMIDITY:
-						controlTimidity(Constants.jni_tim_toggle_pause, 0);
+						if (fluidEngine == null) controlTimidity(Constants.jni_tim_toggle_pause, 0);
 						if (!(currentWavWriter != null && !currentWavWriter.finishedWriting) && mAudioTrack != null) {
 							try {
 								mAudioTrack.pause();
@@ -236,7 +249,22 @@ public class JNIHandler {
 				soxStop();
 				break;
 			case FMT_TIMIDITY:
-				controlTimidity(Constants.jni_tim_stop, 0);
+				if (fluidEngine != null) {
+					fluidEngine.stop();
+					// A streaming write can be parked in the driver; pausing and
+					// flushing releases the render loop so waitForStop() returns
+					// instead of burning its whole timeout.
+					AudioTrack t = mAudioTrack;
+					if (t != null) {
+						try {
+							t.pause();
+							t.flush();
+						} catch (IllegalStateException ignored) {
+						}
+					}
+				} else {
+					controlTimidity(Constants.jni_tim_stop, 0);
+				}
 				break;
 		}
 	}
@@ -255,11 +283,15 @@ public class JNIHandler {
 				break;
 			case FMT_TIMIDITY:
 				state = STATE_SEEKING;
-				controlTimidity(Constants.jni_tim_jump, time);
-				// The jump is asynchronous in the engine; waiting on the UI
-				// thread only risks an ANR (audit C1/G4).
-				if (!onMainThread()) {
-					waitUntilReady();
+				if (fluidEngine != null) {
+					fluidEngine.seekTo(time);
+				} else {
+					controlTimidity(Constants.jni_tim_jump, time);
+					// The jump is asynchronous in the engine; waiting on the UI
+					// thread only risks an ANR (audit C1/G4).
+					if (!onMainThread()) {
+						waitUntilReady();
+					}
 				}
 				state = oldstate;
 				break;
@@ -282,7 +314,7 @@ public class JNIHandler {
 	}
 
 	public static void waitUntilReady(int interval) {
-		if(mediaBackendFormat != MediaFormat.FMT_TIMIDITY)
+		if(mediaBackendFormat != MediaFormat.FMT_TIMIDITY || fluidEngine != null)
 		{
 			return;
 		}
@@ -543,6 +575,32 @@ public class JNIHandler {
 
 	}
 
+	/** Scratch buffer for {@link #outputS16}; the render thread is the only user. */
+	private static byte[] s16Scratch;
+
+	/**
+	 * Output path for the FluidSynth engine: interleaved 16-bit stereo frames
+	 * from the native renderer. They are packed into the same little-endian
+	 * byte layout TiMidity++ hands over, then go through {@link #buffit}, so
+	 * mono downmix, the export WAV writer, the visualiser tap and the dead
+	 * AudioTrack recovery stay a single implementation.
+	 */
+	public static void outputS16(short[] data, int frames) {
+		if (data == null || frames <= 0) return;
+		int bytes = frames * 4;
+		if (s16Scratch == null || s16Scratch.length < bytes) s16Scratch = new byte[bytes];
+		int o = 0;
+		for (int i = 0, s = 0; i < frames; i++, s += 2) {
+			int l = data[s];
+			int r = data[s + 1];
+			s16Scratch[o++] = (byte) (l & 0xff);
+			s16Scratch[o++] = (byte) ((l >> 8) & 0xff);
+			s16Scratch[o++] = (byte) (r & 0xff);
+			s16Scratch[o++] = (byte) ((r >> 8) & 0xff);
+		}
+		buffit(s16Scratch, bytes);
+	}
+
 	// Used by native (SoX)
 	@SuppressWarnings("unused")
 	private static void buffsox(short[] data, int length)
@@ -584,9 +642,29 @@ public class JNIHandler {
 			if (mMediaPlayer == null)
 				mMediaPlayer = new MediaPlayer();
 
-			int code = prepareTimidity(path, path + file, (channelMode == 1) ? 1 : 0, resamp, preserveSilence ? 1 : 0, reloading ? 1 : 0, freeInsts ? 1 : 0, verbosity, v)
-					+ soxInit(reloading ? 1 : 0, rate);
-			Log.i(TAG, "prepareTimidity returned " + code + " for " + path + file);
+			// The engine choice only changes across a restart, so it is resolved
+			// once here. A stale or unavailable selection degrades to TiMidity++.
+			Context appContext = TimidityApplication.appContext();
+			SynthesisEngine chosen = (appContext == null) ? null : EngineManager.active(appContext);
+			fluidEngine = (chosen != null && EngineManager.ID_FLUIDSYNTH.equals(chosen.id())
+					&& chosen.isAvailable()) ? chosen : null;
+			if (fluidEngine != null && channelMode == 1) {
+				// FluidSynth always synthesizes stereo. "Mono (synthesized)" is a
+				// TiMidity++ mode; for this engine it collapses to the downmix
+				// mode so the AudioTrack format and the buffer agree.
+				channelMode = 0;
+			}
+			int code;
+			if (fluidEngine != null) {
+				code = fluidEngine.init(path, file, channelMode, resamp, buffer, rate, preserveSilence,
+						reloading, freeInsts, verbosity, v);
+				soxInit(reloading ? 1 : 0, rate);
+				Log.i(TAG, "FluidSynth init returned " + code + " for " + path + file);
+			} else {
+				code = prepareTimidity(path, path + file, (channelMode == 1) ? 1 : 0, resamp, preserveSilence ? 1 : 0, reloading ? 1 : 0, freeInsts ? 1 : 0, verbosity, v)
+						+ soxInit(reloading ? 1 : 0, rate);
+				Log.i(TAG, "prepareTimidity returned " + code + " for " + path + file);
+			}
 			state = STATE_IDLE; // TODO: Maybe keep as UNINIT if code != 0?
 			return code;
 		} else {
@@ -766,7 +844,12 @@ public class JNIHandler {
 									}
 								}
 								state = STATE_PLAYING; // FIXME: should use the Timidity callback; Or maybe see if data is written
-								int loadResult = loadSongTimidity(songTitle);
+								// Both engines block here until the song ends: the
+								// service's queue watcher joins this thread to know
+								// when to advance the playlist.
+								int loadResult = (fluidEngine != null)
+										? fluidEngine.play(songTitle)
+										: loadSongTimidity(songTitle);
 								if(state != STATE_IDLE)
 									state = STATE_STOPPING;
 

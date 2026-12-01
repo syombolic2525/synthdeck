@@ -24,9 +24,11 @@
 
 #include <jni.h>
 #include <android/log.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 
 #include <fluidsynth.h>
 
@@ -79,8 +81,25 @@ static char *resolve_fd_ref(const char *path)
     }
     long fd = strtol(head + 5, NULL, 10);
     if (fd < 0) return NULL;
-    char *out = (char *) malloc(64);
-    if (out != NULL) snprintf(out, 64, "/proc/self/fd/%ld", fd);
+    /* Check the descriptor is still open before FluidSynth reports an opaque
+     * failure: a stale stand-in is the difference between "the engine cannot
+     * read this font" and "the vault closed it". */
+    if (fcntl((int) fd, F_GETFD) < 0)
+    {
+        LOGE("descriptor %ld from %s is closed (errno %d)", fd, path, errno);
+        return NULL;
+    }
+    /* The token is handed to FluidSynth unchanged; fluid_fopen() recognises it
+     * and wraps a dup() of the descriptor. Opening /proc/self/fd/<n> instead
+     * fails with EACCES under Android's FUSE storage daemon. */
+    /* Trim the newline the vault writes after the token. */
+    size_t len = strlen(head);
+    while (len > 0 && (head[len - 1] == '\n' || head[len - 1] == '\r' || head[len - 1] == ' '))
+    {
+        head[--len] = '\0';
+    }
+    char *out = (char *) malloc(len + 1);
+    if (out != NULL) memcpy(out, head, len + 1);
     return out;
 }
 
@@ -358,6 +377,29 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerCurrentTick(JNIEnv 
     fs_handle_t *h = as_handle(handle);
     if (h == NULL || h->player == NULL) return 0;
     return fluid_player_get_current_tick(h->player);
+}
+
+/* Tempo and division let the Java side turn ticks into milliseconds for the
+ * seek bar without duplicating any MIDI parsing. */
+JNIEXPORT jint JNICALL
+Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerBpm(JNIEnv *env, jclass clazz, jlong handle)
+{
+    (void) env;
+    (void) clazz;
+    fs_handle_t *h = as_handle(handle);
+    if (h == NULL || h->player == NULL) return 0;
+    return fluid_player_get_bpm(h->player);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerDivision(JNIEnv *env, jclass clazz,
+                                                                      jlong handle)
+{
+    (void) env;
+    (void) clazz;
+    fs_handle_t *h = as_handle(handle);
+    if (h == NULL || h->player == NULL) return 0;
+    return fluid_player_get_division(h->player);
 }
 
 JNIEXPORT void JNICALL

@@ -34,9 +34,22 @@ public class TimidityApplication extends Application {
 	static volatile boolean timidityLoaded;
 	static volatile boolean soxLoaded;
 
+	/**
+	 * Process-wide context for the few places that must resolve a preference
+	 * without an Activity or Service at hand (the engine selection read by
+	 * JNIHandler.init). Always the Application, never a leaked Activity.
+	 */
+	private static volatile Context appContext;
+
+	/** @return the Application context, or null before onCreate(). */
+	public static Context appContext() {
+		return appContext;
+	}
+
 	@Override
 	public void onCreate() {
 		super.onCreate();
+		appContext = getApplicationContext();
 		// Warm the disk-backed state before the first activity frame; see
 		// prewarm(). StrictMode is installed afterwards on purpose: a miss
 		// only means the old behaviour returns for that one launch.
