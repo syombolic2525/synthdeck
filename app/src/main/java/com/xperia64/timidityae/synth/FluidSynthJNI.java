@@ -1,0 +1,95 @@
+/*******************************************************************************
+ * Copyright (C) 2026 TiMidity AE Reborn contributors
+ * <p>
+ * This program and the accompanying materials are made available under the
+ * terms of the GNU Public License v2.0 which accompanies this distribution,
+ * and is available at http://www.gnu.org/licenses/gpl.html
+ ******************************************************************************/
+package com.xperia64.timidityae.synth;
+
+import android.util.Log;
+
+/**
+ * Thin bindings to {@code libfluidsynth_jni.so} (FluidSynth 2.6.3, LGPL-2.1).
+ *
+ * <p>The native side has no audio device of its own: {@link #nativeRender} fills
+ * interleaved 16-bit frames and the Java layer owns the AudioTrack, exactly like
+ * the TiMidity++ callback path. That call also advances {@code fluid_player},
+ * so the same loop drives playback.</p>
+ *
+ * <p>Every method is a no-op or returns an error when the library is missing,
+ * which is what keeps a build without the module usable.</p>
+ */
+final class FluidSynthJNI {
+
+	private static final String TAG = "FluidSynthJNI";
+
+	/** fluid_player status values (include/fluidsynth/midi.h). */
+	static final int PLAYER_READY = 0;
+	static final int PLAYER_PLAYING = 1;
+	static final int PLAYER_STOPPED = 2;
+	static final int PLAYER_DONE = 3;
+
+	private static Boolean loaded;
+
+	private FluidSynthJNI() {
+	}
+
+	/** @return true when the native module is present in this APK. */
+	static synchronized boolean isLoaded() {
+		if (loaded == null) {
+			try {
+				System.loadLibrary("fluidsynth_jni");
+				loaded = Boolean.TRUE;
+			} catch (Throwable t) {
+				Log.i(TAG, "libfluidsynth_jni is not available: " + t);
+				loaded = Boolean.FALSE;
+			}
+		}
+		return loaded;
+	}
+
+	static native String nativeVersion();
+
+	static native long nativeCreate(int rate, int gainPermille);
+
+	static native void nativeDelete(long handle);
+
+	/** @return the FluidSynth soundfont id, or -1 on failure. */
+	static native int nativeLoadSoundfont(long handle, String path, int resetPresets);
+
+	static native int nativeProgramSelect(long handle, int chan, int sfont, int bank, int preset);
+
+	static native void nativeSetGain(long handle, int permille);
+
+	static native void nativeNoteOn(long handle, int chan, int key, int vel);
+
+	static native void nativeNoteOff(long handle, int chan, int key);
+
+	static native void nativeControlChange(long handle, int chan, int cc, int value);
+
+	static native void nativePitchBend(long handle, int chan, int value);
+
+	/** Pass -1 to release every channel. */
+	static native void nativeAllNotesOff(long handle, int chan);
+
+	/** Fills {@code out} with 16-bit interleaved stereo; 0 on failure. */
+	static native int nativeRender(long handle, short[] out, int frames);
+
+	/** Parses a .mid/.kar; {@code loop} is a repeat count, -1 loops forever. */
+	static native int nativePlayerOpen(long handle, String path, int loop);
+
+	static native int nativePlayerStart(long handle);
+
+	static native int nativePlayerStatus(long handle);
+
+	static native int nativePlayerSeek(long handle, int ticks);
+
+	static native int nativePlayerTotalTicks(long handle);
+
+	static native int nativePlayerCurrentTick(long handle);
+
+	static native void nativePlayerStop(long handle);
+
+	static native void nativePlayerClose(long handle);
+}

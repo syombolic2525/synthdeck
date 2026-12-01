@@ -8,3 +8,9 @@ APP_OPTIM := release
 # max-page-size=16384, this makes the intent explicit and survives
 # toolchain default changes.
 APP_LDFLAGS := -Wl,-z,max-page-size=16384
+
+# FluidSynth's OS abstraction (jni/fluidsynth/config/config.h sets OSAL_cpp11)
+# is C++ and uses std::thread/std::mutex. Everything else in this tree is C and
+# unaffected. c++_static keeps the shared library self-contained, so the APK
+# does not have to ship libc++_shared.so.
+APP_STL := c++_static
