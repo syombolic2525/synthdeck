@@ -1178,17 +1178,31 @@ public class MusicService extends MediaSessionService {
 									nextIntent.setAction(Constants.msrv_rec);
 									nextIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_next);
 									AppBroadcast.send(getApplicationContext(), nextIntent);
-								} else if (loopMode == 2 || playList.size() == 1) {
+								} else if (loopMode == 2) {
 									final Intent playIntent = new Intent();
 									playIntent.setAction(Constants.msrv_rec);
 									playIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_play);
 									AppBroadcast.send(getApplicationContext(), playIntent);
-								} else if (loopMode == 0) {
+								} else {
+									// End of the queue. A single file opened on its own is
+									// not a one-item playlist that repeats forever: the
+									// transport stops at the end unless repeat-one is on.
+									// Park the position at the duration so the session and
+									// the seek bar read 3:00 instead of drifting past it.
 									Globals.hardStop = true;
+									JNIHandler.currTime = JNIHandler.maxTime;
+									paused = true;
+									handler.post(new Runnable() {
+										@Override
+										public void run() {
+											updateNotification(currTitle, true);
+										}
+									});
 									final Intent stopIntent = new Intent();
 									stopIntent.setAction(Constants.ta_rec);
 									stopIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
 									stopIntent.putExtra(Constants.ta_pause, false);
+									stopIntent.putExtra(Constants.ta_en_play, true);
 									AppBroadcast.send(getApplicationContext(), stopIntent);
 								}
 							}
@@ -1297,9 +1311,52 @@ public class MusicService extends MediaSessionService {
 	 * session only has to be told to re-read it.
 	 */
 	private void updateMediaSession(String title, boolean paused) {
-		if (media3Player != null)
+		if (media3Player != null) {
 			media3Player.refresh();
+			sessionPushWall = SystemClock.elapsedRealtime();
+			sessionPushPos = enginePositionMs();
+			handler.removeCallbacks(sessionTicker);
+			if (title != null && !paused)
+				handler.postDelayed(sessionTicker, 1000);
+		}
 	}
+
+	/* Media3 extrapolates the session position from the last pushed state at
+	 * the playback speed, so a session that is only refreshed on state changes
+	 * drifts away from the engine (visible on this emulator, whose audio
+	 * pipeline runs slower than wall time, and on a real device after a
+	 * pause/seek). Compare the extrapolated position with JNIHandler.currTime
+	 * once a second and only re-push when the drift is worth it, so the
+	 * notification is not rebuilt every tick. */
+	private long sessionPushWall;
+	private long sessionPushPos;
+
+	private long enginePositionMs() {
+		return JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER
+				? JNIHandler.currTime : JNIHandler.currTime * 1000L;
+	}
+
+	private final Runnable sessionTicker = new Runnable() {
+		@Override
+		public void run() {
+			JNIHandler.PlaybackState s = JNIHandler.state;
+			if (media3Player == null || paused
+					|| (s != JNIHandler.PlaybackState.STATE_PLAYING
+						&& s != JNIHandler.PlaybackState.STATE_LOADING
+						&& s != JNIHandler.PlaybackState.STATE_RESUMING
+						&& s != JNIHandler.PlaybackState.STATE_SEEKING)) {
+				return;
+			}
+			long extrapolated = sessionPushPos + (SystemClock.elapsedRealtime() - sessionPushWall);
+			long actual = enginePositionMs();
+			if (Math.abs(extrapolated - actual) > 2000) {
+				media3Player.refresh();
+				sessionPushWall = SystemClock.elapsedRealtime();
+				sessionPushPos = actual;
+			}
+			handler.postDelayed(this, 1000);
+		}
+	};
 
 	public void updateNotification(String title, boolean paused) {
 		// System.out.println("Updating notification");

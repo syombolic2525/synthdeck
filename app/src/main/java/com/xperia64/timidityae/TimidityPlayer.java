@@ -89,17 +89,32 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 
 		int playbackState;
 		boolean playWhenReady;
+		JNIHandler.PlaybackState engine = JNIHandler.state;
 		if (title == null) {
 			playbackState = Player.STATE_IDLE;
 			playWhenReady = false;
-		} else if (JNIHandler.state == JNIHandler.PlaybackState.STATE_LOADING) {
+		} else if (engine == JNIHandler.PlaybackState.STATE_LOADING) {
 			playbackState = Player.STATE_BUFFERING;
 			playWhenReady = true;
+		} else if (engine == JNIHandler.PlaybackState.STATE_IDLE
+				|| engine == JNIHandler.PlaybackState.STATE_STOPPING
+				|| engine == JNIHandler.PlaybackState.STATE_REQSTOP
+				|| engine == JNIHandler.PlaybackState.STATE_UNINIT
+				|| engine == JNIHandler.PlaybackState.STATE_ERROR) {
+			// Nothing is driving the transport any more. When the song ran to
+			// its end the service parks currTime at maxTime, so report ENDED:
+			// that is what turns a lockscreen card from "playing" into
+			// "finished at 3:00" instead of leaving it to drift past the end.
+			playbackState = (durationMs > 0 && positionMs >= durationMs)
+					? Player.STATE_ENDED : Player.STATE_IDLE;
+			playWhenReady = false;
 		} else {
 			playbackState = Player.STATE_READY;
 			// JNIHandler.isActive() is true while paused too, so the paused flag
 			// is the only reliable source for the transport state.
-			playWhenReady = !service.paused;
+			playWhenReady = !service.paused
+					&& engine != JNIHandler.PlaybackState.STATE_PAUSED
+					&& engine != JNIHandler.PlaybackState.STATE_PAUSING;
 		}
 
 		MediaMetadata.Builder metadata = new MediaMetadata.Builder()

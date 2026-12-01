@@ -210,6 +210,12 @@ public class PlayerFragment extends Fragment {
 					totalSeconds /= 1000; // ms to s
 					currSeconds /= 1000;
 				}
+				if (totalSeconds > 0 && currSeconds > totalSeconds) {
+					// The engine runs a release tail a second or two past the
+					// MIDI length. The counter should settle at 3:00/3:00, not
+					// drift to 3:02/3:00 before the transport stops.
+					currSeconds = totalSeconds;
+				}
 				totalMinutes = totalSeconds / 60;
 				totalSeconds %= 60;
 				currMinutes = currSeconds / 60;
