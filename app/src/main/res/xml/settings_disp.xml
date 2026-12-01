@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+				  xmlns:app="http://schemas.android.com/apk/res-auto"
 				  android:layout_width="match_parent"
 				  android:layout_height="match_parent">
 	<PreferenceCategory android:title="@string/sett_ds">
@@ -48,5 +49,21 @@
 			android:title="@string/sett_fbpath"
 			android:inputType="text"
 			android:maxLines="1"/>
+	</PreferenceCategory>
+
+	<PreferenceCategory android:title="@string/sett_sync">
+		<SeekBarPreference
+			android:defaultValue="150"
+			android:key="btLatencyMs"
+			android:max="500"
+			android:summary="@string/sett_bt_lat_sum"
+			android:title="@string/sett_bt_lat"
+			app:showSeekBarValue="true" />
+
+		<CheckBoxPreference
+			android:defaultValue="false"
+			android:key="btLatencyForce"
+			android:summary="@string/sett_bt_force_sum"
+			android:title="@string/sett_bt_force" />
 	</PreferenceCategory>
 </PreferenceScreen>

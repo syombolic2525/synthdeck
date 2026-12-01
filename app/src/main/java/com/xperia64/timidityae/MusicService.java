@@ -1387,8 +1387,16 @@ public class MusicService extends MediaSessionService {
 	private long sessionPushPos;
 
 	private long enginePositionMs() {
-		return JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER
+		long pos = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER
 				? JNIHandler.currTime : JNIHandler.currTime * 1000L;
+		JNIHandler.PlaybackState s = JNIHandler.state;
+		if (s == JNIHandler.PlaybackState.STATE_PLAYING
+				|| s == JNIHandler.PlaybackState.STATE_RESUMING
+				|| s == JNIHandler.PlaybackState.STATE_SEEKING) {
+			// Bluetooth sinks buffer audio; the session should report what is heard.
+			pos = com.xperia64.timidityae.synth.OutputLatency.audiblePositionMs(pos);
+		}
+		return pos;
 	}
 
 	private final Runnable sessionTicker = new Runnable() {

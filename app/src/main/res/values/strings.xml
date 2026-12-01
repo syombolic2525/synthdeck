@@ -685,5 +685,10 @@
 	<string name="cfg_loaded">Loaded</string>
 	<string name="piano_orient_horiz">← Scroll</string>
 	<string name="piano_orient_vert">↓ Falling</string>
+	<string name="sett_sync">Playback sync</string>
+	<string name="sett_bt_lat">Bluetooth audio delay</string>
+	<string name="sett_bt_lat_sum">Milliseconds subtracted from the on-screen position while a Bluetooth output is active (default 150).</string>
+	<string name="sett_bt_force">Apply to every output</string>
+	<string name="sett_bt_force_sum">Compensate even when no Bluetooth route is detected (manual override for wired or USB DACs).</string>
 
 </resources>

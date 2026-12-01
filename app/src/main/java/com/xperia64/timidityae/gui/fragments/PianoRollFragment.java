@@ -175,7 +175,7 @@ public class PianoRollFragment extends Fragment {
 
 		final boolean engine = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY;
 		if (engine && rollView.hasTimeline()) {
-			long engineMs = JNIHandler.getPlaybackTimeMs();
+			long engineMs = JNIHandler.getAudiblePlaybackTimeMs();
 			boolean playing = JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING;
 			if (lastEngineMs < 0L || Math.abs(engineMs - smoothPlayheadMs) > 140.0) {
 				// Snap immediately on start, seek, or large discontinuity

@@ -422,5 +422,10 @@
 	<string name="shelper">SoX エフェクトは速度・テンポ・ピッチ・ディレイや手動エフェクトチェーンを音声ファイル再生時に適用します。\n詳細は SoX マニュアルをご参照ください: http://sox.sourceforge.net/sox.html</string>
 	<string name="piano_orient_horiz">← 横スクロール</string>
 	<string name="piano_orient_vert">↓ 縦フォール</string>
+	<string name="sett_sync">再生の同期</string>
+	<string name="sett_bt_lat">Bluetooth 音声遅延</string>
+	<string name="sett_bt_lat_sum">Bluetooth 出力時に画面上の再生位置から差し引く時間（ミリ秒、既定 150）。</string>
+	<string name="sett_bt_force">すべての出力に適用</string>
+	<string name="sett_bt_force_sum">Bluetooth が検出されない場合も補正します（有線・USB DAC 向けの手動設定）。</string>
 
 </resources>

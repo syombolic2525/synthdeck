@@ -209,6 +209,10 @@ public class SettingsStorage {
 	public static int polyphony = 0;
 
 	public static boolean nativeMedia = true;
+	/** Milliseconds subtracted from the visible position while a Bluetooth sink is active. */
+	public static int btLatencyMs = com.xperia64.timidityae.synth.OutputLatency.DEFAULT_BLUETOOTH_MS;
+	/** Manual override: compensate even when no Bluetooth route is detected. */
+	public static boolean btLatencyForce = false;
 
 	public static void reloadSettings(Activity c, AssetManager assets) {
 
@@ -248,6 +252,9 @@ public class SettingsStorage {
 		nativeMidi = onlyNative || prefs.getBoolean(Constants.sett_native_midi, false);
 
 		nativeMedia = prefs.getBoolean(Constants.sett_native_media, true);
+		btLatencyMs = parseAnyIntPref("btLatencyMs", com.xperia64.timidityae.synth.OutputLatency.DEFAULT_BLUETOOTH_MS);
+		btLatencyForce = prefs.getBoolean("btLatencyForce", false);
+		com.xperia64.timidityae.synth.OutputLatency.configure(btLatencyMs, btLatencyForce);
 
 		soxEnableSpeed = prefs.getBoolean(Constants.sett_sox_speed, false);
 		soxSpeedVal = prefs.getFloat(Constants.sett_sox_speed_val, -1);

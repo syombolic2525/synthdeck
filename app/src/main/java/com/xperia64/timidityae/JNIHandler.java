@@ -177,6 +177,14 @@ public class JNIHandler {
 		return Math.max(0L, currTime * 1000L);
 	}
 
+	/**
+	 * Engine time adjusted for the audible output delay (Bluetooth sinks buffer
+	 * ahead of the speaker). Used by visuals and the media-session position.
+	 */
+	public static long getAudiblePlaybackTimeMs() {
+		return com.xperia64.timidityae.synth.OutputLatency.audiblePositionMs(getPlaybackTimeMs());
+	}
+
 	private static native boolean timidityReady();
 
 	public static native int setResampleTimidityNative(int jcustResamp);
