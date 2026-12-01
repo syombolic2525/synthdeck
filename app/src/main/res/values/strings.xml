@@ -648,5 +648,6 @@
 	<string name="batch_export_done">Exported %1$d of %2$d files</string>
 	<string name="batch_export_cancel">Cancel</string>
 	<string name="batch_export_cancelled">Batch export cancelled</string>
+	<string name="batch_export_busy">A batch export is already running</string>
 
 </resources>

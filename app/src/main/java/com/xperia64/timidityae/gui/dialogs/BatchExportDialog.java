@@ -19,6 +19,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -29,6 +30,7 @@ import com.xperia64.timidityae.util.BatchExportPlan;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.DocStage;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -76,6 +78,12 @@ public class BatchExportDialog {
 	private Uri outputParent;
 	private ProgressDialog progress;
 	private volatile boolean cancelled;
+	/** Guards against two queues writing to the same staging area at once. */
+	private volatile boolean running;
+
+	public boolean isRunning() {
+		return running;
+	}
 
 	public BatchExportDialog(Activity activity, Host host) {
 		this.activity = activity;
@@ -223,6 +231,8 @@ public class BatchExportDialog {
 	}
 
 	private void startQueue() {
+		if (running) return;
+		running = true;
 		progress = new ProgressDialog(activity);
 		progress.setTitle(activity.getString(R.string.batch_export_title));
 		progress.setMessage(activity.getString(R.string.batch_export_preparing));
@@ -269,6 +279,19 @@ public class BatchExportDialog {
 				Log.w(TAG, "Could not stage " + e.uri);
 				continue;
 			}
+			if (!new File(staged).exists()) {
+				// A token that vanished between staging and use would make the
+				// engine play nothing; stage the document once more.
+				DocStage.release(e.uri);
+				staged = DocStage.stage(activity, e.uri);
+				if (staged == null || !new File(staged).exists()) {
+					Log.w(TAG, "Staged token missing for " + e.name);
+					if (staged != null) DocStage.release(e.uri);
+					continue;
+				}
+			}
+			Log.i(TAG, "staged " + e.name + " -> " + staged
+					+ " (exists=" + new File(staged).exists() + ")");
 			Uri doc = null;
 			try {
 				doc = DocumentsContract.createDocument(activity.getContentResolver(),
@@ -281,6 +304,12 @@ public class BatchExportDialog {
 				continue;
 			}
 			boolean done = renderOne(staged, doc, index);
+			if (done && !hasContent(doc)) {
+				// A render that left an empty document is a failure; do not
+				// report it as an exported file.
+				Log.w(TAG, "Empty output for " + e.name);
+				done = false;
+			}
 			if (done) {
 				ok++;
 			} else {
@@ -293,6 +322,7 @@ public class BatchExportDialog {
 			DocStage.release(e.uri);
 		}
 		DocStage.releaseAll();
+		running = false;
 		final int exported = ok;
 		final boolean wasCancelled = cancelled;
 		ui.post(new Runnable() {
@@ -317,6 +347,7 @@ public class BatchExportDialog {
 	}
 
 	private boolean renderOne(String staged, Uri doc, int index) {
+		Log.i(TAG, "render request for " + staged + " (exists=" + new File(staged).exists() + ")");
 		sendWrite(staged, doc);
 		long startDeadline = System.currentTimeMillis() + 30000;
 		while (!JNIHandler.isActive()) {
@@ -327,6 +358,7 @@ public class BatchExportDialog {
 			}
 			sleep(50);
 		}
+		Log.i(TAG, "render running for " + staged);
 		while (JNIHandler.isActive()) {
 			if (cancelled) {
 				JNIHandler.stop();
@@ -343,7 +375,23 @@ public class BatchExportDialog {
 			});
 			sleep(100);
 		}
+		Log.i(TAG, "render finished for " + staged);
 		return true;
+	}
+
+	/** @return true when the provider reports the document as non-empty. */
+	private boolean hasContent(Uri doc) {
+		Cursor c = null;
+		try {
+			c = activity.getContentResolver().query(doc,
+					new String[]{OpenableColumns.SIZE}, null, null, null);
+			return c != null && c.moveToFirst() && c.getLong(0) > 0;
+		} catch (Exception e) {
+			// Providers that cannot answer SIZE get the benefit of the doubt.
+			return true;
+		} finally {
+			if (c != null) c.close();
+		}
 	}
 
 	private void toast(final String msg) {

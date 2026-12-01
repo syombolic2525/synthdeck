@@ -1059,6 +1059,10 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	@Override
 	public boolean onOptionsItemSelected(MenuItem item) {
 		if (item.getItemId() == R.id.abatch) {
+			if (batchExport != null && batchExport.isRunning()) {
+				Toast.makeText(this, R.string.batch_export_busy, Toast.LENGTH_SHORT).show();
+				return true;
+			}
 			batchExport = new BatchExportDialog(this, new BatchExportDialog.Host() {
 				@Override
 				public void pickFolder(int requestCode) {

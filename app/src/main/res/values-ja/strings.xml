@@ -381,5 +381,6 @@
 	<string name="batch_export_done">%2$d 件中 %1$d 件をエクスポートしました</string>
 	<string name="batch_export_cancel">キャンセル</string>
 	<string name="batch_export_cancelled">一括エクスポートを中止しました</string>
+	<string name="batch_export_busy">一括エクスポートを実行中です</string>
 
 </resources>
