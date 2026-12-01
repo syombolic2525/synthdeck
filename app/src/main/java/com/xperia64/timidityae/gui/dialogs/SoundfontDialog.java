@@ -29,6 +29,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.gui.dialogs.FileBrowserDialog.FileBrowserDialogListener;
+import com.xperia64.timidityae.synth.EngineManager;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SoundfontVault;
 
@@ -250,9 +251,17 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		String lower = path.toLowerCase(Locale.US);
 		if (lower.endsWith(".sfark") || lower.endsWith(".sfark.exe")) {
 			extractSfArk(path);
-		} else if (lower.endsWith(".sf3") || lower.endsWith(".sfz") || lower.endsWith(".dls")) {
-			// The bundled TiMidity++ engine only reads SF2 plus GUS patch sets;
-			// say so instead of adding an entry that can never load.
+		} else if (lower.endsWith(".sf3")
+				&& !EngineManager.ID_FLUIDSYNTH.equals(EngineManager.active(context).id())) {
+			// SF3 is an SF2 container with Ogg Vorbis samples. Only the
+			// FluidSynth backend decodes it, so refuse it while TiMidity++ is
+			// selected instead of adding an entry that can never load.
+			Toast.makeText(context, context.getString(R.string.sf_sf3_needs_fluidsynth),
+					Toast.LENGTH_LONG).show();
+			ignore();
+		} else if (lower.endsWith(".sfz") || lower.endsWith(".dls")) {
+			// Neither bundled engine reads SFZ or DLS; say so instead of
+			// adding an entry that can never load.
 			Toast.makeText(context, context.getString(R.string.sf_unsupported_format),
 					Toast.LENGTH_LONG).show();
 			ignore();

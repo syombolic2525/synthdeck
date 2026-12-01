@@ -72,6 +72,7 @@ FS_SRC := \
 FS_INCLUDES := \
 	$(LOCAL_PATH)/config \
 	$(LOCAL_PATH)/include \
+	$(LOCAL_PATH)/../libsndfile/include \
 	$(LOCAL_PATH)/gcem/include \
 	$(LOCAL_PATH)/src \
 	$(LOCAL_PATH)/src/bindings \
@@ -100,7 +101,9 @@ include $(CLEAR_VARS)
 LOCAL_MODULE := fluidsynth_jni
 LOCAL_SRC_FILES := jni/fluidsynth_jni.c
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/include $(LOCAL_PATH)/config
-LOCAL_STATIC_LIBRARIES := fluidsynth
+# sndfile and the Vorbis stack are pulled in by fluidsynth's SF3 loader;
+# static libraries have to be listed in dependency order on the final link.
+LOCAL_STATIC_LIBRARIES := fluidsynth sndfile vorbisfile vorbisenc vorbis ogg
 LOCAL_LDLIBS := -llog
 LOCAL_CFLAGS := -O2 -fPIC
 include $(BUILD_SHARED_LIBRARY)

@@ -197,7 +197,8 @@
 		<item quantity="other">%1$d banks</item>
 	</plurals>
 	<string name="sf_entry_details">%1$s (%2$s)</string>
-	<string name="sf_unsupported_format">SF3/SFZ/DLS need the FluidSynth engine, which is not part of this build yet. Use SF2 or sfArk for now.</string>
+	<string name="sf_unsupported_format">SFZ and DLS are not supported. Use SF2, SF3 or sfArk.</string>
+	<string name="sf_sf3_needs_fluidsynth">SF3 files need the FluidSynth engine. Switch to it in Settings - TiMidity++ Settings - Synthesis engine.</string>
 	<string name="sf_move_up">Move up</string>
 	<string name="sf_move_down">Move down</string>
 	<string name="sf_toggle">Enable / disable</string>

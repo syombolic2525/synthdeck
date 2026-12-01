@@ -13,7 +13,10 @@
  *    so the JNI wrapper only ever calls fluid_synth_write_s16(); the absence
  *    of ALSA/OpenSLES/Oboe/etc. keeps the shared library small and avoids a
  *    second audio path competing for the device.
- *  - No LADSPA, no NETWORK_SUPPORT, no SIGNALSMITH_SUPPORT, no libsndfile.
+ *  - No LADSPA, no NETWORK_SUPPORT, no SIGNALSMITH_SUPPORT.
+ *  - libsndfile is linked for the SF3 loader only (Ogg Vorbis samples); the
+ *    file renderer that could write FLAC/OGG exports stays disabled because
+ *    the app owns the WAV writer.
  *  - WITH_FLOAT: single-precision DSP, which is what upstream enables for
  *    ARM/NEON builds and roughly halves the per-voice cost on phones.
  */
@@ -66,6 +69,11 @@
 #define HAVE_POWF 1
 #define HAVE_SQRTF 1
 #define HAVE_LOGF 1
+
+/* SF3 (Ogg Vorbis compressed SoundFont) support: sfloader/fluid_sffile.c
+ * decompresses each sample through libsndfile's virtual file API. */
+#define LIBSNDFILE_SUPPORT 1
+#define LIBSNDFILE_HASVORBIS 1
 
 /* OS abstraction: C++11 threads/mutex (std::thread, std::mutex). Requires the
  * module to be compiled as C++17, see LOCAL_CPPFLAGS in Android.mk. */
