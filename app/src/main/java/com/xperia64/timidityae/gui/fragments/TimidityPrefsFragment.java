@@ -12,6 +12,8 @@ import android.app.AlertDialog;
 import android.app.ProgressDialog;
 import android.content.DialogInterface;
 import android.media.AudioTrack;
+import android.media.midi.MidiDeviceInfo;
+import android.os.Build;
 import android.os.AsyncTask;
 import android.os.Bundle;
 import android.os.Environment;
@@ -30,10 +32,13 @@ import com.xperia64.timidityae.SettingsActivity;
 import com.xperia64.timidityae.gui.dialogs.FileBrowserDialog;
 import com.xperia64.timidityae.gui.dialogs.SoundfontDialog;
 import com.xperia64.timidityae.synth.EngineManager;
+import com.xperia64.timidityae.synth.LiveMidiInput;
 import com.xperia64.timidityae.synth.SynthesisEngine;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
+
+import java.util.List;
 
 /**
  * Created by xperia64 on 1/2/17.
@@ -54,6 +59,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 	private EditTextPreference bufferSize; // Buffer size, in something. I use 192000 by default.
 	private ListPreference verbosity;
 	private ListPreference synthEngine; // TiMidity++ or FluidSynth (5B seam)
+	private Preference liveMidiPref; // USB/BT MIDI keyboard (5B-1)
 
 	// TiMidity++ DSP controls (rendered into timidity.cfg on the way back)
 	private ListPreference dspPreset;
@@ -95,6 +101,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		manDataFolder = (EditTextPreference) findPreference("dataDir");
 
 		bindSynthEnginePref();
+		bindLiveMidiPref();
 
 		SettingsStorage.updateBuffers(SettingsStorage.updateRates());
 		int[] values = SettingsStorage.updateRates();
@@ -506,6 +513,107 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		SynthesisEngine engine = EngineManager.byId(id);
 		synthEngine.setSummary(engine != null ? engine.displayName()
 				: getString(R.string.synth_engine_sum));
+	}
+
+	private static final int REQ_BT_MIDI = 0x4D49;
+
+	/** Live MIDI is a 5B-1 feature: device list, one open stream, engine feed. */
+	private void bindLiveMidiPref() {
+		liveMidiPref = findPreference("liveMidi");
+		if (liveMidiPref == null) return;
+		updateLiveMidiSummary();
+		liveMidiPref.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
+			@Override
+			public boolean onPreferenceClick(Preference preference) {
+				showLiveMidiPicker();
+				return true;
+			}
+		});
+	}
+
+	private void updateLiveMidiSummary() {
+		if (liveMidiPref == null) return;
+		LiveMidiInput live = LiveMidiInput.current();
+		liveMidiPref.setSummary(live == null ? getString(R.string.live_midi_sum)
+				: getString(R.string.live_midi_listening, live.deviceName()));
+	}
+
+	private void showLiveMidiPicker() {
+		if (s == null) return;
+		SynthesisEngine active = EngineManager.active(s);
+		if (active == null || !active.supportsLiveMidi()) {
+			Toast.makeText(s, R.string.live_midi_needs_fluidsynth, Toast.LENGTH_LONG).show();
+			return;
+		}
+		if (!LiveMidiInput.canScanBluetooth(s)) {
+			requestPermissions(new String[]{"android.permission.BLUETOOTH_CONNECT"}, REQ_BT_MIDI);
+			return;
+		}
+		final List<MidiDeviceInfo> devices;
+		try {
+			devices = LiveMidiInput.devices(s);
+		} catch (SecurityException e) {
+			Toast.makeText(s, R.string.live_midi_bt_denied, Toast.LENGTH_LONG).show();
+			return;
+		}
+		final LiveMidiInput live = LiveMidiInput.current();
+		final String[] items = new String[devices.size() + (live != null ? 1 : 0)];
+		int i = 0;
+		if (live != null) items[i++] = getString(R.string.live_midi_stop);
+		for (MidiDeviceInfo info : devices) items[i++] = LiveMidiInput.describe(info);
+		if (items.length == 0) {
+			Toast.makeText(s, R.string.live_midi_none, Toast.LENGTH_LONG).show();
+			return;
+		}
+		AlertDialog.Builder b = new AlertDialog.Builder(s);
+		b.setTitle(R.string.live_midi);
+		b.setItems(items, new DialogInterface.OnClickListener() {
+			@Override
+			public void onClick(DialogInterface dialog, int which) {
+				if (live != null) {
+					if (which == 0) {
+						LiveMidiInput.closeCurrent();
+						updateLiveMidiSummary();
+						return;
+					}
+					which--;
+				}
+				final SynthesisEngine target = EngineManager.active(s);
+				if (target == null) return;
+				LiveMidiInput opened = LiveMidiInput.open(s, devices.get(which),
+						new LiveMidiInput.Listener() {
+							@Override
+							public void onChannelMessage(int status, int data1, int data2) {
+								target.feedLiveMidi(status, data1, data2);
+							}
+						}, new LiveMidiInput.OpenCallback() {
+							@Override
+							public void onOpened(final LiveMidiInput input, final boolean ok) {
+								if (s == null) return;
+								s.runOnUiThread(new Runnable() {
+									@Override
+									public void run() {
+										Toast.makeText(s, ok
+												? getString(R.string.live_midi_listening, input.deviceName())
+												: getString(R.string.live_midi_failed),
+												Toast.LENGTH_SHORT).show();
+										updateLiveMidiSummary();
+									}
+								});
+							}
+						});
+				if (opened == null) {
+					Toast.makeText(s, R.string.live_midi_failed, Toast.LENGTH_LONG).show();
+				}
+			}
+		});
+		b.show();
+	}
+
+	@Override
+	public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+		super.onRequestPermissionsResult(code, permissions, results);
+		if (code == REQ_BT_MIDI) showLiveMidiPicker();
 	}
 
 	@Override

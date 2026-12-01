@@ -33,6 +33,11 @@
 			android:summary="@string/synth_engine_sum"
 			android:title="@string/synth_engine"/>
 
+		<Preference
+			android:key="liveMidi"
+			android:summary="@string/live_midi_sum"
+			android:title="@string/live_midi"/>
+
 		<CheckBoxPreference
 			android:defaultValue="true"
 			android:key="tplusSilKey"

@@ -429,6 +429,35 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 		// selector has no equivalent, so this deliberately does nothing.
 	}
 
+	@Override
+	public void feedLiveMidi(int status, int data1, int data2) {
+		if (handle == 0) return;
+		int type = status & 0xF0;
+		int ch = status & 0x0F;
+		switch (type) {
+			case 0x90:
+				if (data2 > 0) FluidSynthJNI.nativeNoteOn(handle, ch, data1, data2);
+				else FluidSynthJNI.nativeNoteOff(handle, ch, data1);
+				break;
+			case 0x80:
+				FluidSynthJNI.nativeNoteOff(handle, ch, data1);
+				break;
+			case 0xB0:
+				FluidSynthJNI.nativeControlChange(handle, ch, data1, data2);
+				break;
+			case 0xC0:
+				FluidSynthJNI.nativeProgramChange(handle, ch, data1);
+				break;
+			case 0xE0:
+				FluidSynthJNI.nativePitchBend(handle, ch, ((data2 & 0x7F) << 7) | (data1 & 0x7F));
+				break;
+			default:
+				// Poly/channel pressure have no JNI binding yet; dropping them is
+				// better than misframing the next note.
+				break;
+		}
+	}
+
 	/** Tears the synth down; called before re-init and when the app exits. */
 	public void release() {
 		stopping = true;

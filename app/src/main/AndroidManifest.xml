@@ -21,6 +21,8 @@
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
 	<!-- Playback controls notification (runtime request on Android 13+). -->
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+	<!-- Bluetooth MIDI controllers (5B-1); USB MIDI needs no permission. -->
+	<uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
 
 	<!--
 		Legacy storage only matters for Android 9 and older. Every user file is

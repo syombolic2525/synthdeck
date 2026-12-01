@@ -79,4 +79,11 @@ public interface SynthesisEngine {
 	/** Resampling quality selector; only TiMidity++ has a meaningful value. */
 	default void setResample(int index) {
 	}
+
+	/**
+	 * One live MIDI channel message (status byte included). Only engines that
+	 * answer true from {@link #supportsLiveMidi()} need to do anything.
+	 */
+	default void feedLiveMidi(int status, int data1, int data2) {
+	}
 }
