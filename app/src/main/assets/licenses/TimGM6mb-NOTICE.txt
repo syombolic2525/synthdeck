@@ -1,0 +1,7 @@
+Copyright 2004 Tim Brechbill; Copyright 2010 David Bolton.
+TimGM6mb.sf2 is distributed under GNU GPL version 2. See COPYING-GPL-2.0.txt.
+The unmodified editable SoundFont in this archive is byte-identical to the sole file in timgm6mb-soundfont_1.3.orig.tar.gz.
+Original source archive: https://deb.debian.org/debian/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3.orig.tar.gz
+
+Package source: https://deb.debian.org/debian/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3-5_all.deb
+SHA-256 of the unmodified SF2: c5378b62028c920cb11e4803327983fee2f2cdff5dc89c708e39da417e51c854

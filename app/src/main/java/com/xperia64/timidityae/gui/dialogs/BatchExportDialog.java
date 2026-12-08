@@ -11,9 +11,13 @@ package com.xperia64.timidityae.gui.dialogs;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
+import androidx.core.content.ContextCompat;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Handler;
@@ -152,6 +156,7 @@ public class BatchExportDialog {
 				ui.post(new Runnable() {
 					@Override
 					public void run() {
+						if (activity.isFinishing() || activity.isDestroyed()) return;
 						dismissQuietly(scan);
 						scanned.clear();
 						scanned.addAll(found);
@@ -318,7 +323,14 @@ public class BatchExportDialog {
 			if (done) {
 				ok++;
 			} else {
-				JNIHandler.stop();
+				sendCancelWrite(doc);
+				if (JNIHandler.isActive()
+						|| JNIHandler.state == JNIHandler.PlaybackState.STATE_LOADING
+						|| JNIHandler.state == JNIHandler.PlaybackState.STATE_STOPPING
+						|| JNIHandler.state == JNIHandler.PlaybackState.STATE_REQSTOP) {
+					JNIHandler.stop();
+					JNIHandler.waitForStop();
+				}
 				try {
 					DocumentsContract.deleteDocument(activity.getContentResolver(), doc);
 				} catch (Exception ignored) {
@@ -351,61 +363,119 @@ public class BatchExportDialog {
 		AppBroadcast.send(activity, intent);
 	}
 
+	private void sendCancelWrite(Uri doc) {
+		Intent intent = new Intent();
+		intent.setAction(Constants.msrv_rec);
+		intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
+		if (doc != null) {
+			intent.putExtra(Constants.msrv_outuri, doc.toString());
+		}
+		AppBroadcast.send(activity, intent);
+	}
+
 	private boolean renderOne(String staged, Uri doc, int index) {
 		// Ensure any prior playback/export has completely finished before starting.
 		if (JNIHandler.isActive()) {
 			JNIHandler.stop();
 			JNIHandler.waitForStop();
 		}
-		Log.i(TAG, "render request for " + staged + " (exists=" + new File(staged).exists() + ")");
-		sendWrite(staged, doc);
-		long startDeadline = System.currentTimeMillis() + 30000;
-		while (!JNIHandler.isActive()) {
-			if (cancelled) return false;
-			if (System.currentTimeMillis() > startDeadline) {
-				Log.w(TAG, "Render did not start for " + staged);
-				return false;
+		final String expectedOutUri = doc.toString();
+		final java.util.concurrent.CountDownLatch finishedLatch = new java.util.concurrent.CountDownLatch(1);
+		final boolean[] exportHadError = { false };
+		final BroadcastReceiver doneReceiver = new BroadcastReceiver() {
+			@Override
+			public void onReceive(Context context, Intent intent) {
+				if (intent == null) return;
+				if (intent.getIntExtra(Constants.ta_cmd, -1) != Constants.ta_cmd_special_notification_finished) return;
+				String outUri = intent.getStringExtra(Constants.msrv_outuri);
+				if (outUri == null || !outUri.equals(expectedOutUri)) return;
+				exportHadError[0] = intent.getBooleanExtra("exportError", false);
+				finishedLatch.countDown();
 			}
-			sleep(50);
-		}
-		Log.i(TAG, "render running for " + staged);
-		while (JNIHandler.isActive() || JNIHandler.state == JNIHandler.PlaybackState.STATE_STOPPING) {
-			if (cancelled) {
-				JNIHandler.stop();
-				JNIHandler.waitForStop();
-				return false;
-			}
-			final int max = JNIHandler.maxTime;
-			final int curr = JNIHandler.currTime;
-			final int sub = max > 0 ? Math.min(99, (int) (curr * 100L / max)) : 0;
-			ui.post(new Runnable() {
-				@Override
-				public void run() {
-					if (progress != null && !activity.isFinishing() && !activity.isDestroyed()) {
-						progress.setProgress(index * 100 + sub);
-					}
+		};
+		Context appCtx = activity.getApplicationContext();
+		ContextCompat.registerReceiver(appCtx, doneReceiver, new IntentFilter(Constants.ta_rec), ContextCompat.RECEIVER_NOT_EXPORTED);
+		try {
+			Log.i(TAG, "render request for " + staged + " (exists=" + new File(staged).exists() + ")");
+			sendWrite(staged, doc);
+			long deadline = System.currentTimeMillis() + 600000L;
+			while (true) {
+				if (cancelled) {
+					sendCancelWrite(doc);
+					JNIHandler.stop();
+					JNIHandler.waitForStop();
+					return false;
 				}
-			});
-			sleep(100);
+				try {
+					if (finishedLatch.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+						break;
+					}
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					sendCancelWrite(doc);
+					JNIHandler.stop();
+					JNIHandler.waitForStop();
+					return false;
+				}
+				if (System.currentTimeMillis() > deadline) {
+					Log.w(TAG, "Render timed out for " + staged);
+					sendCancelWrite(doc);
+					JNIHandler.stop();
+					JNIHandler.waitForStop();
+					return false;
+				}
+				final int max = JNIHandler.maxTime;
+				final int curr = JNIHandler.currTime;
+				final int sub = max > 0 ? Math.min(99, (int) (curr * 100L / max)) : 0;
+				ui.post(new Runnable() {
+					@Override
+					public void run() {
+						if (progress != null && !activity.isFinishing() && !activity.isDestroyed()) {
+							progress.setProgress(index * 100 + sub);
+						}
+					}
+				});
+			}
+			JNIHandler.waitForStop();
+			Log.i(TAG, "render finished for " + staged + " err=" + exportHadError[0]);
+			return !exportHadError[0] && JNIHandler.state != JNIHandler.PlaybackState.STATE_ERROR;
+		} finally {
+			try {
+				appCtx.unregisterReceiver(doneReceiver);
+			} catch (Exception ignored) {
+			}
 		}
-		// Guarantee playThread finished WavWriter.finishOutput() and closed outputPfd.
-		JNIHandler.waitForStop();
-		Log.i(TAG, "render finished for " + staged);
-		return JNIHandler.state != JNIHandler.PlaybackState.STATE_ERROR;
 	}
 
-	/** @return true when the provider reports the document as non-empty. */
+	/** @return true when the exported WAV document contains a valid header and payload. */
 	private boolean hasContent(Uri doc) {
 		Cursor c = null;
 		try {
 			c = activity.getContentResolver().query(doc,
 					new String[]{OpenableColumns.SIZE}, null, null, null);
-			return c != null && c.moveToFirst() && c.getLong(0) > 0;
-		} catch (Exception e) {
-			// Providers that cannot answer SIZE get the benefit of the doubt.
-			return true;
+			if (c != null && c.moveToFirst() && !c.isNull(0) && c.getLong(0) > 44L) {
+				return true;
+			}
+		} catch (Exception ignored) {
 		} finally {
 			if (c != null) c.close();
+		}
+		try (java.io.InputStream in = activity.getContentResolver().openInputStream(doc)) {
+			if (in == null) return false;
+			byte[] hdr = new byte[48];
+			int total = 0;
+			while (total < hdr.length) {
+				int r = in.read(hdr, total, hdr.length - total);
+				if (r <= 0) break;
+				total += r;
+			}
+			if (total < 44) return false;
+			boolean riff = hdr[0] == 'R' && hdr[1] == 'I' && hdr[2] == 'F' && hdr[3] == 'F';
+			boolean wave = hdr[8] == 'W' && hdr[9] == 'A' && hdr[10] == 'V' && hdr[11] == 'E';
+			return riff && wave && total > 44;
+		} catch (Exception e) {
+			// Providers that cannot reopen immediately get the benefit of the doubt.
+			return true;
 		}
 	}
 

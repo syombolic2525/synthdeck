@@ -169,7 +169,18 @@ public class FileBrowserDialog implements OnItemClickListener {
 					}
 				}
 
-				ArrayAdapter<String> fileList = new ArrayAdapter<>(context, R.layout.row, fname);
+				ArrayAdapter<String> fileList = new ArrayAdapter<String>(context, R.layout.row, fname) {
+					@Override
+					public View getView(int position, View convertView, android.view.ViewGroup parent) {
+						View rowView = super.getView(position, convertView, parent);
+						if (rowView instanceof android.widget.TextView) {
+							((android.widget.TextView) rowView).setTextSize(
+									android.util.TypedValue.COMPLEX_UNIT_SP,
+									SettingsStorage.getListFontSizeSp(context));
+						}
+						return rowView;
+					}
+				};
 				fbdList.setFastScrollEnabled(true);
 				fbdList.setAdapter(fileList);
 			}

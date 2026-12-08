@@ -9,6 +9,7 @@
 package com.xperia64.timidityae;
 
 import android.annotation.SuppressLint;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -19,6 +20,7 @@ import android.view.View;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
@@ -45,14 +47,20 @@ import com.xperia64.timidityae.util.ThemeController;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @SuppressLint("CommitPrefEdits")
 public class SettingsActivity extends AppCompatActivity implements FileBrowserDialogListener, SoundfontDialogListener {
 
+	private static final ExecutorService CFG_EXECUTOR = Executors.newSingleThreadExecutor();
+
 	public ArrayList<String> tmpSounds;
+	private boolean tmpSoundsDirty = false;
 
 	public boolean needRestart = false;
 	public boolean needUpdateSf = false;
+	public boolean needBackendSwitch = false;
 	private boolean flushedOnExit = false;
 
 	public SharedPreferences prefs;
@@ -69,8 +77,32 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	public boolean loadDispSettings = false;
 
 	@Override
+	protected void attachBaseContext(Context newBase) {
+		super.attachBaseContext(SettingsStorage.wrapFontScaleContext(newBase));
+	}
+
+	@Override
 	protected void onCreate(Bundle savedInstanceState) {
 		ThemeController.applyActivityTheme(this);
+		prefs = SettingsStorage.prefs(this);
+		mFragmentManager = getSupportFragmentManager();
+		if (savedInstanceState != null) {
+			needRestart = savedInstanceState.getBoolean("needRestart", false);
+			needUpdateSf = savedInstanceState.getBoolean("needUpdateSf", false);
+			needBackendSwitch = savedInstanceState.getBoolean("needBackendSwitch", false);
+			flushedOnExit = savedInstanceState.getBoolean("flushedOnExit", false);
+			ArrayList<String> savedSounds = savedInstanceState.getStringArrayList("tmpSounds");
+			if (savedSounds != null) {
+				tmpSounds = savedSounds;
+			}
+			loadDispSettings = false;
+		} else {
+			tmpSounds = getIntent().getStringArrayListExtra("pendingSounds");
+			needRestart = getIntent().getBooleanExtra("needRestart", false);
+			needUpdateSf = getIntent().getBooleanExtra("needUpdateSf", false);
+			needBackendSwitch = getIntent().getBooleanExtra("needBackendSwitch", false);
+			loadDispSettings = getIntent().getBooleanExtra("returnToDisp", false);
+		}
 		super.onCreate(savedInstanceState);
 		WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
 		setContentView(R.layout.activity_settings);
@@ -99,11 +131,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 			}
 		});
 
-		prefs = SettingsStorage.prefs(this);
-		mFragmentManager = getSupportFragmentManager();
-		needRestart = getIntent().getBooleanExtra("needRestart", false);
-		needUpdateSf = getIntent().getBooleanExtra("needUpdateSf", false);
-		loadDispSettings = getIntent().getBooleanExtra("returnToDisp", false);
+		// prefs, mFragmentManager and saved state were initialized before super.onCreate()
 
 		if (savedInstanceState == null) {
 			FragmentTransaction tx = mFragmentManager.beginTransaction();
@@ -120,6 +148,18 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	}
 
 	@Override
+	protected void onSaveInstanceState(@NonNull Bundle outState) {
+		super.onSaveInstanceState(outState);
+		outState.putBoolean("needRestart", needRestart);
+		outState.putBoolean("needUpdateSf", needUpdateSf);
+		outState.putBoolean("needBackendSwitch", needBackendSwitch);
+		outState.putBoolean("flushedOnExit", flushedOnExit);
+		if (tmpSounds != null) {
+			outState.putStringArrayList("tmpSounds", tmpSounds);
+		}
+	}
+
+	@Override
 	public boolean onOptionsItemSelected(MenuItem item) {
 		if (item.getItemId() == android.R.id.home) {
 			handleBackNavigation();
@@ -131,8 +171,12 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	@Override
 	protected void onPause() {
 		super.onPause();
-		if (!isChangingConfigurations() && !flushedOnExit && (needUpdateSf || needRestart)) {
-			flushPendingChanges();
+		if (!isChangingConfigurations() && !flushedOnExit) {
+			if (needUpdateSf || needRestart || needBackendSwitch) {
+				flushPendingChanges();
+			} else {
+				SettingsStorage.reloadSettings(this, this.getAssets());
+			}
 		}
 	}
 
@@ -147,25 +191,58 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		finish();
 	}
 
+	public void forwardPendingSettings(Intent next) {
+		if (tmpSounds != null) next.putStringArrayListExtra("pendingSounds", new ArrayList<>(tmpSounds));
+		next.putExtra("needBackendSwitch", needBackendSwitch);
+		flushedOnExit = true;
+	}
+
 	public void flushPendingChanges() {
-		if (tmpSounds != null) {
+		if (tmpSounds != null && tmpSoundsDirty) {
 			try {
 				prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(tmpSounds)).commit();
+				tmpSoundsDirty = false;
 			} catch (IOException e) {
 				e.printStackTrace();
 			}
 		}
 		SettingsStorage.reloadSettings(this, this.getAssets());
-		if (needUpdateSf && tmpSounds != null) {
-			SettingsStorage.writeCfg(SettingsActivity.this, SettingsStorage.dataFolder + "/timidity/timidity.cfg", tmpSounds);
-			needUpdateSf = false;
-		}
-		if (needRestart) {
-			needRestart = false;
-			Intent new_intent = new Intent();
-			new_intent.setAction(Constants.msrv_rec);
-			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_reload_libs);
-			AppBroadcast.send(SettingsActivity.this, new_intent);
+		final boolean doWrite = needUpdateSf;
+		final boolean doRestart = needRestart;
+		final boolean doBackendSwitch = needBackendSwitch;
+		needUpdateSf = false;
+		needRestart = false;
+		needBackendSwitch = false;
+		if (doWrite || doRestart) {
+			final Context appCtx = getApplicationContext();
+			final ArrayList<String> fontsSnapshot = tmpSounds != null
+					? new ArrayList<>(tmpSounds)
+					: SettingsStorage.getSoundfontList(appCtx);
+			final String cfgPath = SettingsStorage.dataFolder + "/timidity/timidity.cfg";
+			CFG_EXECUTOR.execute(new Runnable() {
+				@Override
+				public void run() {
+					if (doWrite && fontsSnapshot != null) {
+						SettingsStorage.writeCfg(appCtx, cfgPath, fontsSnapshot);
+					}
+					if (doRestart) {
+						Intent new_intent = new Intent();
+						new_intent.setAction(Constants.msrv_rec);
+						new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_reload_libs);
+						AppBroadcast.send(appCtx, new_intent);
+					} else if (doBackendSwitch) {
+						Intent switchIntent = new Intent();
+						switchIntent.setAction(Constants.msrv_rec);
+						switchIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_switch_backend);
+						AppBroadcast.send(appCtx, switchIntent);
+					}
+				}
+			});
+		} else if (doBackendSwitch) {
+			Intent switchIntent = new Intent();
+			switchIntent.setAction(Constants.msrv_rec);
+			switchIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_switch_backend);
+			AppBroadcast.send(getApplicationContext(), switchIntent);
 		}
 	}
 
@@ -181,6 +258,8 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 				case 4:
 					prefs.edit().putString("dataDir", path).commit();
 					if (tmpItemEdit != null) tmpItemEdit.setText(path);
+					needRestart = true;
+					if (!SettingsStorage.manualConfig) needUpdateSf = true;
 					break;
 				case 5:
 					break;
@@ -221,28 +300,38 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	public void writeSoundfonts(ArrayList<String> l) {
 		if (l == null) return;
 		if (tmpSounds == null) tmpSounds = new ArrayList<>();
+		boolean changed = false;
 		if (l.size() == tmpSounds.size()) {
 			for (int i = 0; i < l.size(); i++) {
 				if (!l.get(i).equals(tmpSounds.get(i))) {
-					needRestart = true;
-					needUpdateSf = true;
+					changed = true;
 					break;
 				}
 			}
 		} else {
-			needRestart = true;
-			needUpdateSf = true;
+			changed = true;
 		}
-		if (needUpdateSf) {
+		if (changed) {
+			needRestart = true;
+			needUpdateSf = false;
+			tmpSoundsDirty = true;
 			tmpSounds.clear();
 			tmpSounds.addAll(l);
 			try {
 				prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(tmpSounds)).commit();
+				tmpSoundsDirty = false;
 			} catch (IOException e) {
 				e.printStackTrace();
 			}
-			SettingsStorage.writeCfg(SettingsActivity.this,
-					SettingsStorage.dataFolder + "/timidity/timidity.cfg", tmpSounds);
+			final Context appCtx = getApplicationContext();
+			final ArrayList<String> snapshot = new ArrayList<>(tmpSounds);
+			final String cfgPath = SettingsStorage.dataFolder + "/timidity/timidity.cfg";
+			CFG_EXECUTOR.execute(new Runnable() {
+				@Override
+				public void run() {
+					SettingsStorage.writeCfg(appCtx, cfgPath, snapshot);
+				}
+			});
 		}
 	}
 }

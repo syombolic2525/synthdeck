@@ -1,0 +1,144 @@
+package com.xperia64.timidityae.util;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+/**
+ * Pure-Java unit tests for SF2 {@code phdr} preset enumeration and TiMidity {@code .cfg}
+ * candidate parsing used by live per-channel external SoundFont/CFG swapping.
+ */
+public class SoundfontCatalogTest {
+
+	@Test
+	public void listSf2PresetsReadsAllHeadersAndSkipsTerminator() throws Exception {
+		byte[] sf2 = buildSyntheticSf2(
+				new Object[]{"Grand Piano", 0, 0},
+				new Object[]{"Bright Piano", 1, 0},
+				new Object[]{"Honky Var", 0, 8},
+				new Object[]{"Standard Kit", 0, 128},
+				new Object[]{"EOP", 0, 0}
+		);
+		List<SoundfontInfo.PresetEntry> entries = SoundfontInfo.listSf2Presets(new ByteArrayInputStream(sf2));
+		assertEquals(4, entries.size());
+		assertEquals("Grand Piano", entries.get(0).name);
+		assertEquals(0, entries.get(0).bank);
+		assertEquals(0, entries.get(0).preset);
+
+		assertEquals("Honky Var", entries.get(2).name);
+		assertEquals(8, entries.get(2).bank);
+		assertEquals(0, entries.get(2).preset);
+
+		assertEquals("Standard Kit", entries.get(3).name);
+		assertEquals(128, entries.get(3).bank);
+		assertEquals(0, entries.get(3).preset);
+	}
+
+	@Test
+	public void parseCfgTextExtractsSoundfontPercentFontGusPatAndDrumset() {
+		String cfg = ""
+				+ "dir patches\n"
+				+ "soundfont \"FluidR3_GM.sf2\"\n"
+				+ "bank 0\n"
+				+ "0 %font \"SC-55.sf2\" 0 0 amp=115 pan=left\n"
+				+ "24 guitar.pat amp=90 pan=center note=60\n"
+				+ "bank 8\n"
+				+ "0 %font \"SC-55.sf2\" 8 0\n"
+				+ "drumset 0\n"
+				+ "36 %font \"Drums.sf2\" 128 0 36 amp=120\n"
+				+ "38 snare.pat pan=right\n";
+
+		SoundfontCatalog.CfgSummary sum = SoundfontCatalog.parseCfgText(cfg);
+		assertEquals(1, sum.dirs.size());
+		assertEquals("patches", sum.dirs.get(0));
+		assertEquals(1, sum.soundfontRefs.size());
+		assertEquals("FluidR3_GM.sf2", sum.soundfontRefs.get(0));
+
+		assertEquals(3, sum.melodic.size());
+		SoundfontCatalog.CfgSummary.PatchDef p0 = sum.melodic.get(0);
+		assertEquals(0, p0.bank);
+		assertEquals(0, p0.program);
+		assertEquals(SoundfontCatalog.KIND_SF2, p0.kind);
+		assertEquals("SC-55.sf2", p0.targetFile);
+		assertEquals(115, p0.amp);
+		assertEquals(0, p0.pan);
+
+		SoundfontCatalog.CfgSummary.PatchDef p1 = sum.melodic.get(1);
+		assertEquals(24, p1.program);
+		assertEquals(SoundfontCatalog.KIND_GUS_PAT, p1.kind);
+		assertEquals("guitar.pat", p1.targetFile);
+		assertEquals(90, p1.amp);
+		assertEquals(64, p1.pan);
+		assertEquals(60, p1.note);
+
+		assertTrue(sum.drumsets.containsKey(0));
+		List<SoundfontCatalog.CfgSummary.PatchDef> kit0 = sum.drumsets.get(0);
+		assertEquals(2, kit0.size());
+		assertEquals(36, kit0.get(0).program);
+		assertEquals(SoundfontCatalog.KIND_SF2, kit0.get(0).kind);
+		assertEquals(36, kit0.get(0).sfKey);
+		assertEquals(38, kit0.get(1).program);
+		assertEquals(SoundfontCatalog.KIND_GUS_PAT, kit0.get(1).kind);
+		assertEquals(127, kit0.get(1).pan);
+	}
+
+	private static byte[] buildSyntheticSf2(Object[]... records) throws Exception {
+		ByteArrayOutputStream phdr = new ByteArrayOutputStream();
+		for (Object[] r : records) {
+			byte[] rec = new byte[38];
+			byte[] nameBytes = ((String) r[0]).getBytes(StandardCharsets.ISO_8859_1);
+			System.arraycopy(nameBytes, 0, rec, 0, Math.min(20, nameBytes.length));
+			int preset = (Integer) r[1];
+			int bank = (Integer) r[2];
+			rec[20] = (byte) (preset & 0xFF);
+			rec[21] = (byte) ((preset >> 8) & 0xFF);
+			rec[22] = (byte) (bank & 0xFF);
+			rec[23] = (byte) ((bank >> 8) & 0xFF);
+			phdr.write(rec);
+		}
+		byte[] phdrBytes = phdr.toByteArray();
+
+		ByteArrayOutputStream pdta = new ByteArrayOutputStream();
+		pdta.write("pdta".getBytes(StandardCharsets.US_ASCII));
+		pdta.write("phdr".getBytes(StandardCharsets.US_ASCII));
+		writeLe32(pdta, phdrBytes.length);
+		pdta.write(phdrBytes);
+		byte[] pdtaBytes = pdta.toByteArray();
+
+		ByteArrayOutputStream sdta = new ByteArrayOutputStream();
+		sdta.write("sdta".getBytes(StandardCharsets.US_ASCII));
+		sdta.write("smpl".getBytes(StandardCharsets.US_ASCII));
+		writeLe32(sdta, 4);
+		sdta.write(new byte[4]);
+		byte[] sdtaBytes = sdta.toByteArray();
+
+		ByteArrayOutputStream body = new ByteArrayOutputStream();
+		body.write("sfbk".getBytes(StandardCharsets.US_ASCII));
+		body.write("LIST".getBytes(StandardCharsets.US_ASCII));
+		writeLe32(body, sdtaBytes.length);
+		body.write(sdtaBytes);
+		body.write("LIST".getBytes(StandardCharsets.US_ASCII));
+		writeLe32(body, pdtaBytes.length);
+		body.write(pdtaBytes);
+		byte[] bodyBytes = body.toByteArray();
+
+		ByteArrayOutputStream riff = new ByteArrayOutputStream();
+		riff.write("RIFF".getBytes(StandardCharsets.US_ASCII));
+		writeLe32(riff, bodyBytes.length);
+		riff.write(bodyBytes);
+		return riff.toByteArray();
+	}
+
+	private static void writeLe32(ByteArrayOutputStream out, int v) {
+		out.write(v & 0xFF);
+		out.write((v >> 8) & 0xFF);
+		out.write((v >> 16) & 0xFF);
+		out.write((v >> 24) & 0xFF);
+	}
+}

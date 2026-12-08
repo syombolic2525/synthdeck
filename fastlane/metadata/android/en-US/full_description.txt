@@ -1,0 +1,10 @@
+SynthDeck is an open-source MIDI, MOD, and audio player built for people who still love customizing their local MIDI collection with their favorite SoundFonts (.sf2 / .sf3) and TiMidity++ .cfg setups.
+
+KEY FEATURES
+• Dual Synthesis Backends: Enhanced TiMidity++ and FluidSynth 2.6.3 with full GUS .cfg bank, drum, amp, and pan mapping parity
+• Storage Access Framework (SAF) Ready: Pick your SoundFont folder once and read huge .sf2 / .sf3 / .cfg files directly in place without copying them into app storage or requesting All Files Access
+• Live Per-Channel Mixer & Swapper: Mute, solo, adjust channel volumes, or hot-swap instruments across every SoundFont and .cfg in your library with optional per-song presets
+• Audio-Synced 60fps Studio Piano Roll: Horizontal scroll or vertical falling mode, 0.2x–2.0x speed control + pinch zoom, and automatic Bluetooth/local audio latency compensation
+• Real-Time Visualizers & Controls: 64-band dual-rate FFT waterfall spectrum, channel velocity meters, live Freeverb trim, DSP presets, tempo & transpose, A–B repeat, lyrics, WAV export, and USB/Bluetooth live MIDI input
+
+An unofficial fork based on TiMidity AE by xperia64, incorporating enhancements from the custom "unko" build of TiMidity++. Many thanks to the original authors for their work.

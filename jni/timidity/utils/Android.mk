@@ -9,7 +9,7 @@ LOCAL_C_INCLUDES += $(LOCAL_PATH)/..
 LOCAL_C_INCLUDES += $(LOCAL_PATH)/../timidity
 LOCAL_C_INCLUDES += $(LOCAL_PATH)/../libarc
 
-LOCAL_CFLAGS = -DHAVE_CONFIG_H
+LOCAL_CFLAGS = -DHAVE_CONFIG_H -O3 -fno-math-errno -fno-trapping-math -fomit-frame-pointer
 
 LOCAL_CPP_EXTENSION := .cpp
 

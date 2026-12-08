@@ -31,6 +31,7 @@ static int acntl(int request, void *arg);
  * the seek position and the ring-buffer fill accounting (audit N10). */
 int64_t position = 0;
 int64_t samples = 0;
+static int64_t samples_flush_base = 0;
 //int samples_helper=0;
 /* export the playback mode */
 #define dpm droid_play_mode
@@ -50,8 +51,9 @@ PlayMode dpm = {
 };
 static int open_output(void)
 {
-	position = 0;
-	samples=0;
+	__atomic_store_n(&position, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&samples, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&samples_flush_base, 0, __ATOMIC_RELAXED);
 	   int include_enc, exclude_enc;
 	include_enc = 0;
 	if(getMono())
@@ -78,15 +80,16 @@ static int open_output(void)
 static int output_data(char* buf, int32 nbytes)
 {
 	//__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "Pushing");
-	position += (int64_t)nbytes;
-	samples += (int64_t)nbytes;
+	__atomic_add_fetch(&position, (int64_t)nbytes, __ATOMIC_RELAXED);
+	__atomic_add_fetch(&samples, (int64_t)nbytes, __ATOMIC_RELAXED);
 	int r = nativePush(buf, nbytes);
 	return r;
 }
 static void close_output(void)
 {
-	position = 0;
-	samples=0;
+	__atomic_store_n(&position, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&samples, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&samples_flush_base, 0, __ATOMIC_RELAXED);
 	//finishAE();
 }
 static int acntl(int request, void *arg)
@@ -94,13 +97,14 @@ static int acntl(int request, void *arg)
 			//char b1[256];
 		//char b2[256];
 	//int i;
-	if(request!=PM_REQ_GETFILLABLE&&request!=PM_REQ_GETFILLED)
+	if(request==PM_REQ_PLAY_END)
 		controller(request);
 	switch(request)
 	{
 	case PM_REQ_PLAY_START:
-		samples=0;
-		position=0;
+		__atomic_store_n(&samples, 0, __ATOMIC_RELAXED);
+		__atomic_store_n(&position, 0, __ATOMIC_RELAXED);
+		__atomic_store_n(&samples_flush_base, 0, __ATOMIC_RELAXED);
 		break;
 	case PM_REQ_GETQSIZ:
 		*((int *)arg) = dpm.rate*4; 
@@ -113,34 +117,50 @@ static int acntl(int request, void *arg)
 		*((int *)arg) = dpm.rate*4;
 		break;
 	case PM_REQ_GETSAMPLES:
-		//*((int *)arg) = getNumber();
 		{
-			int64_t frames = samples / (int64_t)(((dpm.encoding&PE_16BIT)?2:1)*((dpm.encoding&PE_MONO)?1:2));
+			int64_t bps = (int64_t)(((dpm.encoding&PE_16BIT)?2:1)*((dpm.encoding&PE_MONO)?1:2));
+			int64_t sampBytes = __atomic_load_n(&samples, __ATOMIC_RELAXED);
+			int64_t writtenFrames = (bps > 0) ? (sampBytes / bps) : 0;
+			int64_t playedFrames = getPlayedFrames();
+			int64_t frames;
+			if (playedFrames >= 0) {
+				int64_t base = __atomic_load_n(&samples_flush_base, __ATOMIC_RELAXED);
+				frames = playedFrames - base;
+				if (frames > writtenFrames) frames = writtenFrames;
+			} else {
+				frames = writtenFrames;
+			}
 			if (frames > 0x7fffffffLL) frames = 0x7fffffffLL;
 			if (frames < 0) frames = 0;
 			*((int *)arg) = (int)frames;
 		}
 		break;
 	case PM_REQ_DISCARD:
-		samples=0;
-		position=0;
+		__atomic_store_n(&samples, 0, __ATOMIC_RELAXED);
+		__atomic_store_n(&position, 0, __ATOMIC_RELAXED);
+		__atomic_store_n(&samples_flush_base, 0, __ATOMIC_RELAXED);
 		flushIt();
 		break;
 	case PM_REQ_FLUSH:
-		samples=0;
+		{
+			int64_t playedFrames = getPlayedFrames();
+			__atomic_store_n(&samples, 0, __ATOMIC_RELAXED);
+			__atomic_store_n(&samples_flush_base, playedFrames > 0 ? playedFrames : 0, __ATOMIC_RELAXED);
+		}
 		break;
 	case PM_REQ_GETFILLED:
 		{
 			/* aq.c expects PM_REQ_GETFILLED in sample frames, not raw bytes.
-			 * getBuffer() returns -1 while exporting to WAV so aq_flush() does
-			 * not stall waiting for a hardware AudioTrack drain. */
-			int64_t playedBytes = (int64_t)getBuffer();
+			 * getPlayedFrames() returns AudioTrack played frames (compensated
+			 * for flush residuals, DEAD_OBJECT recreation, and mono downmix),
+			 * or -1 while exporting to WAV so aq_flush() does not stall. */
+			int64_t playedFrames = getPlayedFrames();
 			int64_t bps = (int64_t)(((dpm.encoding&PE_16BIT)?2:1)*((dpm.encoding&PE_MONO)?1:2));
+			int64_t pos = __atomic_load_n(&position, __ATOMIC_RELAXED);
 			int64_t filledFrames = 0;
-			if (playedBytes >= 0 && bps > 0) {
-				int64_t filledBytes = position - playedBytes;
-				if (filledBytes > 0)
-					filledFrames = filledBytes / bps;
+			if (playedFrames >= 0 && bps > 0) {
+				int64_t writtenFrames = pos / bps;
+				filledFrames = writtenFrames - playedFrames;
 			}
 			if (filledFrames > 0x7fffffffLL) filledFrames = 0x7fffffffLL;
 			if (filledFrames < 0) filledFrames = 0;
@@ -148,8 +168,9 @@ static int acntl(int request, void *arg)
 		}
 		break;
 	case PM_REQ_PLAY_END:
-		position=0;
-		samples=0;
+		__atomic_store_n(&position, 0, __ATOMIC_RELAXED);
+		__atomic_store_n(&samples, 0, __ATOMIC_RELAXED);
+		__atomic_store_n(&samples_flush_base, 0, __ATOMIC_RELAXED);
 		finishAE();
 		break;
 	}

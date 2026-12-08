@@ -208,7 +208,8 @@ static int32 to_offset(int32 offset);
 static int32 to_rate(int32 diff, int timecent);
 static int32 calc_rate(int32 diff, double msec);
 static double to_msec(int timecent);
-static int32 calc_sustain(int sust_cB);
+static int32 calc_volenv_sustain(int sust_cB);
+static int32 calc_modenv_sustain(int sust_dcent);
 static void convert_volume_envelope(SampleList *vp, LayerTable *tbl);
 static void convert_tremolo(SampleList *vp, LayerTable *tbl);
 static void convert_vibrato(SampleList *vp, LayerTable *tbl);
@@ -217,6 +218,7 @@ static void convert_vibrato(SampleList *vp, LayerTable *tbl);
 
 int opt_sf_close_each_file = SF_CLOSE_EACH_FILE;
 static SFInsts *sfrecs = NULL;
+static SFInsts *override_sfrecs = NULL;
 static SFInsts *current_sfrec = NULL;
 #define def_drum_inst 0
 
@@ -295,14 +297,123 @@ void free_soundfonts()
 	SFInsts *sf, *next;
 	
 	for (sf = sfrecs; sf != NULL; sf = next) {
-		if ((sf->tf != NULL) && (sf->tf->url != NULL))
-			free(sf->tf->url);
-		if (sf->tf != NULL)
-			free(sf->tf);
+		if (sf->tf != NULL) {
+			close_file(sf->tf);
+			sf->tf = NULL;
+		}
 		reuse_mblock(&sf->pool);
 		next = sf->next;
 		free(sf);
 	}
+	sfrecs = NULL;
+	current_sfrec = NULL;
+	free_override_soundfonts();
+}
+
+static SFInsts *find_override_soundfont(const char *sf_file)
+{
+	SFInsts *sf;
+	char *norm = FILENAME_NORMALIZE((char *)sf_file);
+	for (sf = override_sfrecs; sf != NULL; sf = sf->next) {
+		if (sf->fname != NULL && strcmp(sf->fname, norm) == 0)
+			return sf;
+	}
+	return NULL;
+}
+
+static void init_override_sf(SFInsts *rec)
+{
+	SFInfo sfinfo;
+	SFInsts *saved_cur;
+	int i;
+
+	ctl->cmsg(CMSG_INFO, VERB_NOISY, "Init override soundfont `%s'",
+		  FILENAME_REDUCED(rec->fname));
+
+	if ((rec->tf = open_file(rec->fname, 1, OF_VERBOSE)) == NULL) {
+		ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
+			  "Can't open override soundfont file %s",
+			  FILENAME_REDUCED(rec->fname));
+		end_soundfont(rec);
+		return;
+	}
+
+	if (load_soundfont(&sfinfo, rec->tf)) {
+		end_soundfont(rec);
+		return;
+	}
+
+	correct_samples(&sfinfo);
+	saved_cur = current_sfrec;
+	current_sfrec = rec;
+	for (i = 0; i < sfinfo.npresets; i++) {
+		load_font(&sfinfo, i);
+	}
+	current_sfrec = saved_cur;
+
+	rec->version = sfinfo.version;
+	rec->minorversion = sfinfo.minorversion;
+	rec->samplepos = sfinfo.samplepos;
+	rec->samplesize = sfinfo.samplesize;
+	rec->inst_namebuf =
+	    (char **)SFMalloc(rec, sfinfo.npresets * sizeof(char *));
+	for (i = 0; i < sfinfo.npresets; i++)
+	    rec->inst_namebuf[i] =
+		(char *)SFStrdup(rec, sfinfo.preset[i].hdr.name);
+	free_soundfont(&sfinfo);
+
+	if (!opt_sf_close_each_file) {
+		if (!IS_URL_SEEK_SAFE(rec->tf->url)) {
+			close_file(rec->tf);
+			rec->tf = NULL;
+		}
+	} else {
+		close_file(rec->tf);
+		rec->tf = NULL;
+	}
+}
+
+Instrument *load_override_soundfont_inst(const char *sf_file, int bank, int preset, int keynote)
+{
+	SFInsts *sf;
+	if (sf_file == NULL || sf_file[0] == '\0')
+		return NULL;
+	if ((sf = find_override_soundfont(sf_file)) != NULL)
+		return try_load_soundfont(sf, -1, bank, preset, keynote);
+	if ((sf = find_soundfont((char *)sf_file)) != NULL)
+		return try_load_soundfont(sf, -1, bank, preset, keynote);
+	sf = (SFInsts *)safe_malloc(sizeof(SFInsts));
+	memset(sf, 0, sizeof(SFInsts));
+	init_mblock(&sf->pool);
+	sf->fname = SFStrdup(sf, FILENAME_NORMALIZE((char *)sf_file));
+	sf->def_order = DEFAULT_SOUNDFONT_ORDER;
+	sf->amptune = 1.0;
+	sf->next = override_sfrecs;
+	override_sfrecs = sf;
+	init_override_sf(sf);
+	if (sf->fname == NULL)
+		return NULL;
+	return try_load_soundfont(sf, -1, bank, preset, keynote);
+}
+
+void free_override_soundfonts(void)
+{
+	SFInsts *sf, *next;
+	for (sf = override_sfrecs; sf != NULL; sf = next) {
+		if (sf->tf != NULL) {
+			close_file(sf->tf);
+			sf->tf = NULL;
+		}
+		reuse_mblock(&sf->pool);
+		next = sf->next;
+		free(sf);
+	}
+	override_sfrecs = NULL;
+}
+
+int has_current_soundfont(void)
+{
+	return current_sfrec != NULL;
 }
 
 char *soundfont_preset_name(int bank, int preset, int keynote,
@@ -404,6 +515,8 @@ void init_load_soundfont(void)
 
 static void end_soundfont(SFInsts *rec)
 {
+	if (current_sfrec == rec)
+		current_sfrec = NULL;
 	if (rec->tf) {
 		close_file(rec->tf);
 		rec->tf = NULL;
@@ -522,10 +635,12 @@ static FLOAT_T calc_volume(LayerTable *tbl)
     if(!tbl->set[SF_initAtten] || (int)tbl->val[SF_initAtten] == 0)
 	return (FLOAT_T)1.0;
 
-	v = (int)tbl->val[SF_initAtten];
+    v = (int)tbl->val[SF_initAtten];
     if(v < 0) {v = 0;}
-    else if(v > 960) {v = 960;}
-	return cb_to_amp_table[v];
+    else if(v > 1440) {v = 1440;}
+    if(v <= 960)
+	return (FLOAT_T)cb_to_amp_table[v];
+    return (FLOAT_T)pow(2.0, -(double)v / 160.0);
 }
 
 /* convert from 16bit value to fractional offset (15.15) */
@@ -581,15 +696,25 @@ static double to_msec(int timecent)
 }
 
 /*
- * Sustain level
- * sf: centibels
- * parm: 0x7f - sustain_level(dB) * 0.75
+ * VolEnv Sustain level
+ * sf: centibels [0, 960] matching sb_vol_table dynamic range
  */
-static int32 calc_sustain(int sust_cB)
+static int32 calc_volenv_sustain(int sust_cB)
 {
 	if(sust_cB <= 0) {return 65533;}
-	else if(sust_cB >= 1000) {return 0;}
-	else {return (1000 - sust_cB) * 65533 / 1000;}
+	else if(sust_cB >= 960) {return 0;}
+	else {return (960 - sust_cB) * 65533 / 960;}
+}
+
+/*
+ * ModEnv Sustain level
+ * sf: 0.1 per cent [0, 1000]
+ */
+static int32 calc_modenv_sustain(int sust_dcent)
+{
+	if(sust_dcent <= 0) {return 65533;}
+	else if(sust_dcent >= 1000) {return 0;}
+	else {return (1000 - sust_dcent) * 65533 / 1000;}
 }
 
 static Instrument *load_from_file(SFInsts *rec, InstList *ip)
@@ -645,7 +770,9 @@ static Instrument *load_from_file(SFInsts *rec, InstList *ip)
 		    {
 			if(s->data == NULL)
 			    break;
-			if(sp->start == sps->start)
+			if(sp->start == sps->start &&
+			   sp->len <= sps->len &&
+			   sample->data_length <= s->data_length)
 			{
 			    if(antialiasing_allowed)
 			    {
@@ -668,7 +795,9 @@ static Instrument *load_from_file(SFInsts *rec, InstList *ip)
 		    }
 		}
 
-		sample->data = (sample_t *)safe_large_malloc(sp->len + 2 * 3);
+		len = sp->len / 2;
+		sample->data = (sample_t *)safe_large_malloc((len + 128) * sizeof(sample_t));
+		memset(sample->data, 0, (len + 128) * sizeof(sample_t));
 		sample->data_alloced = 1;
 
 		tf_seek(rec->tf, sp->start, SEEK_SET);
@@ -682,9 +811,8 @@ static Instrument *load_from_file(SFInsts *rec, InstList *ip)
 			*tmp++ = s;
 		}
 #endif
-		/* set a small blank loop at the tail for avoiding abnormal loop. */
-		len = sp->len / 2;
-		sample->data[len] = sample->data[len + 1] = sample->data[len + 2] = 0;
+		/* zero-pad 128 samples at the tail to avoid abnormal loop / resampler over-reads. */
+		memset(&sample->data[len], 0, 128 * sizeof(sample_t));
 
 		if (antialiasing_allowed)
 		    antialiasing((int16 *)sample->data,
@@ -1255,8 +1383,8 @@ static void set_sample_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 	+ tbl->val[SF_endAddrs]
 	+ sp->endsample - vp->start;
 
-	vp->start = abs(vp->start);
-	vp->len = abs(vp->len);
+	if (vp->start < 0) vp->start = 0;
+	if (vp->len < 0) vp->len = 0;
 
     /* set loop position */
     vp->v.loop_start = (tbl->val[SF_startloopAddrsHi] << 15)
@@ -1296,21 +1424,31 @@ static void set_sample_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 #endif /* SF_SUPPRESS_ENVELOPE */
 	set_envelope_parameters(vp);
 
-    if(tbl->val[SF_sampleFlags] == 1 || tbl->val[SF_sampleFlags] == 3)
+    switch(tbl->val[SF_sampleFlags])
     {
-		/* looping */
-		vp->v.modes |= MODES_LOOPING | MODES_SUSTAIN;
-		if(tbl->val[SF_sampleFlags] == 3)
-			vp->v.data_length = vp->v.loop_end; /* strip the tail */
-	}
-    else
-    {
+	default:
+	case 0: /* no looping */
+	case 2: /* unused, no looping */
 		/* set a small blank loop at the tail for avoiding abnormal loop. */
 		vp->v.loop_start = vp->len;
 		vp->v.loop_end = vp->len + 1;
+		break;
+	case 1: /* looping */
+		vp->v.modes |= MODES_LOOPING | MODES_SUSTAIN;
+		vp->v.data_length = vp->v.loop_end; /* strip the tail */
+		break;
+	case 3: /* looping, release sample */
+		vp->v.modes |= MODES_LOOPING | MODES_SUSTAIN | MODES_RELEASE;
+		break;
     }
 
-    /* convert to fractional samples */
+    /* convert to fractional samples without overflowing 32-bit splen_t */
+    {
+	splen_t max_splen = ((splen_t)1 << (32 - FRACTION_BITS)) - 1;
+	if (vp->v.data_length > max_splen) vp->v.data_length = max_splen;
+	if (vp->v.loop_end > max_splen) vp->v.loop_end = max_splen;
+	if (vp->v.loop_start > vp->v.loop_end) vp->v.loop_start = vp->v.loop_end;
+    }
     vp->v.data_length <<= FRACTION_BITS;
     vp->v.loop_start <<= FRACTION_BITS;
     vp->v.loop_end <<= FRACTION_BITS;
@@ -1419,7 +1557,7 @@ static void set_init_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 		else if(val > 500)
 		vp->v.panning = 127;
 		else
-		vp->v.panning = (int8)((val + 500) * 127 / 1000);
+		vp->v.panning = (int8)(((val + 500) * 127 + 500) / 1000);
 	} else if(sample->sampletype == SF_SAMPLETYPE_RIGHT) {	/* rightSample = 2 */
 		vp->v.panning = 127;
 	} else if(sample->sampletype == SF_SAMPLETYPE_LEFT) {	/* leftSample = 4 */
@@ -1452,23 +1590,31 @@ static void set_init_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
     vp->cutoff_freq = 0;
     if((int)tbl->val[SF_initialFilterFc] < 0)
 	tbl->set[SF_initialFilterFc] = tbl->val[SF_initialFilterFc] = 0;
-    if(current_sfrec->def_cutoff_allowed && tbl->set[SF_initialFilterFc]
-		&& (int)tbl->val[SF_initialFilterFc] >= 1500 && (int)tbl->val[SF_initialFilterFc] <= 13500)
+    if(current_sfrec->def_cutoff_allowed)
     {
-    val = (int)tbl->val[SF_initialFilterFc];
-	val = abscent_to_Hz(val);
+	if(tbl->set[SF_initialFilterFc])
+	{
+	    val = (int)tbl->val[SF_initialFilterFc];
+	    if(val < 1500) {val = 1500;}
+	    else if(val > 13500) {val = 13500;}
+	    val = abscent_to_Hz(val);
 
 #ifndef CFG_FOR_SF
-	if(!opt_modulation_envelope) {
+	    if(!opt_modulation_envelope) {
 		if(tbl->set[SF_env1ToFilterFc] && (int)tbl->val[SF_env1ToFilterFc] > 0)
 		{
 			val *= pow(2.0,(double)tbl->val[SF_env1ToFilterFc] / 1200.0f);
 			if(val > 20000) {val = 20000;}
 		}
-	}
+	    }
 #endif
 
-	vp->cutoff_freq = val;
+	    vp->cutoff_freq = val;
+	} else if ((tbl->set[SF_initialFilterQ] && (int)tbl->val[SF_initialFilterQ] != 0) ||
+		   (tbl->set[SF_env1ToFilterFc] && (int)tbl->val[SF_env1ToFilterFc] != 0) ||
+		   (tbl->set[SF_lfo1ToFilterFc] && (int)tbl->val[SF_lfo1ToFilterFc] != 0)) {
+	    vp->cutoff_freq = abscent_to_Hz(13500);
+	}
     }
 	vp->v.cutoff_freq = vp->cutoff_freq;
 
@@ -1509,7 +1655,6 @@ static int abscent_to_Hz(int abscents)
 static void set_rootkey(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 {
 	SFSampleInfo *sp = &sf->sample[tbl->val[SF_sampleId]];
-	int temp;
 	
 	/* scale factor */
 	vp->v.scale_factor = 1024 * (double) tbl->val[SF_scaleTuning] / 100 + 0.5;
@@ -1541,10 +1686,6 @@ static void set_rootkey(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 			(tbl->set[SF_lfo1ToFilterFc]) ? tbl->val[SF_lfo1ToFilterFc] : 0;
 	vp->v.modenv_to_pitch =
 			(tbl->set[SF_env1ToPitch]) ? tbl->val[SF_env1ToPitch] : 0;
-	/* correct tune with the sustain level of modulation envelope */
-	temp = vp->v.modenv_to_pitch
-			* (double) (1000 - tbl->val[SF_sustainEnv1]) / 1000 + 0.5;
-	vp->tune += temp, vp->v.modenv_to_pitch -= temp;
 	vp->v.modenv_to_fc =
 			(tbl->set[SF_env1ToFilterFc]) ? tbl->val[SF_env1ToFilterFc] : 0;
 }
@@ -1585,8 +1726,8 @@ static void convert_volume_envelope(SampleList *vp, LayerTable *tbl)
 {
     vp->attack  = to_rate(65535, tbl->val[SF_attackEnv2]);
     vp->hold    = to_rate(1, tbl->val[SF_holdEnv2]);
-    vp->sustain = calc_sustain(tbl->val[SF_sustainEnv2]);
-    vp->decay   = to_rate(65533 - vp->sustain, tbl->val[SF_decayEnv2]);
+    vp->sustain = calc_volenv_sustain(tbl->set[SF_sustainEnv2] ? tbl->val[SF_sustainEnv2] : 0);
+    vp->decay   = to_rate(65533, tbl->val[SF_decayEnv2]);
     if(modify_release) /* Pseudo Reverb */
 	vp->release = calc_rate(65535, modify_release);
     else
@@ -1597,8 +1738,8 @@ static void convert_volume_envelope(SampleList *vp, LayerTable *tbl)
 	/* convert modulation envelope */
     vp->modattack  = to_rate(65535, tbl->val[SF_attackEnv1]);
     vp->modhold    = to_rate(1, tbl->val[SF_holdEnv1]);
-    vp->modsustain = calc_sustain(tbl->val[SF_sustainEnv1]);
-    vp->moddecay   = to_rate(65533 - vp->modsustain, tbl->val[SF_decayEnv1]);
+    vp->modsustain = calc_modenv_sustain(tbl->set[SF_sustainEnv1] ? tbl->val[SF_sustainEnv1] : 0);
+    vp->moddecay   = to_rate(65533, tbl->val[SF_decayEnv1]);
     if(modify_release) /* Pseudo Reverb */
 	vp->modrelease = calc_rate(65535, modify_release);
     else
@@ -1620,24 +1761,26 @@ static void convert_tremolo(SampleList *vp, LayerTable *tbl)
     int32 freq;
 	double level;
 
-    if(!tbl->set[SF_lfo1ToVolume])
+    if((!tbl->set[SF_lfo1ToVolume] || tbl->val[SF_lfo1ToVolume] == 0)
+       && (!tbl->set[SF_lfo1ToPitch] || tbl->val[SF_lfo1ToPitch] == 0)
+       && (!tbl->set[SF_lfo1ToFilterFc] || tbl->val[SF_lfo1ToFilterFc] == 0))
 	return;
 
-    level = pow(10.0, (double)abs(tbl->val[SF_lfo1ToVolume]) / -200.0);
-    vp->v.tremolo_depth = 256 * (1.0 - level);
-	if((int)tbl->val[SF_lfo1ToVolume] < 0) {vp->v.tremolo_depth = -vp->v.tremolo_depth;}
-
-    /* frequency in mHz */
-    if(!tbl->set[SF_freqLfo1])
-	freq = 0;
-    else
+    if(tbl->set[SF_lfo1ToVolume] && tbl->val[SF_lfo1ToVolume] != 0)
     {
-	freq = (int)tbl->val[SF_freqLfo1];
-	freq = TO_MHZ(freq);
+	level = pow(10.0, (double)abs(tbl->val[SF_lfo1ToVolume]) / -200.0);
+	vp->v.tremolo_depth = 256 * (1.0 - level);
+	if((int)tbl->val[SF_lfo1ToVolume] < 0) {vp->v.tremolo_depth = -vp->v.tremolo_depth;}
     }
 
+    /* frequency in mHz */
+    freq = !tbl->set[SF_freqLfo1] ? 8176 : TO_MHZ((int)tbl->val[SF_freqLfo1]);
+    if(freq < 1) {freq = 1;}
+
     /* convert mHz to sine table increment; 1024<<rate_shift=1wave */
-    vp->v.tremolo_phase_increment = ((play_mode->rate / 1000 * freq) >> RATE_SHIFT) / control_ratio;
+    vp->v.tremolo_phase_increment = (int32)((double)((SINE_CYCLE_LENGTH * control_ratio) << RATE_SHIFT)
+					    * (double)freq / (1000.0 * (double)play_mode->rate));
+    if(vp->v.tremolo_phase_increment < 1) {vp->v.tremolo_phase_increment = 1;}
     vp->v.tremolo_delay = play_mode->rate * 
 		to_msec(tbl->val[SF_delayLfo1]) * 0.001;
 }
@@ -1652,7 +1795,7 @@ static void convert_vibrato(SampleList *vp, LayerTable *tbl)
 {
     int32 shift, freq;
 
-    if(!tbl->set[SF_lfo2ToPitch]) {
+    if(!tbl->set[SF_lfo2ToPitch] || tbl->val[SF_lfo2ToPitch] == 0) {
 		vp->v.vibrato_control_ratio = 0;
 		return;
 	}
@@ -1663,20 +1806,18 @@ static void convert_vibrato(SampleList *vp, LayerTable *tbl)
     shift = shift * 256 / 400;
 	if(shift > 255) {shift = 255;}
     else if(shift < -255) {shift = -255;}
+    if(shift == 0) {
+		shift = ((int)tbl->val[SF_lfo2ToPitch] > 0) ? 1 : -1;
+	}
     vp->v.vibrato_depth = (int16)shift;
 
     /* frequency in mHz */
-    if(!tbl->set[SF_freqLfo2])
-	freq = 0;
-    else
-    {
-	freq = (int)tbl->val[SF_freqLfo2];
-	freq = TO_MHZ(freq);
-	if(freq == 0) {freq = 1;}
-	/* convert mHz to control ratio */
-	vp->v.vibrato_control_ratio = (1000 * play_mode->rate) /
+    freq = !tbl->set[SF_freqLfo2] ? 8176 : TO_MHZ((int)tbl->val[SF_freqLfo2]);
+    if(freq < 1) {freq = 1;}
+    /* convert mHz to control ratio */
+    vp->v.vibrato_control_ratio = (1000 * play_mode->rate) /
 			(freq * 2 * VIBRATO_SAMPLE_INCREMENTS);
-    }
+    if(vp->v.vibrato_control_ratio < 1) {vp->v.vibrato_control_ratio = 1;}
 
     vp->v.vibrato_delay = play_mode->rate * 
 		to_msec(tbl->val[SF_delayLfo2]) * 0.001;
@@ -2023,7 +2164,7 @@ int main(int argc, char **argv)
 	#if CFG_FOR_SF_SUPPORT_FFT
 	memset(fft_range, 0, sizeof fft_range);
 	#endif
-	while(argc > 0 && argv[0][0] == '-' && isalpha(argv[0][1])) {
+	while(argc > 0 && argv[0][0] == '-' && isalpha((unsigned char)argv[0][1])) {
 		int opt_switch = 1;
 		if(argv[0][2] == '\0')
 			opt_switch = 1;

@@ -7,9 +7,11 @@
  ******************************************************************************/
 package com.xperia64.timidityae.gui.dialogs;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CompoundButton;
@@ -38,7 +40,7 @@ class SoundfontAdapter extends RecyclerView.Adapter<SoundfontAdapter.VH> {
 
 		void onEnabledChanged(int position, boolean enabled);
 
-		void onGripLongPress(VH holder);
+		void onGripTouch(VH holder);
 	}
 
 	static class VH extends RecyclerView.ViewHolder {
@@ -70,12 +72,15 @@ class SoundfontAdapter extends RecyclerView.Adapter<SoundfontAdapter.VH> {
 		return new VH(LayoutInflater.from(context).inflate(R.layout.row_check, parent, false));
 	}
 
+	@SuppressLint("ClickableViewAccessibility")
 	@Override
 	public void onBindViewHolder(@NonNull final VH holder, int position) {
 		String item = items.get(position);
 		// Entries may be SAF document URIs, so ask the vault for a friendly
 		// display name instead of cutting at the last path separator.
 		holder.name.setText(item == null ? "" : SoundfontVault.prettyName(context, item));
+		holder.name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,
+				com.xperia64.timidityae.util.SettingsStorage.getListFontSizeSp(context));
 		holder.toggle.setOnCheckedChangeListener(null);
 		holder.toggle.setChecked(item != null && !item.startsWith("#"));
 		holder.toggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
@@ -100,7 +105,7 @@ class SoundfontAdapter extends RecyclerView.Adapter<SoundfontAdapter.VH> {
 				int p = holder.getBindingAdapterPosition();
 				if (p == RecyclerView.NO_POSITION) return false;
 				v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-				listener.onGripLongPress(holder);
+				listener.onGripTouch(holder);
 				return true;
 			}
 		});

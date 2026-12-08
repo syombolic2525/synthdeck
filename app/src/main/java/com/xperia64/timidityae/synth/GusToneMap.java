@@ -15,12 +15,16 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * GUS/timidity {@code %font} element map, used to give the FluidSynth backend
- * the same bank and program resolution TiMidity++ applies to a user config.
+ * the same bank, program, amplification, pan, drum keynote, and SoundFont
+ * isolation TiMidity++ applies to a user config.
  *
  * <p>TiMidity reads a MIDI file in GS mode: the tone bank is the MIDI bank
  * MSB (CC0) and the bank LSB (CC32) only selects a variation map, so a file
@@ -34,19 +38,51 @@ import java.util.Set;
  * <p>Only the {@code %font} form is mapped; {@code %sample} and GUS patch
  * elements are sample references FluidSynth cannot load anyway, and
  * {@code soundfont} lines only load a font (their presets stay reachable
- * through the default bank). The optional keynote argument is parsed for
- * completeness but not applied: FluidSynth picks the sample zone from the
- * played note instead, and the configs in the wild (including the reference
- * ESFM.cfg) use keynote == note.</p>
+ * through the default bank). For drum {@code %font} entries, an optional
+ * fourth numeric {@code font_keynote} argument is preserved in {@code sfKey}
+ * so native playback triggers the exact SoundFont key.</p>
  */
 public final class GusToneMap {
 
 	private static final String TAG = "GusToneMap";
 
-	/** One melodic mapping: tone bank, program, SF2 bank, SF2 preset. */
-	private final List<int[]> melodic = new ArrayList<>();
-	/** One drum mapping: drumset, note, SF2 bank, SF2 preset. */
-	private final List<int[]> drums = new ArrayList<>();
+	/** Width of the legacy 4-int native entry tuple. */
+	private static final int LEGACY_STRIDE = 4;
+	/** Width of the full 8-int native entry tuple with sfontId, amp, pan, sfKey. */
+	public static final int ENTRY_STRIDE = 8;
+
+	/** Parsed {@code %font} directive entry. */
+	public static final class Mapping {
+		public final int bank;
+		public final int element;
+		public final int sfBank;
+		public final int sfPreset;
+		public final int amp;
+		public final int pan;
+		public final int sfKey;
+		public final File sfFile;
+
+		Mapping(int bank, int element, int sfBank, int sfPreset, int amp, int pan, int sfKey, File sfFile) {
+			this.bank = bank;
+			this.element = element;
+			this.sfBank = sfBank;
+			this.sfPreset = sfPreset;
+			this.amp = amp;
+			this.pan = pan;
+			this.sfKey = sfKey;
+			this.sfFile = sfFile;
+		}
+	}
+
+	private static final class ParseState {
+		final List<File> searchDirs = new ArrayList<>();
+		int progbase = 0;
+	}
+
+	/** Melodic mappings (tone bank, program -> SF2 preset + attributes). */
+	private final List<Mapping> melodic = new ArrayList<>();
+	/** Drum mappings (drumset, note -> SF2 preset + attributes). */
+	private final List<Mapping> drums = new ArrayList<>();
 
 	private boolean mapped;
 
@@ -56,7 +92,7 @@ public final class GusToneMap {
 	/** Parses a config, following {@code source}/{@code trysource} once. */
 	public static GusToneMap parse(File cfg) {
 		GusToneMap map = new GusToneMap();
-		if (cfg != null) map.collect(cfg, 0, new HashSet<String>());
+		if (cfg != null) map.collect(cfg, 0, new HashSet<String>(), new ParseState());
 		return map;
 	}
 
@@ -69,22 +105,78 @@ public final class GusToneMap {
 		return mapped;
 	}
 
-	/** Flat {toneBank, program, sfBank, sfPreset} table for the native side. */
+	/** Flat {toneBank, program, sfBank, sfPreset} table. */
 	public int[] melodicTable() {
-		return flatten(melodic, 4);
+		return flattenLegacy(melodic);
 	}
 
-	/** Flat {drumset, note, sfBank, sfPreset} table for the native side. */
+	/** Flat {drumset, note, sfBank, sfPreset} table. */
 	public int[] drumTable() {
-		return flatten(drums, 4);
+		return flattenLegacy(drums);
 	}
 
-	private static int[] flatten(List<int[]> entries, int width) {
-		int[] out = new int[entries.size() * width];
+	/** Flat {toneBank, program, sfBank, sfPreset, sfontId, amp, pan, sfKey} table for native playback. */
+	public int[] melodicTable(Map<String, Integer> sfontIds) {
+		return flattenWithSfont(melodic, sfontIds);
+	}
+
+	/** Flat {drumset, note, sfBank, sfPreset, sfontId, amp, pan, sfKey} table for native playback. */
+	public int[] drumTable(Map<String, Integer> sfontIds) {
+		return flattenWithSfont(drums, sfontIds);
+	}
+
+	/** Highest {@code amp=} value across all parsed entries (at least 100). */
+	public int maxAmp() {
+		int max = 100;
+		for (Mapping m : melodic) {
+			if (m.amp > max) max = m.amp;
+		}
+		for (Mapping m : drums) {
+			if (m.amp > max) max = m.amp;
+		}
+		return max;
+	}
+
+	private static int[] flattenLegacy(List<Mapping> entries) {
+		int[] out = new int[entries.size() * LEGACY_STRIDE];
 		for (int i = 0; i < entries.size(); i++) {
-			System.arraycopy(entries.get(i), 0, out, i * width, width);
+			Mapping m = entries.get(i);
+			int off = i * LEGACY_STRIDE;
+			out[off] = m.bank;
+			out[off + 1] = m.element;
+			out[off + 2] = m.sfBank;
+			out[off + 3] = m.sfPreset;
 		}
 		return out;
+	}
+
+	private static int[] flattenWithSfont(List<Mapping> entries, Map<String, Integer> sfontIds) {
+		int[] out = new int[entries.size() * ENTRY_STRIDE];
+		for (int i = 0; i < entries.size(); i++) {
+			Mapping m = entries.get(i);
+			int off = i * ENTRY_STRIDE;
+			out[off] = m.bank;
+			out[off + 1] = m.element;
+			out[off + 2] = m.sfBank;
+			out[off + 3] = m.sfPreset;
+			out[off + 4] = resolveSfontId(m.sfFile, sfontIds);
+			out[off + 5] = m.amp;
+			out[off + 6] = m.pan;
+			out[off + 7] = m.sfKey;
+		}
+		return out;
+	}
+
+	private static int resolveSfontId(File sfFile, Map<String, Integer> sfontIds) {
+		if (sfFile == null || sfontIds == null || sfontIds.isEmpty()) return -1;
+		Integer direct = sfontIds.get(sfFile.getAbsolutePath());
+		if (direct != null) return direct;
+		try {
+			Integer canon = sfontIds.get(sfFile.getCanonicalPath());
+			if (canon != null) return canon;
+		} catch (Exception ignored) {
+		}
+		return -1;
 	}
 
 	/**
@@ -94,102 +186,364 @@ public final class GusToneMap {
 	 * @return {sfBank, sfPreset} or null when nothing is mapped.
 	 */
 	public int[] melodic(int toneBank, int program) {
-		int[] hit = find(melodic, 0, toneBank, 1, program);
-		if (hit == null && toneBank != 0) hit = find(melodic, 0, 0, 1, program);
-		return hit == null ? null : new int[]{hit[2], hit[3]};
+		Mapping hit = melodicEntry(toneBank, program);
+		return hit == null ? null : new int[]{hit.sfBank, hit.sfPreset};
+	}
+
+	/** Resolves a melodic mapping including amp, pan, and sfFile. */
+	public Mapping melodicEntry(int toneBank, int program) {
+		Mapping hit = find(melodic, toneBank, program);
+		if (hit == null && toneBank != 0) hit = find(melodic, 0, program);
+		return hit;
 	}
 
 	/** Same fallback for drums: unknown drumset falls back to drumset 0. */
 	public int[] drum(int drumset, int note) {
-		int[] hit = find(drums, 0, drumset, 1, note);
-		if (hit == null && drumset != 0) hit = find(drums, 0, 0, 1, note);
-		return hit == null ? null : new int[]{hit[2], hit[3]};
+		Mapping hit = drumEntry(drumset, note);
+		return hit == null ? null : new int[]{hit.sfBank, hit.sfPreset};
 	}
 
-	private static int[] find(List<int[]> entries, int ka, int va, int kb, int vb) {
-		for (int[] e : entries) {
-			if (e[ka] == va && e[kb] == vb) return e;
+	/** Resolves a drum mapping including amp, pan, and sfFile. */
+	public Mapping drumEntry(int drumset, int note) {
+		Mapping hit = find(drums, drumset, note);
+		if (hit == null && drumset != 0) hit = find(drums, 0, note);
+		return hit;
+	}
+
+	/* Last-wins lookup matching TiMidity++ override semantics. */
+	private static Mapping find(List<Mapping> entries, int bank, int element) {
+		for (int i = entries.size() - 1; i >= 0; i--) {
+			Mapping e = entries.get(i);
+			if (e.bank == bank && e.element == element) return e;
 		}
 		return null;
 	}
 
-	private void collect(File cfg, int depth, Set<String> seen) {
+	private void collect(File cfg, int depth, Set<String> seen, ParseState state) {
 		if (cfg == null || depth > 8 || !cfg.isFile()) return;
-		String key;
-		try {
-			key = cfg.getCanonicalPath();
-		} catch (Exception e) {
-			key = cfg.getAbsolutePath();
-		}
-		if (!seen.add(key)) return;
-		String text = readText(cfg);
+		if (!seen.add(canonicalKey(cfg))) return;
+		String text = readCfgText(cfg);
 		if (text == null) return;
 		File base = cfg.getParentFile();
-		List<File> searchDirs = new ArrayList<>();
-		if (base != null) searchDirs.add(base);
+		File canonicalBase = canonicalParent(cfg);
 		int bank = 0;
 		boolean drumSection = false;
 		for (String raw : text.split("\r?\n")) {
-			String line = raw;
-			int hash = line.indexOf('#');
-			if (hash >= 0) line = line.substring(0, hash);
+			String extBody = stripExtensionPrefix(raw);
+			if (extBody != null) {
+				String[] extTok = tokenize(stripComment(extBody));
+				if (extTok.length > 1 && isNumber(extTok[1])) {
+					if ("copydrumset".equals(extTok[0])) {
+						int src = Integer.parseInt(extTok[1]);
+						if (src >= 0 && src <= 127) {
+							copySectionEntries(drums, src, drumSection ? drums : melodic, bank);
+						}
+					} else if ("copybank".equals(extTok[0])) {
+						int src = Integer.parseInt(extTok[1]);
+						if (src >= 0 && src <= 127) {
+							copySectionEntries(melodic, src, drumSection ? drums : melodic, bank);
+						}
+					}
+				}
+				continue;
+			}
+			String line = stripComment(raw);
 			String[] tok = tokenize(line);
 			if (tok.length == 0) continue;
 			if ("dir".equals(tok[0])) {
-				if (tok.length > 1) {
-					File d = resolve(base, tok[1]);
-					if (d.isDirectory()) searchDirs.add(0, d);
+				for (int i = 1; i < tok.length; i++) {
+					File d = resolveCfgDir(state.searchDirs, base, canonicalBase, tok[i]);
+					if (d != null && d.isDirectory()) state.searchDirs.add(0, d);
+				}
+				continue;
+			}
+			if ("progbase".equals(tok[0])) {
+				if (tok.length > 1 && isNumber(tok[1])) {
+					state.progbase = Integer.parseInt(tok[1]);
 				}
 				continue;
 			}
 			if ("bank".equals(tok[0]) || "drumset".equals(tok[0])) {
-				if (tok.length > 1 && isNumber(tok[1])) {
-					bank = Integer.parseInt(tok[1]);
-					drumSection = "drumset".equals(tok[0]);
+				boolean isDrum = "drumset".equals(tok[0]);
+				int argIdx = 1;
+				if (argIdx < tok.length && !isNumber(tok[argIdx])) {
+					// Skip optional mapid (e.g. "sc88pro", "gm2", "gs", "xg")
+					argIdx++;
+				}
+				if (argIdx < tok.length && isNumber(tok[argIdx])) {
+					int parsedBank = Integer.parseInt(tok[argIdx]);
+					if (isDrum) parsedBank -= state.progbase;
+					if (parsedBank >= 0 && parsedBank <= 127) {
+						if (argIdx + 1 == tok.length) {
+							bank = parsedBank;
+							drumSection = isDrum;
+						} else {
+							addFontMapping(tok, argIdx + 1, parsedBank, isDrum,
+									state.progbase, state.searchDirs, base, canonicalBase);
+						}
+					}
 				}
 				continue;
 			}
 			if ("source".equals(tok[0]) || "trysource".equals(tok[0])) {
-				if (tok.length > 1) {
-					File sub = resolveInDirs(searchDirs, base, tok[1]);
-					collect(sub, depth + 1, seen);
+				for (int i = 1; i < tok.length; i++) {
+					File sub = resolveCfgFile(state.searchDirs, base, canonicalBase, tok[i]);
+					collect(sub, depth + 1, seen, state);
 				}
 				continue;
 			}
-			int at = isNumber(tok[0]) ? 1 : 0;
-			if (at + 3 >= tok.length) continue;
-			if (!"%font".equals(tok[at])) continue;
-			int element = at == 1 ? Integer.parseInt(tok[0]) : -1;
-			if (element < 0) continue;
-			if (!isNumber(tok[at + 2]) || !isNumber(tok[at + 3])) continue;
-			int sfBank = Integer.parseInt(tok[at + 2]);
-			int sfPreset = Integer.parseInt(tok[at + 3]);
-			if (drumSection || sfBank == 128) {
-				drums.add(new int[]{bank, element, sfBank, sfPreset});
-			} else {
-				melodic.add(new int[]{bank, element, sfBank, sfPreset});
+			addFontMapping(tok, 0, bank, drumSection,
+					state.progbase, state.searchDirs, base, canonicalBase);
+		}
+	}
+
+	private void copySectionEntries(List<Mapping> srcList, int srcBank, List<Mapping> dstList, int dstBank) {
+		if (srcList == dstList && srcBank == dstBank) return;
+		Map<Integer, Mapping> effective = new LinkedHashMap<>();
+		for (Mapping m : srcList) {
+			if (m.bank == srcBank) {
+				effective.put(m.element, m);
 			}
-			mapped = true;
+		}
+		for (Mapping m : effective.values()) {
+			dstList.add(new Mapping(dstBank, m.element, m.sfBank, m.sfPreset, m.amp, m.pan, m.sfKey, m.sfFile));
+		}
+		if (!effective.isEmpty()) mapped = true;
+	}
+
+	private void addFontMapping(String[] tok, int elemIdx, int targetBank, boolean targetIsDrum,
+								int progbase, List<File> searchDirs, File base, File canonicalBase) {
+		if (elemIdx + 4 >= tok.length) return;
+		if (!"%font".equals(tok[elemIdx + 1])) return;
+		if (!isNumber(tok[elemIdx]) || !isNumber(tok[elemIdx + 3]) || !isNumber(tok[elemIdx + 4])) return;
+		int element = Integer.parseInt(tok[elemIdx]);
+		if (!targetIsDrum) {
+			element -= progbase;
+		}
+		if (element < 0 || element > 127) return;
+		int sfBank = Integer.parseInt(tok[elemIdx + 3]);
+		int sfPreset = Integer.parseInt(tok[elemIdx + 4]);
+		File sfFile = resolveCfgFile(searchDirs, base, canonicalBase, tok[elemIdx + 2]);
+		int optStart = elemIdx + 5;
+		int sfKey = -1;
+		if (optStart < tok.length && isNumber(tok[optStart])) {
+			int parsedKey = Integer.parseInt(tok[optStart]);
+			if (targetIsDrum && parsedKey >= 0 && parsedKey <= 127) {
+				sfKey = parsedKey;
+			}
+			optStart++;
+		}
+		int amp = 100;
+		int pan = -1;
+		for (int i = optStart; i < tok.length; i++) {
+			String opt = tok[i];
+			int eq = opt.indexOf('=');
+			if (eq <= 0) continue;
+			String optName = opt.substring(0, eq).toLowerCase(Locale.US);
+			String optVal = opt.substring(eq + 1);
+			if ("amp".equals(optName)) {
+				Integer parsed = parseSignedInt(optVal);
+				if (parsed != null) {
+					amp = Math.max(0, Math.min(1000, parsed));
+				}
+			} else if ("pan".equals(optName)) {
+				int parsedPan = parsePan(optVal);
+				if (parsedPan >= 0) pan = parsedPan;
+			}
+		}
+		Mapping entry = new Mapping(targetBank, element, sfBank, sfPreset, amp, pan, sfKey, sfFile);
+		if (targetIsDrum) {
+			drums.add(entry);
+		} else {
+			melodic.add(entry);
+		}
+		mapped = true;
+	}
+
+	/**
+	 * Returns the remainder of a {@code #extension} or {@code #@extension}
+	 * directive line, or {@code null} if the line is not an extension line.
+	 */
+	static String stripExtensionPrefix(String raw) {
+		if (raw == null) return null;
+		int i = 0;
+		while (i < raw.length() && Character.isWhitespace(raw.charAt(i))) i++;
+		String prefix = null;
+		if (raw.startsWith("#extension", i)) prefix = "#extension";
+		else if (raw.startsWith("#@extension", i)) prefix = "#@extension";
+		if (prefix == null) return null;
+		int after = i + prefix.length();
+		if (after == raw.length() || Character.isWhitespace(raw.charAt(after))) {
+			return raw.substring(after);
+		}
+		return null;
+	}
+
+	/**
+	 * Strips {@code #} comments that start the line or follow any whitespace
+	 * (space or tab), while ignoring {@code #} inside single or double quotes
+	 * opened at token start.
+	 */
+	static String stripComment(String line) {
+		if (line == null) return "";
+		char quote = 0;
+		for (int i = 0; i < line.length(); i++) {
+			char c = line.charAt(i);
+			if (quote != 0) {
+				if (c == quote) quote = 0;
+			} else if ((c == '"' || c == '\'') && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+				quote = c;
+			} else if (c == '#' && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+				return line.substring(0, i);
+			}
+		}
+		return line;
+	}
+
+	/**
+	 * Parses TiMidity++ {@code pan=} values: {@code left} -> 0,
+	 * {@code center} -> 64, {@code right} -> 127, or signed {@code -100..100}
+	 * mapped onto {@code 0..127} (matching {@code timidity.c}).
+	 *
+	 * @return {@code 0..127} when valid, or {@code -1} when invalid.
+	 */
+	private static int parsePan(String val) {
+		if (val == null || val.isEmpty()) return -1;
+		String lower = val.toLowerCase(Locale.US);
+		if ("left".equals(lower)) return 0;
+		if ("center".equals(lower)) return 64;
+		if ("right".equals(lower)) return 127;
+		Integer num = parseSignedInt(val);
+		if (num == null || num < -100 || num > 100) return -1;
+		return (int) Math.round((num + 100) * 127.0 / 200.0);
+	}
+
+	private static Integer parseSignedInt(String s) {
+		if (s == null || s.isEmpty()) return null;
+		int start = (s.charAt(0) == '-' || s.charAt(0) == '+') ? 1 : 0;
+		if (start >= s.length()) return null;
+		for (int i = start; i < s.length(); i++) {
+			if (!Character.isDigit(s.charAt(i))) return null;
+		}
+		try {
+			return Integer.parseInt(s);
+		} catch (NumberFormatException e) {
+			return null;
 		}
 	}
 
-	/** Resolves relative entries against dir directives first, then the config's directory. */
-	private static File resolveInDirs(List<File> dirs, File base, String name) {
-		if (name.startsWith("/") || dirs == null || dirs.isEmpty()) return resolve(base, name);
-		for (File d : dirs) {
-			File candidate = new File(d, name);
-			if (candidate.isFile()) return candidate;
+	static String canonicalKey(File f) {
+		try {
+			return f.getCanonicalPath();
+		} catch (Exception e) {
+			return f.getAbsolutePath();
 		}
-		return resolve(base, name);
 	}
 
-	/** Resolves relative entries against the config's directory. */
-	private static File resolve(File base, String name) {
-		if (name.startsWith("/") || base == null) return new File(name);
-		return new File(base, name);
+	static File canonicalParent(File cfg) {
+		if (cfg == null) return null;
+		try {
+			File canonParent = cfg.getCanonicalFile().getParentFile();
+			File rawParent = cfg.getParentFile();
+			if (canonParent != null && !canonParent.equals(rawParent)) {
+				return canonParent;
+			}
+		} catch (Exception ignored) {
+		}
+		return null;
 	}
 
-	private static boolean isNumber(String s) {
+	static File resolveCfgFile(List<File> dirs, File base, File canonicalBase, String name) {
+		return resolvePath(dirs, base, canonicalBase, name, false);
+	}
+
+	static File resolveCfgDir(List<File> dirs, File base, File canonicalBase, String name) {
+		return resolvePath(dirs, base, canonicalBase, name, true);
+	}
+
+	private static boolean matchesType(File f, boolean wantDir) {
+		return wantDir ? f.isDirectory() : f.isFile();
+	}
+
+	private static boolean hasWindowsDrive(String norm) {
+		return norm.length() >= 2
+				&& Character.isLetter(norm.charAt(0))
+				&& norm.charAt(1) == ':';
+	}
+
+	private static String stripDrivePrefix(String norm) {
+		String s = norm.substring(2);
+		while (s.startsWith("/")) {
+			s = s.substring(1);
+		}
+		return s;
+	}
+
+	private static File findInRoots(File base, File canonicalBase, List<File> dirs, String rel, boolean wantDir) {
+		if (rel == null || rel.isEmpty()) return null;
+		if (base != null) {
+			File direct = new File(base, rel);
+			if (matchesType(direct, wantDir)) return direct;
+		}
+		if (canonicalBase != null && !canonicalBase.equals(base)) {
+			File canon = new File(canonicalBase, rel);
+			if (matchesType(canon, wantDir)) return canon;
+		}
+		if (dirs != null) {
+			for (File d : dirs) {
+				File candidate = new File(d, rel);
+				if (matchesType(candidate, wantDir)) return candidate;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Resolves relative and Windows/Unix config paths against the config's raw
+	 * parent, its canonical parent (for symlinked staged configs), and active
+	 * {@code dir} search paths.
+	 */
+	private static File resolvePath(List<File> dirs, File base, File canonicalBase, String rawName, boolean wantDir) {
+		if (rawName == null || rawName.isEmpty()) return null;
+		String norm = rawName.replace('\\', '/');
+		if (norm.startsWith("/")) {
+			File abs = new File(norm);
+			if (matchesType(abs, wantDir)) return abs;
+			if (!wantDir) {
+				int slash = norm.lastIndexOf('/');
+				String basename = slash >= 0 ? norm.substring(slash + 1) : norm;
+				File byName = findInRoots(base, canonicalBase, dirs, basename, false);
+				if (byName != null) return byName;
+			}
+			return abs;
+		}
+
+		File hit = findInRoots(base, canonicalBase, dirs, norm, wantDir);
+		if (hit != null) return hit;
+
+		if (hasWindowsDrive(norm)) {
+			String noDrive = stripDrivePrefix(norm);
+			if (!noDrive.isEmpty()) {
+				hit = findInRoots(base, canonicalBase, dirs, noDrive, wantDir);
+				if (hit != null) return hit;
+				int slash = noDrive.lastIndexOf('/');
+				if (!wantDir && slash >= 0) {
+					String basename = noDrive.substring(slash + 1);
+					hit = findInRoots(base, canonicalBase, dirs, basename, false);
+					if (hit != null) return hit;
+				}
+			}
+			String clean = noDrive.isEmpty() ? norm : noDrive;
+			return base != null ? new File(base, clean) : new File(clean);
+		}
+
+		File fallbackRoot = (canonicalBase != null && (base == null || !new File(base, norm).exists()))
+				? canonicalBase
+				: base;
+		return fallbackRoot == null ? new File(norm) : new File(fallbackRoot, norm);
+	}
+
+	static boolean isNumber(String s) {
 		if (s == null || s.isEmpty()) return false;
 		for (int i = 0; i < s.length(); i++) {
 			if (!Character.isDigit(s.charAt(i))) return false;
@@ -197,7 +551,7 @@ public final class GusToneMap {
 		return true;
 	}
 
-	/** Splits a config line on whitespace, honouring double and single quotes. */
+	/** Splits a config line on whitespace, honouring double and single quotes opened at token start. */
 	static String[] tokenize(String line) {
 		List<String> out = new ArrayList<>();
 		StringBuilder cur = new StringBuilder();
@@ -207,7 +561,7 @@ public final class GusToneMap {
 			if (quote != 0) {
 				if (c == quote) quote = 0;
 				else cur.append(c);
-			} else if (c == '"' || c == '\'') {
+			} else if ((c == '"' || c == '\'') && cur.length() == 0) {
 				quote = c;
 			} else if (Character.isWhitespace(c)) {
 				if (cur.length() > 0) {
@@ -222,7 +576,7 @@ public final class GusToneMap {
 		return out.toArray(new String[0]);
 	}
 
-	private static String readText(File f) {
+	static String readCfgText(File f) {
 		InputStream in = null;
 		try {
 			in = new FileInputStream(f);
@@ -230,7 +584,8 @@ public final class GusToneMap {
 			byte[] buf = new byte[8192];
 			int n;
 			while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-			return com.xperia64.timidityae.util.TextDecoder.decode(bos.toByteArray(), 0, bos.size());
+			String text = com.xperia64.timidityae.util.TextDecoder.decodeAuto(bos.toByteArray(), 0, bos.size());
+			return com.xperia64.timidityae.util.TextDecoder.stripBom(text);
 		} catch (Exception e) {
 			Log.w(TAG, "cannot read " + f, e);
 			return null;

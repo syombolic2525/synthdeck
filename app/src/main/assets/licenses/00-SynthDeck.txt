@@ -1,0 +1,8 @@
+SynthDeck is an unofficial fork based on TiMidity AE by xperia64 (https://github.com/xperia64/timidity-ae), incorporating enhancements from the custom "unko" build of TiMidity++. Many thanks to the original authors for their work.
+
+xperia64 氏の TiMidity AE をもとに、TiMidity++（unko 版）の改良を取り入れた非公式フォークです。土台を築いてくださった作者の皆様に感謝いたします。
+
+Default instrument bank: TimGM6mb.sf2. Copyright 2004 Tim Brechbill and 2010 David Bolton. GNU GPL version 2. The original, editable, unmodified bank is included. See TimGM6mb-NOTICE and COPYING.
+Synthesizers: TiMidity++ and FluidSynth. Audio formats/effects: SoX and linked codec libraries, including libsndfile for the FluidSynth SF3 loader.
+Code from FAAD2 is copyright (c) Nero AG, www.nero.com
+Android UI and media support include AndroidX and Material Components for Android. Bundled license and notice texts are in this directory.

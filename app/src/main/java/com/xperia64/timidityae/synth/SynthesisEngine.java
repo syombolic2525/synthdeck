@@ -64,6 +64,20 @@ public interface SynthesisEngine {
 	default void setChannelProgram(int channel, int program) {
 	}
 
+	/** Live per-channel external SoundFont/GUS patch override (kind: 1=SF2/SF3, 2=GUS .pat). */
+	default boolean setChannelExternalInstrument(int channel, int kind, String path, boolean isDrum,
+	                                             int sfBank, int sfPreset, int sfKey,
+	                                             int amp, int pan, int note) {
+		return false;
+	}
+
+	/** Live per-channel multi-source drum kit override (from a .cfg drumset). */
+	default boolean setChannelExternalDrumKit(int channel, int[] keys, int[] kinds, String[] paths,
+	                                          int[] sfBanks, int[] sfPresets, int[] sfKeys,
+	                                          int[] amps, int[] pans, int[] notes) {
+		return false;
+	}
+
 	/** Mixer volume (0-127) for one 0-based channel. */
 	default void setChannelVolume(int channel, int volume) {
 	}

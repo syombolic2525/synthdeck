@@ -10,6 +10,9 @@ package com.xperia64.timidityae.util;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Reads just enough of a SoundFont to describe it. The sample data is never
@@ -21,6 +24,83 @@ public final class SoundfontInfo {
 	public static final int UNKNOWN = -1;
 
 	private SoundfontInfo() {
+	}
+
+	/** Single preset header parsed from an SF2/SF3 {@code phdr} chunk. */
+	public static final class PresetEntry {
+		public final int bank;
+		public final int preset;
+		public final String name;
+
+		public PresetEntry(int bank, int preset, String name) {
+			this.bank = bank;
+			this.preset = preset;
+			this.name = name != null ? name : "";
+		}
+	}
+
+	/**
+	 * Reads all preset headers ({@code bank}, {@code preset}, {@code name}) from an SF2/SF3
+	 * without touching the sample data ({@code sdta}) chunk.
+	 */
+	public static List<PresetEntry> listSf2Presets(InputStream in) {
+		if (in == null) return Collections.emptyList();
+		try {
+			byte[] hdr = new byte[12];
+			if (!readFully(in, hdr, 0, 12)) return Collections.emptyList();
+			if (!tag(hdr, 0, "RIFF") || !tag(hdr, 8, "sfbk")) return Collections.emptyList();
+			byte[] chunk = new byte[8];
+			int guard = 256;
+			while (guard-- > 0) {
+				if (!readFully(in, chunk, 0, 8)) return Collections.emptyList();
+				long size = le32(chunk, 4);
+				if (size < 0) return Collections.emptyList();
+				if (tag(chunk, 0, "LIST")) {
+					byte[] type = new byte[4];
+					if (!readFully(in, type, 0, 4)) return Collections.emptyList();
+					if (tag(type, 0, "pdta")) return readPhdrPresets(in, size - 4);
+					skipFully(in, size - 4);
+					if ((size & 1) != 0) skipFully(in, 1);
+				} else {
+					skipFully(in, size + (size & 1));
+				}
+			}
+		} catch (IOException ignored) {
+		}
+		return Collections.emptyList();
+	}
+
+	private static List<PresetEntry> readPhdrPresets(InputStream in, long bytes) throws IOException {
+		byte[] chunk = new byte[8];
+		long left = bytes;
+		while (left >= 8) {
+			if (!readFully(in, chunk, 0, 8)) return Collections.emptyList();
+			long size = le32(chunk, 4);
+			if (size < 0 || size > left) return Collections.emptyList();
+			left -= 8;
+			if (tag(chunk, 0, "phdr")) {
+				if (size % 38 != 0) return Collections.emptyList();
+				long records = size / 38;
+				if (records <= 1 || records > 16384) return Collections.emptyList();
+				int count = (int) (records - 1);
+				List<PresetEntry> out = new ArrayList<>(count);
+				byte[] rec = new byte[38];
+				for (int i = 0; i < count; i++) {
+					if (!readFully(in, rec, 0, 38)) break;
+					int nameLen = 0;
+					while (nameLen < 20 && rec[nameLen] != 0) nameLen++;
+					String name = TextDecoder.decodeAuto(rec, 0, nameLen).trim();
+					int preset = (rec[20] & 0xFF) | ((rec[21] & 0xFF) << 8);
+					int bank = (rec[22] & 0xFF) | ((rec[23] & 0xFF) << 8);
+					out.add(new PresetEntry(bank, preset, name));
+				}
+				return out;
+			}
+			long skip = size + (size & 1);
+			skipFully(in, skip);
+			left -= skip;
+		}
+		return Collections.emptyList();
 	}
 
 	/** Preset count of an SF2 or SF3 file, or {@link #UNKNOWN}. */
@@ -80,18 +160,34 @@ public final class SoundfontInfo {
 	 */
 	public static int countCfgFonts(byte[] data, int length) {
 		if (data == null || length <= 0) return UNKNOWN;
-		String text = TextDecoder.decode(data, 0, Math.min(length, data.length));
+		String text = TextDecoder.stripBom(TextDecoder.decodeAuto(data, 0, Math.min(length, data.length)));
 		int count = 0;
 		for (String raw : text.split("\\r?\\n")) {
-			String line = raw.trim();
-			if (line.isEmpty() || line.startsWith("#") || line.startsWith(";")) continue;
-			int at = line.indexOf("%font");
-			if (at < 0) continue;
-			// Only count it when %font is a token of its own, not part of a name.
-			if (at > 0 && !Character.isWhitespace(line.charAt(at - 1))) continue;
-			count++;
+			String line = stripCfgComment(raw).trim();
+			if (line.isEmpty() || line.startsWith(";")) continue;
+			for (String tok : SoundfontVault.tokenize(line)) {
+				if ("%font".equalsIgnoreCase(tok)) {
+					count++;
+					break;
+				}
+			}
 		}
 		return count > 0 ? count : UNKNOWN;
+	}
+
+	private static String stripCfgComment(String line) {
+		char quote = 0;
+		for (int i = 0; i < line.length(); i++) {
+			char c = line.charAt(i);
+			if (quote != 0) {
+				if (c == quote) quote = 0;
+			} else if ((c == '"' || c == '\'') && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+				quote = c;
+			} else if (c == '#' && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+				return line.substring(0, i);
+			}
+		}
+		return line;
 	}
 
 	private static boolean tag(byte[] b, int off, String s) {

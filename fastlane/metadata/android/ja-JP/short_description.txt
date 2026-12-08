@@ -1,0 +1,1 @@
+外部SoundFont(.sf2/.sf3)やTiMidity .cfgに対応したMIDIプレーヤー。ピアノロールやリアルタイム音色変更搭載。

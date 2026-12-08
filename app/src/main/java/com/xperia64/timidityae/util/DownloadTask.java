@@ -175,7 +175,10 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 
 			int fileLength = connection.getContentLength();
 			input = connection.getInputStream();
-			targetFile = new File(Globals.getExternalCacheDir(context).getAbsolutePath() + '/' + theFilename);
+			File cacheDir = Globals.getExternalCacheDir(context);
+			if (cacheDir == null) cacheDir = context.getCacheDir();
+			String safeName = (theFilename == null || theFilename.trim().isEmpty()) ? "download.mid" : new File(theFilename).getName();
+			targetFile = new File(cacheDir, safeName);
 			output = new FileOutputStream(targetFile);
 
 			byte[] data = new byte[8192];

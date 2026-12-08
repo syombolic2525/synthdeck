@@ -266,19 +266,31 @@ int freq_initialize_fft_arrays(Sample *sp)
     length = sp->data_length >> FRACTION_BITS;
     origdata = sp->data;
 
-    /* copy the sample to a new float array */
-    floatdata = (float *) safe_malloc(length * sizeof(float));
-    for (i = 0; i < length; i++)
-	floatdata[i] = origdata[i];
+    if ((int32)rate <= 0)
+        return 0;
 
     /* length must be a power of 2 */
     /* set it to smallest power of 2 >= 1.4*rate */
     /* at least 1.4*rate is required for decent resolution of low notes */
-    newlength = pow(2, ceil(log(1.4*rate) / log(2)));
-    if (length < newlength)
+    newlength = (uint32)pow(2, ceil(log(1.4*rate) / log(2)));
+
+    if ((int32)length <= 0)
     {
-	floatdata = safe_realloc(floatdata, newlength * sizeof(float));
-	memset(floatdata + length, 0, (newlength - length) * sizeof(float));
+        floatdata = (float *) safe_malloc(newlength * sizeof(float));
+        memset(floatdata, 0, newlength * sizeof(float));
+    }
+    else
+    {
+        /* copy the sample to a new float array */
+        floatdata = (float *) safe_malloc(length * sizeof(float));
+        for (i = 0; i < length; i++)
+            floatdata[i] = origdata[i];
+
+        if (length < newlength)
+        {
+            floatdata = safe_realloc(floatdata, newlength * sizeof(float));
+            memset(floatdata + length, 0, (newlength - length) * sizeof(float));
+        }
     }
     length = newlength;
 
@@ -288,7 +300,7 @@ int freq_initialize_fft_arrays(Sample *sp)
     {
         float f0;
     
-        if (oldfftsize > 0)
+        if (magdata)
         {
             free(magdata);
             free(prunemagdata);
@@ -298,7 +310,7 @@ int freq_initialize_fft_arrays(Sample *sp)
         }
         magdata = (float *) safe_malloc(length * sizeof(float));
         prunemagdata = (float *) safe_malloc(length * sizeof(float));
-        ip = (int *) safe_malloc(2 + sqrt(length) * sizeof(int));
+        ip = (int *) safe_malloc((2 + (int)sqrt((double)length)) * sizeof(int));
         *ip = 0;
         w = (float *) safe_malloc((length >> 1) * sizeof(float));
         fft1_bin_to_pitch = safe_malloc((length >> 1) * sizeof(float));
@@ -347,7 +359,12 @@ float freq_fourier(Sample *sp, int *chord)
     length = length0 = sp->data_length >> FRACTION_BITS;
     origdata = sp->data;
 
+    if ((int32)length0 <= 0 || (int32)rate <= 0)
+        return 260.0f;
+
     length = freq_initialize_fft_arrays(sp);
+    if (length == 0)
+        return 260.0f;
 
     /* base frequency of the FFT */
     f0 = (float) rate / length;

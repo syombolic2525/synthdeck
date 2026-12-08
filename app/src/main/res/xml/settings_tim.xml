@@ -95,6 +95,11 @@
 			android:key="reSF"
 			android:summary="@string/sett_resf_sum"
 			android:title="@string/sett_resf"/>
+
+		<Preference
+			android:key="clearSongOverrides"
+			android:summary="@string/sett_clear_song_overrides_empty"
+			android:title="@string/sett_clear_song_overrides"/>
 		
 		<Preference
 			android:key="defData"
@@ -116,22 +121,29 @@
 			android:entries="@array/dsp_preset_items"
 			android:entryValues="@array/dsp_preset_values"
 			android:key="dspPreset"
-			android:title="@string/dsp_preset"
-			app:useSimpleSummaryProvider="true"/>
+			android:summary="@string/dsp_preset_sum"
+			android:title="@string/dsp_preset"/>
 		<ListPreference
 			android:defaultValue="3"
 			android:entries="@array/dsp_reverb_items"
 			android:entryValues="@array/dsp_reverb_values"
 			android:key="dspReverb"
 			android:summary="@string/dsp_reverb_sum"
-			android:title="@string/dsp_reverb"
-			app:useSimpleSummaryProvider="false"/>
+			android:title="@string/dsp_reverb"/>
 		<SeekBarPreference
 			android:defaultValue="0"
 			android:key="dspReverbLevel"
 			android:max="127"
 			android:title="@string/dsp_reverb_level"
 			app:min="0"
+			app:showSeekBarValue="true"/>
+		<SeekBarPreference
+			android:defaultValue="100"
+			android:key="freeverbReturnPercent"
+			android:max="100"
+			android:title="@string/dsp_freeverb_return"
+			app:min="0"
+			app:seekBarIncrement="5"
 			app:showSeekBarValue="true"/>
 		<ListPreference
 			android:defaultValue="1"

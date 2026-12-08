@@ -1,0 +1,981 @@
+/*******************************************************************************
+ * Copyright (C) 2026 TiMidity AE Reborn contributors
+ * <p>
+ * All rights reserved. This program and the accompanying materials
+ * are made available under the terms of the GNU Public License v2.0
+ * which accompanies this distribution, and is available at
+ * http://www.gnu.org/licenses/gpl.html
+ ******************************************************************************/
+package com.xperia64.timidityae.util;
+
+import android.content.Context;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.util.Log;
+
+import com.xperia64.timidityae.JNIHandler;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Discovers SoundFonts (.sf2/.sf3) and TiMidity configs (.cfg) available on the
+ * device, indexes their presets lazily with an in-memory cache, matches candidates
+ * for a MIDI channel's current program/drum kit, and applies a chosen candidate
+ * live to a single channel without disturbing other channels.
+ */
+public final class SoundfontCatalog {
+
+	private static final String TAG = "SoundfontCatalog";
+	private static final int MAX_CFG_BYTES = 2 * 1024 * 1024;
+	private static final int MAX_CFG_DEPTH = 6;
+	private static final int MAX_SF_INDEX = 120;
+
+	public static final int KIND_SF2 = 1;
+	public static final int KIND_GUS_PAT = 2;
+
+	private SoundfontCatalog() {}
+
+	/** Discovered SoundFont or .cfg source. */
+	public static final class SourceItem {
+		public final String ref;
+		public final String displayName;
+		public final String shortName;
+		public final boolean isCfg;
+		public final boolean isSf3;
+		public final boolean activeInConfig;
+		public final long sizeHint;
+
+		public SourceItem(String ref, String displayName, boolean isCfg, boolean isSf3,
+		                  boolean activeInConfig, long sizeHint) {
+			this.ref = ref;
+			this.displayName = displayName;
+			this.shortName = stripExt(displayName);
+			this.isCfg = isCfg;
+			this.isSf3 = isSf3;
+			this.activeInConfig = activeInConfig;
+			this.sizeHint = sizeHint;
+		}
+	}
+
+	/** Single selectable preset candidate from another SoundFont or .cfg. */
+	public static final class SwapCandidate {
+		public final String key;
+		public final String sourceRef;
+		public final String sourceName;
+		public final String shortSource;
+		public final String presetName;
+		public final String detailTag;
+		public final boolean isCfg;
+		public final boolean isDrum;
+		public final boolean activeInConfig;
+		/** 0 = exact (bank, prog), 1 = same GM prog bank 0, 2 = same prog variation bank, 3 = other */
+		public final int matchTier;
+		public final int sfBank;
+		public final int sfPreset;
+		public final int sfKey;
+		public final int amp;
+		public final int pan;
+		public final int note;
+		/** 0 = direct SF2/SF3, 1 = CFG %font/soundfont, 2 = CFG GUS .pat, 3 = CFG multi-note drumset */
+		public final int cfgEntryKind;
+		public final String cfgTargetFile;
+		public final int cfgBankOrKit;
+		public final int cfgProgram;
+
+		public SwapCandidate(String key, String sourceRef, String sourceName, String shortSource,
+		                     String presetName, String detailTag, boolean isCfg, boolean isDrum,
+		                     boolean activeInConfig, int matchTier,
+		                     int sfBank, int sfPreset, int sfKey, int amp, int pan, int note,
+		                     int cfgEntryKind, String cfgTargetFile, int cfgBankOrKit, int cfgProgram) {
+			this.key = key;
+			this.sourceRef = sourceRef;
+			this.sourceName = sourceName;
+			this.shortSource = shortSource;
+			this.presetName = presetName;
+			this.detailTag = detailTag;
+			this.isCfg = isCfg;
+			this.isDrum = isDrum;
+			this.activeInConfig = activeInConfig;
+			this.matchTier = matchTier;
+			this.sfBank = sfBank;
+			this.sfPreset = sfPreset;
+			this.sfKey = sfKey;
+			this.amp = amp;
+			this.pan = pan;
+			this.note = note;
+			this.cfgEntryKind = cfgEntryKind;
+			this.cfgTargetFile = cfgTargetFile;
+			this.cfgBankOrKit = cfgBankOrKit;
+			this.cfgProgram = cfgProgram;
+		}
+
+		public String meterDisplayLabel() {
+			String p = (presetName != null && !presetName.isEmpty()) ? presetName : ("#" + sfPreset);
+			if (shortSource != null && !shortSource.isEmpty()) {
+				return p + " [" + shortSource + "]";
+			}
+			return p;
+		}
+	}
+
+	/** Parsed summary of a .cfg file for fast candidate matching without staging. */
+	public static final class CfgSummary {
+		public static final class PatchDef {
+			public final boolean isDrum;
+			public final int bank;
+			public final int program; // melodic program or drum note (0..127)
+			public final int kind;    // KIND_SF2 (%font) or KIND_GUS_PAT
+			public final String targetFile;
+			public final int sfBank;
+			public final int sfPreset;
+			public final int sfKey;
+			public final int amp;
+			public final int pan;
+			public final int note;
+
+			public PatchDef(boolean isDrum, int bank, int program, int kind, String targetFile,
+			                int sfBank, int sfPreset, int sfKey, int amp, int pan, int note) {
+				this.isDrum = isDrum;
+				this.bank = bank;
+				this.program = program;
+				this.kind = kind;
+				this.targetFile = targetFile;
+				this.sfBank = sfBank;
+				this.sfPreset = sfPreset;
+				this.sfKey = sfKey;
+				this.amp = amp;
+				this.pan = pan;
+				this.note = note;
+			}
+		}
+
+		public final List<String> soundfontRefs = new ArrayList<>();
+		public final List<PatchDef> melodic = new ArrayList<>();
+		public final Map<Integer, List<PatchDef>> drumsets = new LinkedHashMap<>();
+		public final List<String> dirs = new ArrayList<>();
+	}
+
+	private static final class CacheEntry<T> {
+		final long stamp;
+		final T value;
+		CacheEntry(long stamp, T value) {
+			this.stamp = stamp;
+			this.value = value;
+		}
+	}
+
+	private static final Map<String, CacheEntry<List<SoundfontInfo.PresetEntry>>> sf2Cache = new HashMap<>();
+	private static final Map<String, CacheEntry<CfgSummary>> cfgCache = new HashMap<>();
+
+	public static synchronized void clearCache() {
+		sf2Cache.clear();
+		cfgCache.clear();
+	}
+
+	/**
+	 * Returns only the SoundFonts / .cfg files currently registered in the user's
+	 * SoundFont manager list, preserving their exact configured order.
+	 */
+	public static List<SourceItem> listConfiguredSources(Context context, boolean allowSf3) {
+		if (context == null) return Collections.emptyList();
+		Map<String, SourceItem> byKey = new LinkedHashMap<>();
+		Map<String, String> keyByLowerName = new HashMap<>();
+		List<String> configured = SettingsStorage.getSoundfontList(context);
+		for (String raw : configured) {
+			if (raw == null) continue;
+			String trimmed = raw.trim();
+			if (trimmed.isEmpty()) continue;
+			boolean enabled = !trimmed.startsWith("#");
+			String clean = enabled ? trimmed : trimmed.substring(1).trim();
+			if (clean.isEmpty()) continue;
+			addSourceIfEligible(context, byKey, keyByLowerName, clean, null, enabled, -1L, allowSf3);
+		}
+		return new ArrayList<>(byKey.values());
+	}
+
+	/**
+	 * Discovers all selectable SoundFont (.sf2, plus .sf3 when {@code allowSf3}) and
+	 * user .cfg files across: configured list (enabled + disabled), SAF library, and
+	 * app SoundFont directories.
+	 */
+	public static List<SourceItem> discoverSources(Context context, boolean allowSf3) {
+		if (context == null) return Collections.emptyList();
+		Map<String, SourceItem> byKey = new LinkedHashMap<>();
+		Map<String, String> keyByLowerName = new HashMap<>();
+		Map<String, Integer> configuredOrder = new HashMap<>();
+		Set<String> activeRefs = new HashSet<>();
+
+		List<String> configured = SettingsStorage.getSoundfontList(context);
+		int cfgOrderIdx = 0;
+		for (String raw : configured) {
+			if (raw == null) continue;
+			String trimmed = raw.trim();
+			if (trimmed.isEmpty()) continue;
+			boolean enabled = !trimmed.startsWith("#");
+			String clean = enabled ? trimmed : trimmed.substring(1).trim();
+			if (clean.isEmpty()) continue;
+			String normKey = normalizeDedupKey(clean);
+			if (!configuredOrder.containsKey(normKey)) {
+				configuredOrder.put(normKey, cfgOrderIdx++);
+			}
+			if (enabled) activeRefs.add(normKey);
+			addSourceIfEligible(context, byKey, keyByLowerName, clean, null, enabled, -1L, allowSf3);
+		}
+
+		// Bookmarked SAF SoundFont library (fast listing without per-file describe I/O)
+		if (SoundfontVault.hasLibrary(context)) {
+			try {
+				List<SoundfontVault.Entry> lib = SoundfontVault.listLibraryFast(context);
+				for (SoundfontVault.Entry e : lib) {
+					if (e == null || e.uri == null) continue;
+					boolean active = activeRefs.contains(normalizeDedupKey(e.uri));
+					addSourceIfEligible(context, byKey, keyByLowerName, e.uri, e.name, active, e.size, allowSf3);
+				}
+			} catch (Exception e) {
+				Log.w(TAG, "Library scan skipped", e);
+			}
+		}
+
+		// Local app data soundfonts folder + internal built-in TimGM6mb folder
+		List<File> localDirs = new ArrayList<>();
+		if (SettingsStorage.dataFolder != null && !SettingsStorage.dataFolder.isEmpty()) {
+			localDirs.add(new File(SettingsStorage.dataFolder, "soundfonts"));
+			localDirs.add(new File(SettingsStorage.dataFolder, "timidity"));
+		}
+		File defaultRoot = SettingsStorage.getDefaultDataRoot(context);
+		if (defaultRoot != null) {
+			localDirs.add(new File(defaultRoot, "soundfonts"));
+		}
+		File internalSf = new File(context.getFilesDir(), "soundfonts");
+		localDirs.add(internalSf);
+
+		Set<String> visitedDirs = new HashSet<>();
+		for (File dir : localDirs) {
+			if (dir == null || !dir.isDirectory()) continue;
+			String canonDir;
+			try { canonDir = dir.getCanonicalPath(); } catch (IOException e) { canonDir = dir.getAbsolutePath(); }
+			if (!visitedDirs.add(canonDir)) continue;
+			File[] children = dir.listFiles();
+			if (children == null) continue;
+			for (File f : children) {
+				if (f == null || !f.isFile()) continue;
+				String name = f.getName();
+				// Skip auto-generated master timidity.cfg
+				if ("timidity.cfg".equalsIgnoreCase(name)) continue;
+				String path = f.getAbsolutePath();
+				boolean active = activeRefs.contains(normalizeDedupKey(path));
+				addSourceIfEligible(context, byKey, keyByLowerName, path, name, active, f.length(), allowSf3);
+			}
+		}
+
+		List<SourceItem> out = new ArrayList<>(byKey.values());
+		Collections.sort(out, (a, b) -> {
+			Integer oa = configuredOrder.get(normalizeDedupKey(a.ref));
+			Integer ob = configuredOrder.get(normalizeDedupKey(b.ref));
+			if (oa != null && ob != null) return Integer.compare(oa, ob);
+			if (oa != null) return -1;
+			if (ob != null) return 1;
+			if (a.isCfg != b.isCfg) return a.isCfg ? 1 : -1;
+			return a.displayName.compareToIgnoreCase(b.displayName);
+		});
+		return out;
+	}
+
+	private static void addSourceIfEligible(Context context, Map<String, SourceItem> byKey,
+	                                        Map<String, String> keyByLowerName,
+	                                        String ref, String knownName, boolean active,
+	                                        long sizeHint, boolean allowSf3) {
+		String name = knownName;
+		if (name == null || name.isEmpty()) {
+			name = SoundfontVault.prettyName(context, ref);
+		}
+		if (name == null || name.isEmpty()) return;
+		String lower = name.toLowerCase(Locale.ROOT);
+		boolean isSf2 = lower.endsWith(".sf2");
+		boolean isSf3 = lower.endsWith(".sf3");
+		boolean isCfg = lower.endsWith(".cfg");
+		if (!isSf2 && !(isSf3 && allowSf3) && !isCfg) return;
+		if (!ref.startsWith("content://")) {
+			File f = new File(ref);
+			if (!f.isFile() || !f.canRead()) return;
+			if (sizeHint < 0) sizeHint = f.length();
+		}
+		String key = normalizeDedupKey(ref);
+		SourceItem existing = byKey.get(key);
+		// Do not merge different paths/URIs by filename alone: distinct folders can share names.
+		if (existing == null || (active && !existing.activeInConfig)) {
+			byKey.put(key, new SourceItem(ref, name, isCfg, isSf3, active, sizeHint));
+			if (keyByLowerName != null && !keyByLowerName.containsKey(lower)) {
+				keyByLowerName.put(lower, key);
+			}
+		}
+	}
+
+	private static String normalizeDedupKey(String ref) {
+		if (ref == null) return "";
+		if (ref.startsWith("content://")) return ref;
+		try {
+			return new File(ref).getCanonicalPath();
+		} catch (Exception e) {
+			return ref;
+		}
+	}
+
+	/**
+	 * Queries matching presets across all discovered SoundFonts and .cfg files for a channel.
+	 *
+	 * @param sameProgramOnly true to return only matching program / drum kit candidates (across all banks)
+	 * @param sourceFilterRef optional specific {@link SourceItem#ref} to inspect (null = all sources)
+	 */
+	public static List<SwapCandidate> findCandidates(Context context, List<SourceItem> sources,
+	                                                 int targetBank, int targetProgram, boolean isDrum,
+	                                                 boolean sameProgramOnly, String sourceFilterRef,
+	                                                 boolean allowGusPat) {
+		if (context == null || sources == null || sources.isEmpty()) return Collections.emptyList();
+		List<SwapCandidate> out = new ArrayList<>();
+		Map<String, SourceItem> byLowerName = new HashMap<>();
+		for (SourceItem s : sources) {
+			byLowerName.put(s.displayName.toLowerCase(Locale.ROOT), s);
+		}
+
+		int indexed = 0;
+		Set<String> seenGlobal = new HashSet<>();
+		for (SourceItem src : sources) {
+			if (sourceFilterRef != null && !sourceFilterRef.equals(src.ref)) continue;
+			if (++indexed > MAX_SF_INDEX) break;
+
+			if (!src.isCfg) {
+				List<SoundfontInfo.PresetEntry> presets = getSf2Presets(context, src);
+				if (presets.isEmpty()) continue;
+				for (SoundfontInfo.PresetEntry p : presets) {
+					boolean presetIsDrum = (p.bank >= 128);
+					if (presetIsDrum != isDrum) continue;
+					int tier;
+					if (isDrum) {
+						if (p.preset == targetProgram) tier = 0;
+						else if (p.preset == 0) tier = 1;
+						else tier = 3;
+					} else {
+						if (p.bank == targetBank && p.preset == targetProgram) tier = 0;
+						else if (p.bank == 0 && p.preset == targetProgram) tier = 1;
+						else if (p.preset == targetProgram) tier = 2;
+						else tier = 3;
+					}
+					if (sameProgramOnly && tier > 2) continue;
+					String dedup = "sf|" + src.displayName.toLowerCase(Locale.ROOT) + "|" + p.bank + "|" + p.preset;
+					if (!seenGlobal.add(dedup)) continue;
+					String key = "sf2|" + src.ref + "|" + p.bank + "|" + p.preset;
+					String tag = isDrum
+							? String.format(Locale.US, "SF2 · Kit #%03d", p.preset)
+							: String.format(Locale.US, "%s · Bank %03d #%03d", src.isSf3 ? "SF3" : "SF2", p.bank, p.preset);
+					out.add(new SwapCandidate(
+							key, src.ref, src.displayName, src.shortName,
+							p.name, tag, false, isDrum, src.activeInConfig, tier,
+							p.bank, p.preset, -1, -1, -1, -1,
+							0, null, p.bank, p.preset));
+				}
+			} else {
+				CfgSummary cfg = getCfgSummary(context, src, byLowerName);
+				if (cfg == null) continue;
+				Set<String> seenCfgKeys = new HashSet<>();
+				Set<String> coveredCfgSlots = new HashSet<>();
+				if (!isDrum) {
+					for (CfgSummary.PatchDef d : cfg.melodic) {
+						if (d.kind == KIND_GUS_PAT && !allowGusPat) continue;
+						int tier;
+						if (d.bank == targetBank && d.program == targetProgram) tier = 0;
+						else if (d.bank == 0 && d.program == targetProgram) tier = 1;
+						else if (d.program == targetProgram) tier = 2;
+						else tier = 3;
+						if (sameProgramOnly && tier > 2) continue;
+						String key = "cfg|" + src.ref + "|m|" + d.bank + "|" + d.program + "|" + d.targetFile + "|" + d.sfBank + "|" + d.sfPreset;
+						if (!seenCfgKeys.add(key)) continue;
+						coveredCfgSlots.add(d.bank + "|" + d.program);
+						String presetLabel = describeCfgPatch(d);
+						String tag = d.kind == KIND_GUS_PAT
+								? String.format(Locale.US, "CFG .pat · Bank %03d #%03d", d.bank, d.program)
+								: String.format(Locale.US, "CFG %%font · Bank %03d #%03d", d.bank, d.program);
+						out.add(new SwapCandidate(
+								key, src.ref, src.displayName, src.shortName,
+								presetLabel, tag, true, false, src.activeInConfig, tier,
+								d.sfBank, d.sfPreset, d.sfKey, d.amp, d.pan, d.note,
+								d.kind, d.targetFile, d.bank, d.program));
+					}
+				} else {
+					for (Map.Entry<Integer, List<CfgSummary.PatchDef>> entry : cfg.drumsets.entrySet()) {
+						int kit = entry.getKey();
+						List<CfgSummary.PatchDef> defs = entry.getValue();
+						if (defs == null || defs.isEmpty()) continue;
+						boolean hasUsable = false;
+						for (CfgSummary.PatchDef d : defs) {
+							if (d.kind == KIND_SF2 || allowGusPat) {
+								hasUsable = true;
+								break;
+							}
+						}
+						if (!hasUsable) continue;
+						int tier = (kit == targetProgram) ? 0 : (kit == 0 ? 1 : 3);
+						if (sameProgramOnly && tier > 1) continue;
+						String key = "cfg|" + src.ref + "|d|" + kit;
+						if (!seenCfgKeys.add(key)) continue;
+						coveredCfgSlots.add("d|" + kit);
+						String label = String.format(Locale.US, "Drumset #%03d (%d keys)", kit, defs.size());
+						String tag = String.format(Locale.US, "CFG Drumset · Kit #%03d", kit);
+						out.add(new SwapCandidate(
+								key, src.ref, src.displayName, src.shortName,
+								label, tag, true, true, src.activeInConfig, tier,
+								128, kit, -1, -1, -1, -1,
+								3, null, kit, kit));
+					}
+				}
+				// Also inspect `soundfont <file>` directives inside this .cfg
+				for (String sfRef : cfg.soundfontRefs) {
+					String baseName = new File(sfRef.replace('\\', '/')).getName().toLowerCase(Locale.ROOT);
+					SourceItem linked = byLowerName.get(baseName);
+					if (linked == null || linked.isCfg) continue;
+					List<SoundfontInfo.PresetEntry> presets = getSf2Presets(context, linked);
+					for (SoundfontInfo.PresetEntry p : presets) {
+						boolean presetIsDrum = (p.bank >= 128);
+						if (presetIsDrum != isDrum) continue;
+						// Skip if this .cfg already overrides the same (bank, program) or drum kit
+						String slot = isDrum ? ("d|" + p.preset) : (p.bank + "|" + p.preset);
+						if (coveredCfgSlots.contains(slot)) continue;
+						int tier;
+						if (isDrum) {
+							tier = (p.preset == targetProgram) ? 0 : (p.preset == 0 ? 1 : 3);
+						} else {
+							if (p.bank == targetBank && p.preset == targetProgram) tier = 0;
+							else if (p.bank == 0 && p.preset == targetProgram) tier = 1;
+							else if (p.preset == targetProgram) tier = 2;
+							else tier = 3;
+						}
+						if (sameProgramOnly && tier > 2) continue;
+						String key = "cfg-sf|" + src.ref + "|" + linked.ref + "|" + p.bank + "|" + p.preset;
+						if (!seenCfgKeys.add(key)) continue;
+						String tag = isDrum
+								? String.format(Locale.US, "CFG -> %s · Kit #%03d", linked.shortName, p.preset)
+								: String.format(Locale.US, "CFG -> %s · Bank %03d #%03d", linked.shortName, p.bank, p.preset);
+						out.add(new SwapCandidate(
+								key, src.ref, src.displayName, src.shortName,
+								p.name, tag, true, isDrum, src.activeInConfig, tier,
+								p.bank, p.preset, -1, -1, -1, -1,
+								1, sfRef, p.bank, p.preset));
+					}
+				}
+			}
+		}
+
+		Collections.sort(out, new Comparator<SwapCandidate>() {
+			@Override
+			public int compare(SwapCandidate a, SwapCandidate b) {
+				if (a.matchTier != b.matchTier) return Integer.compare(a.matchTier, b.matchTier);
+				if (a.isCfg != b.isCfg) return a.isCfg ? 1 : -1;
+				int s = a.sourceName.compareToIgnoreCase(b.sourceName);
+				if (s != 0) return s;
+				if (a.sfBank != b.sfBank) return Integer.compare(a.sfBank, b.sfBank);
+				return Integer.compare(a.sfPreset, b.sfPreset);
+			}
+		});
+		return out;
+	}
+
+	/**
+	 * Materializes/stages the selected candidate lazily and applies it live to channel {@code ch}.
+	 * Must be called off the UI thread.
+	 */
+	public static boolean applyCandidate(Context context, int ch, SwapCandidate cand) {
+		if (context == null || cand == null) return false;
+		String label = cand.meterDisplayLabel();
+		if (!cand.isCfg) {
+			String enginePath = SoundfontVault.enginePathFor(context, cand.sourceRef);
+			if (enginePath == null || enginePath.isEmpty()) return false;
+			File sfFile = new File(enginePath);
+			if (!sfFile.isFile() || sfFile.length() <= 0L) return false;
+			return JNIHandler.setChannelExternalInstrumentOverride(
+					ch, KIND_SF2, enginePath, cand.isDrum,
+					cand.isDrum ? 128 : cand.sfBank, cand.sfPreset, -1,
+					cand.amp, cand.pan, cand.note, label, cand.key,
+					SongMixPresetStore.ExternalInstrumentSpec.fromCandidate(cand));
+		}
+
+		// Stage .cfg (and all its referenced SF2/.pat/source files) via SoundfontVault
+		String stagedCfgPath = SoundfontVault.enginePathFor(context, cand.sourceRef);
+		if (stagedCfgPath == null || stagedCfgPath.isEmpty()) return false;
+		File stagedCfgFile = new File(stagedCfgPath);
+		if (!stagedCfgFile.isFile()) return false;
+		CfgSummary staged = parseCfgFile(stagedCfgFile, new HashSet<>(), 0);
+		List<File> searchDirs = buildSearchDirs(stagedCfgFile.getParentFile(), staged.dirs);
+
+		if (cand.cfgEntryKind == 3 && cand.isDrum) {
+			List<CfgSummary.PatchDef> defs = staged.drumsets.get(cand.cfgBankOrKit);
+			if (defs == null || defs.isEmpty()) return false;
+			List<Integer> keys = new ArrayList<>();
+			List<Integer> kinds = new ArrayList<>();
+			List<String> paths = new ArrayList<>();
+			List<Integer> sfBanks = new ArrayList<>();
+			List<Integer> sfPresets = new ArrayList<>();
+			List<Integer> sfKeys = new ArrayList<>();
+			List<Integer> amps = new ArrayList<>();
+			List<Integer> pans = new ArrayList<>();
+			List<Integer> notes = new ArrayList<>();
+			boolean allowPat = !JNIHandler.isUsingFluidSynth();
+			for (CfgSummary.PatchDef d : defs) {
+				if (d.kind == KIND_GUS_PAT && !allowPat) continue;
+				File target = resolveInDirs(d.targetFile, searchDirs);
+				if (target == null) continue;
+				keys.add(d.program);
+				kinds.add(d.kind);
+				paths.add(target.getAbsolutePath());
+				sfBanks.add(d.sfBank);
+				sfPresets.add(d.sfPreset);
+				sfKeys.add(d.sfKey >= 0 ? d.sfKey : d.program);
+				amps.add(d.amp);
+				pans.add(d.pan);
+				notes.add(d.note);
+			}
+			if (keys.isEmpty()) return false;
+			return JNIHandler.setChannelExternalDrumKitOverride(
+					ch, toIntArray(keys), toIntArray(kinds), paths.toArray(new String[0]),
+					toIntArray(sfBanks), toIntArray(sfPresets), toIntArray(sfKeys),
+					toIntArray(amps), toIntArray(pans), toIntArray(notes),
+					label, cand.key,
+					SongMixPresetStore.ExternalInstrumentSpec.fromCandidate(cand));
+		}
+
+		// Single melodic/drum %font, soundfont, or .pat inside the staged .cfg
+		File resolved = resolveInDirs(cand.cfgTargetFile, searchDirs);
+		if (resolved == null && !staged.soundfontRefs.isEmpty()) {
+			// Fallback to matching soundfont directive inside staged cfg
+			String wantBase = cand.cfgTargetFile != null
+					? new File(cand.cfgTargetFile.replace('\\', '/')).getName() : "";
+			for (String ref : staged.soundfontRefs) {
+				File f = resolveInDirs(ref, searchDirs);
+				if (f != null && (wantBase.isEmpty() || f.getName().equalsIgnoreCase(wantBase))) {
+					resolved = f;
+					break;
+				}
+			}
+		}
+		if (resolved == null) {
+			// Also match by (bank, prog) inside staged melodic patches (since staging rewrites paths)
+			for (CfgSummary.PatchDef d : staged.melodic) {
+				if (d.bank == cand.cfgBankOrKit && d.program == cand.cfgProgram && d.kind == cand.cfgEntryKind) {
+					resolved = resolveInDirs(d.targetFile, searchDirs);
+					if (resolved != null) break;
+				}
+			}
+		}
+		if (resolved == null) return false;
+		int kind = (cand.cfgEntryKind == KIND_GUS_PAT) ? KIND_GUS_PAT : KIND_SF2;
+		return JNIHandler.setChannelExternalInstrumentOverride(
+				ch, kind, resolved.getAbsolutePath(), cand.isDrum,
+				cand.isDrum ? 128 : cand.sfBank, cand.sfPreset, cand.sfKey,
+				cand.amp, cand.pan, cand.note, label, cand.key,
+				SongMixPresetStore.ExternalInstrumentSpec.fromCandidate(cand));
+	}
+
+	private static List<SoundfontInfo.PresetEntry> getSf2Presets(Context context, SourceItem src) {
+		long stamp = stampOf(src);
+		synchronized (SoundfontCatalog.class) {
+			CacheEntry<List<SoundfontInfo.PresetEntry>> cached = sf2Cache.get(src.ref);
+			if (cached != null && cached.stamp == stamp) return cached.value;
+		}
+		List<SoundfontInfo.PresetEntry> parsed = Collections.emptyList();
+		if (src.ref.startsWith("content://")) {
+			try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(Uri.parse(src.ref), "r")) {
+				if (pfd != null) {
+					try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor())) {
+						parsed = SoundfontInfo.listSf2Presets(fis);
+					}
+				}
+			} catch (Exception e) {
+				Log.w(TAG, "SF2 header scan failed for " + src.displayName, e);
+			}
+		} else {
+			File f = new File(src.ref);
+			if (f.isFile()) {
+				try (FileInputStream fis = new FileInputStream(f)) {
+					parsed = SoundfontInfo.listSf2Presets(fis);
+				} catch (Exception e) {
+					Log.w(TAG, "SF2 header scan failed for " + src.displayName, e);
+				}
+			}
+		}
+		synchronized (SoundfontCatalog.class) {
+			sf2Cache.put(src.ref, new CacheEntry<>(stamp, parsed));
+		}
+		return parsed;
+	}
+
+	private static CfgSummary getCfgSummary(Context context, SourceItem src, Map<String, SourceItem> byLowerName) {
+		long stamp = stampOf(src);
+		synchronized (SoundfontCatalog.class) {
+			CacheEntry<CfgSummary> cached = cfgCache.get(src.ref);
+			if (cached != null && cached.stamp == stamp) return cached.value;
+		}
+		CfgSummary parsed = null;
+		if (src.ref.startsWith("content://")) {
+			parsed = parseCfgSaf(context, src.ref, byLowerName, new HashSet<>(), 0);
+		} else {
+			File f = new File(src.ref);
+			if (f.isFile()) {
+				parsed = parseCfgFile(f, new HashSet<>(), 0);
+			}
+		}
+		if (parsed == null) parsed = new CfgSummary();
+		synchronized (SoundfontCatalog.class) {
+			cfgCache.put(src.ref, new CacheEntry<>(stamp, parsed));
+		}
+		return parsed;
+	}
+
+	private static CfgSummary parseCfgSaf(Context context, String uriStr, Map<String, SourceItem> byLowerName,
+	                                      Set<String> visited, int depth) {
+		CfgSummary out = new CfgSummary();
+		if (uriStr == null || depth > MAX_CFG_DEPTH || !visited.add(uriStr)) return out;
+		String text = null;
+		try (InputStream in = context.getContentResolver().openInputStream(Uri.parse(uriStr))) {
+			if (in != null) {
+				byte[] raw = readBounded(in, MAX_CFG_BYTES);
+				text = TextDecoder.stripBom(TextDecoder.decodeAuto(raw, 0, raw.length));
+			}
+		} catch (Exception e) {
+			Log.w(TAG, "CFG SAF scan failed", e);
+		}
+		if (text == null || text.isEmpty()) return out;
+		List<String> sourced = new ArrayList<>();
+		parseCfgTextInto(text, out, null, visited, depth, sourced);
+		if (byLowerName != null && !sourced.isEmpty() && depth < MAX_CFG_DEPTH) {
+			for (String rel : sourced) {
+				String base = new File(rel.replace('\\', '/')).getName().toLowerCase(Locale.ROOT);
+				SourceItem child = byLowerName.get(base);
+				if (child != null && child.isCfg) {
+					CfgSummary sub = child.ref.startsWith("content://")
+							? parseCfgSaf(context, child.ref, byLowerName, visited, depth + 1)
+							: parseCfgFile(new File(child.ref), visited, depth + 1);
+					String normRel = rel.replace('\\', '/');
+					int lastSlash = normRel.lastIndexOf('/');
+					String subRel = lastSlash > 0 ? normRel.substring(0, lastSlash) : null;
+					mergeCfgSummary(out, sub, subRel);
+				}
+			}
+		}
+		return out;
+	}
+
+	private static void mergeCfgSummary(CfgSummary dst, CfgSummary sub) {
+		mergeCfgSummary(dst, sub, null);
+	}
+
+	private static void mergeCfgSummary(CfgSummary dst, CfgSummary sub, String subRelDir) {
+		boolean hasRelDir = subRelDir != null && !subRelDir.isEmpty();
+		if (hasRelDir && !dst.dirs.contains(subRelDir)) dst.dirs.add(subRelDir);
+		for (String d : sub.dirs) {
+			String adj = (hasRelDir && !d.startsWith("/") && !(d.length() >= 2 && d.charAt(1) == ':'))
+					? subRelDir + "/" + d : d;
+			if (!dst.dirs.contains(adj)) dst.dirs.add(adj);
+		}
+		for (String sf : sub.soundfontRefs) {
+			String adj = (hasRelDir && !sf.startsWith("/") && !(sf.length() >= 2 && sf.charAt(1) == ':'))
+					? subRelDir + "/" + sf : sf;
+			if (!dst.soundfontRefs.contains(adj)) dst.soundfontRefs.add(adj);
+		}
+		for (CfgSummary.PatchDef p : sub.melodic) {
+			addCfgPatch(dst, adjustPatchSubdir(p, hasRelDir ? subRelDir : null));
+		}
+		for (Map.Entry<Integer, List<CfgSummary.PatchDef>> e : sub.drumsets.entrySet()) {
+			for (CfgSummary.PatchDef p : e.getValue()) {
+				addCfgPatch(dst, adjustPatchSubdir(p, hasRelDir ? subRelDir : null));
+			}
+		}
+	}
+
+	private static CfgSummary.PatchDef adjustPatchSubdir(CfgSummary.PatchDef p, String subRelDir) {
+		if (subRelDir == null || subRelDir.isEmpty() || p.targetFile == null) return p;
+		String tf = p.targetFile.replace('\\', '/');
+		if (tf.startsWith("/") || (tf.length() >= 2 && tf.charAt(1) == ':')) return p;
+		return new CfgSummary.PatchDef(p.isDrum, p.bank, p.program, p.kind,
+				subRelDir + "/" + tf, p.sfBank, p.sfPreset, p.sfKey, p.amp, p.pan, p.note);
+	}
+
+	/** Pure-Java .cfg text parser for indexing & JVM unit tests. */
+	public static CfgSummary parseCfgText(String text) {
+		CfgSummary out = new CfgSummary();
+		if (text == null || text.isEmpty()) return out;
+		parseCfgTextInto(text, out, null, new HashSet<>(), 0, null);
+		return out;
+	}
+
+	private static CfgSummary parseCfgFile(File cfgFile, Set<String> visited, int depth) {
+		CfgSummary out = new CfgSummary();
+		if (cfgFile == null || !cfgFile.isFile() || depth > MAX_CFG_DEPTH) return out;
+		String canon;
+		try { canon = cfgFile.getCanonicalPath(); } catch (IOException e) { canon = cfgFile.getAbsolutePath(); }
+		if (!visited.add(canon)) return out;
+		try (FileInputStream fis = new FileInputStream(cfgFile)) {
+			byte[] raw = readBounded(fis, MAX_CFG_BYTES);
+			String text = TextDecoder.stripBom(TextDecoder.decodeAuto(raw, 0, raw.length));
+			parseCfgTextInto(text, out, cfgFile.getParentFile(), visited, depth, null);
+		} catch (Exception ignored) {
+		}
+		return out;
+	}
+
+	private static void parseCfgTextInto(String text, CfgSummary out, File baseDir,
+	                                     Set<String> visited, int depth, List<String> outSourced) {
+		boolean inDrum = false;
+		int curBank = 0;
+		int progBase = 0;
+		for (String rawLine : text.split("\\r?\\n")) {
+			String line = stripComment(rawLine).trim();
+			if (line.isEmpty() || line.startsWith(";")) continue;
+			List<String> toks = java.util.Arrays.asList(SoundfontVault.tokenize(line));
+			if (toks.isEmpty()) continue;
+			String head = toks.get(0).toLowerCase(Locale.ROOT);
+			if ("dir".equals(head) && toks.size() >= 2) {
+				out.dirs.add(toks.get(1));
+			} else if ("progbase".equals(head) && toks.size() >= 2) {
+				Integer v = tryInt(toks.get(1));
+				if (v != null) progBase = v;
+			} else if ("bank".equals(head) && toks.size() >= 2) {
+				Integer b = tryInt(toks.get(1));
+				if (b == null && toks.size() >= 3) b = tryInt(toks.get(2));
+				if (b != null && b >= 0 && b < 128) {
+					inDrum = false;
+					curBank = b;
+				}
+			} else if ("drumset".equals(head) && toks.size() >= 2) {
+				Integer d = tryInt(toks.get(1));
+				if (d == null && toks.size() >= 3) d = tryInt(toks.get(2));
+				if (d != null && d >= 0 && d < 128) {
+					inDrum = true;
+					curBank = d;
+				}
+			} else if ("soundfont".equals(head) && toks.size() >= 2) {
+				String sf = toks.get(1);
+				if (!out.soundfontRefs.contains(sf)) out.soundfontRefs.add(sf);
+			} else if (("source".equals(head) || "trysource".equals(head)) && toks.size() >= 2 && depth < MAX_CFG_DEPTH) {
+				if (baseDir != null) {
+					List<File> dirs = buildSearchDirs(baseDir, out.dirs);
+					File child = resolveInDirs(toks.get(1), dirs);
+					if (child != null) {
+						String subRel = null;
+						File childParent = child.getParentFile();
+						if (childParent != null && !childParent.equals(baseDir)) {
+							try {
+								String bp = baseDir.getCanonicalPath();
+								String cp = childParent.getCanonicalPath();
+								if (cp.startsWith(bp + File.separator)) {
+									subRel = cp.substring(bp.length() + 1).replace(File.separatorChar, '/');
+								}
+							} catch (IOException ignored) {}
+						}
+						mergeCfgSummary(out, parseCfgFile(child, visited, depth + 1), subRel);
+					}
+				} else if (outSourced != null) {
+					outSourced.add(toks.get(1));
+				}
+			} else {
+				Integer elemRaw = tryInt(toks.get(0));
+				if (elemRaw == null || toks.size() < 2) continue;
+				int elem = inDrum ? elemRaw : (elemRaw - progBase);
+				if (elem < 0 || elem > 127) continue;
+
+				String second = toks.get(1);
+				if ("%font".equalsIgnoreCase(second) && toks.size() >= 5) {
+					String sfFile = toks.get(2);
+					Integer sfBank = tryInt(toks.get(3));
+					Integer sfPreset = tryInt(toks.get(4));
+					if (sfBank == null || sfPreset == null) continue;
+					int optStart = 5;
+					int sfKey = -1;
+					if (toks.size() >= 6 && !toks.get(5).contains("=")) {
+						Integer maybeKey = tryInt(toks.get(5));
+						if (maybeKey != null) {
+							sfKey = maybeKey;
+							optStart = 6;
+						}
+					}
+					int[] opts = parsePatchOptions(toks, optStart);
+					addCfgPatch(out, new CfgSummary.PatchDef(
+							inDrum, curBank, elem, KIND_SF2, sfFile,
+							sfBank, sfPreset, sfKey, opts[0], opts[1], opts[2]));
+				} else if (!second.startsWith("%") && !second.contains("=")) {
+					int[] opts = parsePatchOptions(toks, 2);
+					addCfgPatch(out, new CfgSummary.PatchDef(
+							inDrum, curBank, elem, KIND_GUS_PAT, second,
+							0, elem, -1, opts[0], opts[1], opts[2]));
+				}
+			}
+		}
+	}
+
+	private static void addCfgPatch(CfgSummary out, CfgSummary.PatchDef def) {
+		if (def.isDrum) {
+			List<CfgSummary.PatchDef> list = out.drumsets.get(def.bank);
+			if (list == null) {
+				list = new ArrayList<>();
+				out.drumsets.put(def.bank, list);
+			}
+			// Replace previous entry for same note in same drumset
+			for (int i = 0; i < list.size(); i++) {
+				if (list.get(i).program == def.program) {
+					list.set(i, def);
+					return;
+				}
+			}
+			list.add(def);
+		} else {
+			for (int i = 0; i < out.melodic.size(); i++) {
+				CfgSummary.PatchDef p = out.melodic.get(i);
+				if (p.bank == def.bank && p.program == def.program) {
+					out.melodic.set(i, def);
+					return;
+				}
+			}
+			out.melodic.add(def);
+		}
+	}
+
+	private static int[] parsePatchOptions(List<String> toks, int startIdx) {
+		int amp = -1, pan = -1, note = -1;
+		for (int i = startIdx; i < toks.size(); i++) {
+			String t = toks.get(i);
+			int eq = t.indexOf('=');
+			if (eq <= 0) continue;
+			String k = t.substring(0, eq).toLowerCase(Locale.ROOT);
+			String v = t.substring(eq + 1);
+			if ("amp".equals(k)) {
+				Integer n = tryInt(v);
+				if (n != null && n >= 0) amp = n;
+			} else if ("pan".equals(k)) {
+				if ("left".equalsIgnoreCase(v)) pan = 0;
+				else if ("right".equalsIgnoreCase(v)) pan = 127;
+				else if ("center".equalsIgnoreCase(v)) pan = 64;
+				else {
+					Integer n = tryInt(v);
+					if (n != null) pan = Math.max(0, Math.min(127, ((n + 100) * 127) / 200));
+				}
+			} else if ("note".equals(k)) {
+				Integer n = tryInt(v);
+				if (n != null && n >= 0 && n <= 127) note = n;
+			}
+		}
+		return new int[]{amp, pan, note};
+	}
+
+	private static String describeCfgPatch(CfgSummary.PatchDef d) {
+		String fileName = new File(d.targetFile.replace('\\', '/')).getName();
+		String stem = stripExt(fileName);
+		if (d.kind == KIND_GUS_PAT) {
+			return stem;
+		}
+		return String.format(Locale.US, "%s (B%d:%d)", stem, d.sfBank, d.sfPreset);
+	}
+
+	private static List<File> buildSearchDirs(File baseDir, List<String> cfgDirs) {
+		Set<File> dirs = new LinkedHashSet<>();
+		if (baseDir != null) dirs.add(baseDir);
+		if (cfgDirs != null) {
+			for (String raw : cfgDirs) {
+				if (raw == null || raw.isEmpty()) continue;
+				File f = new File(raw);
+				if (f.isAbsolute() && f.isDirectory()) {
+					dirs.add(f);
+				} else if (baseDir != null) {
+					File rel = new File(baseDir, raw);
+					if (rel.isDirectory()) dirs.add(rel);
+				}
+			}
+		}
+		return new ArrayList<>(dirs);
+	}
+
+	private static File resolveInDirs(String rawPath, List<File> dirs) {
+		if (rawPath == null || rawPath.isEmpty()) return null;
+		String norm = rawPath.replace('\\', '/');
+		File direct = new File(norm);
+		if (direct.isAbsolute() && direct.isFile()) return direct;
+		for (File d : dirs) {
+			File candidate = new File(d, norm);
+			if (candidate.isFile()) return candidate;
+			if (!norm.toLowerCase(Locale.ROOT).endsWith(".pat")) {
+				File withPat = new File(d, norm + ".pat");
+				if (withPat.isFile()) return withPat;
+			}
+		}
+		return null;
+	}
+
+	private static long stampOf(SourceItem src) {
+		if (!src.ref.startsWith("content://")) {
+			File f = new File(src.ref);
+			return f.lastModified() ^ (f.length() * 31L);
+		}
+		return src.sizeHint;
+	}
+
+	private static String stripComment(String line) {
+		char quote = 0;
+		for (int i = 0; i < line.length(); i++) {
+			char c = line.charAt(i);
+			if (quote != 0) {
+				if (c == quote) quote = 0;
+			} else if ((c == '"' || c == '\'') && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+				quote = c;
+			} else if (c == '#' && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+				return line.substring(0, i);
+			}
+		}
+		return line;
+	}
+
+	private static Integer tryInt(String s) {
+		if (s == null || s.isEmpty()) return null;
+		try {
+			return Integer.parseInt(s.trim());
+		} catch (NumberFormatException e) {
+			return null;
+		}
+	}
+
+	private static String stripExt(String name) {
+		if (name == null) return "";
+		int dot = name.lastIndexOf('.');
+		return dot > 0 ? name.substring(0, dot) : name;
+	}
+
+	private static byte[] readBounded(InputStream in, int maxBytes) throws IOException {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		byte[] buf = new byte[8192];
+		int left = maxBytes;
+		while (left > 0) {
+			int n = in.read(buf, 0, Math.min(buf.length, left));
+			if (n <= 0) break;
+			out.write(buf, 0, n);
+			left -= n;
+		}
+		return out.toByteArray();
+	}
+
+	private static int[] toIntArray(List<Integer> list) {
+		int[] a = new int[list.size()];
+		for (int i = 0; i < a.length; i++) a[i] = list.get(i);
+		return a;
+	}
+}

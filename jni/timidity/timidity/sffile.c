@@ -217,10 +217,10 @@ int load_soundfont(SFInfo *sf, struct timidity_file *fd)
 	convert_layers(sf);
 
 	/* free private tables */
-	if (prbags.bag) free(prbags.bag);
-	if (prbags.gen) free(prbags.gen);
-	if (inbags.bag) free(inbags.bag);
-	if (inbags.gen) free(inbags.gen);
+	if (prbags.bag) { free(prbags.bag); prbags.bag = NULL; }
+	if (prbags.gen) { free(prbags.gen); prbags.gen = NULL; }
+	if (inbags.bag) { free(inbags.bag); inbags.bag = NULL; }
+	if (inbags.gen) { free(inbags.gen); inbags.gen = NULL; }
 
 	return 0;
 }
@@ -237,14 +237,16 @@ void free_soundfont(SFInfo *sf)
 		for (i = 0; i < sf->npresets; i++)
 			free_layer(&sf->preset[i].hdr);
 		free(sf->preset);
+		sf->preset = NULL;
 	}
 	if (sf->inst) {
 		for (i = 0; i < sf->ninsts; i++)
 			free_layer(&sf->inst[i].hdr);
 		free(sf->inst);
+		sf->inst = NULL;
 	}
-	if (sf->sample) free(sf->sample);
-	if (sf->sf_name) free(sf->sf_name);
+	if (sf->sample) { free(sf->sample); sf->sample = NULL; }
+	if (sf->sf_name) { free(sf->sf_name); sf->sf_name = NULL; }
 }
 
 
@@ -721,7 +723,10 @@ static void generate_layers(SFHeader *hdr, SFHeader *next, SFBags *bags)
 	if (hdr->nlayers == 0)
 		return;
 	hdr->layer = (SFGenLayer*)safe_malloc(sizeof(SFGenLayer) * hdr->nlayers);
-	layp = hdr->layer;
+	for (i = 0; i < hdr->nlayers; i++) {
+		hdr->layer[i].nlists = -1;
+		hdr->layer[i].list = NULL;
+	}
 	for (layp = hdr->layer, i = hdr->bagNdx; i < next->bagNdx; layp++, i++) {
 		int genNdx = bags->bag[i];
 		layp->nlists = bags->bag[i+1] - genNdx;
@@ -746,11 +751,15 @@ static void free_layer(SFHeader *hdr)
 	int i;
 	for (i = 0; i < hdr->nlayers; i++) {
 		SFGenLayer *layp = &hdr->layer[i];
-		if (layp->nlists >= 0)
+		if (layp->nlists >= 0) {
 			free(layp->list);
+			layp->list = NULL;
+		}
 	}
-	if (hdr->nlayers > 0)
+	if (hdr->nlayers > 0) {
 		free(hdr->layer);
+		hdr->layer = NULL;
+	}
 }
 
 /* add blank loop for each data */

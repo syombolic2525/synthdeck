@@ -188,14 +188,11 @@ public class DocumentFileUtils {
 		}
 		out = out.createFile("application/octet-stream", outsplit[outsplit.length - 1]);
 
-		try {
-			DataInputStream is = new DataInputStream(new BufferedInputStream(context.getContentResolver().openInputStream(in.getUri())));
-			DataOutputStream os = new DataOutputStream(new BufferedOutputStream(context.getContentResolver().openOutputStream(out.getUri())));
+		try (DataInputStream is = new DataInputStream(new BufferedInputStream(context.getContentResolver().openInputStream(in.getUri())));
+		     DataOutputStream os = new DataOutputStream(new BufferedOutputStream(context.getContentResolver().openOutputStream(out.getUri())))) {
 			while ((i = is.read()) > -1) {
 				os.write(i);
 			}
-			is.close();
-			os.close();
 			in.delete();
 		} catch (IOException e) {
 			// TODO Auto-generated catch block

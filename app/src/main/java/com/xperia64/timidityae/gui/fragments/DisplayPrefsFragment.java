@@ -22,7 +22,9 @@ import androidx.preference.PreferenceFragmentCompat;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
 import com.xperia64.timidityae.gui.dialogs.FileBrowserDialog;
+import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.ObjectSerializer;
+import com.xperia64.timidityae.util.PlayerViewPolicy;
 import com.xperia64.timidityae.util.SettingsStorage;
 
 import java.io.IOException;
@@ -58,16 +60,58 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 		//fplist = (CheckBoxPreference) findPreference("fpSwitch");
 		defaultFoldPreference = findPreference("defFold");
 		manHomeFolder = (EditTextPreference) findPreference("defaultPath");
+		if (manHomeFolder != null) {
+			manHomeFolder.setOnBindEditTextListener(et -> et.setSingleLine(true));
+		}
 		lolPref = findPreference("lolWrite");
 		//lolNag = (CheckBoxPreference) findPreference("shouldLolNag");
 
 		themePref.setEnabled(true);
+		ListPreference langPref = (ListPreference) findPreference("appLanguage");
+		if (langPref != null) {
+			androidx.core.os.LocaleListCompat cur = androidx.appcompat.app.AppCompatDelegate.getApplicationLocales();
+			String curTag = cur.isEmpty() ? "" : cur.toLanguageTags();
+			if (curTag.startsWith("ja")) curTag = "ja";
+			else if (curTag.startsWith("en")) curTag = "en";
+			else if (!curTag.isEmpty()) curTag = "";
+			langPref.setValue(curTag);
+			langPref.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
+				@Override
+				public boolean onPreferenceChange(Preference preference, Object newValue) {
+					String tag = (newValue instanceof String) ? (String) newValue : "";
+					androidx.core.os.LocaleListCompat locales = tag.isEmpty()
+							? androidx.core.os.LocaleListCompat.getEmptyLocaleList()
+							: androidx.core.os.LocaleListCompat.forLanguageTags(tag);
+					androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(locales);
+					return true;
+				}
+			});
+		}
+		ListPreference defaultViewPref = (ListPreference) findPreference(Constants.sett_default_player_view);
+		if (defaultViewPref != null) {
+			String rawDefault = defaultViewPref.getValue();
+			int migratedDefault = PlayerViewPolicy.parsePreference(rawDefault);
+			String migratedStr = Integer.toString(migratedDefault);
+			if (!migratedStr.equals(rawDefault)) {
+				defaultViewPref.setValue(migratedStr);
+			}
+			defaultViewPref.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
+				@Override
+				public boolean onPreferenceChange(Preference preference, Object newValue) {
+					SettingsStorage.defaultPlayerView = PlayerViewPolicy.parsePreference((String) newValue);
+					return true;
+				}
+			});
+		}
 		Preference dynPref = findPreference(com.xperia64.timidityae.util.ThemeController.sett_dynamic_color);
 		if (dynPref != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
 			dynPref.setVisible(false);
 		}
 
-		if (lolPref != null) {
+		if (lolPref != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			lolPref.setVisible(false);
+		}
+		if (lolPref != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
 			lolPref.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 				@RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
 				public boolean onPreferenceClick(Preference preference) {
@@ -99,13 +143,33 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 						e.printStackTrace();
 					}
 				}
-				restartSettingsToDisplay();
+				postRestartSettingsToDisplay();
 				return true;
 			}
 		});
 
 		restartOnChange(com.xperia64.timidityae.util.ThemeController.sett_dynamic_color);
 		restartOnChange(com.xperia64.timidityae.util.ThemeController.sett_amoled);
+		restartOnChange(SettingsStorage.PREF_APP_FONT_SCALE);
+
+		Preference btLatencyPref = findPreference("btLatencyMs");
+		if (btLatencyPref != null) {
+			btLatencyPref.setOnPreferenceChangeListener((preference, newValue) -> {
+				if (newValue instanceof Number) {
+					SettingsStorage.btLatencyMs = ((Number) newValue).intValue();
+					com.xperia64.timidityae.synth.OutputLatency.configure(SettingsStorage.btLatencyMs, SettingsStorage.btLatencyForce);
+				}
+				return true;
+			});
+		}
+		Preference btForcePref = findPreference("btLatencyForce");
+		if (btForcePref != null) {
+			btForcePref.setOnPreferenceChangeListener((preference, newValue) -> {
+				SettingsStorage.btLatencyForce = Boolean.TRUE.equals(newValue);
+				com.xperia64.timidityae.synth.OutputLatency.configure(SettingsStorage.btLatencyMs, SettingsStorage.btLatencyForce);
+				return true;
+			});
+		}
 
 		defaultFoldPreference.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 			public boolean onPreferenceClick(Preference preference) {
@@ -117,14 +181,21 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 		});
 	}
 
+	private void postRestartSettingsToDisplay() {
+		// Defer until after Preference persists the new value when onPreferenceChange returns true.
+		new android.os.Handler(android.os.Looper.getMainLooper()).post(this::restartSettingsToDisplay);
+	}
+
 	private void restartSettingsToDisplay() {
-		if (s == null) return;
+		if (s == null || s.isFinishing() || s.isDestroyed()) return;
 		Intent intent = new Intent(s, SettingsActivity.class);
 		intent.putExtra("returnToDisp", true);
 		intent.putExtra("needRestart", s.needRestart);
 		intent.putExtra("needUpdateSf", s.needUpdateSf);
-		s.finish();
+		intent.addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT);
+		s.forwardPendingSettings(intent);
 		startActivity(intent);
+		s.finish();
 	}
 
 	@Override
@@ -138,7 +209,7 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 		p.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				restartSettingsToDisplay();
+				postRestartSettingsToDisplay();
 				return true;
 			}
 		});

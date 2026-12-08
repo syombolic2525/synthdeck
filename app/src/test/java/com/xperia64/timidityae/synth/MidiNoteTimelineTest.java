@@ -76,4 +76,26 @@ public class MidiNoteTimelineTest {
 	public void ignoresNonMidiBytes() {
 		assertNull(MidiNoteTimeline.parse("not a midi file at all".getBytes()));
 	}
+
+	@Test
+	public void extendsReleasedNotesWhileSustainPedalIsHeld() {
+		// PPQ = 480, 120 BPM (500ms per 480 ticks).
+		// tick 0: CC64=127 (pedal down), C4 on
+		// tick 480 (500ms): C4 off -> held by pedal!
+		// tick 960 (1000ms): CC64=0 (pedal up) -> C4 ends at 1000ms!
+		byte[] track = new byte[]{
+				0x00, (byte) 0xB0, 64, 127,
+				0x00, (byte) 0x90, 60, 100,
+				(byte) 0x83, 0x60, (byte) 0x80, 60, 0,
+				(byte) 0x83, 0x60, (byte) 0xB0, 64, 0,
+				0x00, (byte) 0xFF, 0x2F, 0x00
+		};
+		MidiNoteTimeline tl = MidiNoteTimeline.parse(buildSmf(480, track));
+		assertNotNull(tl);
+		assertEquals(1, tl.count);
+		assertEquals(0, tl.startMs[0]);
+		assertEquals(1000, tl.endMs[0]);
+		assertEquals(0, tl.firstActiveAt(999));
+		assertEquals(1, tl.firstActiveAt(1000));
+	}
 }

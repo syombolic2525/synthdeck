@@ -133,6 +133,7 @@ public class SettingsStorage {
 		return count;
 	}
 	public static int theme; // 0 = Follow system, 1 = Light, 2 = Dark
+	public static int defaultPlayerView = PlayerViewPolicy.DEFAULT_MODE;
 	public static boolean showHiddenFiles;
 	public static String homeFolder;
 	public static String dataFolder;
@@ -163,6 +164,88 @@ public class SettingsStorage {
 	 * call, so callers share the instance warmed on the prewarm thread.
 	 */
 	private static volatile SharedPreferences cachedPrefs;
+
+	public static int getDefaultPlayerViewPref(Context c) {
+		if (c == null) return defaultPlayerView;
+		SharedPreferences p = prefs(c);
+		String raw = "4";
+		try {
+			raw = p.getString(Constants.sett_default_player_view, "4");
+		} catch (ClassCastException ignored) {}
+		defaultPlayerView = PlayerViewPolicy.parsePreference(raw);
+		return defaultPlayerView;
+	}
+
+	public static int getLastPlayerView(Context c) {
+		if (c == null) return PlayerViewPolicy.DEFAULT_MODE;
+		try {
+			int saved = prefs(c).getInt(Constants.sett_last_player_view, PlayerViewPolicy.DEFAULT_MODE);
+			return PlayerViewPolicy.normalizeMode(saved);
+		} catch (ClassCastException ignored) {
+			return PlayerViewPolicy.DEFAULT_MODE;
+		}
+	}
+
+	public static int resolveDefaultPlayerView(Context ctx) {
+		int pref = getDefaultPlayerViewPref(ctx);
+		int lastSaved = getLastPlayerView(ctx);
+		return PlayerViewPolicy.resolveInitialMode(pref, lastSaved);
+	}
+
+	public static void saveLastPlayerView(Context ctx, int mode) {
+		if (ctx == null || !PlayerViewPolicy.isValidMode(mode)) return;
+		prefs(ctx).edit().putInt(Constants.sett_last_player_view, mode).apply();
+	}
+
+	public static final String PREF_LIST_FONT_SIZE_SP = "listFontSizeSp";
+	public static final int DEFAULT_LIST_FONT_SIZE_SP = 18;
+	public static final String PREF_APP_FONT_SCALE = "appFontScale";
+	public static final float DEFAULT_APP_FONT_SCALE = 1.0f;
+	public static final String PREF_FFT_COLOR_SCHEME = "fftColorScheme";
+	public static final String DEFAULT_FFT_COLOR_SCHEME = "studio";
+
+	public static int getListFontSizeSp(Context c) {
+		if (c == null) return DEFAULT_LIST_FONT_SIZE_SP;
+		try {
+			int sp = prefs(c).getInt(PREF_LIST_FONT_SIZE_SP, DEFAULT_LIST_FONT_SIZE_SP);
+			return Math.max(12, Math.min(28, sp));
+		} catch (ClassCastException ignored) {
+			return DEFAULT_LIST_FONT_SIZE_SP;
+		}
+	}
+
+	public static float getAppFontScale(Context c) {
+		if (c == null) return DEFAULT_APP_FONT_SCALE;
+		try {
+			String raw = prefs(c).getString(PREF_APP_FONT_SCALE, "1.0");
+			if (raw == null || raw.isEmpty()) return DEFAULT_APP_FONT_SCALE;
+			float v = Float.parseFloat(raw);
+			return Math.max(0.80f, Math.min(1.40f, v));
+		} catch (Exception ignored) {
+			return DEFAULT_APP_FONT_SCALE;
+		}
+	}
+
+	public static Context wrapFontScaleContext(Context base) {
+		if (base == null) return null;
+		float scale = getAppFontScale(base);
+		if (Math.abs(scale - 1.0f) <= 0.005f) return base;
+		android.content.res.Configuration config =
+				new android.content.res.Configuration(base.getResources().getConfiguration());
+		float sysScale = config.fontScale > 0f ? config.fontScale : 1.0f;
+		config.fontScale = sysScale * scale;
+		return base.createConfigurationContext(config);
+	}
+
+	public static String getFftColorScheme(Context c) {
+		if (c == null) return DEFAULT_FFT_COLOR_SCHEME;
+		try {
+			String v = prefs(c).getString(PREF_FFT_COLOR_SCHEME, DEFAULT_FFT_COLOR_SCHEME);
+			return (v == null || v.isEmpty()) ? DEFAULT_FFT_COLOR_SCHEME : v;
+		} catch (ClassCastException ignored) {
+			return DEFAULT_FFT_COLOR_SCHEME;
+		}
+	}
 
 	public static SharedPreferences prefs(Context c) {
 		SharedPreferences p = cachedPrefs;
@@ -221,6 +304,14 @@ public class SettingsStorage {
 		// Material 3 DayNight handles both sides, so the only sane default is
 		// to follow the device setting.
 		theme = parseIntPref(Constants.sett_theme, 0);
+		String rawDefaultView = "4";
+		try {
+			rawDefaultView = prefs.getString(Constants.sett_default_player_view, "4");
+		} catch (ClassCastException e) {
+			Log.w(TAG, "Preference " + Constants.sett_default_player_view + " is not a string, resetting");
+			prefs.edit().remove(Constants.sett_default_player_view).apply();
+		}
+		defaultPlayerView = PlayerViewPolicy.parsePreference(rawDefaultView);
 		showHiddenFiles = prefs.getBoolean(Constants.sett_show_hidden_files, false);
 		homeFolder = prefs.getString(Constants.sett_home_folder, Environment.getExternalStorageDirectory().getAbsolutePath());
 		// App-private default: /sdcard/Android/data/<pkg>/files/TimidityAE/ needs no
@@ -353,20 +444,20 @@ public class SettingsStorage {
 
 			// Create TimidityAE's default data folder
 			if (!rootStorage.exists()) {
-				rootStorage.mkdir();
+				rootStorage.mkdirs();
 			}
 			// Create the playlist folder
 			File playlistDir = new File(rootStorage.getAbsolutePath() + "/playlists/");
 			if (!playlistDir.exists()) {
-				playlistDir.mkdir();
+				playlistDir.mkdirs();
 			}
 			File tcfgDir = new File(rootStorage.getAbsolutePath() + "/timidity/");
 			if (!tcfgDir.exists()) {
-				tcfgDir.mkdir();
+				tcfgDir.mkdirs();
 			}
 			File sfDir = new File(rootStorage.getAbsolutePath() + "/soundfonts/");
 			if (!sfDir.exists()) {
-				sfDir.mkdir();
+				sfDir.mkdirs();
 			}
 			updateBuffers(updateRates());
 			audioRate = parseIntPref("tplusRate", AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC));
@@ -390,7 +481,7 @@ public class SettingsStorage {
 					}
 					if (fstream != null) {
 					DataInputStream in = new DataInputStream(fstream);
-					BufferedReader br = new BufferedReader(new InputStreamReader(in));
+					BufferedReader br = new BufferedReader(new InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
 					// Read File Line By Line
 					try {
 						br.readLine(); // skip first line
@@ -400,24 +491,7 @@ public class SettingsStorage {
 					String line;
 					try {
 						while ((line = br.readLine()) != null) {
-							if (line.contains("soundfont \"") && line.lastIndexOf('"') >= 0) {
-								try {
-									String st = line.substring(line.indexOf("soundfont \"") + 11, line.lastIndexOf('"'));
-									soundfonts.add(st);
-								} catch (ArrayIndexOutOfBoundsException e1) {
-									e1.printStackTrace();
-								}
-							} else if (line.indexOf("#extension opt ") == 0) {
-								if (line.indexOf("--no-unload-instruments") > 0) {
-									SettingsStorage.freeInsts = false;
-								}/*else if(line.indexOf("")>0)
-								{
-									
-								}else if(line.indexOf("")>0)
-								{
-									
-								}*/
-							}
+							parseAutoCfgLine(line, soundfonts);
 						}
 					} catch (IOException e) {
 						e.printStackTrace();
@@ -457,7 +531,7 @@ public class SettingsStorage {
 
 					@Override
 					protected Integer doInBackground(Void... arg0) {
-						return Globals.extract8Rock(a);
+						return Globals.installDefaultSoundfont(a).toLegacyCode();
 					}
 
 					@Override
@@ -478,7 +552,7 @@ public class SettingsStorage {
 							}
 						}
 						ArrayList<String> tmpConfig = new ArrayList<String>();
-						tmpConfig.add(rootStorage.getAbsolutePath() + "/soundfonts/8Rock11e.sf2");
+						tmpConfig.add(Globals.getDefaultSoundfontFile(a).getAbsolutePath());
 						try {
 							eee.putString(Constants.sett_soundfonts, ObjectSerializer.serialize(tmpConfig));
 						} catch (IOException e) {
@@ -512,6 +586,22 @@ public class SettingsStorage {
 		}
 	}
 
+	static void parseAutoCfgLine(String line, java.util.List<String> soundfonts) {
+		if (line == null || soundfonts == null) return;
+		String clean = TextDecoder.stripBom(line).trim();
+		if (clean.startsWith("#extension opt ")) {
+			if (clean.contains("--no-unload-instruments")) {
+				SettingsStorage.freeInsts = false;
+			}
+			return;
+		}
+		if (clean.isEmpty() || clean.startsWith("#")) return;
+		String[] tok = SoundfontVault.tokenize(SoundfontVault.stripInlineComment(clean));
+		if (tok.length >= 2 && ("soundfont".equalsIgnoreCase(tok[0]) || "source".equalsIgnoreCase(tok[0]))) {
+			soundfonts.add(tok[1]);
+		}
+	}
+
 	// This can probably be removed soon.
 	private static void migrateFrom1X(File newData) {
 		File oldPlists = new File(Environment.getExternalStorageDirectory().getAbsolutePath() + "/Android/data/com.xperia64.timidityae/playlists/");
@@ -520,7 +610,7 @@ public class SettingsStorage {
 			if (list != null) {
 				for (File f : list) {
 					if (f.getName().toLowerCase(Locale.US).endsWith(".tpl")) {
-						f.renameTo(new File(newData.getAbsolutePath() + "/playlists/" + f.getName()));
+						copyLegacyFile(f, new File(newData, "playlists/" + f.getName()));
 					}
 				}
 			}
@@ -531,10 +621,30 @@ public class SettingsStorage {
 			if (list != null) {
 				for (File f : list) {
 					if (f.getName().toLowerCase(Locale.US).endsWith(".sf2") || f.getName().toLowerCase(Locale.US).endsWith(".sfark")) {
-						f.renameTo(new File(newData.getAbsolutePath() + "/soundfonts/" + f.getName()));
+						copyLegacyFile(f, new File(newData, "soundfonts/" + f.getName()));
 					}
 				}
 			}
+		}
+	}
+
+	static void copyLegacyFile(File source, File destination) {
+		if (!source.isFile() || destination.exists()) return;
+		File part = null;
+		try {
+			part = File.createTempFile(".migrate-", ".tmp", destination.getParentFile());
+			try (FileInputStream input = new FileInputStream(source); FileOutputStream output = new FileOutputStream(part)) {
+				byte[] buf = new byte[65536];
+				int n;
+				while ((n = input.read(buf)) != -1) output.write(buf, 0, n);
+			}
+			if (part.length() != source.length() || (!destination.exists() && !part.renameTo(destination))) {
+				throw new IOException("Incomplete legacy copy");
+			}
+		} catch (IOException | SecurityException e) {
+			android.util.Log.w("SettingsStorage", "Cannot copy legacy file " + source.getName(), e);
+		} finally {
+			if (part != null && part.exists()) part.delete();
 		}
 	}
 
@@ -547,12 +657,12 @@ public class SettingsStorage {
 			postToast(c, c.getString(R.string.cfg_sf_null));
 			return;
 		}
-		// Turn SAF documents / moved libraries into paths the engine can open.
-		// This is the single place where external SoundFonts are bridged into
-		// the native layer, so keep it authoritative.
-		soundfonts = SoundfontVault.resolveAll(c, soundfonts);
 		path = path.replaceAll(Globals.repeatedSeparatorString, "/");
 		if (!manualConfig) {
+			// Turn SAF documents / moved libraries into paths the engine can open.
+			// This is the single place where external SoundFonts are bridged into
+			// the native layer, so keep it authoritative.
+			soundfonts = SoundfontVault.resolveAll(c, soundfonts);
 			String[] needLol = null;
 			try {
 				new FileOutputStream(path, true).close();
@@ -578,7 +688,7 @@ public class SettingsStorage {
 						if (cfgIsAuto(path) || new File(path).length() <= 0) {
 							DocumentFileUtils.tryToDeleteFile(c, path);
 						} else {
-							Toast.makeText(c, "Renaming manually edited cfg... (7)", Toast.LENGTH_LONG).show();
+							postToast(c, "Renaming manually edited cfg... (7)");
 							DocumentFileUtils.renameDocumentFile(c, path, needRename + ".manualTimidityCfg." + Long.toString(System.currentTimeMillis()));
 						}
 					}
@@ -595,7 +705,7 @@ public class SettingsStorage {
 					}
 					DocumentFileUtils.renameDocumentFile(c, value, needRename);
 				} else {
-					postToast(c, "Could not write configuration file. Does Timidity AE have write access to the data folder? (1)");
+					postToast(c, "Could not write configuration file. Does SynthDeck have write access to the data folder? (1)");
 				}
 
 			} else {
@@ -604,7 +714,7 @@ public class SettingsStorage {
 				if (theConfig.exists()) // It should exist if we got here.
 				{
 					if (!theConfig.canWrite()) {
-						postToast(c, "Could not write configuration file. Does Timidity AE have write access to the data folder? (2)");
+						postToast(c, "Could not write configuration file. Does SynthDeck have write access to the data folder? (2)");
 						return;
 					}
 					if (cfgIsAuto(path) || theConfig.length() <= 0) {
@@ -776,13 +886,8 @@ public class SettingsStorage {
 	}
 	private static boolean cfgIsAuto(String path) {
 		String firstLine = "";
-		try {
-			FileInputStream fstream = new FileInputStream(path);
-			DataInputStream in = new DataInputStream(fstream);
-			BufferedReader br = new BufferedReader(new InputStreamReader(in));
+		try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(path)))) {
 			firstLine = br.readLine();
-
-			in.close();
 		} catch (Exception ignored) {}
 		return firstLine != null && firstLine.contains(Globals.autoSoundfontHeader);
 	}

@@ -4,14 +4,14 @@
 <resources>
 	<string-array name="midi_drum_kits">
 		<item>0. Standard</item>
-		<item>1. Room</item>
-		<item>2. Power</item>
-		<item>3. Electronic</item>
-		<item>4. TR-808</item>
-		<item>5. Jazz</item>
-		<item>6. Brush</item>
-		<item>7. Orchestra</item>
-		<item>8. SFX</item>
+		<item>1. Standard 2</item>
+		<item>2. Kit 2</item>
+		<item>3. Kit 3</item>
+		<item>4. Kit 4</item>
+		<item>5. Kit 5</item>
+		<item>6. Kit 6</item>
+		<item>7. Kit 7</item>
+		<item>8. Room</item>
 		<item>9. Kit 9</item>
 		<item>10. Kit 10</item>
 		<item>11. Kit 11</item>
@@ -19,7 +19,7 @@
 		<item>13. Kit 13</item>
 		<item>14. Kit 14</item>
 		<item>15. Kit 15</item>
-		<item>16. Kit 16</item>
+		<item>16. Power</item>
 		<item>17. Kit 17</item>
 		<item>18. Kit 18</item>
 		<item>19. Kit 19</item>
@@ -27,15 +27,15 @@
 		<item>21. Kit 21</item>
 		<item>22. Kit 22</item>
 		<item>23. Kit 23</item>
-		<item>24. Kit 24</item>
-		<item>25. Kit 25</item>
+		<item>24. Electronic</item>
+		<item>25. TR-808</item>
 		<item>26. Kit 26</item>
 		<item>27. Kit 27</item>
 		<item>28. Kit 28</item>
 		<item>29. Kit 29</item>
 		<item>30. Kit 30</item>
 		<item>31. Kit 31</item>
-		<item>32. Kit 32</item>
+		<item>32. Jazz</item>
 		<item>33. Kit 33</item>
 		<item>34. Kit 34</item>
 		<item>35. Kit 35</item>
@@ -43,7 +43,7 @@
 		<item>37. Kit 37</item>
 		<item>38. Kit 38</item>
 		<item>39. Kit 39</item>
-		<item>40. Kit 40</item>
+		<item>40. Brush</item>
 		<item>41. Kit 41</item>
 		<item>42. Kit 42</item>
 		<item>43. Kit 43</item>
@@ -51,7 +51,7 @@
 		<item>45. Kit 45</item>
 		<item>46. Kit 46</item>
 		<item>47. Kit 47</item>
-		<item>48. Kit 48</item>
+		<item>48. Orchestra</item>
 		<item>49. Kit 49</item>
 		<item>50. Kit 50</item>
 		<item>51. Kit 51</item>
@@ -59,7 +59,7 @@
 		<item>53. Kit 53</item>
 		<item>54. Kit 54</item>
 		<item>55. Kit 55</item>
-		<item>56. Kit 56</item>
+		<item>56. SFX</item>
 		<item>57. Kit 57</item>
 		<item>58. Kit 58</item>
 		<item>59. Kit 59</item>

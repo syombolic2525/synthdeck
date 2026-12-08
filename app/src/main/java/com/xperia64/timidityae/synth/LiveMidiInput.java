@@ -37,7 +37,7 @@ public final class LiveMidiInput {
 	}
 
 	private static final String TAG = "LiveMidi";
-	private static LiveMidiInput current;
+	private static volatile LiveMidiInput current;
 
 	private final HandlerThread thread;
 	private final String deviceName;
@@ -148,6 +148,7 @@ public final class LiveMidiInput {
 			}
 		};
 		final LiveMidiInput stream = new LiveMidiInput(thread, describe(info), receiver);
+		current = stream;
 		Handler handler = new Handler(thread.getLooper());
 		try {
 			manager.openDevice(info, new MidiManager.OnDeviceOpenedListener() {
@@ -180,9 +181,16 @@ public final class LiveMidiInput {
 						if (callback != null) callback.onOpened(stream, false);
 						return;
 					}
-					openedPort.connect(receiver);
-					stream.device = opened;
-					stream.port = openedPort;
+					synchronized (stream) {
+						if (stream.closed) {
+							try { openedPort.close(); } catch (Exception ignored) {}
+							try { opened.close(); } catch (Exception ignored) {}
+							return;
+						}
+						openedPort.connect(receiver);
+						stream.device = opened;
+						stream.port = openedPort;
+					}
 					SynthesisEngine active = EngineManager.active(context);
 					if (active != null && active.supportsLiveMidi()) {
 						active.setLiveMidiActive(true);
@@ -193,10 +201,9 @@ public final class LiveMidiInput {
 			}, handler);
 		} catch (Throwable t) {
 			Log.w(TAG, "cannot open " + describe(info), t);
-			thread.quitSafely();
+			stream.close();
 			return null;
 		}
-		current = stream;
 		return stream;
 	}
 
@@ -207,12 +214,18 @@ public final class LiveMidiInput {
 	}
 
 	public void close() {
-		if (closed) return;
-		closed = true;
-		if (current == this) current = null;
-		try {
-			MidiOutputPort p = port;
+		MidiOutputPort p;
+		MidiDevice d;
+		synchronized (this) {
+			if (closed) return;
+			closed = true;
+			if (current == this) current = null;
+			p = port;
 			port = null;
+			d = device;
+			device = null;
+		}
+		try {
 			if (p != null) {
 				p.disconnect(receiver);
 				p.close();
@@ -221,8 +234,6 @@ public final class LiveMidiInput {
 			Log.w(TAG, "port close failed", e);
 		}
 		try {
-			MidiDevice d = device;
-			device = null;
 			if (d != null) d.close();
 		} catch (Exception e) {
 			Log.w(TAG, "device close failed", e);

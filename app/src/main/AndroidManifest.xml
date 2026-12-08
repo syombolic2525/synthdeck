@@ -36,28 +36,19 @@
 	<uses-permission
 		android:name="android.permission.WRITE_EXTERNAL_STORAGE"
 		android:maxSdkVersion="28"/>
-	<!--
-		Optional opt-in for power users: lets the engine open a SoundFont by its
-		plain path instead of through a SAF descriptor. It is never requested
-		automatically; Settings offers it, and the app works fully without it.
-	-->
-	<uses-permission
-		android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
-		tools:ignore="ScopedStorage"/>
-
 	<application
 		android:name="com.xperia64.timidityae.TimidityApplication"
 		android:allowBackup="true"
 		android:banner="@drawable/banner"
-		android:icon="@drawable/ic_launcher"
+		android:icon="@mipmap/ic_launcher"
 		android:label="@string/app_name"
+		android:localeConfig="@xml/locales_config"
 		android:largeHeap="true"
-		android:requestLegacyExternalStorage="true"
 		android:theme="@style/Theme.TimidityAE">
 
 		<activity
 			android:name="com.xperia64.timidityae.TimidityActivity"
-			android:configChanges="keyboard|keyboardHidden|orientation|screenSize"
+			android:configChanges="keyboard|keyboardHidden"
 			android:exported="true"
 			android:label="@string/app_name"
 			android:launchMode="singleTask"
@@ -106,7 +97,7 @@
 
 		<activity
 			android:name="com.xperia64.timidityae.SettingsActivity"
-			android:configChanges="keyboard|keyboardHidden|orientation|screenSize"
+			android:configChanges="keyboard|keyboardHidden"
 			android:exported="false"
 			android:label="@string/app_name"
 			android:theme="@style/AppTheme.SettingsTheme"
@@ -127,9 +118,18 @@
 			android:theme="@android:style/Theme.NoDisplay"/>
 
 		<service
+			android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+			android:enabled="false"
+			android:exported="false">
+			<meta-data
+				android:name="autoStoreLocales"
+				android:value="true" />
+		</service>
+
+		<service
 			android:name="com.xperia64.timidityae.MusicService"
 			android:enabled="true"
-			android:exported="false"
+			android:exported="true"
 			android:foregroundServiceType="mediaPlayback">
 			<intent-filter>
 				<action android:name="androidx.media3.session.MediaSessionService"/>
@@ -139,8 +139,8 @@
 		<receiver
 			android:name="com.xperia64.timidityae.gui.TimidityAEWidgetProvider"
 			android:exported="true"
-			android:icon="@drawable/ic_launcher"
-			android:label="Timidity AE Widget">
+			android:icon="@mipmap/ic_launcher"
+			android:label="@string/widget_label">
 			<intent-filter>
 				<action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
 			</intent-filter>

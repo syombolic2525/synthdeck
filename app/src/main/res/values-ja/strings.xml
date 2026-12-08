@@ -4,6 +4,13 @@
 	<!-- Partial Japanese translation: anything not listed here falls back to
 	     the English default, so new strings never block a release. -->
 	<string name="action_settings">設定</string>
+	<string name="widget_label">SynthDeck ウィジェット</string>
+	<string name="help_midi_general">MIDI / 全般</string>
+	<string name="help_sox">SoX</string>
+	<string name="mop_save_cfg">設定を保存</string>
+	<string name="mop_load_cfg">設定を読込</string>
+	<string name="mop_save_def">既定を保存</string>
+	<string name="mop_del_def">既定を削除</string>
 	<string name="tab_files">ファイル</string>
 	<string name="tab_player">プレーヤー</string>
 	<string name="tab_playlists">プレイリスト</string>
@@ -33,19 +40,21 @@
 	<string name="sett_chan">オーディオチャンネル</string>
 	<string name="sett_chan_sum">オーディオのチャンネル数</string>
 	<string name="sett_buff">オーディオバッファサイズ</string>
-	<string name="sett_buff_sum">音切れが起きるときは値を大きくしてください (既定 192000)</string>
-	<string name="sett_title">Timidity AE の設定</string>
+	<string name="sett_buff_sum">音切れが起きるときは値を大きくしてください (既定 16384 / 8192)</string>
+	<string name="sett_title">SynthDeck の設定</string>
 	<string name="sett_ds">表示設定</string>
 	<string name="sett_ds_sum">表示とファイルブラウザの設定</string>
 	<string name="sett_theme">テーマ</string>
 	<string name="sett_theme_sum">アプリのテーマ</string>
+	<string name="sett_default_view">既定の再生画面</string>
+	<string name="sett_default_view_sum">プレーヤーで最初に開く画面</string>
 	<string name="sett_dyn">壁紙の色を使う</string>
 	<string name="sett_dyn_sum">Android 12 以降で Material You の配色を使います</string>
 	<string name="sett_amoled">純黒 (AMOLED)</string>
 	<string name="sett_amoled_sum">ダークテーマ時に背景を完全な黒で描画します (AMOLED)</string>
 	<string name="plist_drag_handle">並び替え</string>
 	<string name="meter_poly">同時発音数: %1$d / %2$d</string>
-	<string name="meter_native">レベルメーターは MIDI シンセ再生時に表示されます。</string>
+
 	<string name="meter_view_desc">チャンネルごとの発音メーター</string>
 	<string name="piano_roll_view_desc">演奏中の音を表示するピアノロール</string>
 	<string name="spectrum_view_desc">エンジン出力の音声スペクトル</string>
@@ -58,7 +67,7 @@
 	<string name="sett_plus_sum">TiMidity++ の設定 (再生が止まることがあります)</string>
 	<string name="sett_dat">データ設定</string>
 	<string name="sett_resf">既定のサウンドフォントを再インストール</string>
-	<string name="sett_resf_sum">8Rock11e.sf2 を Timidity AE のデータフォルダに再展開します</string>
+	<string name="sett_resf_sum">内蔵音源 TimGM6mb.sf2（GPLv2）をアプリ領域に再インストールします</string>
 	<string name="sett_resf_q">既定のサウンドフォントを再インストールしますか？</string>
 	<string name="sett_resf_q_sum">数分かかることがあります。</string>
 	<string name="sett_resf_err">既定のサウンドフォントを展開できませんでした</string>
@@ -73,9 +82,9 @@
 	<string name="sett_bits">オーディオビット深度</string>
 	<string name="sett_bits_sum">サンプルあたりのビット数</string>
 	<string name="sett_ddir">データフォルダを選択</string>
-	<string name="sett_ddir_sum">Timidity AE のシステムフォルダを選択します</string>
+	<string name="sett_ddir_sum">SynthDeck のシステムフォルダを選択します</string>
 	<string name="sett_mandir">データフォルダを直接入力</string>
-	<string name="sett_mandir_sum">Timidity AE のシステムフォルダを直接入力します</string>
+	<string name="sett_mandir_sum">SynthDeck のシステムフォルダを直接入力します</string>
 	<string name="sett_other">その他の設定</string>
 	<string name="sett_kpw">途中までの変換を保持</string>
 	<string name="sett_kpw_sum">中途半端な WAV ファイルを削除せずに保持します</string>
@@ -93,8 +102,8 @@
 	<string name="sett_fancy_plist_sum">プレイリスト項目をドラッグ＆ドロップで並べ替えます</string>
 
 	<string name="intErr1">ファイルが見つからないか、対応していない形式です</string>
-	<string name="err_file_scope">%1$s を開けません。このアプリがアクセスできない場所にあります。アプリ内でフォルダを選ぶか、ファイルを Timidity AE に共有してください。</string>
-	<string name="intErr2">未対応のプロトコルです。Timidity AE はストリーミングに対応していません</string>
+	<string name="err_file_scope">%1$s を開けません。このアプリがアクセスできない場所にあります。アプリ内でフォルダを選ぶか、ファイルを SynthDeck に共有してください。</string>
+	<string name="intErr2">未対応のプロトコルです。SynthDeck はストリーミングに対応していません</string>
 	<string name="refreshfld">フォルダを更新</string>
 	<string name="refreshpls">プレイリストを更新</string>
 	<string name="refreshcon">更新</string>
@@ -146,6 +155,7 @@
 
 	<string name="srv_fnf">ファイルが見つかりません</string>
 	<string name="srv_loading">読み込み中です</string>
+	<string name="synth_not_ready">音源を初期化できませんでした。サウンドフォントと設定ファイルを確認してから、もう一度再生してください。</string>
 	<string name="srv_unk">不明なエラー: %d</string>
 
 	<string name="fb_chfi">ファイルを選択</string>
@@ -180,12 +190,15 @@
 	<string name="plist_addfh">フォルダをここに追加…</string>
 	<string name="plist_addfth">フォルダツリーをここに追加…</string>
 	<string name="plist_addto">プレイリストに追加</string>
+	<string name="plist_add_to_saved">保存済みプレイリストに追加…</string>
+	<string name="plist_added_to">%s に追加しました</string>
+	<string name="plist_no_saved">保存済みプレイリストがありません</string>
 	<string name="plist_curr">現在のプレイリスト</string>
 	<string name="plist_crea">新しいプレイリストを作成</string>
 
-	<string name="extract">展開中…</string>
-	<string name="extract_sum">8Rock11e.sf2 を展開中…</string>
-	<string name="extract_def">8Rock11e.sf2 を使うには、上の「サウンドフォントを選択」から設定に再追加してください</string>
+	<string name="extract">インストール中…</string>
+	<string name="extract_sum">TimGM6mb.sf2 を準備中…</string>
+	<string name="extract_def">TimGM6mb.sf2 を使うには、上の「サウンドフォントを管理」から「内蔵音源 · TimGM6mb」を追加してください</string>
 	<string name="invalidbuff">バッファサイズが不正です。最小値に戻します</string>
 	<string name="invalidfold">無効なフォルダです</string>
 	<string name="restart">変更を反映するにはアプリを再起動してください</string>
@@ -207,12 +220,12 @@
 		<item quantity="other">%1$d バンク</item>
 	</plurals>
 	<string name="sf_entry_details">%1$s (%2$s)</string>
-	<string name="sf_unsupported_format">SFZ と DLS には対応していません。SF2・SF3・sfArk をお使いください。</string>
-	<string name="sf_sf3_needs_fluidsynth">SF3 は FluidSynth エンジンでのみ再生できます。設定 - TiMidity++ 設定 - 合成エンジン で切り替えてください。</string>
+	<string name="sf_unsupported_format">SFZ と DLS には対応していません。SF2・SF3・.cfg をお使いください。</string>
+	<string name="sf_sf3_needs_fluidsynth">SF3 は FluidSynth エンジンでのみ再生できます。設定 - シンセ設定 - 合成エンジン で切り替えてください。</string>
 	<string name="sf_move_up">上へ移動</string>
 	<string name="sf_move_down">下へ移動</string>
 	<string name="sf_toggle">有効 / 無効</string>
-	<string name="sf_library_sum">自分のサウンドフォントフォルダ (SF2、sfArk、cfg)。ファイルは移動されず、その場で読み込まれます。</string>
+	<string name="sf_library_sum">自分のサウンドフォントフォルダ (SF2、SF3、cfg)。ファイルは移動されず、その場で読み込まれます。</string>
 	<string name="sf_allfiles">すべてのファイルへのアクセス (任意)</string>
 	<string name="sf_allfiles_sum">エンジンがサウンドフォントを通常のパスで開けるようになります。なくても動作します。フォルダを選んでください。</string>
 	<string name="sf_allfiles_on">許可済み</string>
@@ -286,6 +299,13 @@
 		<item>ライト</item>
 		<item>ダーク</item>
 	</string-array>
+	<string-array name="default_player_view_items">
+		<item>最後に開いた画面を維持</item>
+		<item>ピアノロール</item>
+		<item>メーター・ミキサー</item>
+		<item>FFT スペクトラム</item>
+		<item>歌詞</item>
+	</string-array>
 	<string-array name="resamp_items">
 		<item>キュービックスプライン</item>
 		<item>ラグランジュ</item>
@@ -319,15 +339,43 @@
 	<string name="dsp_preset_sum">出発点となる設定です。スライダーを動かすとカスタムになります</string>
 	<string name="dsp_reverb">リバーブ</string>
 	<string name="dsp_reverb_sum">FreeVerb はデスクトップ版の既定で、最も CPU を使います</string>
-	<string name="dsp_reverb_level">リバーブ量</string>
+	<string name="dsp_reverb_level">リバーブ量 (MIDI 上書き)</string>
+	<string name="dsp_freeverb_return">Freeverb 残響の強さ (%)</string>
 	<string name="dsp_chorus">コーラス</string>
 	<string name="dsp_chorus_sum">サラウンドは左右に広げてコーラスをかけます</string>
-	<string name="dsp_chorus_level">コーラス量</string>
+	<string name="dsp_chorus_level">コーラス量 (MIDI 上書き)</string>
 	<string name="dsp_delay">ステレオディレイ</string>
 	<string name="dsp_delay_sum">片側だけ遅らせて人工的な広がりを作ります</string>
 	<string name="dsp_delay_ms">ディレイ時間 (ms)</string>
 	<string name="dsp_polyphony">同時発音数</string>
 	<string name="dsp_polyphony_sum">0 はエンジン既定です。下げると CPU 負荷が減ります</string>
+	<string name="dsp_preset_manual_note">%1$s（※手動 timidity.cfg が有効なため TiMidity++ 側には自動反映されません）</string>
+	<string name="dsp_preset_desc_default">エンジン既定 — 曲本来の指定どおり (FreeVerb / 自動)</string>
+	<string name="dsp_preset_desc_dry">ドライ — リバーブ・コーラス・ディレイをすべてオフ</string>
+	<string name="dsp_preset_desc_hall">ホール — 広めの固定 FreeVerb (100) + コーラス (45)</string>
+	<string name="dsp_preset_desc_chamber">チェンバー — 控えめな固定 FreeVerb (55) + コーラス (20)</string>
+	<string name="dsp_preset_desc_wide">ワイド — FreeVerb (80) + サラウンドコーラス (60) + ディレイ</string>
+	<string name="dsp_preset_desc_custom">カスタム — 下の各スライダーの個別設定を使用</string>
+	<string name="dsp_reverb_desc_off">オフ — リバーブなし</string>
+	<string name="dsp_reverb_desc_old">旧リバーブ (軽い) — 省CPUの簡易リバーブ</string>
+	<string name="dsp_reverb_desc_freeverb">FreeVerb — 標準。チャンネルごとの MIDI 指定 (CC91) に従います</string>
+	<string name="dsp_reverb_desc_global">FreeVerb (グローバル) — 曲全体に一律で FreeVerb を掛けます</string>
+	<string name="dsp_level_disabled_off">エフェクトがオフのため無効</string>
+	<string name="dsp_reverb_level_auto">自動（曲の MIDI 指定どおり）— 1〜127 で全パート固定上書き</string>
+	<string name="dsp_reverb_level_fixed">固定 %1$d/127 — 曲の CC91 を無視して全パート一律上書き（0 で自動）</string>
+	<string name="dsp_freeverb_return_active">%1$d%% — 再生画面の Freeverb と連動。曲のバランスを保ったまま残響だけ即調整</string>
+	<string name="dsp_freeverb_return_need_freeverb">無効（上のリバーブで「FreeVerb」を選ぶと有効になります）</string>
+	<string name="dsp_freeverb_return_timidity_only">TiMidity++ エンジン専用</string>
+	<string name="dsp_chorus_desc_off">オフ — コーラスなし</string>
+	<string name="dsp_chorus_desc_normal">ノーマル — 標準の MIDI コーラス</string>
+	<string name="dsp_chorus_desc_surround">サラウンド — 左右に広がるコーラス</string>
+	<string name="dsp_chorus_level_auto">自動（曲の MIDI 指定どおり）— 1〜127 で全パート固定上書き</string>
+	<string name="dsp_chorus_level_fixed">固定 %1$d/127 — 曲の CC93 を無視して全パート一律上書き（0 で自動）</string>
+	<string name="dsp_delay_desc_off">オフ — ステレオディレイなし</string>
+	<string name="dsp_delay_desc_side">%1$s — 片側を遅らせて人工的な広がりを作ります</string>
+	<string name="dsp_delay_ms_active">ディレイ %1$d ms</string>
+	<string name="dsp_polyphony_auto">エンジン既定（自動）— 下げると CPU 負荷が減ります</string>
+	<string name="dsp_polyphony_fixed">最大 %1$d 音（0 でエンジン既定に戻る）</string>
 
 	<string-array name="dsp_preset_items">
 		<item>エンジン既定</item>
@@ -394,7 +442,7 @@
 	<string name="batch_export_busy">一括エクスポートを実行中です</string>
 
 	<!-- Studio MIDI Deck & Playlist Import -->
-	<string name="player_ready">MIDI または音声ファイルを選択してください</string>
+
 	<string name="stage_art">アート</string>
 	<string name="stage_piano">ピアノ</string>
 	<string name="stage_mixer">ミキサー</string>
@@ -418,14 +466,201 @@
 	<string name="cfg_loaded">読み込み完了</string>
 	<string name="helpt">MIDI・一般ヘルプ</string>
 	<string name="helps">SoX エフェクトヘルプ</string>
-	<string name="thelper">・ファイル / プレイリストから MIDI・MOD・音声ファイルを選んで再生できます。\n・プレーヤー上部のチップでエンジン・テンポ・移調・同時発音数・A-B ループを素早く操作できます。\n・ステージ切替タブで「アート / ピアノロール / 32ch ミキサー / FFT / VU メーター / 歌詞」を 1 タップで切り替えられます。\n・設定 → シンセ設定から SoundFont (.sf2 / .sf3 / GUS .cfg) や TiMidity++ / FluidSynth エンジンを切り替えられます。</string>
+	<string name="thelper">・ファイル / プレイリストから MIDI・MOD・音声ファイルを選んで再生できます。\n・ステージ切替タブで「ピアノ / FFT / メーター / 歌詞」を 1 タップ（または横スワイプ）で切り替えられます。\n・メーター画面では音色ごとのレベル表示に加え、M（ミュート）・S（複数ソロ）・カードタップによるリアルタイム音色入れ替えと音量調整が行えます。\n・設定 → シンセ設定から SoundFont (.sf2 / .sf3 / GUS .cfg) や TiMidity++ / FluidSynth エンジンを切り替えられます。</string>
 	<string name="shelper">SoX エフェクトは速度・テンポ・ピッチ・ディレイや手動エフェクトチェーンを音声ファイル再生時に適用します。\n詳細は SoX マニュアルをご参照ください: http://sox.sourceforge.net/sox.html</string>
-	<string name="piano_orient_horiz">← 横スクロール</string>
-	<string name="piano_orient_vert">↓ 縦フォール</string>
+	<string name="piano_roll_poly">同時発音数 %1$s</string>
+	<string name="piano_orient_horiz">← 横</string>
+	<string name="piano_orient_vert">↓ 縦</string>
+	<string name="piano_speed_chip_default">1.0x</string>
+	<string name="piano_speed_dialog_title">ピアノロールの流れる速度</string>
+	<string name="piano_speed_stats">速度: %1$s  |  表示範囲: %2$.1f 秒</string>
+	<string name="piano_speed_hint">速くするほどノーツ間隔が広がって速く流れます。ピアノロール上で2本指ピンチでも調整できます。</string>
+	<string name="piano_speed_range_min">0.2x（ゆっくり）</string>
+	<string name="piano_speed_range_max">2.0x（速い）</string>
+	<string name="piano_speed_preset_02">0.2x</string>
+	<string name="piano_speed_preset_05">0.5x</string>
+	<string name="piano_speed_preset_10">1.0x</string>
+	<string name="piano_speed_preset_15">1.5x</string>
+	<string name="piano_speed_preset_20">2.0x</string>
+	<string name="piano_latency_chip_default">同期 30ms</string>
+	<string name="piano_latency_chip_bt">BT %1$dms</string>
+	<string name="piano_latency_chip_local">同期 %1$dms</string>
+	<string name="piano_latency_dialog_title">音声同期ディレイ</string>
+	<string name="piano_latency_route_with_device">%1$s (%2$s)</string>
+	<string name="piano_latency_route_standard">スピーカー / 有線</string>
+	<string name="piano_latency_route_bt_a2dp">Bluetooth A2DP</string>
+	<string name="piano_latency_route_bt_le">Bluetooth LE Audio</string>
+	<string name="piano_latency_route_bt_sco">Bluetooth SCO</string>
+	<string name="piano_latency_route_hearing_aid">補聴器</string>
+	<string name="piano_latency_stats">自動基準: %1$d ms  |  微調整: %2$s ms  |  合計: %3$d ms</string>
+	<string name="piano_latency_minus_25">-25ms</string>
+	<string name="piano_latency_auto_reset">自動 (0ms)</string>
+	<string name="piano_latency_plus_25">+25ms</string>
+	<string name="piano_latency_range_min">-300ms</string>
+	<string name="piano_latency_range_zero">0ms</string>
+	<string name="piano_latency_range_max">+300ms</string>
 	<string name="sett_sync">再生の同期</string>
 	<string name="sett_bt_lat">Bluetooth 音声遅延</string>
-	<string name="sett_bt_lat_sum">Bluetooth 出力時に画面上の再生位置から差し引く時間（ミリ秒、既定 150）。</string>
+	<string name="sett_bt_lat_sum">既定値の150では出力先に合わせて自動補正します。それ以外の値はBluetoothの基準遅延（ミリ秒）です。出力先ごとの微調整も加算します。</string>
 	<string name="sett_bt_force">すべての出力に適用</string>
 	<string name="sett_bt_force_sum">Bluetooth が検出されない場合も補正します（有線・USB DAC 向けの手動設定）。</string>
 
+	<string name="bt_start_pause_guard">Bluetooth再生直後の自動停止を防ぐ</string>
+	<string name="bt_start_pause_guard_summary">MIDIの再生・再開から0.75秒以内に機器から届く、時刻情報のない一時停止命令を1回だけ無視します。</string>
+	<string name="freeverb_title">Freeverb</string>
+	<string name="freeverb_dialog_title">Freeverb 残響の強さ</string>
+	<string name="freeverb_percent">%1$d%%</string>
+	<string name="freeverb_hint" formatted="false">曲本来のパート別バランスを保ったまま、FreeVerb の残響の大きさだけを再生中に即調整します（100%＝そのまま、0%＝残響カット）。設定は次の曲にも引き継がれます。</string>
+	<string name="freeverb_reset">100%に戻す</string>
+	<string name="freeverb_inactive_warning">現在リバーブ設定が「%1$s」のため、このスライダーは音に反映されません。設定 → TiMidity++ 設定 → リバーブで「FreeVerb」を選ぶと有効になります。</string>
+	<string name="freeverb_manual_cfg_note">手動 timidity.cfg が有効です（cfg 側で FreeVerb が有効なときのみ反映されます）。</string>
+	<string name="freeverb_dsp_override_note">DSP リバーブ: %1$s（MIDI 上書き %2$d/127 固定）</string>
+	<string name="analyzer_fft">スペクトラム · dBFS / Hz</string>
+	<string name="analyzer_levels">ステレオ · RMS / ピーク dBFS</string>
+	<string name="analyzer_parts">MIDIチャンネルの発音</string>
+    <string name="meter_score_parts">MIDI · ベロシティ 1–127</string>
+    <string name="meter_live_parts">MIDI · 発音数</string>
+    <string name="export_wav_title">WAVに書き出す</string>
+    <string name="export_wav_done">WAVを保存しました</string>
+    <string name="player_switch_soundfont">音源 (SF2 / CFG) を切り替え</string>
+    <string name="player_switch_soundfont_state">使用中: %1$s</string>
+    <string name="sf_quick_title">音源 (SF2 / CFG) を切り替え</string>
+    <string name="sf_quick_current">現在 (%1$s): %2$s</string>
+    <string name="sf_quick_manual_note">手動の timidity.cfg が有効です。選ぶと自動管理に切り替わります。</string>
+    <string name="sf_quick_filter_all">すべて</string>
+    <string name="sf_quick_filter_cfg">CFG</string>
+    <string name="sf_quick_filter_sf2">SF2 / SF3</string>
+    <string name="sf_quick_scanning">SoundFont / .cfg をスキャン中…</string>
+    <string name="sf_quick_empty">SoundFont や .cfg が見つかりません。設定からサウンドフォントフォルダを登録してください。</string>
+    <string name="sf_quick_manage">サウンドフォントを管理…</string>
+    <string name="sf_quick_applied">%1$s に切り替えました</string>
+    <string name="sf_quick_failed">%1$s を読み込めなかったため元の音源に戻しました</string>
+    <string name="sf_quick_export_busy">WAV書き出し中は音源を切り替えられません</string>
+    <string name="sf_quick_builtin_badge">内蔵</string>
+    <string name="sf_quick_active_badge">使用中</string>
+    <string name="sf_quick_overrides_note">曲別の音色入替設定は維持されます（メーターからリセット可能）</string>
+
+
+
+    <string name="player_more_options">その他のオプション</string>
+	<string name="sett_list_font_size">リストの文字サイズ</string>
+	<string name="sett_list_font_size_sum">ファイル一覧・プレイリスト・サウンドフォント管理の文字サイズ (sp)</string>
+	<string name="sett_app_font_scale">アプリ全体の文字サイズ</string>
+	<string name="shuffle_mode_off">シャッフル: オフ</string>
+	<string name="shuffle_mode_list">シャッフル: リスト順</string>
+	<string name="shuffle_mode_random">シャッフル: 毎回ランダム</string>
+	<string-array name="app_font_scale_items">
+		<item>小 (85%)</item>
+		<item>標準 (100%)</item>
+		<item>大 (115%)</item>
+		<item>特大 (130%)</item>
+	</string-array>
+	<string-array name="app_font_scale_values">
+		<item>0.85</item>
+		<item>1.0</item>
+		<item>1.15</item>
+		<item>1.3</item>
+	</string-array>
+	<string name="sett_fft_color">FFTの配色</string>
+	<string-array name="fft_color_items">
+		<item>スタジオティール（標準）</item>
+		<item>サーマルファイア</item>
+		<item>ネオン（シアン〜マゼンタ）</item>
+		<item>エメラルド</item>
+		<item>ウォームアンバー</item>
+		<item>アイスモノクロ</item>
+	</string-array>
+	<string name="fb_search_hint">このフォルダ以下を検索…</string>
+	<string name="fb_search_clear">検索をクリア</string>
+	<string name="plist_history">再生履歴</string>
+	<string name="plist_history_clear">履歴をすべて消去</string>
+	<string name="plist_history_cleared">再生履歴を消去しました</string>
+	<string name="plist_history_remove">履歴から削除</string>
+	<string name="mixer_filter_active">使用中ch</string>
+	<string name="mixer_filter_all">全%1$dch</string>
+	<string name="mixer_hint_tap">タップで音色・音量変更</string>
+	<string name="mixer_clear_solo">ソロ %1$d ✕</string>
+	<string name="mixer_clear_mute">ミュート %1$d ✕</string>
+	<string name="mixer_save_short">変更を保存</string>
+	<string name="mixer_save_changes">変更を保存</string>
+	<string name="mixer_save_done">この曲の音色・音量変更を保存しました</string>
+	<string name="mixer_save_failed">設定の保存に失敗しました</string>
+	<string name="mixer_clear_saved_failed">保存設定の削除に失敗しました</string>
+	<string name="mixer_reset_swaps">リセット %1$dch ↺</string>
+	<string name="mixer_saved_short">✓ 保存済み</string>
+	<string name="mixer_clear_saved_chip">保存を削除</string>
+	<string name="mixer_already_saved_toast">この曲の変更は保存済みです</string>
+	<string name="mixer_reset_saved_desc">この曲の変更と保存設定をすべてデフォルトに戻す</string>
+	<string name="mixer_sheet_persist_default">曲のデフォルト（変更はこの再生限り・保存ボタンで次回も反映）</string>
+	<string name="mixer_sheet_persist_saved">● この再生限りで変更中（「変更を保存」で次回再生時も反映）</string>
+	<string name="mixer_sheet_persist_pending_clear">● メモリ上でリセット済み（「保存を削除」で確定）</string>
+	<string name="mixer_sheet_persist_updated">✓ この曲の変更を保存しました（次回再生時も反映）</string>
+	<string name="mixer_sheet_persist_ch_cleared">このチャンネルをデフォルトに戻しました（この再生のみ）</string>
+	<string name="mixer_chip_cfg_only">CFGのみ</string>
+	<string name="mixer_chip_sf2_only">SF2/SF3のみ</string>
+	<string name="mixer_clear_saved_title">この曲の保存設定を消去しますか？</string>
+	<string name="mixer_clear_saved_message">変更した %1$d チャンネルの音色・音量設定を曲本来のデフォルトに戻し、保存データも削除します。</string>
+	<string name="mixer_clear_saved_confirm">戻して消去</string>
+	<string name="mixer_clear_saved_done">この曲の保存設定を消去しました</string>
+	<string name="mixer_reset_temp_done">音色・音量の変更を元に戻しました</string>
+	<string name="mixer_preset_partial_missing">保存済みの外部音色 %1$d 件が見つからないためデフォルトで再生します</string>
+	<string name="sett_clear_song_overrides">保存済みの曲別音色設定をすべて消去</string>
+	<string name="sett_clear_song_overrides_sum">%1$d 曲の設定を保存中</string>
+	<string name="sett_clear_song_overrides_empty">保存済みの曲別音色設定はありません</string>
+	<string name="sett_clear_song_overrides_confirm_title">曲別音色設定をすべて消去しますか？</string>
+	<string name="sett_clear_song_overrides_confirm_msg">保存されている全 %1$d 曲のチャンネル音色・音量設定を削除してデフォルトに戻しますか？</string>
+	<string name="sett_clear_song_overrides_done">保存済みの曲別音色設定をすべて消去しました</string>
+	<string name="mixer_sheet_title">Ch %1$02d · %2$s</string>
+	<string name="mixer_sheet_drum_tag">ドラム</string>
+	<string name="mixer_sheet_midi_default">曲本来の音色</string>
+	<string name="mixer_sheet_reset_channel">初期化</string>
+	<string name="mixer_sheet_reset_inst">元の音色に戻す</string>
+	<string name="mixer_sheet_reset_vol">自動</string>
+	<string name="mixer_sheet_vol_label">音量: %1$d</string>
+	<string name="mixer_sheet_search_hint">音色を検索（例: Piano, Guitar, Bass）…</string>
+	<string name="mixer_sheet_search_kit_hint">ドラムキットを検索…</string>
+	<string name="mixer_cat_all">すべて</string>
+	<string name="mixer_cat_kits_named">主要キット</string>
+	<string name="mixer_cat_kits_all">全128</string>
+	<string name="mixer_btn_mute">ミュート</string>
+	<string name="mixer_btn_solo">ソロ</string>
+	<string name="mixer_tab_sf2_cfg">他音源・CFG</string>
+	<string name="mixer_tab_sf2_cfg_count">他音源・CFG (%1$d)</string>
+	<string name="mixer_tab_gm">別の楽器 (GM)</string>
+	<string name="mixer_sheet_search_sf2_hint">SoundFont・.cfg・音色名で検索…</string>
+	<string name="mixer_chip_same_prog">同楽器 #%1$03d</string>
+	<string name="mixer_chip_same_kit">同キット #%1$03d</string>
+	<string name="mixer_chip_all_presets">全音色</string>
+	<string name="mixer_sf2_scanning">SoundFont / .cfg をスキャン中…</string>
+	<string name="mixer_sf2_none_found">他の SoundFont や .cfg が見つかりません。設定から音源フォルダを登録すると候補が表示されます。</string>
+	<string name="mixer_sf2_no_match">一致する候補がありません。「全音色」や「別の楽器 (GM)」もお試しください。</string>
+	<string name="mixer_sf2_applying">%1$s から音色を読み込み中…</string>
+	<string name="mixer_sf2_apply_failed">選択した SoundFont / .cfg から音色を読み込めませんでした。</string>
+	<string name="sett_about_category">このアプリについて</string>
+	<string name="about_synthdeck">SynthDeck について</string>
+	<string name="about_synthdeck_sum">バージョン %1$s</string>
+	<string name="about_title_with_version">SynthDeck %1$s</string>
+	<string name="about_credits_intro">xperia64 氏の TiMidity AE をもとに、TiMidity++（unko 版）の改良を取り入れた非公式フォークです。\n土台を築いてくださった作者の皆様に感謝いたします。</string>
+	<string name="about_credit_engines_body">音源・音声処理：TiMidity++、FluidSynth、SoX\n内蔵音源：TimGM6mb.sf2（Tim Brechbill / David Bolton）</string>
+	<string name="about_tip_button">コーヒーで応援する</string>
+	<string name="about_homepage_button">公開ページ</string>
+	<string name="about_licenses_button">ライセンス</string>
+	<string name="release_notices">著作権・ライセンス情報</string>
+	<string name="release_notices_sum">SynthDeck %1$s · GNU GPLv2 · TiMidity AE 非公式フォーク (TiMidity++ / FluidSynth / SoX / TimGM6mb)</string>
+	<string name="sf_factory_choice">内蔵音源 · TimGM6mb</string>
+	<string name="fb_choose_folder">MIDIフォルダーを選ぶ</string>
+	<string name="fb_folder_hint">曲の入ったフォルダーを選んでアクセスを許可すると、ここに曲名が表示されます。</string>
+	<string name="fb_grant_failed">フォルダーを読み込めません。MIDIの入ったフォルダーをもう一度選んでください。</string>
+	<string name="fb_song_unavailable">曲を開けません。ファイルとフォルダーのアクセス許可を確認してください。</string>
+	<string name="sett_language">言語</string>
+	<string-array name="app_language_items">
+		<item>システムに従う</item>
+		<item>English</item>
+		<item>日本語</item>
+	</string-array>
+	<string-array name="app_language_values">
+		<item></item>
+		<item>en</item>
+		<item>ja</item>
+	</string-array>
 </resources>

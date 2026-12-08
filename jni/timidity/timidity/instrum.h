@@ -43,8 +43,9 @@ typedef struct _Sample {
   int16
     tremolo_depth;
   int16 vibrato_depth;
+  uint16 modes;
   uint8
-    modes, data_alloced,
+    data_alloced,
     low_vel, high_vel;
   int32 cutoff_freq;	/* in Hz, [1, 20000] */
   int16 resonance;	/* in centibels, [0, 960] */
@@ -75,6 +76,7 @@ typedef struct _Sample {
 #define MODES_SUSTAIN	(1<<5)
 #define MODES_ENVELOPE	(1<<6)
 #define MODES_CLAMPED	(1<<7) /* ?? (for last envelope??) */
+#define MODES_RELEASE	(1<<8)
 
 #define INST_GUS	0
 #define INST_SF2	1
@@ -215,6 +217,10 @@ extern int order_soundfont(int bank, int preset, int keynote, int order);
 extern char *soundfont_preset_name(int bank, int preset, int keynote,
 				   char **sndfile);
 extern void free_soundfonts(void);
+extern Instrument *load_override_soundfont_inst(const char *sf_file, int bank, int preset, int keynote);
+extern void free_override_soundfonts(void);
+extern Instrument *load_override_gus_instrument(const char *pat_file, int dr, int amp, int pan, int note);
+extern void clear_all_channel_ext_overrides(void);
 
 /* instrum.c */
 extern int load_missing_instruments(int *rc);

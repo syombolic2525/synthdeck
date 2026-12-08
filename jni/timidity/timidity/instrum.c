@@ -139,6 +139,11 @@ void free_instrument(Instrument *ip)
       if(sp->data_alloced)
 	  free(sp->data);
     }
+  if (ip->type == INST_PCM && ip->instname != NULL)
+    {
+      free(ip->instname);
+      ip->instname = NULL;
+    }
   free(ip->sample);
   free(ip);
 }
@@ -615,8 +620,8 @@ static void apply_bank_parameter(Instrument *ip, ToneBankElement *tone)
  *
  * TODO: do reverse loops right
  */
-static Instrument *load_gus_instrument(char *name,
-		ToneBank *bank, int dr, int prog, char *infomsg)
+static Instrument *load_gus_instrument_ex(char *name,
+		ToneBank *bank, int dr, int prog, char *infomsg, int use_cache)
 {
 	ToneBankElement *tone;
 	int amp, note_to_use, panning, strip_envelope, strip_loop, strip_tail;
@@ -647,7 +652,7 @@ static Instrument *load_gus_instrument(char *name,
 		amp = note_to_use = panning = -1;
 		strip_envelope = strip_loop = strip_tail = 0;
 	}
-	if (tone && tone->tunenum == 0
+	if (use_cache && tone && tone->tunenum == 0
 			&& tone->envratenum == 0 && tone->envofsnum == 0
 			&& tone->tremnum == 0 && tone->vibnum == 0
 			&& tone->sclnotenum == 0 && tone->scltunenum == 0
@@ -1011,8 +1016,35 @@ fail:
 		}
 	}
 	close_file(tf);
-	store_instrument_cache(ip, name, panning, amp, note_to_use,
-			strip_loop, strip_envelope, strip_tail);
+	if (use_cache) {
+		store_instrument_cache(ip, name, panning, amp, note_to_use,
+				strip_loop, strip_envelope, strip_tail);
+	}
+	return ip;
+}
+
+static Instrument *load_gus_instrument(char *name,
+		ToneBank *bank, int dr, int prog, char *infomsg)
+{
+	return load_gus_instrument_ex(name, bank, dr, prog, infomsg, 1);
+}
+
+Instrument *load_override_gus_instrument(const char *pat_file, int dr, int amp, int pan, int note)
+{
+	ToneBank tmp_bank;
+	ToneBankElement *e;
+	Instrument *ip;
+	if (pat_file == NULL || pat_file[0] == '\0')
+		return NULL;
+	memset(&tmp_bank, 0, sizeof(tmp_bank));
+	e = &tmp_bank.tone[0];
+	e->note = (note >= 0 && note <= 127) ? note : -1;
+	e->amp = (amp >= 0) ? amp : -1;
+	e->pan = (pan >= 0 && pan <= 127) ? pan : -1;
+	e->strip_loop = -1;
+	e->strip_envelope = -1;
+	e->strip_tail = -1;
+	ip = load_gus_instrument_ex((char *)pat_file, &tmp_bank, dr ? 1 : 0, 0, NULL, 0);
 	return ip;
 }
 
@@ -1096,7 +1128,7 @@ Instrument *load_instrument(int dr, int b, int prog)
 		/* filter velocity-follow */
 		if (ip != NULL && bank->tone[prog].vel_to_fc != 0)
 			for (i = 0; i < ip->samples; i++)
-				ip->sample[i].key_to_fc = bank->tone[prog].vel_to_fc;
+				ip->sample[i].vel_to_fc = bank->tone[prog].vel_to_fc;
 		/* resonance velocity-follow */
 		if (ip != NULL && bank->tone[prog].vel_to_resonance != 0)
 			for (i = 0; i < ip->samples; i++)
@@ -1262,7 +1294,9 @@ static void *safe_memdup(void *s, size_t size)
 void copy_tone_bank_element(ToneBankElement *elm, const ToneBankElement *src)
 {
 	int i;
-	
+
+	if (elm == src)
+		return;
 	free_tone_bank_element(elm);
 	memcpy(elm, src, sizeof(ToneBankElement));
 	if (elm->name)
@@ -1375,13 +1409,23 @@ static void free_tone_bank_list(ToneBank *tb[])
 	int i, j;
 	ToneBank *bank;
 	
-	for (i = 0; i < 128 + map_bank_counter; i++)
+	for (i = 0; i < 128 + MAP_BANK_COUNT; i++)
 	{
 		bank = tb[i];
 		if (!bank)
 			continue;
 		for (j = 0; j < 128; j++)
 			free_tone_bank_element(&bank->tone[j]);
+		{
+			struct _AlternateAssign *del = bank->alt;
+			struct _AlternateAssign *next;
+			while (del) {
+				next = del->next;
+				free(del);
+				del = next;
+			}
+			bank->alt = NULL;
+		}
 		if (i > 0)
 		{
 			free(bank);
@@ -1466,6 +1510,8 @@ void free_tone_bank_element(ToneBankElement *elm)
 	elm->reso = NULL, elm->resonum = 0;
 }
 
+static char *default_instr_last_name = NULL;
+
 void free_instruments(int reload_default_inst)
 {
     int i = 128 + map_bank_counter, j;
@@ -1477,7 +1523,7 @@ void free_instruments(int reload_default_inst)
 
     clear_magic_instruments();
 
-    /* Free soundfont instruments */
+    /* Free soundfont and PCM sample instruments */
     while(i--)
     {
 	/* Note that bank[*]->tone[j].instrument may pointer to
@@ -1488,7 +1534,7 @@ void free_instruments(int reload_default_inst)
 	    for(j = 127; j >= 0; j--)
 	    {
 		ip = bank->tone[j].instrument;
-		if(ip != NULL && ip->type == INST_SF2 &&
+		if(ip != NULL && (ip->type == INST_SF2 || ip->type == INST_PCM) &&
 		   (i == 0 || ip != tonebank[0]->tone[j].instrument))
 		    free_instrument(ip);
 		bank->tone[j].instrument = NULL;
@@ -1502,7 +1548,7 @@ void free_instruments(int reload_default_inst)
 	    for(j = 127; j >= 0; j--)
 	    {
 		ip = bank->tone[j].instrument;
-		if(ip != NULL && ip->type == INST_SF2 &&
+		if(ip != NULL && (ip->type == INST_SF2 || ip->type == INST_PCM) &&
 		   (i == 0 || ip != drumset[0]->tone[j].instrument))
 		    free_instrument(ip);
 		bank->tone[j].instrument = NULL;
@@ -1548,11 +1594,18 @@ void free_instruments(int reload_default_inst)
     }
 
     if(reload_default_inst)
+    {
+	default_instrument = NULL;
 	set_default_instrument(NULL);
+    }
     else if(default_entry)
     {
 	default_entry->next = NULL;
 	instrument_cache[default_entry_addr] = default_entry;
+    }
+    else if(default_instrument == NULL)
+    {
+	default_instr_last_name = NULL;
     }
 }
 
@@ -1595,13 +1648,17 @@ int set_default_instrument(char *name)
 {
     Instrument *ip;
     int i;
-    static char *last_name;
 
     if(name == NULL)
     {
-	name = last_name;
-	if(name == NULL)
+	name = default_instr_last_name;
+	if(name == NULL || *name == '\0')
 	    return 0;
+    }
+    else if(*name == '\0')
+    {
+	default_instr_last_name = NULL;
+	return 0;
     }
 
     if(!(ip = load_gus_instrument(name, NULL, 0, 0, NULL)))
@@ -1611,7 +1668,7 @@ int set_default_instrument(char *name)
     default_instrument = ip;
     for(i = 0; i < MAX_CHANNELS; i++)
 	default_program[i] = SPECIAL_PROGRAM;
-    last_name = name;
+    default_instr_last_name = name;
 
     return 0;
 }
@@ -1701,7 +1758,7 @@ int instrument_map(int mapID, int *set, int *elem)
 
     s = *set;
     e = *elem;
-	if(mapID>NUM_INST_MAP||mapID<0)
+	if(mapID>=NUM_INST_MAP||mapID<0)
 		return 0;
 
     p = inst_map_table[mapID][s];

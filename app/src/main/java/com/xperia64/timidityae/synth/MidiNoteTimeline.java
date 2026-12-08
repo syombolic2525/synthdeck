@@ -36,24 +36,32 @@ public final class MidiNoteTimeline {
 	public final int count;
 	public final int[] startMs;
 	public final int[] endMs;
+	public final int[] longestEndMs;
 	public final byte[] note;
 	public final byte[] channel;
 	public final byte[] velocity;
 	public final int durationMs;
 	public final int firstNoteMs;
 	public final int maxNoteDurationMs;
+	public final int[] beatMs;
+	public final boolean[] isBar;
+	public final int[] barNumber;
 
 	private MidiNoteTimeline(int[] startMs, int[] endMs, byte[] note, byte[] channel, byte[] velocity,
-			int durationMs, int firstNoteMs, int maxNoteDurationMs) {
+			int durationMs, int firstNoteMs, int maxNoteDurationMs, int[] beatMs, boolean[] isBar, int[] barNumber) {
 		this.count = startMs.length;
 		this.startMs = startMs;
 		this.endMs = endMs;
+		this.longestEndMs = buildLongestEndMs(endMs);
 		this.note = note;
 		this.channel = channel;
 		this.velocity = velocity;
 		this.durationMs = durationMs;
 		this.firstNoteMs = firstNoteMs;
 		this.maxNoteDurationMs = maxNoteDurationMs;
+		this.beatMs = beatMs != null ? beatMs : new int[0];
+		this.isBar = isBar != null ? isBar : new boolean[0];
+		this.barNumber = barNumber != null ? barNumber : new int[0];
 	}
 
 	/**
@@ -68,8 +76,36 @@ public final class MidiNoteTimeline {
 			s[i] = Math.max(0, startMs[i] - firstNoteMs);
 			e[i] = Math.max(s[i] + 20, endMs[i] - firstNoteMs);
 		}
+		int keep = 0;
+		for (int i = 0; i < beatMs.length; i++) {
+			if (beatMs[i] >= firstNoteMs) keep++;
+		}
+		int[] tb = new int[keep];
+		boolean[] tbar = new boolean[keep];
+		int[] tnum = new int[keep];
+		int k = 0;
+		for (int i = 0; i < beatMs.length; i++) {
+			if (beatMs[i] >= firstNoteMs) {
+				tb[k] = beatMs[i] - firstNoteMs;
+				tbar[k] = isBar[i];
+				tnum[k] = i < barNumber.length ? barNumber[i] : 0;
+				k++;
+			}
+		}
 		return new MidiNoteTimeline(s, e, note, channel, velocity,
-				Math.max(0, durationMs - firstNoteMs), 0, maxNoteDurationMs);
+				Math.max(0, durationMs - firstNoteMs), 0, maxNoteDurationMs, tb, tbar, tnum);
+	}
+
+	/** Binary search for the first musical beat index whose beatMs >= targetMs. */
+	public int firstBeatAt(int targetMs) {
+		int lo = 0;
+		int hi = beatMs.length;
+		while (lo < hi) {
+			int mid = (lo + hi) >>> 1;
+			if (beatMs[mid] < targetMs) lo = mid + 1;
+			else hi = mid;
+		}
+		return lo;
 	}
 
 	/**
@@ -77,6 +113,31 @@ public final class MidiNoteTimeline {
 	 * Callers subtract {@link #maxNoteDurationMs} when scanning for notes that
 	 * started earlier and are still sounding at {@code nowMs}.
 	 */
+	private static int[] buildLongestEndMs(int[] endMs) {
+		int[] prefix = new int[endMs.length];
+		int max = 0;
+		for (int i = 0; i < endMs.length; i++) {
+			if (endMs[i] > max) max = endMs[i];
+			prefix[i] = max;
+		}
+		return prefix;
+	}
+
+	/**
+	 * O(log N) binary search for the first note index that could still be active
+	 * at {@code nowMs} (i.e. {@code longestEndMs[idx] > nowMs}).
+	 */
+	public int firstActiveAt(int nowMs) {
+		int lo = 0;
+		int hi = count;
+		while (lo < hi) {
+			int mid = (lo + hi) >>> 1;
+			if (longestEndMs[mid] <= nowMs) lo = mid + 1;
+			else hi = mid;
+		}
+		return lo;
+	}
+
 	public int lowerBoundStartMs(int targetMs) {
 		int lo = 0;
 		int hi = count;
@@ -89,12 +150,32 @@ public final class MidiNoteTimeline {
 	}
 
 	public static MidiNoteTimeline parseFile(String path) {
+		return readFile(path, null);
+	}
+
+	public static MidiNoteTimeline parse(InputStream input) throws IOException {
+		return parse(readAll(input, 4096), null);
+	}
+
+	public static MidiPartScore readParts(String path, boolean trim) {
+		MidiPartScore.Programs programs = new MidiPartScore.Programs();
+		MidiNoteTimeline notes = readFile(path, programs);
+		return notes == null ? null : new MidiPartScore(notes, programs, trim);
+	}
+
+	public static MidiPartScore readParts(InputStream input, boolean trim) throws IOException {
+		MidiPartScore.Programs programs = new MidiPartScore.Programs();
+		MidiNoteTimeline notes = parse(readAll(input, 4096), programs);
+		return notes == null ? null : new MidiPartScore(notes, programs, trim);
+	}
+
+	private static MidiNoteTimeline readFile(String path, MidiPartScore.Programs programs) {
 		if (path == null || path.isEmpty()) return null;
 		File f = new File(path);
 		if (!f.isFile() || f.length() <= 14 || f.length() > MAX_FILE_BYTES) return null;
 		try (FileInputStream in = new FileInputStream(f)) {
 			byte[] data = readAll(in, (int) f.length());
-			return parse(data);
+			return parse(data, programs);
 		} catch (Exception ignored) {
 			return null;
 		}
@@ -122,6 +203,19 @@ public final class MidiNoteTimeline {
 		}
 	}
 
+	private static final class TimeSigPoint {
+		final long tick;
+		final int num;
+		final int denPow;
+		final int seq;
+		TimeSigPoint(long tick, int num, int denPow, int seq) {
+			this.tick = tick;
+			this.num = num;
+			this.denPow = denPow;
+			this.seq = seq;
+		}
+	}
+
 	private static final class RawNote {
 		final long startTick;
 		long endTick;
@@ -139,6 +233,10 @@ public final class MidiNoteTimeline {
 
 	/** Parses raw SMF (.mid/.kar) or RIFF-wrapped .rmi bytes. Returns null if not SMF. */
 	public static MidiNoteTimeline parse(byte[] data) {
+		return parse(data, null);
+	}
+
+	static MidiNoteTimeline parse(byte[] data, MidiPartScore.Programs programs) {
 		if (data == null || data.length < 14) return null;
 		int pos = findMThd(data);
 		if (pos < 0 || pos + 14 > data.length) return null;
@@ -164,6 +262,9 @@ public final class MidiNoteTimeline {
 		List<TempoPoint> tempos = new ArrayList<>();
 		tempos.add(new TempoPoint(0L, 500_000, 0)); // 120 BPM default
 		int tempoSeq = 1;
+		List<TimeSigPoint> timeSigs = new ArrayList<>();
+		timeSigs.add(new TimeSigPoint(0L, 4, 2, 0)); // 4/4 default
+		int tsSeq = 1;
 
 		List<RawNote> rawNotes = new ArrayList<>(1024);
 		long maxTick = 0L;
@@ -183,8 +284,13 @@ public final class MidiNoteTimeline {
 			if (!isTrack) continue;
 			tracksParsed++;
 
-			// Per-track active note stacks (16 channels x 128 notes)
-			RawNote[] active = new RawNote[16 * 128];
+			// Per-track active note stacks (32 channels across MIDI ports 0..1 x 128 notes)
+			int chCount = 32;
+			RawNote[] active = new RawNote[chCount * 128];
+			boolean[] sustain = new boolean[chCount];
+			@SuppressWarnings("unchecked")
+			List<RawNote>[] sustained = new List[chCount];
+			int port = 0;
 			long tick = 0L;
 			int p = trkStart;
 			int runningStatus = 0;
@@ -222,7 +328,13 @@ public final class MidiNoteTimeline {
 					if (metaType == 0x51 && metaLen == 3 && p + 3 <= trkEnd) {
 						int us = ((data[p] & 0xFF) << 16) | ((data[p + 1] & 0xFF) << 8) | (data[p + 2] & 0xFF);
 						if (us > 0) tempos.add(new TempoPoint(tick, us, tempoSeq++));
+					} else if (metaType == 0x58 && metaLen >= 2 && p + 2 <= trkEnd) {
+						int num = Math.max(1, Math.min(32, data[p] & 0xFF));
+						int denPow = Math.max(0, Math.min(6, data[p + 1] & 0xFF));
+						timeSigs.add(new TimeSigPoint(tick, num, denPow, tsSeq++));
 					}
+					if (metaType == 0x21 && metaLen == 1 && p < trkEnd)
+						port = (data[p] & 1) * 16;
 					p += Math.max(0, metaLen);
 					if (metaType == 0x2F) break; // End of track
 				} else if (status == 0xF0 || status == 0xF7) {
@@ -235,8 +347,10 @@ public final class MidiNoteTimeline {
 					p += Math.max(0, len);
 				} else {
 					int hi = status & 0xF0;
-					int ch = status & 0x0F;
+					int ch = port + (status & 0x0F);
 					if (hi == 0xC0 || hi == 0xD0) {
+						if (programs != null && hi == 0xC0 && p < trkEnd)
+							programs.add(tick, ch, data[p] & 127);
 						p += 1;
 					} else if (hi == 0x80 || hi == 0x90) {
 						if (p + 2 > trkEnd) break;
@@ -247,6 +361,15 @@ public final class MidiNoteTimeline {
 							if (active[slot] != null) {
 								active[slot].endTick = Math.max(active[slot].startTick + 1, tick);
 							}
+							if (sustained[ch] != null && !sustained[ch].isEmpty()) {
+								for (int si = sustained[ch].size() - 1; si >= 0; si--) {
+									RawNote sn = sustained[ch].get(si);
+									if ((sn.note & 0x7F) == n) {
+										sn.endTick = Math.max(sn.startTick + 1, tick);
+										sustained[ch].remove(si);
+									}
+								}
+							}
 							if (rawNotes.size() < MAX_NOTES) {
 								RawNote rn = new RawNote(tick, (byte) n, (byte) ch, (byte) v);
 								active[slot] = rn;
@@ -254,18 +377,69 @@ public final class MidiNoteTimeline {
 							}
 						} else {
 							if (active[slot] != null) {
-								active[slot].endTick = Math.max(active[slot].startTick + 1, tick);
+								if (sustain[ch]) {
+									if (sustained[ch] == null) sustained[ch] = new ArrayList<>(8);
+									sustained[ch].add(active[slot]);
+								} else {
+									active[slot].endTick = Math.max(active[slot].startTick + 1, tick);
+								}
 								active[slot] = null;
 							}
 						}
-					} else if (hi == 0xA0 || hi == 0xB0 || hi == 0xE0) {
+					} else if (hi == 0xB0) {
+						if (p + 2 > trkEnd) break;
+						int cc = data[p++] & 0x7F;
+						int val = data[p++] & 0x7F;
+						if (cc == 64) {
+							boolean down = val >= 64;
+							sustain[ch] = down;
+							if (!down && sustained[ch] != null && !sustained[ch].isEmpty()) {
+								for (RawNote sn : sustained[ch]) {
+									sn.endTick = Math.max(sn.startTick + 1, tick);
+								}
+								sustained[ch].clear();
+							}
+						} else if (cc == 120 || cc == 121 || cc == 123) {
+							if (cc == 120 || cc == 123) {
+								int base = ch << 7;
+								for (int k = 0; k < 128; k++) {
+									RawNote an = active[base | k];
+									if (an != null) {
+										if (cc == 123 && sustain[ch]) {
+											if (sustained[ch] == null) sustained[ch] = new ArrayList<>(8);
+											sustained[ch].add(an);
+										} else {
+											an.endTick = Math.max(an.startTick + 1, tick);
+										}
+										active[base | k] = null;
+									}
+								}
+							}
+							if (cc == 120 || cc == 121) {
+								sustain[ch] = false;
+								if (sustained[ch] != null && !sustained[ch].isEmpty()) {
+									for (RawNote sn : sustained[ch]) {
+										sn.endTick = Math.max(sn.startTick + 1, tick);
+									}
+									sustained[ch].clear();
+								}
+							}
+						}
+					} else if (hi == 0xA0 || hi == 0xE0) {
 						p += 2;
 					} else {
 						break;
 					}
 				}
 			}
-			// Close any unterminated notes at end of track
+			// Close any unterminated or still-sustained notes at end of track
+			for (int c = 0; c < chCount; c++) {
+				if (sustained[c] != null) {
+					for (RawNote sn : sustained[c]) {
+						sn.endTick = Math.max(sn.startTick + ppq / 4, tick);
+					}
+				}
+			}
 			for (int s = 0; s < active.length; s++) {
 				if (active[s] != null) {
 					active[s].endTick = Math.max(active[s].startTick + ppq / 4, tick);
@@ -315,6 +489,12 @@ public final class MidiNoteTimeline {
 			}
 		});
 
+		if (programs != null) {
+			for (MidiPartScore.Program change : programs.changes)
+				change.ms = isSmpte ? (int)(change.tick * 1000.0 / smpteTicksPerSec)
+						: tickToMs(change.tick, tempoTicks, tempoMs, tempoUs, ppq);
+		}
+
 		int n = rawNotes.size();
 		int[] sMs = new int[n];
 		int[] eMs = new int[n];
@@ -329,7 +509,7 @@ public final class MidiNoteTimeline {
 					: tickToMs(rn.startTick, tempoTicks, tempoMs, tempoUs, ppq);
 			int em = isSmpte ? (int) (rn.endTick * 1000.0 / smpteTicksPerSec)
 					: tickToMs(rn.endTick, tempoTicks, tempoMs, tempoUs, ppq);
-			if (em < sm + 35) em = sm + 35; // Minimum visible duration for crisp drum/staccato hits
+			em = Math.max(em, sm + (programs == null ? 35 : 1));
 			sMs[i] = sm;
 			eMs[i] = em;
 			notes[i] = rn.note;
@@ -339,7 +519,55 @@ public final class MidiNoteTimeline {
 			if (d > maxDur) maxDur = d;
 			if (em > durMs) durMs = em;
 		}
-		return new MidiNoteTimeline(sMs, eMs, notes, chs, vels, durMs, sMs[0], maxDur);
+		// Build musical beat/bar grid from FF 58 time signatures + FF 51 tempo map
+		Collections.sort(timeSigs, new Comparator<TimeSigPoint>() {
+			@Override
+			public int compare(TimeSigPoint a, TimeSigPoint b) {
+				int c = Long.compare(a.tick, b.tick);
+				return c != 0 ? c : Integer.compare(a.seq, b.seq);
+			}
+		});
+		List<TimeSigPoint> cleanTs = new ArrayList<>(timeSigs.size());
+		for (TimeSigPoint ts : timeSigs) {
+			if (!cleanTs.isEmpty() && cleanTs.get(cleanTs.size() - 1).tick == ts.tick) {
+				cleanTs.set(cleanTs.size() - 1, ts);
+			} else {
+				cleanTs.add(ts);
+			}
+		}
+		final int MAX_BEATS = 20_000;
+		int[] beatBuf = new int[256];
+		boolean[] barBuf = new boolean[256];
+		int[] numBuf = new int[256];
+		int beatCount = 0;
+		int barNo = 0;
+		if (!isSmpte && maxTick > 0) {
+			for (int ti = 0; ti < cleanTs.size() && beatCount < MAX_BEATS; ti++) {
+				TimeSigPoint cur = cleanTs.get(ti);
+				long segEnd = (ti + 1 < cleanTs.size()) ? Math.min(maxTick, cleanTs.get(ti + 1).tick) : maxTick;
+				long beatTicks = Math.max(1L, Math.round((ppq * 4.0) / (1 << cur.denPow)));
+				int beatInBar = 0;
+				for (long bt = cur.tick; bt <= segEnd && beatCount < MAX_BEATS; bt += beatTicks) {
+					if (ti + 1 < cleanTs.size() && bt == segEnd) break;
+					if (beatCount == beatBuf.length) {
+						beatBuf = Arrays.copyOf(beatBuf, beatBuf.length * 2);
+						barBuf = Arrays.copyOf(barBuf, barBuf.length * 2);
+						numBuf = Arrays.copyOf(numBuf, numBuf.length * 2);
+					}
+					beatBuf[beatCount] = tickToMs(bt, tempoTicks, tempoMs, tempoUs, ppq);
+					boolean bar = (beatInBar == 0);
+					if (bar) barNo++;
+					barBuf[beatCount] = bar;
+					numBuf[beatCount] = bar ? barNo : 0;
+					beatCount++;
+					beatInBar = (beatInBar + 1) % cur.num;
+				}
+			}
+		}
+		int[] beatMsArr = Arrays.copyOf(beatBuf, beatCount);
+		boolean[] isBarArr = Arrays.copyOf(barBuf, beatCount);
+		int[] barNumArr = Arrays.copyOf(numBuf, beatCount);
+		return new MidiNoteTimeline(sMs, eMs, notes, chs, vels, durMs, sMs[0], maxDur, beatMsArr, isBarArr, barNumArr);
 	}
 
 	private static int tickToMs(long tick, long[] tempoTicks, double[] tempoMs, int[] tempoUs, int ppq) {

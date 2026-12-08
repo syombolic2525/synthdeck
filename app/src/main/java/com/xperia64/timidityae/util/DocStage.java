@@ -45,10 +45,19 @@ public final class DocStage {
 	}
 
 	/** @return an engine-openable path for the document, or null on failure. */
+	private static final java.util.Set<String> copiedDocuments = new java.util.HashSet<>();
+
+	/** Reopen the original document independently when the score display needs to read it. */
+	public static synchronized Uri documentForPath(String path) {
+		for (java.util.Map.Entry<String, File> entry : refs.entrySet())
+			if (entry.getValue().getAbsolutePath().equals(path)) return Uri.parse(entry.getKey());
+		return null;
+	}
+
 	public static synchronized String stage(Context c, Uri doc) {
 		String key = doc.toString();
 		File existing = refs.get(key);
-		if (existing != null && existing.exists() && openFds.containsKey(key)) {
+		if (existing != null && existing.exists() && (openFds.containsKey(key) || copiedDocuments.contains(key))) {
 			return existing.getAbsolutePath();
 		}
 		File dir = new File(c.getCacheDir(), "docstage");
@@ -82,6 +91,7 @@ public final class DocStage {
 				deleteQuietly(ref);
 				return null;
 			}
+			copiedDocuments.add(key);
 			refs.put(key, ref);
 			return ref.getAbsolutePath();
 		}
@@ -100,6 +110,7 @@ public final class DocStage {
 		String key = doc.toString();
 		ParcelFileDescriptor p = openFds.remove(key);
 		if (p != null) closeQuietly(p);
+		copiedDocuments.remove(key);
 		File f = refs.remove(key);
 		if (f != null) deleteQuietly(f);
 	}
@@ -109,6 +120,7 @@ public final class DocStage {
 		openFds.clear();
 		for (File f : refs.values()) deleteQuietly(f);
 		refs.clear();
+		copiedDocuments.clear();
 	}
 
 	private static boolean writeFdRef(File ref, int fd) {

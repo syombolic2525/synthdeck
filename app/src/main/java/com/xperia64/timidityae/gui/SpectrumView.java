@@ -8,197 +8,355 @@
 package com.xperia64.timidityae.gui;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Shader;
 import android.util.AttributeSet;
-import android.view.View;
+import com.xperia64.timidityae.JNIHandler;
+import com.xperia64.timidityae.R;
+import java.util.Arrays;
 
-/**
- * Studio log-spaced FFT spectrum analyser with smooth gradient bars, floating
- * peak-hold caps, dB gridlines, and frequency labels.
- */
-public class SpectrumView extends View {
+public class SpectrumView extends PlaybackAnalysisView {
+    static final int ROWS = 72;
+    // Two spare rows beyond ROWS: one live incoming row above head, one exiting row below bottom
+    // so neither draw bounds nor GPU bilinear filtering ever wraps back onto head.
+    static final int RING_ROWS = ROWS + 2;
+    // 16 texels per frequency band keeps horizontal band edges razor-sharp (< 1 screen px)
+    // while allowing hardware bilinear filtering to smooth vertical 120 Hz sub-pixel scrolling.
+    static final int BAND_TEXELS = 16;
+    static final int ROWS_PER_SECOND = 25;
+    // Fallback coast cap when driven directly without AudioClockSmoother (e.g. unit/instrumentation tests).
+    private static final double MAX_PHASE_ERROR = 2.5;
+    private static final int MAX_BACKFILL_ROWS = 12;
+    private static final int[] HZ = {60, 250, 1000, 4000, 12000};
+    private static final String[] LABEL = {"60", "250", "1k", "4k", "12k"};
+    private static final String[] DB_LABELS = {"0", "-24", "-48", "-72"};
+    // Crisp noise-gated spectrogram shaping balanced for quiet notes without hazy floor
+    private static final float WF_GATE_DB = -66f;
+    private static final float WF_CEIL_DB = -12f;
+    private static final double WF_KNEE_C2 = 0.015;
+    private static final double WF_KNEE_NORM = 1.0 + WF_KNEE_C2;
+    private static final double WF_GAMMA = 0.62;
 
-	private static final int FFT_N = 1024;
-	private static final int BANDS = 44;
-	private static final float F_LOW = 40f;
-	private static final float F_HIGH = 16000f;
-	private static final String[] AXIS_LABELS = {"60Hz", "250Hz", "1kHz", "4kHz", "12kHz"};
-	private static final float[] AXIS_FREQS = {60f, 250f, 1000f, 4000f, 12000f};
+    private final StereoSpectrum fft = new StereoSpectrum();
+    private final float[] levels = new float[StereoSpectrum.BANDS];
+    private final float[] peaks = new float[StereoSpectrum.BANDS];
+    private final float[] wfLevel = new float[StereoSpectrum.BANDS];
+    private final float[] currentDb = new float[StereoSpectrum.BANDS];
+    private final Bitmap history = Bitmap.createBitmap(
+        StereoSpectrum.BANDS * BAND_TEXELS, RING_ROWS * 2, Bitmap.Config.ARGB_8888);
+    private final Paint historyPaint = new Paint();
+    private final int[] row = new int[StereoSpectrum.BANDS];
+    private final int[] liveRow = new int[StereoSpectrum.BANDS];
+    private final int[] expandedRow = new int[StereoSpectrum.BANDS * BAND_TEXELS];
+    private final float[] priorLeft = new float[AudioTap.FFT_SIZE], priorRight = new float[AudioTap.FFT_SIZE];
+    private final float[] decimLeft = new float[StereoSpectrum.LOW_SAMPLES], decimRight = new float[StereoSpectrum.LOW_SAMPLES];
+    private long lastLowUpdateFrame = Long.MIN_VALUE;
+    private final int[] palette = new int[256];
+    private final Rect src = new Rect();
+    private final RectF dest = new RectF();
+    private final String heading;
+    private int head;
+    private long historyTick = -1;
+    private double audioRow, displayRow;
+    private long lastDisplayMs;
+    private String activeScheme;
 
-	private final float[] window = new float[FFT_N];
-	private final float[] re = new float[FFT_N];
-	private final float[] im = new float[FFT_N];
-	private final float[] levels = new float[BANDS];
-	private final float[] peaks = new float[BANDS];
-	private final float[] snapshot = new float[AudioTap.FFT_SIZE];
-	private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-	private final Paint peakPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-	private final Paint gridPaint = new Paint();
-	private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-	private final RectF barRect = new RectF();
-	private int cachedHeight = -1;
-	private int sampleRate = 48000;
+    public SpectrumView(Context c, AttributeSet attrs) {
+        super(c, attrs);
+        // Hardware bilinear filtering smooths vertical sub-pixel motion while BAND_TEXELS preserves sharp band columns.
+        historyPaint.setFilterBitmap(true);
+        heading = c.getString(R.string.analyzer_fft);
+        applyPaletteIfNeeded();
+        clearAnalysis();
+    }
 
-	public SpectrumView(Context context) {
-		super(context);
-		init();
-	}
+    private static int[] stopsForScheme(String scheme) {
+        if ("fire".equals(scheme)) {
+            return new int[]{0xff120c1c, 0xff5a1846, 0xffc72c41, 0xfff77f00, 0xfffff3b0};
+        } else if ("neon".equals(scheme)) {
+            return new int[]{0xff0d0b1e, 0xff26206b, 0xff00b4d8, 0xffd946ef, 0xffffc8fb};
+        } else if ("emerald".equals(scheme)) {
+            return new int[]{0xff091410, 0xff11382a, 0xff1a7a52, 0xff4ade80, 0xffdcfce7};
+        } else if ("amber".equals(scheme)) {
+            return new int[]{0xff181008, 0xff4a2511, 0xffb45309, 0xfff59e0b, 0xfffef3c7};
+        } else if ("mono".equals(scheme)) {
+            return new int[]{0xff0f141c, 0xff2b3a4a, 0xff64748b, 0xffcbd5e1, 0xfff8fafc};
+        }
+        return new int[]{0xff101c2a, 0xff22466a, 0xff19838c, 0xff6bdcb2, 0xffffdf82};
+    }
 
-	public SpectrumView(Context context, AttributeSet attrs) {
-		super(context, attrs);
-		init();
-	}
+    private void applyPaletteIfNeeded() {
+        String scheme = com.xperia64.timidityae.util.SettingsStorage.getFftColorScheme(getContext());
+        if (scheme.equals(activeScheme)) return;
+        activeScheme = scheme;
+        int[] stops = stopsForScheme(scheme);
+        for (int i = 0; i < 256; i++) {
+            float k = i * (stops.length - 1) / 255f;
+            int j = Math.min((int) k, stops.length - 2);
+            float t = k - j;
+            palette[i] = android.graphics.Color.rgb(blend(stops[j], stops[j + 1], 16, t),
+                blend(stops[j], stops[j + 1], 8, t), blend(stops[j], stops[j + 1], 0, t));
+        }
+        history.eraseColor(palette[0]);
+    }
+    private static int blend(int a, int b, int shift, float t) {
+        int x = (a >> shift) & 255;
+        return Math.round(x + (((b >> shift) & 255) - x) * t);
+    }
+    private static float waterfallIntensity(float db) {
+        if (db <= WF_GATE_DB) return 0f;
+        float u = (db - WF_GATE_DB) / (WF_CEIL_DB - WF_GATE_DB);
+        if (u <= 0f) return 0f;
+        if (u >= 1f) return 1f;
+        double u2 = (double) u * (double) u;
+        double shaped = Math.pow(u, WF_GAMMA) * (u2 / (u2 + WF_KNEE_C2)) * WF_KNEE_NORM;
+        return (float) Math.max(0.0, Math.min(1.0, shaped));
+    }
+    private int waterfallColor(float db) {
+        float t = waterfallIntensity(db);
+        if (t <= 0f) return palette[0];
+        return palette[Math.min(255, Math.max(1, Math.round(t * 255f)))];
+    }
+    @Override
+    protected String title() {
+        return heading;
+    }
+    @Override
+    protected boolean followDisplayRefresh() {
+        return true;
+    }
+    @Override
+    protected void onRunningChanged(boolean active) {
+        if (active) {
+            applyPaletteIfNeeded();
+            clearAnalysis();
+            lastDisplayMs = 0L;
+        }
+    }
+    @Override
+    protected void clearAnalysis() {
+        Arrays.fill(levels, StereoSpectrum.FLOOR);
+        Arrays.fill(peaks, StereoSpectrum.FLOOR);
+        Arrays.fill(wfLevel, StereoSpectrum.FLOOR);
+        history.eraseColor(palette[0]);
+        head = 0;
+        historyTick = -1;
+        audioRow = 0;
+        displayRow = Double.NaN;
+        fft.clearLowBand();
+        lastLowUpdateFrame = Long.MIN_VALUE;
+    }
+    private static float nextWfLevel(float prev, float in) {
+        if (in <= WF_GATE_DB) {
+            float next = prev + (StereoSpectrum.FLOOR - prev) * 0.78f;
+            return next <= WF_GATE_DB ? StereoSpectrum.FLOOR : next;
+        } else if (in >= prev) {
+            return in;
+        } else {
+            return prev + (in - prev) * 0.40f;
+        }
+    }
 
-	private void init() {
-		for (int i = 0; i < FFT_N; i++) {
-			window[i] = (float) (0.5 - 0.5 * Math.cos(2.0 * Math.PI * i / (FFT_N - 1)));
-		}
-		barPaint.setStyle(Paint.Style.FILL);
-		peakPaint.setStyle(Paint.Style.FILL);
-		peakPaint.setColor(0xFFEAF6FF);
-		gridPaint.setColor(0x229AA8C0);
-		gridPaint.setStrokeWidth(1f);
-		labelPaint.setColor(0xAA9BA6B8);
-		labelPaint.setTextAlign(Paint.Align.CENTER);
-		labelPaint.setTextSize(getResources().getDisplayMetrics().scaledDensity * 9.5f);
-	}
+    private void writeRingRow(int slot, int[] colors) {
+        int pos = 0;
+        for (int b = 0; b < colors.length; b++) {
+            int c = colors[b];
+            for (int k = 0; k < BAND_TEXELS; k++) {
+                expandedRow[pos++] = c;
+            }
+        }
+        int width = expandedRow.length;
+        history.setPixels(expandedRow, 0, width, 0, slot, width, 1);
+        // Mirror the ring so the whole moving history can be drawn in one strip across wrap.
+        history.setPixels(expandedRow, 0, width, 0, slot + RING_ROWS, width, 1);
+    }
 
-	public void setSampleRate(int rate) {
-		if (rate > 8000) sampleRate = rate;
-	}
+    private void commitRow(float[] db) {
+        for (int b = 0; b < wfLevel.length; b++) {
+            wfLevel[b] = nextWfLevel(wfLevel[b], db[b]);
+            row[b] = waterfallColor(wfLevel[b]);
+        }
+        head = (head + RING_ROWS - 1) % RING_ROWS;
+        writeRingRow(head, row);
+    }
 
-	public void update() {
-		if (!AudioTap.take(snapshot)) {
-			for (int i = 0; i < BANDS; i++) {
-				levels[i] *= 0.84f;
-				peaks[i] = Math.max(levels[i], peaks[i] - 0.015f);
-			}
-			postInvalidateOnAnimation();
-			return;
-		}
-		final int offset = AudioTap.FFT_SIZE - FFT_N;
-		for (int i = 0; i < FFT_N; i++) {
-			re[i] = snapshot[offset + i] * window[i];
-			im[i] = 0f;
-		}
-		fft(re, im);
-		for (int b = 0; b < BANDS; b++) {
-			final double f0 = F_LOW * Math.pow(F_HIGH / F_LOW, (double) b / BANDS);
-			final double f1 = F_LOW * Math.pow(F_HIGH / F_LOW, (double) (b + 1) / BANDS);
-			int bin0 = Math.max(1, (int) (f0 * FFT_N / sampleRate));
-			int bin1 = Math.min(FFT_N / 2 - 1, Math.max(bin0, (int) (f1 * FFT_N / sampleRate)));
-			float sum = 0f;
-			for (int k = bin0; k <= bin1; k++) {
-				sum += (float) Math.sqrt(re[k] * re[k] + im[k] * im[k]);
-			}
-			final float mag = sum / (bin1 - bin0 + 1) / FFT_N * 4.5f;
-			final float db = (float) (20.0 * Math.log10(mag + 1e-7));
-			final float norm = Math.max(0f, Math.min(1f, (db + 76f) / 76f));
-			levels[b] = norm > levels[b] ? levels[b] + (norm - levels[b]) * 0.65f : levels[b] * 0.82f;
-			if (levels[b] >= peaks[b]) {
-				peaks[b] = levels[b];
-			} else {
-				peaks[b] = Math.max(levels[b], peaks[b] - 0.014f);
-			}
-		}
-		postInvalidateOnAnimation();
-	}
+    private void commitDecayRow() {
+        for (int b = 0; b < wfLevel.length; b++) {
+            wfLevel[b] = nextWfLevel(wfLevel[b], StereoSpectrum.FLOOR);
+            row[b] = waterfallColor(wfLevel[b]);
+        }
+        head = (head + RING_ROWS - 1) % RING_ROWS;
+        writeRingRow(head, row);
+    }
 
-	private static void fft(float[] re, float[] im) {
-		final int n = re.length;
-		for (int i = 1, j = 0; i < n; i++) {
-			int bit = n >> 1;
-			for (; (j & bit) != 0; bit >>= 1) j ^= bit;
-			j ^= bit;
-			if (i < j) {
-				float t = re[i]; re[i] = re[j]; re[j] = t;
-				t = im[i]; im[i] = im[j]; im[j] = t;
-			}
-		}
-		for (int len = 2; len <= n; len <<= 1) {
-			final double ang = -2.0 * Math.PI / len;
-			final float wr = (float) Math.cos(ang);
-			final float wi = (float) Math.sin(ang);
-			for (int i = 0; i < n; i += len) {
-				float cr = 1f, ci = 0f;
-				for (int k = 0; k < len / 2; k++) {
-					final int a = i + k;
-					final int b = a + len / 2;
-					final float tr = re[b] * cr - im[b] * ci;
-					final float ti = re[b] * ci + im[b] * cr;
-					re[b] = re[a] - tr;
-					im[b] = im[a] - ti;
-					re[a] += tr;
-					im[a] += ti;
-					final float ncr = cr * wr - ci * wi;
-					ci = cr * wi + ci * wr;
-					cr = ncr;
-				}
-			}
-		}
-	}
+    private void writeLiveRow(float[] db) {
+        for (int b = 0; b < wfLevel.length; b++) {
+            liveRow[b] = waterfallColor(nextWfLevel(wfLevel[b], db[b]));
+        }
+        int liveSlot = (head + RING_ROWS - 1) % RING_ROWS;
+        writeRingRow(liveSlot, liveRow);
+    }
 
-	@Override
-	protected void onDraw(Canvas canvas) {
-		final int w = getWidth();
-		final int h = getHeight();
-		if (w <= 0 || h <= 0) return;
+    private boolean refreshLowBandAt(long targetFrame, boolean force) {
+        if (rate <= 0) return false;
+        fft.ensureRate(rate);
+        long minStep = Math.max(1L, rate / 30L);
+        if (!force && lastLowUpdateFrame != Long.MIN_VALUE
+                && Math.abs(targetFrame - lastLowUpdateFrame) < minStep) {
+            return fft.hasLowBand();
+        }
+        int valid = AudioTap.readDecimated(targetFrame, fft.decimation(), fft.fir(), decimLeft, decimRight);
+        if (valid >= fft.decimation() * 16) {
+            fft.updateLowBand(decimLeft, decimRight, rate);
+            lastLowUpdateFrame = targetFrame;
+            return true;
+        }
+        fft.clearLowBand();
+        lastLowUpdateFrame = Long.MIN_VALUE;
+        return false;
+    }
 
-		final float density = getResources().getDisplayMetrics().density;
-		final float axisH = labelPaint.getTextSize() * 1.8f;
-		final float plotH = Math.max(1f, h - axisH);
+    @Override
+    protected void analyze() {
+        boolean useLow = refreshLowBandAt(frame, false);
+        fft.measure(left, right, rate, useLow);
+        System.arraycopy(fft.db, 0, currentDb, 0, currentDb.length);
+        float dt = Math.max(0.004f, Math.min(0.25f, elapsed));
+        float attackAlpha = (float) -Math.expm1(-dt / 0.016);
+        float releaseAlpha = (float) -Math.expm1(-dt / 0.110);
+        float peakDrop = dt * 18f;
+        for (int b = 0; b < levels.length; b++) {
+            float in = currentDb[b];
+            float alpha = in > levels[b] ? attackAlpha : releaseAlpha;
+            levels[b] += (in - levels[b]) * alpha;
+            if (levels[b] >= peaks[b]) {
+                peaks[b] = levels[b];
+            } else {
+                peaks[b] = Math.max(levels[b], peaks[b] - peakDrop);
+            }
+        }
+        if (rate <= 0) return;
+        audioRow = Double.isFinite(smoothFrame)
+            ? (smoothFrame * ROWS_PER_SECOND / rate)
+            : (frame * (double) ROWS_PER_SECOND / rate);
+        long tick = (long) Math.floor(audioRow);
+        if (historyTick < 0 || tick > historyTick) {
+            int rows = (int) Math.min(ROWS, historyTick < 0 ? 1 : tick - historyTick);
+            for (int i = 0; i < rows; i++) {
+                if (i != rows - 1) {
+                    long age = rows - 1L - i;
+                    long sampleFrame = Math.round((tick - age) * (double) rate / ROWS_PER_SECOND);
+                    if (age <= MAX_BACKFILL_ROWS && AudioTap.read(sampleFrame, priorLeft, priorRight)) {
+                        boolean priorLow = refreshLowBandAt(sampleFrame, true);
+                        fft.measure(priorLeft, priorRight, rate, priorLow);
+                        commitRow(fft.db);
+                        lastLowUpdateFrame = Long.MIN_VALUE;
+                    } else {
+                        commitDecayRow();
+                    }
+                } else {
+                    commitRow(currentDb);
+                }
+            }
+            historyTick = tick;
+            // Keep the incoming live slot matched to head right at tick boundary so y=0 has no seam.
+            writeRingRow((head + RING_ROWS - 1) % RING_ROWS, row);
+        } else if (tick == historyTick) {
+            // Between 25 Hz commits, update the incoming live row non-destructively at display refresh rate.
+            writeLiveRow(currentDb);
+        }
+    }
+    @Override
+    protected void updatePresentation(int latencyMs) {
+        if (Double.isFinite(smoothFrame) && rate > 0 && historyTick >= 0) {
+            displayRow = smoothFrame * ROWS_PER_SECOND / rate;
+        } else {
+            advanceWaterfall(getDrawingTime(), JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING);
+        }
+    }
 
-		if (cachedHeight != (int) plotH) {
-			cachedHeight = (int) plotH;
-			barPaint.setShader(new LinearGradient(
-					0, plotH, 0, 0,
-					new int[]{0xFF1DE9B6, 0xFF38BDF8, 0xFFFBBF24, 0xFFFF5252},
-					new float[]{0f, 0.45f, 0.78f, 1f},
-					Shader.TileMode.CLAMP));
-		}
-
-		canvas.drawColor(Color.rgb(15, 18, 24));
-
-		// Horizontal dB reference lines
-		for (int g = 1; g <= 3; g++) {
-			float y = plotH * g / 4f;
-			canvas.drawLine(0, y, w, y, gridPaint);
-		}
-
-		final float barW = (float) w / BANDS;
-		final float gap = Math.max(1.2f, barW * 0.14f);
-		final float radius = Math.min(3f * density, barW * 0.35f);
-		final float capH = Math.max(2f, 2.2f * density);
-
-		for (int b = 0; b < BANDS; b++) {
-			final float x0 = b * barW + gap;
-			final float x1 = (b + 1) * barW - gap;
-			final float level = levels[b];
-			if (level > 0.01f) {
-				final float top = plotH * (1f - level);
-				barRect.set(x0, top, x1, plotH);
-				canvas.drawRoundRect(barRect, radius, radius, barPaint);
-			}
-			final float pk = peaks[b];
-			if (pk > 0.02f) {
-				final float py = Math.max(0f, plotH * (1f - pk) - capH);
-				barRect.set(x0, py, x1, py + capH);
-				canvas.drawRoundRect(barRect, radius * 0.5f, radius * 0.5f, peakPaint);
-			}
-		}
-
-		// Frequency axis labels
-		final double logSpan = Math.log(F_HIGH / F_LOW);
-		final float textY = h - axisH * 0.25f;
-		for (int i = 0; i < AXIS_FREQS.length; i++) {
-			float t = (float) (Math.log(AXIS_FREQS[i] / F_LOW) / logSpan);
-			float x = Math.max(20f * density, Math.min(w - 20f * density, t * w));
-			canvas.drawText(AXIS_LABELS[i], x, textY, labelPaint);
-		}
-	}
+    void advanceWaterfall(long vsyncMs, boolean playing) {
+        if (historyTick < 0) return;
+        long deltaMs = lastDisplayMs > 0L ? Math.max(0L, vsyncMs - lastDisplayMs) : 0L;
+        if (Double.isNaN(displayRow) || lastDisplayMs <= 0L || deltaMs > 500L) {
+            displayRow = audioRow;
+        } else if (playing) {
+            double step = deltaMs * (ROWS_PER_SECOND / 1000.0);
+            double next = Math.max(audioRow - MAX_PHASE_ERROR,
+                Math.min(displayRow + step, audioRow + MAX_PHASE_ERROR));
+            displayRow = Math.max(displayRow, next);
+        } else {
+            displayRow = Math.max(displayRow, audioRow);
+        }
+        lastDisplayMs = vsyncMs;
+    }
+    @Override
+    protected void plot(Canvas c, float w, float top, float bottom) {
+        float x = 32 * dp, right = w - 8 * dp, axis = 16 * dp;
+        if (right <= x || bottom - top < axis + 4 * dp)
+            return;
+        float graphBottom = bottom - top > 140 * dp ? top + (bottom - top) * .60f : bottom - axis;
+        float h = graphBottom - top;
+        for (int idx = 0, db = 0; db >= -72; db -= 24, idx++) {
+            float y = top + h * db / StereoSpectrum.FLOOR;
+            box(c, x, y, right, y + dp, 0xff2c3a48);
+            text(c, DB_LABELS[idx], x - 4 * dp, Math.min(graphBottom, y + 7 * dp), 9, 0xffb1bec8,
+                Paint.Align.RIGHT);
+        }
+        float step = (right - x) / levels.length;
+        float barGap = Math.max(0.75f * dp, Math.min(dp, step * 0.22f));
+        float capH = Math.max(1.5f * dp, 1.8f * dp);
+        for (int b = 0; b < levels.length; b++) {
+            float bx0 = x + b * step;
+            float bx1 = Math.max(bx0 + 1f, x + (b + 1) * step - barGap);
+            float v =
+                Math.max(0, Math.min(1, (levels[b] - StereoSpectrum.FLOOR) / -StereoSpectrum.FLOOR));
+            if (v > 0.005f) {
+                box(c, bx0, graphBottom - v * h, bx1, graphBottom,
+                    palette[32 + Math.min(223, (int) (223 * v))]);
+            }
+            float pv =
+                Math.max(0, Math.min(1, (peaks[b] - StereoSpectrum.FLOOR) / -StereoSpectrum.FLOOR));
+            if (pv > 0.02f) {
+                float py = Math.max(top, graphBottom - pv * h);
+                box(c, bx0, py - capH, bx1, py, palette[255]);
+            }
+        }
+        for (int i = 0; i < HZ.length; i++) {
+            float f = rate > 0 ? fft.position(HZ[i])
+                               : (float) (Math.log(HZ[i] / 32.0) / Math.log(18000.0 / 32.0));
+            if (f >= 0 && f <= 1 && Float.isFinite(f))
+                text(c, LABEL[i], x + (right - x) * f, graphBottom + 11 * dp, 9, 0xffb1bec8,
+                    Paint.Align.CENTER);
+        }
+        float y = graphBottom + axis;
+        if (bottom - y > 12 * dp) {
+            float wfH = bottom - y;
+            float rowH = wfH / ROWS;
+            double rawFrac = historyTick < 0 ? 0.0
+                : ((Double.isNaN(displayRow) ? audioRow : displayRow) - historyTick);
+            float shift = (float) Math.max(0.0, Math.min(1.0, rawFrac)) * rowH;
+            int liveSlot = (head + RING_ROWS - 1) % RING_ROWS;
+            c.save();
+            c.clipRect(x, y, right, bottom);
+            box(c, x, y, right, bottom, palette[0]);
+            // liveSlot slides in at true 1x row height above head; head..head+ROWS-1 glide down
+            // and exit cleanly off bottom without ever wrapping onto head.
+            float topY = y + shift - rowH;
+            stripe(c, liveSlot, liveSlot + ROWS + 1, x, right, topY, topY + wfH + rowH);
+            c.restore();
+            text(c, "0s", x - 3 * dp, y + 9 * dp, 9, 0xffa3b5c2, Paint.Align.RIGHT);
+            text(c, "−3s", x - 3 * dp, bottom, 9, 0xffa3b5c2, Paint.Align.RIGHT);
+        }
+    }
+    private void stripe(Canvas c, int a, int b, float x, float right, float y, float bottom) {
+        if (a >= b)
+            return;
+        src.set(0, a, expandedRow.length, b);
+        dest.set(x, y, right, bottom);
+        c.drawBitmap(history, src, dest, historyPaint);
+    }
 }

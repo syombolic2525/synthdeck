@@ -2,7 +2,8 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:descendantFocusability="blocksDescendants"
+    android:descendantFocusability="beforeDescendants"
+    android:focusableInTouchMode="true"
     android:orientation="vertical">
 
     <LinearLayout
@@ -12,7 +13,7 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="12dp"
-        android:paddingVertical="6dp">
+        android:paddingVertical="10dp">
 
         <TextView
             android:id="@+id/path"
@@ -24,26 +25,46 @@
             android:singleLine="true"
             android:textAppearance="?attr/textAppearanceLabelLarge"
             android:textColor="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
 
-        <ImageButton
-            android:id="@+id/fbHomeBtn"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/homefld"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_menu_home"
-            android:tint="?attr/colorOnSurfaceVariant" />
+    <LinearLayout
+        android:id="@+id/fbSearchRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingBottom="8dp">
 
-        <ImageButton
-            android:id="@+id/fbRefreshBtn"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+        <EditText
+            android:id="@+id/fbSearchText"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_studio_search"
+            android:hint="@string/fb_search_hint"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:maxLines="1"
+            android:paddingHorizontal="14dp"
+            android:textColor="?attr/colorOnSurface"
+            android:textColorHint="?attr/colorOnSurfaceVariant"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/fbSearchClear"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="4dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/refreshfld"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_menu_refresh"
-            android:tint="?attr/colorOnSurfaceVariant" />
+            android:clickable="true"
+            android:contentDescription="@string/fb_search_clear"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="✕"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="16sp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <View

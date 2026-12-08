@@ -10,12 +10,16 @@ package com.xperia64.timidityae.gui.fragments;
 
 import android.os.Bundle;
 import androidx.fragment.app.FragmentTransaction;
+import androidx.preference.CheckBoxPreference;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
 
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
+import com.xperia64.timidityae.BuildConfig;
+import com.xperia64.timidityae.gui.dialogs.ReleaseInfoDialogs;
 import com.xperia64.timidityae.gui.dialogs.SoxEffectsDialog;
+import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.ObjectSerializer;
 import com.xperia64.timidityae.util.SettingsStorage;
 
@@ -47,6 +51,22 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 		disp = findPreference("dsKey");
 		tplus = findPreference("tplusKey");
 		sox = findPreference("soxKey");
+		Preference aboutSynthDeck = findPreference("aboutSynthDeck");
+		if (aboutSynthDeck != null) {
+			aboutSynthDeck.setSummary(getString(R.string.about_synthdeck_sum, BuildConfig.VERSION_NAME));
+			aboutSynthDeck.setOnPreferenceClickListener(preference -> {
+				ReleaseInfoDialogs.showAbout(requireContext());
+				return true;
+			});
+		}
+		Preference releaseNotices = findPreference("releaseNotices");
+		if (releaseNotices != null) {
+			releaseNotices.setSummary(getString(R.string.release_notices_sum, BuildConfig.VERSION_NAME));
+			releaseNotices.setOnPreferenceClickListener(preference -> {
+				ReleaseInfoDialogs.showNotices(requireContext());
+				return true;
+			});
+		}
 		refreshSoxSummary();
 
 		disp.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
@@ -73,10 +93,15 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 			@Override
 			public boolean onPreferenceClick(Preference preference) {
 				if (getActivity() != null) {
+					final String before = SettingsStorage.soxEffStr == null ? "" : SettingsStorage.soxEffStr;
 					new SoxEffectsDialog().create(getActivity(), getActivity().getLayoutInflater(), new Runnable() {
 						@Override
 						public void run() {
 							refreshSoxSummary();
+							String after = SettingsStorage.soxEffStr == null ? "" : SettingsStorage.soxEffStr;
+							if (!before.equals(after) && s != null) {
+								s.needBackendSwitch = true;
+							}
 						}
 					});
 				}
@@ -84,15 +109,49 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 			}
 		});
 
-		try {
-			s.tmpSounds = (ArrayList<String>) ObjectSerializer.deserialize(s.prefs.getString("tplusSoundfonts", ObjectSerializer.serialize(new ArrayList<String>())));
-			if (s.tmpSounds != null) {
-				for (int i = s.tmpSounds.size() - 1; i >= 0; i--) {
-					if (s.tmpSounds.get(i) == null) s.tmpSounds.remove(i);
-				}
+		CheckBoxPreference nativeMidiPref = findPreference(Constants.sett_native_midi);
+		if (nativeMidiPref != null) {
+			if (SettingsStorage.onlyNative) {
+				nativeMidiPref.setChecked(true);
+				nativeMidiPref.setEnabled(false);
 			}
-		} catch (IOException e) {
-			e.printStackTrace();
+			nativeMidiPref.setOnPreferenceChangeListener((preference, newValue) -> {
+				boolean useNative = Boolean.TRUE.equals(newValue);
+				SettingsStorage.nativeMidi = SettingsStorage.onlyNative || useNative;
+				if (s != null) s.needBackendSwitch = true;
+				return true;
+			});
+		}
+
+		CheckBoxPreference nativeMediaPref = findPreference(Constants.sett_native_media);
+		if (nativeMediaPref != null) {
+			nativeMediaPref.setOnPreferenceChangeListener((preference, newValue) -> {
+				SettingsStorage.nativeMedia = Boolean.TRUE.equals(newValue);
+				if (s != null) s.needBackendSwitch = true;
+				return true;
+			});
+		}
+
+		CheckBoxPreference unsafeSoxPref = findPreference(Constants.sett_sox_unsafe);
+		if (unsafeSoxPref != null) {
+			unsafeSoxPref.setOnPreferenceChangeListener((preference, newValue) -> {
+				SettingsStorage.unsafeSoxSwitch = Boolean.TRUE.equals(newValue);
+				if (s != null) s.needBackendSwitch = true;
+				return true;
+			});
+		}
+
+		if (s.tmpSounds == null) {
+			try {
+				s.tmpSounds = (ArrayList<String>) ObjectSerializer.deserialize(s.prefs.getString("tplusSoundfonts", ObjectSerializer.serialize(new ArrayList<String>())));
+				if (s.tmpSounds != null) {
+					for (int i = s.tmpSounds.size() - 1; i >= 0; i--) {
+						if (s.tmpSounds.get(i) == null) s.tmpSounds.remove(i);
+					}
+				}
+			} catch (IOException e) {
+				e.printStackTrace();
+			}
 		}
 
 		if (s.tmpSounds == null)

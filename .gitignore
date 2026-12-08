@@ -10,6 +10,12 @@ libs/*/*.so
 *.swp
 *.iml
 *.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore.properties
 Thumbs.db
 local.properties
 gradlew

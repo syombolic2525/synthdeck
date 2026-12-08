@@ -85,6 +85,7 @@ typedef struct _MidiTraceList
 
 
 MidiTrace midi_trace;
+static volatile int midi_trace_epoch = 0;
 extern int32 current_sample;
 
 static MidiTraceList *new_trace_node(void)
@@ -280,7 +281,8 @@ int32 trace_loop(void)
 
 void trace_offset(int offset)
 {
-    midi_trace.offset = offset;
+    __atomic_store_n(&midi_trace.offset, offset, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&midi_trace_epoch, 1, __ATOMIC_RELEASE);
 }
 
 void trace_flush(void)
@@ -313,13 +315,25 @@ int32 current_trace_samples(void)
     int32 sp;
     if((sp = aq_samples()) == -1)
 	return -1;
-    return midi_trace.offset + aq_samples();
+    return midi_trace.offset + sp;
 }
 
 void init_midi_trace(void)
 {
     memset(&midi_trace, 0, sizeof(midi_trace));
+    __atomic_store_n(&midi_trace.offset, 0, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&midi_trace_epoch, 1, __ATOMIC_RELEASE);
     init_mblock(&midi_trace.pool);
+}
+
+int32 current_trace_offset_samples(void)
+{
+    return (int32)__atomic_load_n(&midi_trace.offset, __ATOMIC_ACQUIRE);
+}
+
+int current_trace_epoch(void)
+{
+    return __atomic_load_n(&midi_trace_epoch, __ATOMIC_ACQUIRE);
 }
 
 int32 trace_wait_samples(void)

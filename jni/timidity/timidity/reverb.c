@@ -61,6 +61,13 @@ static double REV_INP_LEV = 1.0;
 #define MASTER_CHORUS_LEVEL 1.7
 #define MASTER_DELAY_LEVEL 3.25
 
+static inline double calc_gs_level(int val)
+{
+	if (val <= 0) { return 0.0; }
+	if (val >= 127) { return 1.0; }
+	return pow((double)val / 127.0, 0.5);
+}
+
 /*              */
 /*  Dry Signal  */
 /*              */
@@ -247,7 +254,7 @@ static void init_lfo(lfo *lfo, double freq, int type, double phase)
 	lfo->icycle = TIM_FSCALE((SINE_CYCLE_LENGTH - 1) / (double)cycle, 24) - 0.5;
 	diff = SINE_CYCLE_LENGTH * phase / 360.0;
 
-	if(lfo->type != type) {	/* generate LFO waveform */
+	if(lfo->type != type || lfo->last_phase != phase) {	/* generate LFO waveform */
 		switch(type) {
 		case LFO_SINE:
 			for(i = 0; i < SINE_CYCLE_LENGTH; i++)
@@ -263,6 +270,7 @@ static void init_lfo(lfo *lfo, double freq, int type, double phase)
 		}
 	}
 	lfo->type = type;
+	lfo->last_phase = phase;
 }
 
 /* returned value is between 0 and (1 << 16) */
@@ -308,7 +316,7 @@ static inline void do_mod_delay(int32 *stream, int32 *buf, int32 size, int32 *ri
 	int32 t1, t2;
 	if (++*windex == size) {*windex = 0;}
 	t1 = buf[*rindex];
-	t2 = imuldiv24(lfoval, depth);
+	t2 = imuldiv8(lfoval, depth);
 	*rindex = *windex - ndelay - (t2 >> 8);
 	if (*rindex < 0) {*rindex += size;}
 	t2 = 0xFF - (t2 & 0xFF);
@@ -346,15 +354,15 @@ static void set_mod_allpass(mod_allpass *delay, int32 ndelay, int32 depth, doubl
 static inline void do_mod_allpass(int32 *stream, int32 *buf, int32 size, int32 *rindex, int32 *windex,
 								  int32 ndelay, int32 depth, int32 lfoval, int32 *hist, int32 feedback)
 {
-	int t1, t2, t3;
+	int32 t1, t2, t3;
 	if (++*windex == size) {*windex = 0;}
-	t3 = *stream + imuldiv24(*hist, feedback);
 	t1 = buf[*rindex];
-	t2 = imuldiv24(lfoval, depth);
+	t2 = imuldiv8(lfoval, depth);
 	*rindex = *windex - ndelay - (t2 >> 8);
 	if (*rindex < 0) {*rindex += size;}
 	t2 = 0xFF - (t2 & 0xFF);
 	*hist = t1 + imuldiv8(buf[*rindex] - *hist, t2);
+	t3 = *stream + imuldiv24(*hist, feedback);
 	buf[*windex] = t3;
 	*stream = *hist - imuldiv24(t3, feedback);
 }
@@ -402,8 +410,10 @@ static void init_filter_moog(filter_moog *svf)
 void calc_filter_moog(filter_moog *svf)
 {
 	double res, fr, p, q, f;
+	int32 max_freq = play_mode->rate / 2 - 1;
+	if (max_freq < 20) {max_freq = 20;}
 
-	if (svf->freq > play_mode->rate / 2) {svf->freq = play_mode->rate / 2;}
+	if (svf->freq > max_freq) {svf->freq = max_freq;}
 	else if(svf->freq < 20) {svf->freq = 20;}
 
 	if(svf->freq != svf->last_freq || svf->res_dB != svf->last_res_dB) {
@@ -446,8 +456,10 @@ static void init_filter_moog_dist(filter_moog_dist *svf)
 void calc_filter_moog_dist(filter_moog_dist *svf)
 {
 	double res, fr, p, q, f;
+	int32 max_freq = play_mode->rate / 2 - 1;
+	if (max_freq < 20) {max_freq = 20;}
 
-	if (svf->freq > play_mode->rate / 2) {svf->freq = play_mode->rate / 2;}
+	if (svf->freq > max_freq) {svf->freq = max_freq;}
 	else if (svf->freq < 20) {svf->freq = 20;}
 
 	if (svf->freq != svf->last_freq || svf->res_dB != svf->last_res_dB
@@ -479,8 +491,7 @@ static inline void do_filter_moog_dist(double *stream, double *high, double *ban
 	t2 = tb2;  tb2 = (tb1 + t1) * p - tb2 * f;
 	t1 = tb3;  tb3 = (tb2 + t2) * p - tb3 * f;
 	tb4 = (tb3 + t1) * p - tb4 * f;
-	tb4 *= d;
-	tb4 = tb4 - tb4 * tb4 * tb4 * 0.166667;
+	tb4 = tanh(tb4 * d);
 	tb0 = in;
 	*stream = tb4;
 	*high = in - tb4;
@@ -498,8 +509,7 @@ static inline void do_filter_moog_dist_band(double *stream, double f, double p, 
 	t2 = tb2;  tb2 = (tb1 + t1) * p - tb2 * f;
 	t1 = tb3;  tb3 = (tb2 + t2) * p - tb3 * f;
 	tb4 = (tb3 + t1) * p - tb4 * f;
-	tb4 *= d;
-	tb4 = tb4 - tb4 * tb4 * tb4 * 0.166667;
+	tb4 = tanh(tb4 * d);
 	tb0 = in;
 	*stream = 3.0 * (tb3 - tb4);
 	*b0 = tb0, *b1 = tb1, *b2 = tb2, *b3 = tb3, *b4 = tb4;
@@ -622,7 +632,7 @@ void calc_filter_biquad_low(filter_biquad *p)
 		omega = 2.0 * M_PI * (double)p->freq / (double)play_mode->rate;
 		sn = sin(omega);
 		cs = cos(omega);
-		if (p->q == 0 || p->freq < 0 || p->freq > play_mode->rate / 2) {
+		if (p->q <= 0 || p->freq <= 0 || p->freq >= play_mode->rate / 2) {
 			p->b02 = TIM_FSCALE(1.0, 24);
 			p->a1 = p->a2 = p->b1 = 0;
 			return;
@@ -652,7 +662,7 @@ void calc_filter_biquad_high(filter_biquad *p)
 		omega = 2.0 * M_PI * (double)p->freq / (double)play_mode->rate;
 		sn = sin(omega);
 		cs = cos(omega);
-		if (p->q == 0 || p->freq < 0 || p->freq > play_mode->rate / 2) {
+		if (p->q <= 0 || p->freq <= 0 || p->freq >= play_mode->rate / 2) {
 			p->b02 = TIM_FSCALE(1.0, 24);
 			p->a1 = p->a2 = p->b1 = 0;
 			return;
@@ -718,7 +728,7 @@ void calc_filter_shelving_low(filter_shelving *p)
 	omega = 2.0 * M_PI * (double)p->freq / (double)play_mode->rate;
 	sn = sin(omega);
 	cs = cos(omega);
-	if (p->freq < 0 || p->freq > play_mode->rate / 2) {
+	if (p->freq <= 0 || p->freq >= play_mode->rate / 2) {
 		p->b0 = TIM_FSCALE(1.0, 24);
 		p->a1 = p->b1 = p->a2 = p->b2 = 0;
 		return;
@@ -756,7 +766,7 @@ void calc_filter_shelving_high(filter_shelving *p)
 	omega = 2.0 * M_PI * (double)p->freq / (double)play_mode->rate;
 	sn = sin(omega);
 	cs = cos(omega);
-	if (p->freq < 0 || p->freq > play_mode->rate / 2) {
+	if (p->freq <= 0 || p->freq >= play_mode->rate / 2) {
 		p->b0 = TIM_FSCALE(1.0, 24);
 		p->a1 = p->b1 = p->a2 = p->b2 = 0;
 		return;
@@ -827,7 +837,7 @@ void calc_filter_peaking(filter_peaking *p)
 	omega = 2.0 * M_PI * (double)p->freq / (double)play_mode->rate;
 	sn = sin(omega);
 	cs = cos(omega);
-	if (p->q == 0 || p->freq < 0 || p->freq > play_mode->rate / 2) {
+	if (p->q <= 0 || p->freq <= 0 || p->freq >= play_mode->rate / 2) {
 		p->b0 = TIM_FSCALE(1.0, 24);
 		p->ba1 = p->a2 = p->b2 = 0;
 		return;
@@ -1036,7 +1046,7 @@ static void init_standard_reverb(InfoStandardReverb *info)
 	info->ta = info->tb = 0;
 	info->HPFL = info->HPFR = info->LPFL = info->LPFR = info->EPFL = info->EPFR = 0;
 	info->spt0 = info->spt1 = info->spt2 = info->spt3 = 0;
-	time = reverb_time_table[reverb_status_gs.time] * gs_revchar_to_rt(reverb_status_gs.character) 
+	time = reverb_time_table[reverb_status_gs.time & 0x7F] * gs_revchar_to_rt(reverb_status_gs.character & 0x7F) 
 		/ reverb_time_table[64] * 0.8;
 	info->rpt0 = REV_VAL0 * play_mode->rate / 1000.0 * time;
 	info->rpt1 = REV_VAL1 * play_mode->rate / 1000.0 * time;
@@ -1064,7 +1074,7 @@ static void init_standard_reverb(InfoStandardReverb *info)
 	info->epflev = 0.4;
 	info->epfinp = 0.48;
 	info->width = 0.125;
-	info->wet = 2.0 * (double)reverb_status_gs.level / 127.0 * gs_revchar_to_level(reverb_status_gs.character);
+	info->wet = 2.0 * calc_gs_level(reverb_status_gs.level & 0x7F) * gs_revchar_to_level(reverb_status_gs.character & 0x7F);
 	info->fbklevi = TIM_FSCALE(info->fbklev, 24);
 	info->nmixlevi = TIM_FSCALE(info->nmixlev, 24);
 	info->cmixlevi = TIM_FSCALE(info->cmixlev, 24);
@@ -1380,8 +1390,10 @@ static void realloc_freeverb_buf(InfoFreeverb *rev)
 	int32 tmpL, tmpR;
 	double time, samplerate = play_mode->rate;
 
-	time = reverb_time_table[reverb_status_gs.time] * gs_revchar_to_rt(reverb_status_gs.character) * combfbk
-		/ (60 * combtunings[numcombs - 1] / (-20 * log10(rev->roomsize1) * 44100.0));
+	double roomsize1 = (rev->roomsize1 >= 0.999) ? 0.999 : (rev->roomsize1 <= 0.01 ? 0.01 : rev->roomsize1);
+
+	time = reverb_time_table[reverb_status_gs.time & 0x7F] * gs_revchar_to_rt(reverb_status_gs.character & 0x7F) * combfbk
+		/ (60 * combtunings[numcombs - 1] / (-20 * log10(roomsize1) * 44100.0));
 
 	for(i = 0; i < numcombs; i++)
 	{
@@ -1417,8 +1429,8 @@ static void update_freeverb(InfoFreeverb *rev)
 	int i;
 	double allpassfbk = 0.55, rtbase, rt;
 
-	rev->wet = (double)reverb_status_gs.level / 127.0 * gs_revchar_to_level(reverb_status_gs.character) * fixedgain;
-	rev->roomsize = gs_revchar_to_roomsize(reverb_status_gs.character) * scaleroom + offsetroom;
+	rev->wet = calc_gs_level(reverb_status_gs.level & 0x7F) * gs_revchar_to_level(reverb_status_gs.character & 0x7F) * fixedgain;
+	rev->roomsize = gs_revchar_to_roomsize(reverb_status_gs.character & 0x7F) * scaleroom + offsetroom;
 	rev->width = 0.5;
 
 	rev->wet1 = rev->width / 2.0 + 0.5;
@@ -1428,7 +1440,7 @@ static void update_freeverb(InfoFreeverb *rev)
 
 	realloc_freeverb_buf(rev);
 
-	rtbase = 1.0 / (44100.0 * reverb_time_table[reverb_status_gs.time] * gs_revchar_to_rt(reverb_status_gs.character));
+	rtbase = 1.0 / (44100.0 * reverb_time_table[reverb_status_gs.time & 0x7F] * gs_revchar_to_rt(reverb_status_gs.character & 0x7F));
 
 	for(i = 0; i < numcombs; i++)
 	{
@@ -1458,7 +1470,7 @@ static void update_freeverb(InfoFreeverb *rev)
 	rev->wet1i = TIM_FSCALE(rev->wet1, 24);
 	rev->wet2i = TIM_FSCALE(rev->wet2, 24);
 
-	set_delay(&(rev->pdelay), (int32)((FLOAT_T)reverb_status_gs.pre_delay_time * reverb_predelay_factor * play_mode->rate / 1000.0));
+	set_delay(&(rev->pdelay), (int32)((FLOAT_T)(reverb_status_gs.pre_delay_time & 0x7F) * reverb_predelay_factor * play_mode->rate / 1000.0));
 }
 
 static void init_freeverb(InfoFreeverb *rev)
@@ -1524,6 +1536,7 @@ static void free_freeverb_buf(InfoFreeverb *rev)
 		}
 	}
 	free_delay(&(rev->pdelay));
+	rev->alloc_flag = 0;
 }
 
 static inline void do_freeverb_allpass(int32 *stream, int32 *buf, int32 size, int32 *index, int32 feedback)
@@ -1547,10 +1560,22 @@ static inline void do_freeverb_comb(int32 input, int32 *stream, int32 *buf, int3
 	*stream += output;
 }
 
+/* A user trim after the reverb network preserves MIDI sends, dry sound and tails. */
+static int freeverb_return_percent = 100;
+
+void set_freeverb_return_percent(int percent)
+{
+	if (percent < 0) percent = 0;
+	if (percent > 100) percent = 100;
+	__atomic_store_n(&freeverb_return_percent, percent, __ATOMIC_RELAXED);
+}
+
 static void do_ch_freeverb(int32 *buf, int32 count, InfoFreeverb *rev)
 {
 	int32 i, k = 0;
 	int32 outl, outr, input;
+	const int32 unity = 1 << 16;
+	const int32 target = __atomic_load_n(&freeverb_return_percent, __ATOMIC_RELAXED) * unity / 100;
 	comb *combL = rev->combL, *combR = rev->combR;
 	allpass *allpassL = rev->allpassL, *allpassR = rev->allpassR;
 	simple_delay *pdelay = &(rev->pdelay);
@@ -1559,12 +1584,19 @@ static void do_ch_freeverb(int32 *buf, int32 count, InfoFreeverb *rev)
 		alloc_freeverb_buf(rev);
 		update_freeverb(rev);
 		init_freeverb(rev);
+		rev->return_gain_q16 = target;
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_freeverb_buf(rev);
 		return;
 	}
+	if (pdelay->buf == NULL) {
+		return;
+	}
 
+	/* Slew a live change over at most 5 ms to avoid clicks. */
+	const int32 step = (unity * 200 + play_mode->rate - 1) / play_mode->rate;
+	int32 gain = rev->return_gain_q16;
 	for (k = 0; k < count; k++)
 	{
 		input = reverb_effect_buffer[k] + reverb_effect_buffer[k + 1];
@@ -1582,10 +1614,15 @@ static void do_ch_freeverb(int32 *buf, int32 count, InfoFreeverb *rev)
 			do_freeverb_allpass(&outl, allpassL[i].buf, allpassL[i].size, &allpassL[i].index, allpassL[i].feedbacki);
 			do_freeverb_allpass(&outr, allpassR[i].buf, allpassR[i].size, &allpassR[i].index, allpassR[i].feedbacki);
 		}
-		buf[k] += imuldiv24(outl, rev->wet1i) + imuldiv24(outr, rev->wet2i);
-		buf[k + 1] += imuldiv24(outr, rev->wet1i) + imuldiv24(outl, rev->wet2i);
+		int32 left = imuldiv24(outl, rev->wet1i) + imuldiv24(outr, rev->wet2i);
+		int32 right = imuldiv24(outr, rev->wet1i) + imuldiv24(outl, rev->wet2i);
+		if (gain < target) gain += (target - gain < step ? target - gain : step);
+		else if (gain > target) gain -= (gain - target < step ? gain - target : step);
+		buf[k] += gain == unity ? left : imuldiv16(left, gain);
+		buf[k + 1] += gain == unity ? right : imuldiv16(right, gain);
 		++k;
 	}
+	rev->return_gain_q16 = gain;
 }
 
 /*                                 */
@@ -1595,7 +1632,7 @@ static void do_ch_freeverb(int32 *buf, int32 count, InfoFreeverb *rev)
 static void init_ch_reverb_delay(InfoDelay3 *info)
 {
 	int32 x;
-	info->size[0] = (double)reverb_status_gs.time * 3.75 * play_mode->rate / 1000.0;
+	info->size[0] = (double)(reverb_status_gs.time & 0x7F) * 3.75 * play_mode->rate / 1000.0;
 	x = info->size[0] + 1;	/* allowance */
 	set_delay(&(info->delayL), x);
 	set_delay(&(info->delayR), x);
@@ -1603,8 +1640,8 @@ static void init_ch_reverb_delay(InfoDelay3 *info)
 	if (info->index[0] >= info->size[0]) {
 		info->index[0] = (info->size[0] == 0) ? 0 : info->size[0] - 1;
 	}
-	info->level[0] = (double)reverb_status_gs.level * 1.82 / 127.0;
-	info->feedback = sqrt((double)reverb_status_gs.delay_feedback / 127.0) * 0.98;
+	info->level[0] = (double)(reverb_status_gs.level & 0x7F) * 1.82 / 127.0;
+	info->feedback = sqrt((double)(reverb_status_gs.delay_feedback & 0x7F) / 127.0) * 0.98;
 	info->leveli[0] = TIM_FSCALE(info->level[0], 24);
 	info->feedbacki = TIM_FSCALE(info->feedback, 24);
 }
@@ -1630,6 +1667,9 @@ static void do_ch_reverb_panning_delay(int32 *buf, int32 count, InfoDelay3 *info
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_ch_reverb_delay(info);
+		return;
+	}
+	if (bufL == NULL || bufR == NULL) {
 		return;
 	}
 
@@ -1666,6 +1706,9 @@ static void do_ch_reverb_normal_delay(int32 *buf, int32 count, InfoDelay3 *info)
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_ch_reverb_delay(info);
+		return;
+	}
+	if (bufL == NULL || bufR == NULL) {
 		return;
 	}
 
@@ -1728,9 +1771,9 @@ static void do_ch_plate_reverb(int32 *buf, int32 count, InfoPlateReverb *info)
 	if(count == MAGIC_INIT_EFFECT_INFO) {
 		init_lfo(lfo1, 1.30, LFO_SINE, 0);
 		init_lfo(lfo1d, 1.30, LFO_SINE, 0);
-		t = reverb_time_table[reverb_status_gs.time] / reverb_time_table[64] - 1.0;
+		t = reverb_time_table[reverb_status_gs.time & 0x7F] / reverb_time_table[64] - 1.0;
 		t = 1.0 + t / 2;
-		set_delay(pd, reverb_status_gs.pre_delay_time * play_mode->rate / 1000);
+		set_delay(pd, (reverb_status_gs.pre_delay_time & 0x7F) * play_mode->rate / 1000);
 		set_delay(td1, get_plate_delay(4453, t)),
 		set_delay(td1d, get_plate_delay(4217, t));
 		set_delay(td2, get_plate_delay(3720, t));
@@ -1771,7 +1814,7 @@ static void do_ch_plate_reverb(int32 *buf, int32 count, InfoPlateReverb *info)
 		info->idif1i = TIM_FSCALE(info->idif1, 24);
 		info->idif2 = PLATE_INPUT_DIFFUSION2;
 		info->idif2i = TIM_FSCALE(info->idif2, 24);
-		info->wet = PLATE_WET * (double)reverb_status_gs.level / 127.0;
+		info->wet = PLATE_WET * calc_gs_level(reverb_status_gs.level & 0x7F);
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_delay(pd);	free_delay(td1); free_delay(td1d); free_delay(td2);
@@ -1781,6 +1824,9 @@ static void do_ch_plate_reverb(int32 *buf, int32 count, InfoPlateReverb *info)
 		free_delay(od5r); free_delay(od6r);	free_delay(od7r); free_allpass(ap1);
 		free_allpass(ap2); free_allpass(ap3); free_allpass(ap4); free_allpass(ap6);
 		free_allpass(ap6d);	free_mod_allpass(ap5); free_mod_allpass(ap5d);
+		return;
+	}
+	if (pd->buf == NULL) {
 		return;
 	}
 
@@ -1829,15 +1875,15 @@ static void do_ch_plate_reverb(int32 *buf, int32 count, InfoPlateReverb *info)
 
 		xd += imuldiv24(t1, decayi);
 		val = do_lfo(lfo1d);
-		do_mod_allpass(&x, ap5d->buf, ap5d->size, &ap5d->rindex, &ap5d->windex,
+		do_mod_allpass(&xd, ap5d->buf, ap5d->size, &ap5d->rindex, &ap5d->windex,
 			ap5d->ndelay, ap5d->depth, val, &ap5d->hist, ddif1i);
 		temp1 = temp2 = temp3 = xd;	/* n_out_4 */
 		do_delay(&temp1, od1l->buf, od1l->size, &od1l->index);
 		outl += temp1;	/* left output 1 */
 		do_delay(&temp2, od2l->buf, od2l->size, &od2l->index);
 		outl += temp2;	/* left output 2 */
-		do_delay(&temp3, od6r->buf, od6r->size, &od6r->index);
-		outr -= temp3;	/* right output 6 */
+		do_delay(&temp3, od5r->buf, od5r->size, &od5r->index);
+		outr -= temp3;	/* right output 5 */
 		do_delay(&xd, td1d->buf, td1d->size, &td1d->index);
 		do_filter_lowpass1(&xd, &lpf2->x1r, lpf2->ai, lpf2->iai);
 		temp1 = temp2 = xd;	/* n_out_5 */
@@ -1900,6 +1946,9 @@ void init_reverb(void)
 
 void do_ch_reverb(int32 *buf, int32 count)
 {
+	if (play_mode->encoding & PE_MONO) {
+		return;
+	}
 #ifdef SYS_EFFECT_PRE_LPF
 	if ((opt_reverb_control == 3 || opt_reverb_control == 4
 			|| (opt_reverb_control < 0 && ! (opt_reverb_control & 0x100))) && reverb_status_gs.pre_lpf)
@@ -2075,6 +2124,9 @@ static void do_ch_3tap_delay(int32 *buf, int32 count, InfoDelay3 *info)
 		free_ch_3tap_delay(info);
 		return;
 	}
+	if (bufL == NULL || bufR == NULL) {
+		return;
+	}
 
 	for (i = 0; i < count; i++)
 	{
@@ -2115,6 +2167,9 @@ static void do_ch_cross_delay(int32 *buf, int32 count, InfoDelay3 *info)
 		free_ch_3tap_delay(info);
 		return;
 	}
+	if (bufL == NULL || bufR == NULL) {
+		return;
+	}
 
 	for (i = 0; i < count; i++)
 	{
@@ -2151,6 +2206,9 @@ static void do_ch_normal_delay(int32 *buf, int32 count, InfoDelay3 *info)
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_ch_3tap_delay(info);
+		return;
+	}
+	if (bufL == NULL || bufR == NULL) {
 		return;
 	}
 
@@ -2193,19 +2251,19 @@ static void do_ch_stereo_chorus(int32 *buf, int32 count, InfoStereoChorus *info)
 		hist0 = info->hist0, hist1 = info->hist1, lfocnt = info->lfoL.count;
 
 	if(count == MAGIC_INIT_EFFECT_INFO) {
-		init_lfo(&(info->lfoL), (double)chorus_status_gs.rate * 0.122, LFO_TRIANGULAR, 0);
-		init_lfo(&(info->lfoR), (double)chorus_status_gs.rate * 0.122, LFO_TRIANGULAR, 90);
-		info->pdelay = chorus_delay_time_table[chorus_status_gs.delay] * (double)play_mode->rate / 1000.0;
-		info->depth = (double)(chorus_status_gs.depth + 1) / 3.2 * (double)play_mode->rate / 1000.0;
+		init_lfo(&(info->lfoL), (double)(chorus_status_gs.rate & 0x7F) * 0.122, LFO_TRIANGULAR, 0);
+		init_lfo(&(info->lfoR), (double)(chorus_status_gs.rate & 0x7F) * 0.122, LFO_TRIANGULAR, 90);
+		info->pdelay = chorus_delay_time_table[chorus_status_gs.delay & 0x7F] * (double)play_mode->rate / 1000.0;
+		info->depth = (double)((chorus_status_gs.depth & 0x7F) + 1) / 3.2 * (double)play_mode->rate / 1000.0;
 		info->pdelay -= info->depth / 2;	/* NOMINAL_DELAY to delay */
 		if (info->pdelay < 1) {info->pdelay = 1;}
 		info->rpt0 = info->pdelay + info->depth + 2;	/* allowance */
 		set_delay(&(info->delayL), info->rpt0);
 		set_delay(&(info->delayR), info->rpt0);
-		info->feedback = (double)chorus_status_gs.feedback * 0.763 / 100.0;
-		info->level = (double)chorus_status_gs.level / 127.0 * MASTER_CHORUS_LEVEL;
-		info->send_reverb = (double)chorus_status_gs.send_reverb * 0.787 / 100.0 * REV_INP_LEV;
-		info->send_delay = (double)chorus_status_gs.send_delay * 0.787 / 100.0;
+		info->feedback = (double)(chorus_status_gs.feedback & 0x7F) * 0.763 / 100.0;
+		info->level = calc_gs_level(chorus_status_gs.level & 0x7F) * MASTER_CHORUS_LEVEL;
+		info->send_reverb = (double)(chorus_status_gs.send_reverb & 0x7F) * 0.787 / 100.0 * REV_INP_LEV;
+		info->send_delay = (double)(chorus_status_gs.send_delay & 0x7F) * 0.787 / 100.0;
 		info->feedbacki = TIM_FSCALE(info->feedback, 24);
 		info->leveli = TIM_FSCALE(info->level, 24);
 		info->send_reverbi = TIM_FSCALE(info->send_reverb, 24);
@@ -2217,13 +2275,16 @@ static void do_ch_stereo_chorus(int32 *buf, int32 count, InfoStereoChorus *info)
 		free_delay(&(info->delayR));
 		return;
 	}
+	if (bufL == NULL || bufR == NULL) {
+		return;
+	}
 
 	/* LFO */
-	f0 = imuldiv24(lfobufL[imuldiv24(lfocnt, icycle)], depth);
+	f0 = imuldiv8(lfobufL[imuldiv24(lfocnt, icycle)], depth);
 	spt0 = wpt0 - pdelay - (f0 >> 8);	/* integral part of delay */
 	f0 = 0xFF - (f0 & 0xFF);	/* (1 - frac) * 256 */
 	if(spt0 < 0) {spt0 += rpt0;}
-	f1 = imuldiv24(lfobufR[imuldiv24(lfocnt, icycle)], depth);
+	f1 = imuldiv8(lfobufR[imuldiv24(lfocnt, icycle)], depth);
 	spt1 = wpt0 - pdelay - (f1 >> 8);	/* integral part of delay */
 	f1 = 0xFF - (f1 & 0xFF);	/* (1 - frac) * 256 */
 	if(spt1 < 0) {spt1 += rpt0;}
@@ -2234,11 +2295,11 @@ static void do_ch_stereo_chorus(int32 *buf, int32 count, InfoStereoChorus *info)
 
 		/* LFO */
 		if(++wpt0 == rpt0) {wpt0 = 0;}
-		f0 = imuldiv24(lfobufL[imuldiv24(lfocnt, icycle)], depth);
+		f0 = imuldiv8(lfobufL[imuldiv24(lfocnt, icycle)], depth);
 		spt0 = wpt0 - pdelay - (f0 >> 8);	/* integral part of delay */
 		f0 = 0xFF - (f0 & 0xFF);	/* (1 - frac) * 256 */
 		if(spt0 < 0) {spt0 += rpt0;}
-		f1 = imuldiv24(lfobufR[imuldiv24(lfocnt, icycle)], depth);
+		f1 = imuldiv8(lfobufR[imuldiv24(lfocnt, icycle)], depth);
 		spt1 = wpt0 - pdelay - (f1 >> 8);	/* integral part of delay */
 		f1 = 0xFF - (f1 & 0xFF);	/* (1 - frac) * 256 */
 		if(spt1 < 0) {spt1 += rpt0;}
@@ -2469,8 +2530,8 @@ void do_insertion_effect_xg(int32 *buf, int32 count, struct effect_xg_t *st)
 void do_variation_effect1_xg(int32 *buf, int32 count)
 {
 	int32 i, x;
-	int32 send_reverbi = TIM_FSCALE((double)variation_effect_xg[0].send_reverb * (0.787 / 100.0 * REV_INP_LEV), 24),
-		send_chorusi = TIM_FSCALE((double)variation_effect_xg[0].send_chorus * (0.787 / 100.0), 24);
+	int32 send_reverbi = TIM_FSCALE((double)(variation_effect_xg[0].send_reverb & 0x7F) * (0.787 / 100.0 * REV_INP_LEV), 24),
+		send_chorusi = TIM_FSCALE((double)(variation_effect_xg[0].send_chorus & 0x7F) * (0.787 / 100.0), 24);
 	if (variation_effect_xg[0].connection == XG_CONN_SYSTEM) {
 		do_effect_list(delay_effect_buffer, count, variation_effect_xg[0].ef);
 		for (i = 0; i < count; i++) {
@@ -2486,7 +2547,7 @@ void do_variation_effect1_xg(int32 *buf, int32 count)
 void do_ch_chorus_xg(int32 *buf, int32 count)
 {
 	int32 i;
-	int32 send_reverbi = TIM_FSCALE((double)chorus_status_xg.send_reverb * (0.787 / 100.0 * REV_INP_LEV), 24);
+	int32 send_reverbi = TIM_FSCALE((double)(chorus_status_xg.send_reverb & 0x7F) * (0.787 / 100.0 * REV_INP_LEV), 24);
 
 	do_effect_list(chorus_effect_buffer, count, chorus_status_xg.ef);
 	for (i = 0; i < count; i++) {
@@ -2839,6 +2900,11 @@ void do_dual_od(int32 *buf, int32 count, EffectList *ef)
 	}
 }
 
+static inline int clip_int(int val, int min, int max)
+{
+	return ((val > max) ? max : (val < min) ? min : val);
+}
+
 #define HEXA_CHORUS_WET_LEVEL 0.2
 #define HEXA_CHORUS_DEPTH_DEV (1.0 / (20.0 + 1.0))
 #define HEXA_CHORUS_DELAY_DEV (1.0 / (20.0 * 3.0))
@@ -2865,31 +2931,39 @@ void do_hexa_chorus(int32 *buf, int32 count, EffectList *ef)
 		v0, v1, v2, v3, v4, v5, f0, f1, f2, f3, f4, f5;
 
 	if(count == MAGIC_INIT_EFFECT_INFO) {
-		set_delay(buf0, (int32)(9600.0 * play_mode->rate / 44100.0));
+		int32 min_size = (int32)(9600.0 * play_mode->rate / 44100.0);
+		int32 max_delay = 0;
 		init_lfo(lfo, lfo->freq, LFO_TRIANGULAR, 0);
 		info->dryi = TIM_FSCALE(info->level * info->dry, 24);
 		info->weti = TIM_FSCALE(info->level * info->wet * HEXA_CHORUS_WET_LEVEL, 24);
 		v0 = info->depth * ((double)info->depth_dev * HEXA_CHORUS_DEPTH_DEV);
-		info->depth0 = info->depth - v0;
-		info->depth1 = info->depth;
-		info->depth2 = info->depth + v0;
-		info->depth3 = info->depth + v0;
-		info->depth4 = info->depth;
-		info->depth5 = info->depth - v0;
-		v0 = info->pdelay * ((double)info->pdelay_dev * HEXA_CHORUS_DELAY_DEV);
-		info->pdelay0 = info->pdelay + v0;
-		info->pdelay1 = info->pdelay + v0 * 2;
-		info->pdelay2 = info->pdelay + v0 * 3;
-		info->pdelay3 = info->pdelay + v0 * 3;
-		info->pdelay4 = info->pdelay + v0 * 2;
-		info->pdelay5 = info->pdelay + v0;
-		/* in this part, validation check may be necessary. */
-		info->pan0 = 64 - info->pan_dev * 3;
-		info->pan1 = 64 - info->pan_dev * 2;
-		info->pan2 = 64 - info->pan_dev;
-		info->pan3 = 64 + info->pan_dev;
-		info->pan4 = 64 + info->pan_dev * 2;
-		info->pan5 = 64 + info->pan_dev * 3;
+		info->depth0 = (info->depth - v0 > 0) ? (info->depth - v0) : 0;
+		info->depth1 = (info->depth > 0) ? info->depth : 0;
+		info->depth2 = (info->depth + v0 > 0) ? (info->depth + v0) : 0;
+		info->depth3 = (info->depth + v0 > 0) ? (info->depth + v0) : 0;
+		info->depth4 = (info->depth > 0) ? info->depth : 0;
+		info->depth5 = (info->depth - v0 > 0) ? (info->depth - v0) : 0;
+		v0 = info->pdelay * ((double)(info->pdelay_dev & 0x7F) * HEXA_CHORUS_DELAY_DEV);
+		info->pdelay0 = (info->pdelay + v0 > 1) ? (info->pdelay + v0) : 1;
+		info->pdelay1 = (info->pdelay + v0 * 2 > 1) ? (info->pdelay + v0 * 2) : 1;
+		info->pdelay2 = (info->pdelay + v0 * 3 > 1) ? (info->pdelay + v0 * 3) : 1;
+		info->pdelay3 = (info->pdelay + v0 * 3 > 1) ? (info->pdelay + v0 * 3) : 1;
+		info->pdelay4 = (info->pdelay + v0 * 2 > 1) ? (info->pdelay + v0 * 2) : 1;
+		info->pdelay5 = (info->pdelay + v0 > 1) ? (info->pdelay + v0) : 1;
+		if (info->pdelay0 + info->depth0 > max_delay) max_delay = info->pdelay0 + info->depth0;
+		if (info->pdelay1 + info->depth1 > max_delay) max_delay = info->pdelay1 + info->depth1;
+		if (info->pdelay2 + info->depth2 > max_delay) max_delay = info->pdelay2 + info->depth2;
+		if (info->pdelay3 + info->depth3 > max_delay) max_delay = info->pdelay3 + info->depth3;
+		if (info->pdelay4 + info->depth4 > max_delay) max_delay = info->pdelay4 + info->depth4;
+		if (info->pdelay5 + info->depth5 > max_delay) max_delay = info->pdelay5 + info->depth5;
+		if (max_delay + 2 < min_size) max_delay = min_size - 2;
+		set_delay(buf0, max_delay + 2);
+		info->pan0 = clip_int(64 - (info->pan_dev & 0x7F) * 3, 0, 127);
+		info->pan1 = clip_int(64 - (info->pan_dev & 0x7F) * 2, 0, 127);
+		info->pan2 = clip_int(64 - (info->pan_dev & 0x7F), 0, 127);
+		info->pan3 = clip_int(64 + (info->pan_dev & 0x7F), 0, 127);
+		info->pan4 = clip_int(64 + (info->pan_dev & 0x7F) * 2, 0, 127);
+		info->pan5 = clip_int(64 + (info->pan_dev & 0x7F) * 3, 0, 127);
 		info->hist0 = info->hist1 = info->hist2
 			= info->hist3 = info->hist4 = info->hist5 = 0;
 		info->spt0 = info->spt1 = info->spt2
@@ -2899,59 +2973,62 @@ void do_hexa_chorus(int32 *buf, int32 count, EffectList *ef)
 		free_delay(buf0);
 		return;
 	}
+	if (ebuf == NULL) {
+		return;
+	}
 
 	/* LFO */
 	lfo_val = lfo->buf[imuldiv24(lfo->count, lfo->icycle)];
-	f0 = imuldiv24(lfo_val, depth0);
+	f0 = imuldiv8(lfo_val, depth0);
 	spt0 = index - pdelay0 - (f0 >> 8);	/* integral part of delay */
-	if(spt0 < 0) {spt0 += size;}
-	f1 = imuldiv24(lfo_val, depth1);
+	while(spt0 < 0) {spt0 += size;}
+	f1 = imuldiv8(lfo_val, depth1);
 	spt1 = index - pdelay1 - (f1 >> 8);	/* integral part of delay */
-	if(spt1 < 0) {spt1 += size;}
-	f2 = imuldiv24(lfo_val, depth2);
+	while(spt1 < 0) {spt1 += size;}
+	f2 = imuldiv8(lfo_val, depth2);
 	spt2 = index - pdelay2 - (f2 >> 8);	/* integral part of delay */
-	if(spt2 < 0) {spt2 += size;}
-	f3 = imuldiv24(lfo_val, depth3);
+	while(spt2 < 0) {spt2 += size;}
+	f3 = imuldiv8(lfo_val, depth3);
 	spt3 = index - pdelay3 - (f3 >> 8);	/* integral part of delay */
-	if(spt3 < 0) {spt3 += size;}
-	f4 = imuldiv24(lfo_val, depth4);
+	while(spt3 < 0) {spt3 += size;}
+	f4 = imuldiv8(lfo_val, depth4);
 	spt4 = index - pdelay4 - (f4 >> 8);	/* integral part of delay */
-	if(spt4 < 0) {spt4 += size;}
-	f5 = imuldiv24(lfo_val, depth5);
+	while(spt4 < 0) {spt4 += size;}
+	f5 = imuldiv8(lfo_val, depth5);
 	spt5 = index - pdelay5 - (f5 >> 8);	/* integral part of delay */
-	if(spt5 < 0) {spt5 += size;}
+	while(spt5 < 0) {spt5 += size;}
 
 	for(i = 0; i < count; i++) {
 		v0 = ebuf[spt0], v1 = ebuf[spt1], v2 = ebuf[spt2],
 		v3 = ebuf[spt3], v4 = ebuf[spt4], v5 = ebuf[spt5];
 
 		/* LFO */
-		if(++index == size) {index = 0;}
+		if(++index >= size) {index = 0;}
 		lfo_val = do_lfo(lfo);
-		f0 = imuldiv24(lfo_val, depth0);
+		f0 = imuldiv8(lfo_val, depth0);
 		spt0 = index - pdelay0 - (f0 >> 8);	/* integral part of delay */
 		f0 = 0xFF - (f0 & 0xFF);	/* (1 - frac) * 256 */
-		if(spt0 < 0) {spt0 += size;}
-		f1 = imuldiv24(lfo_val, depth1);
+		while(spt0 < 0) {spt0 += size;}
+		f1 = imuldiv8(lfo_val, depth1);
 		spt1 = index - pdelay1 - (f1 >> 8);	/* integral part of delay */
 		f1 = 0xFF - (f1 & 0xFF);	/* (1 - frac) * 256 */
-		if(spt1 < 0) {spt1 += size;}
-		f2 = imuldiv24(lfo_val, depth2);
+		while(spt1 < 0) {spt1 += size;}
+		f2 = imuldiv8(lfo_val, depth2);
 		spt2 = index - pdelay2 - (f2 >> 8);	/* integral part of delay */
 		f2 = 0xFF - (f2 & 0xFF);	/* (1 - frac) * 256 */
-		if(spt2 < 0) {spt2 += size;}
-		f3 = imuldiv24(lfo_val, depth3);
+		while(spt2 < 0) {spt2 += size;}
+		f3 = imuldiv8(lfo_val, depth3);
 		spt3 = index - pdelay3 - (f3 >> 8);	/* integral part of delay */
 		f3 = 0xFF - (f3 & 0xFF);	/* (1 - frac) * 256 */
-		if(spt3 < 0) {spt3 += size;}
-		f4 = imuldiv24(lfo_val, depth4);
+		while(spt3 < 0) {spt3 += size;}
+		f4 = imuldiv8(lfo_val, depth4);
 		spt4 = index - pdelay4 - (f4 >> 8);	/* integral part of delay */
 		f4 = 0xFF - (f4 & 0xFF);	/* (1 - frac) * 256 */
-		if(spt4 < 0) {spt4 += size;}
-		f5 = imuldiv24(lfo_val, depth5);
+		while(spt4 < 0) {spt4 += size;}
+		f5 = imuldiv8(lfo_val, depth5);
 		spt5 = index - pdelay5 - (f5 >> 8);	/* integral part of delay */
 		f5 = 0xFF - (f5 & 0xFF);	/* (1 - frac) * 256 */
-		if(spt5 < 0) {spt5 += size;}
+		while(spt5 < 0) {spt5 += size;}
 
 		/* chorus effect */
 		/* all-pass interpolation */
@@ -3011,74 +3088,69 @@ void free_effect_buffers(void)
 	}
 }
 
-static inline int clip_int(int val, int min, int max)
-{
-	return ((val > max) ? max : (val < min) ? min : val);
-}
-
 static void conv_gs_eq2(struct insertion_effect_gs_t *ieffect, EffectList *ef)
 {
 	InfoEQ2 *eq = (InfoEQ2 *)ef->info; 
 
 	eq->high_freq = 4000;
-	eq->high_gain = clip_int(ieffect->parameter[16] - 0x40, -12, 12);
+	eq->high_gain = clip_int((ieffect->parameter[16] & 0x7F) - 0x40, -12, 12);
 	eq->low_freq = 400;
-	eq->low_gain = clip_int(ieffect->parameter[17] - 0x40, -12, 12);
+	eq->low_gain = clip_int((ieffect->parameter[17] & 0x7F) - 0x40, -12, 12);
 }
 
 static void conv_gs_overdrive1(struct insertion_effect_gs_t *ieffect, EffectList *ef)
 {
 	InfoOverdrive1 *od = (InfoOverdrive1 *)ef->info;
 	
-	od->drive = ieffect->parameter[0];
-	od->amp_type = ieffect->parameter[1];
-	od->amp_sw = ieffect->parameter[2];
-	od->pan = ieffect->parameter[18];
-	od->level = (double)ieffect->parameter[19] / 127.0;
+	od->drive = ieffect->parameter[0] & 0x7F;
+	od->amp_type = ieffect->parameter[1] & 0x7F;
+	od->amp_sw = ieffect->parameter[2] & 0x7F;
+	od->pan = ieffect->parameter[18] & 0x7F;
+	od->level = (double)(ieffect->parameter[19] & 0x7F) / 127.0;
 }
 
 static void conv_gs_dual_od(struct insertion_effect_gs_t *ieffect, EffectList *ef)
 {
 	InfoOD1OD2 *od = (InfoOD1OD2 *)ef->info;
 
-	od->typel = ieffect->parameter[0];
-	od->drivel = ieffect->parameter[1];
-	od->amp_typel = ieffect->parameter[2];
-	od->amp_swl = ieffect->parameter[3];
-	od->typer = ieffect->parameter[5];
-	od->driver = ieffect->parameter[6];
-	od->amp_typer = ieffect->parameter[7];
-	od->amp_swr = ieffect->parameter[8];
-	od->panl = ieffect->parameter[15];
-	od->levell = (double)ieffect->parameter[16] / 127.0;
-	od->panr = ieffect->parameter[17];
-	od->levelr = (double)ieffect->parameter[18] / 127.0;
-	od->level = (double)ieffect->parameter[19] / 127.0;
+	od->typel = ieffect->parameter[0] & 0x7F;
+	od->drivel = ieffect->parameter[1] & 0x7F;
+	od->amp_typel = ieffect->parameter[2] & 0x7F;
+	od->amp_swl = ieffect->parameter[3] & 0x7F;
+	od->typer = ieffect->parameter[5] & 0x7F;
+	od->driver = ieffect->parameter[6] & 0x7F;
+	od->amp_typer = ieffect->parameter[7] & 0x7F;
+	od->amp_swr = ieffect->parameter[8] & 0x7F;
+	od->panl = ieffect->parameter[15] & 0x7F;
+	od->levell = (double)(ieffect->parameter[16] & 0x7F) / 127.0;
+	od->panr = ieffect->parameter[17] & 0x7F;
+	od->levelr = (double)(ieffect->parameter[18] & 0x7F) / 127.0;
+	od->level = (double)(ieffect->parameter[19] & 0x7F) / 127.0;
 }
 
 static double calc_dry_gs(int val)
 {
-	return ((double)(127 - val) / 127.0);
+	return ((double)(127 - (val & 0x7F)) / 127.0);
 }
 
 static double calc_wet_gs(int val)
 {
-	return ((double)val / 127.0);
+	return ((double)(val & 0x7F) / 127.0);
 }
 
 static void conv_gs_hexa_chorus(struct insertion_effect_gs_t *ieffect, EffectList *ef)
 {
 	InfoHexaChorus *info = (InfoHexaChorus *)ef->info;
 	
-	info->level = (double)ieffect->parameter[19] / 127.0;
-	info->pdelay = pre_delay_time_table[ieffect->parameter[0]] * (double)play_mode->rate / 1000.0;
-	info->depth = (double)(ieffect->parameter[2] + 1) / 3.2  * (double)play_mode->rate / 1000.0;
+	info->level = (double)(ieffect->parameter[19] & 0x7F) / 127.0;
+	info->pdelay = pre_delay_time_table[ieffect->parameter[0] & 0x7F] * (double)play_mode->rate / 1000.0;
+	info->depth = (double)((ieffect->parameter[2] & 0x7F) + 1) / 3.2  * (double)play_mode->rate / 1000.0;
 	info->pdelay -= info->depth / 2;
 	if(info->pdelay <= 1) {info->pdelay = 1;}
-	info->lfo0.freq = rate1_table[ieffect->parameter[1]];
-	info->pdelay_dev = ieffect->parameter[3];
-	info->depth_dev = ieffect->parameter[4] - 64;
-	info->pan_dev = ieffect->parameter[5];
+	info->lfo0.freq = rate1_table[ieffect->parameter[1] & 0x7F];
+	info->pdelay_dev = ieffect->parameter[3] & 0x7F;
+	info->depth_dev = (ieffect->parameter[4] & 0x7F) - 64;
+	info->pan_dev = ieffect->parameter[5] & 0x7F;
 	info->dry = calc_dry_gs(ieffect->parameter[15]);
 	info->wet = calc_wet_gs(ieffect->parameter[15]);
 }
@@ -3086,20 +3158,20 @@ static void conv_gs_hexa_chorus(struct insertion_effect_gs_t *ieffect, EffectLis
 static double calc_dry_xg(int val, struct effect_xg_t *st)
 {
 	if (st->connection) {return 0.0;}
-	else {return ((double)(127 - val) / 127.0);}
+	else {return ((double)(127 - (val & 0x7F)) / 127.0);}
 }
 
 static double calc_wet_xg(int val, struct effect_xg_t *st)
 {
 	switch(st->connection) {
 	case XG_CONN_SYSTEM:
-		return ((double)st->ret / 127.0);
+		return ((double)(st->ret & 0x7F) / 127.0);
 	case XG_CONN_SYSTEM_CHORUS:
-		return ((double)st->ret / 127.0);
+		return ((double)(st->ret & 0x7F) / 127.0);
 	case XG_CONN_SYSTEM_REVERB:
-		return ((double)st->ret / 127.0);
+		return ((double)(st->ret & 0x7F) / 127.0);
 	default:
-		return ((double)val / 127.0); 
+		return ((double)(val & 0x7F) / 127.0); 
 	}
 }
 
@@ -3185,23 +3257,23 @@ static void conv_xg_eq2(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoEQ2 *info = (InfoEQ2 *)ef->info;
 
-	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[0], 4, 40)];
-	info->low_gain = clip_int(st->param_lsb[1] - 64, -12, 12);
-	info->high_freq = eq_freq_table_xg[clip_int(st->param_lsb[2], 28, 58)];
-	info->high_gain = clip_int(st->param_lsb[3] - 64, -12, 12);
+	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[0] & 0x7F, 4, 40)];
+	info->low_gain = clip_int((st->param_lsb[1] & 0x7F) - 64, -12, 12);
+	info->high_freq = eq_freq_table_xg[clip_int(st->param_lsb[2] & 0x7F, 28, 58)];
+	info->high_gain = clip_int((st->param_lsb[3] & 0x7F) - 64, -12, 12);
 }
 
 static void conv_xg_eq3(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoEQ3 *info = (InfoEQ3 *)ef->info;
 
-	info->low_gain = clip_int(st->param_lsb[0] - 64, -12, 12);
-	info->mid_freq = eq_freq_table_xg[clip_int(st->param_lsb[1], 14, 54)];
-	info->mid_gain = clip_int(st->param_lsb[2] - 64, -12, 12);
-	info->mid_width = (double)clip_int(st->param_lsb[3], 10, 120) / 10.0;
-	info->high_gain = clip_int(st->param_lsb[4] - 64, -12, 12);
-	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[5], 4, 40)];
-	info->high_freq = eq_freq_table_xg[clip_int(st->param_lsb[6], 28, 58)];
+	info->low_gain = clip_int((st->param_lsb[0] & 0x7F) - 64, -12, 12);
+	info->mid_freq = eq_freq_table_xg[clip_int(st->param_lsb[1] & 0x7F, 14, 54)];
+	info->mid_gain = clip_int((st->param_lsb[2] & 0x7F) - 64, -12, 12);
+	info->mid_width = (double)clip_int(st->param_lsb[3] & 0x7F, 10, 120) / 10.0;
+	info->high_gain = clip_int((st->param_lsb[4] & 0x7F) - 64, -12, 12);
+	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[5] & 0x7F, 4, 40)];
+	info->high_freq = eq_freq_table_xg[clip_int(st->param_lsb[6] & 0x7F, 28, 58)];
 }
 
 static float eq_q_table_gs[] =
@@ -3213,40 +3285,40 @@ static void conv_gs_stereo_eq(struct insertion_effect_gs_t *st, EffectList *ef)
 {
 	InfoStereoEQ *info = (InfoStereoEQ *)ef->info;
 
-	info->low_freq = (st->parameter[0] == 0) ? 200 : 400;
-	info->low_gain = clip_int(st->parameter[1] - 64, -12, 12);
-	info->high_freq = (st->parameter[2] == 0) ? 4000 : 8000;
-	info->high_gain = clip_int(st->parameter[3] - 64, -12, 12);
-	info->m1_freq = eq_freq_table_gs[st->parameter[4]];
-	info->m1_q = eq_q_table_gs[clip_int(st->parameter[5], 0, 4)];
-	info->m1_gain = clip_int(st->parameter[6] - 64, -12, 12);
-	info->m2_freq = eq_freq_table_gs[st->parameter[7]];
-	info->m2_q = eq_q_table_gs[clip_int(st->parameter[8], 0, 4)];
-	info->m2_gain = clip_int(st->parameter[9] - 64, -12, 12);
-	info->level = (double)st->parameter[19] / 127.0;
+	info->low_freq = ((st->parameter[0] & 0x7F) == 0) ? 200 : 400;
+	info->low_gain = clip_int((st->parameter[1] & 0x7F) - 64, -12, 12);
+	info->high_freq = ((st->parameter[2] & 0x7F) == 0) ? 4000 : 8000;
+	info->high_gain = clip_int((st->parameter[3] & 0x7F) - 64, -12, 12);
+	info->m1_freq = eq_freq_table_gs[st->parameter[4] & 0x7F];
+	info->m1_q = eq_q_table_gs[clip_int(st->parameter[5] & 0x7F, 0, 4)];
+	info->m1_gain = clip_int((st->parameter[6] & 0x7F) - 64, -12, 12);
+	info->m2_freq = eq_freq_table_gs[st->parameter[7] & 0x7F];
+	info->m2_q = eq_q_table_gs[clip_int(st->parameter[8] & 0x7F, 0, 4)];
+	info->m2_gain = clip_int((st->parameter[9] & 0x7F) - 64, -12, 12);
+	info->level = (double)(st->parameter[19] & 0x7F) / 127.0;
 }
 
 static void conv_xg_chorus_eq3(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoEQ3 *info = (InfoEQ3 *)ef->info;
 
-	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[5], 4, 40)];
-	info->low_gain = clip_int(st->param_lsb[6] - 64, -12, 12);
-	info->high_freq = eq_freq_table_xg[clip_int(st->param_lsb[7], 28, 58)];
-	info->high_gain = clip_int(st->param_lsb[8] - 64, -12, 12);
-	info->mid_freq = eq_freq_table_xg[clip_int(st->param_lsb[10], 14, 54)];
-	info->mid_gain = clip_int(st->param_lsb[11] - 64, -12, 12);
-	info->mid_width = (double)clip_int(st->param_lsb[12], 10, 120) / 10.0;
+	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[5] & 0x7F, 4, 40)];
+	info->low_gain = clip_int((st->param_lsb[6] & 0x7F) - 64, -12, 12);
+	info->high_freq = eq_freq_table_xg[clip_int(st->param_lsb[7] & 0x7F, 28, 58)];
+	info->high_gain = clip_int((st->param_lsb[8] & 0x7F) - 64, -12, 12);
+	info->mid_freq = eq_freq_table_xg[clip_int(st->param_lsb[10] & 0x7F, 14, 54)];
+	info->mid_gain = clip_int((st->param_lsb[11] & 0x7F) - 64, -12, 12);
+	info->mid_width = (double)clip_int(st->param_lsb[12] & 0x7F, 10, 120) / 10.0;
 }
 
 static void conv_xg_chorus(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoChorus *info = (InfoChorus *)ef->info;
 
-	info->rate = lfo_freq_table_xg[st->param_lsb[0]];
-	info->depth_ms = (double)(st->param_lsb[1] + 1) / 3.2 / 2.0;
-	info->feedback = (double)(st->param_lsb[2] - 64) * (0.763 * 2.0 / 100.0);
-	info->pdelay_ms = mod_delay_offset_table_xg[st->param_lsb[3]];
+	info->rate = lfo_freq_table_xg[st->param_lsb[0] & 0x7F];
+	info->depth_ms = (double)((st->param_lsb[1] & 0x7F) + 1) / 3.2 / 2.0;
+	info->feedback = (double)((st->param_lsb[2] & 0x7F) - 64) * (0.763 * 2.0 / 100.0);
+	info->pdelay_ms = mod_delay_offset_table_xg[st->param_lsb[3] & 0x7F];
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
 	info->phase_diff = 90.0;
@@ -3256,23 +3328,23 @@ static void conv_xg_flanger(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoChorus *info = (InfoChorus *)ef->info;
 
-	info->rate = lfo_freq_table_xg[st->param_lsb[0]];
-	info->depth_ms = (double)(st->param_lsb[1] + 1) / 3.2 / 2.0;
-	info->feedback = (double)(st->param_lsb[2] - 64) * (0.763 * 2.0 / 100.0);
-	info->pdelay_ms = mod_delay_offset_table_xg[st->param_lsb[2]];
+	info->rate = lfo_freq_table_xg[st->param_lsb[0] & 0x7F];
+	info->depth_ms = (double)((st->param_lsb[1] & 0x7F) + 1) / 3.2 / 2.0;
+	info->feedback = (double)((st->param_lsb[2] & 0x7F) - 64) * (0.763 * 2.0 / 100.0);
+	info->pdelay_ms = mod_delay_offset_table_xg[st->param_lsb[3] & 0x7F];
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
-	info->phase_diff = (double)(clip_int(st->param_lsb[13], 4, 124) - 64) * 3.0;
+	info->phase_diff = (double)(clip_int(st->param_lsb[13] & 0x7F, 4, 124) - 64) * 3.0;
 }
 
 static void conv_xg_symphonic(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoChorus *info = (InfoChorus *)ef->info;
 
-	info->rate = lfo_freq_table_xg[st->param_lsb[0]];
-	info->depth_ms = (double)(st->param_lsb[1] + 1) / 3.2 / 2.0;
+	info->rate = lfo_freq_table_xg[st->param_lsb[0] & 0x7F];
+	info->depth_ms = (double)((st->param_lsb[1] & 0x7F) + 1) / 3.2 / 2.0;
 	info->feedback = 0.0;
-	info->pdelay_ms = mod_delay_offset_table_xg[st->param_lsb[3]];
+	info->pdelay_ms = mod_delay_offset_table_xg[st->param_lsb[3] & 0x7F];
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
 	info->phase_diff = 90.0;
@@ -3310,13 +3382,16 @@ static void do_chorus(int32 *buf, int32 count, EffectList *ef)
 		free_delay(&(info->delayR));
 		return;
 	}
+	if (bufL == NULL || bufR == NULL) {
+		return;
+	}
 
 	/* LFO */
-	f0 = imuldiv24(lfobufL[imuldiv24(lfocnt, icycle)], depth);
+	f0 = imuldiv8(lfobufL[imuldiv24(lfocnt, icycle)], depth);
 	spt0 = wpt0 - pdelay - (f0 >> 8);	/* integral part of delay */
 	f0 = 0xFF - (f0 & 0xFF);	/* (1 - frac) * 256 */
 	if (spt0 < 0) {spt0 += rpt0;}
-	f1 = imuldiv24(lfobufR[imuldiv24(lfocnt, icycle)], depth);
+	f1 = imuldiv8(lfobufR[imuldiv24(lfocnt, icycle)], depth);
 	spt1 = wpt0 - pdelay - (f1 >> 8);	/* integral part of delay */
 	f1 = 0xFF - (f1 & 0xFF);	/* (1 - frac) * 256 */
 	if (spt1 < 0) {spt1 += rpt0;}
@@ -3327,11 +3402,11 @@ static void do_chorus(int32 *buf, int32 count, EffectList *ef)
 
 		/* LFO */
 		if(++wpt0 == rpt0) {wpt0 = 0;}
-		f0 = imuldiv24(lfobufL[imuldiv24(lfocnt, icycle)], depth);
+		f0 = imuldiv8(lfobufL[imuldiv24(lfocnt, icycle)], depth);
 		spt0 = wpt0 - pdelay - (f0 >> 8);	/* integral part of delay */
 		f0 = 0xFF - (f0 & 0xFF);	/* (1 - frac) * 256 */
 		if(spt0 < 0) {spt0 += rpt0;}
-		f1 = imuldiv24(lfobufR[imuldiv24(lfocnt, icycle)], depth);
+		f1 = imuldiv8(lfobufR[imuldiv24(lfocnt, icycle)], depth);
 		spt1 = wpt0 - pdelay - (f1 >> 8);	/* integral part of delay */
 		f1 = 0xFF - (f1 & 0xFF);	/* (1 - frac) * 256 */
 		if(spt1 < 0) {spt1 += rpt0;}
@@ -3358,11 +3433,11 @@ static void conv_xg_od_eq3(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoEQ3 *info = (InfoEQ3 *)ef->info;
 
-	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[1], 4, 40)];
-	info->low_gain = clip_int(st->param_lsb[2] - 64, -12, 12);
-	info->mid_freq = eq_freq_table_xg[clip_int(st->param_lsb[6], 14, 54)];
-	info->mid_gain = clip_int(st->param_lsb[7] - 64, -12, 12);
-	info->mid_width = (double)clip_int(st->param_lsb[8], 10, 120) / 10.0;
+	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[1] & 0x7F, 4, 40)];
+	info->low_gain = clip_int((st->param_lsb[2] & 0x7F) - 64, -12, 12);
+	info->mid_freq = eq_freq_table_xg[clip_int(st->param_lsb[6] & 0x7F, 14, 54)];
+	info->mid_gain = clip_int((st->param_lsb[7] & 0x7F) - 64, -12, 12);
+	info->mid_width = (double)clip_int(st->param_lsb[8] & 0x7F, 10, 120) / 10.0;
 	info->high_freq = 0;
 	info->high_gain = 0;
 }
@@ -3372,9 +3447,9 @@ static void conv_xg_overdrive(struct effect_xg_t *st, EffectList *ef)
 	InfoStereoOD *info = (InfoStereoOD *)ef->info;
 
 	info->od = do_soft_clipping1;
-	info->drive = (double)st->param_lsb[0] / 127.0;
-	info->cutoff = eq_freq_table_xg[clip_int(st->param_lsb[3], 34, 60)];
-	info->level = (double)st->param_lsb[4] / 127.0;
+	info->drive = (double)(st->param_lsb[0] & 0x7F) / 127.0;
+	info->cutoff = eq_freq_table_xg[clip_int(st->param_lsb[3] & 0x7F, 34, 60)];
+	info->level = (double)(st->param_lsb[4] & 0x7F) / 127.0;
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
 }
@@ -3384,9 +3459,9 @@ static void conv_xg_distortion(struct effect_xg_t *st, EffectList *ef)
 	InfoStereoOD *info = (InfoStereoOD *)ef->info;
 
 	info->od = do_hard_clipping;
-	info->drive = (double)st->param_lsb[0] / 127.0;
-	info->cutoff = eq_freq_table_xg[clip_int(st->param_lsb[3], 34, 60)];
-	info->level = (double)st->param_lsb[4] / 127.0;
+	info->drive = (double)(st->param_lsb[0] & 0x7F) / 127.0;
+	info->cutoff = eq_freq_table_xg[clip_int(st->param_lsb[3] & 0x7F, 34, 60)];
+	info->level = (double)(st->param_lsb[4] & 0x7F) / 127.0;
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
 }
@@ -3396,9 +3471,9 @@ static void conv_xg_amp_simulator(struct effect_xg_t *st, EffectList *ef)
 	InfoStereoOD *info = (InfoStereoOD *)ef->info;
 
 	info->od = do_soft_clipping2;
-	info->drive = (double)st->param_lsb[0] / 127.0;
-	info->cutoff = eq_freq_table_xg[clip_int(st->param_lsb[2], 34, 60)];
-	info->level = (double)st->param_lsb[3] / 127.0;
+	info->drive = (double)(st->param_lsb[0] & 0x7F) / 127.0;
+	info->cutoff = eq_freq_table_xg[clip_int(st->param_lsb[2] & 0x7F, 34, 60)];
+	info->level = (double)(st->param_lsb[3] & 0x7F) / 127.0;
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
 }
@@ -3475,14 +3550,16 @@ static void do_delay_lcr(int32 *buf, int32 count, EffectList *ef)
 		info->size[1] = info->cdelay * play_mode->rate / 1000.0;
 		info->size[2] = info->rdelay * play_mode->rate / 1000.0;
 		x = info->fdelay * play_mode->rate / 1000.0;
+		if (x < 1) {x = 1;}
 		for (i = 0; i < 3; i++) {
+			if (info->size[i] < 1) {info->size[i] = 1;}
 			if (info->size[i] > x) {info->size[i] = x;}
 		}
 		x += 1;	/* allowance */
 		set_delay(&(info->delayL), x);
 		set_delay(&(info->delayR), x);
 		for (i = 0; i < 3; i++) {	/* set start-point */
-			info->index[i] = x - info->size[i];
+			info->index[i] = (x - info->size[i]) % x;
 		}
 		info->feedbacki = TIM_FSCALE(info->feedback, 24);
 		info->cleveli = TIM_FSCALE(info->clevel, 24);
@@ -3494,6 +3571,9 @@ static void do_delay_lcr(int32 *buf, int32 count, EffectList *ef)
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_delay(&(info->delayL));
 		free_delay(&(info->delayR));
+		return;
+	}
+	if (bufL == NULL || bufR == NULL) {
 		return;
 	}
 
@@ -3511,10 +3591,10 @@ static void do_delay_lcr(int32 *buf, int32 count, EffectList *ef)
 		x = bufR[index2] + imuldiv24(bufR[index1], cleveli);
 		buf[i] = imuldiv24(buf[i], dryi) + imuldiv24(x, weti);
 
-		if (++index0 == buf_size) {index0 = 0;}
-		if (++index1 == buf_size) {index1 = 0;}
-		if (++index2 == buf_size) {index2 = 0;}
-		if (++buf_index == buf_size) {buf_index = 0;}
+		if (++index0 >= buf_size) {index0 = 0;}
+		if (++index1 >= buf_size) {index1 = 0;}
+		if (++index2 >= buf_size) {index2 = 0;}
+		if (++buf_index >= buf_size) {buf_index = 0;}
 	}
 	info->index[0] = index0, info->index[1] = index1, info->index[2] = index2;
 	lpf->x1l = x1l, lpf->x1r = x1r;
@@ -3525,23 +3605,23 @@ static void conv_xg_delay_eq2(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoEQ2 *info = (InfoEQ2 *)ef->info;
 
-	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[12], 4, 40)];
-	info->low_gain = clip_int(st->param_lsb[13] - 64, -12, 12);
-	info->high_freq = eq_freq_table_xg[clip_int(st->param_lsb[14], 28, 58)];
-	info->high_gain = clip_int(st->param_lsb[15] - 64, -12, 12);
+	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[12] & 0x7F, 4, 40)];
+	info->low_gain = clip_int((st->param_lsb[13] & 0x7F) - 64, -12, 12);
+	info->high_freq = eq_freq_table_xg[clip_int(st->param_lsb[14] & 0x7F, 28, 58)];
+	info->high_gain = clip_int((st->param_lsb[15] & 0x7F) - 64, -12, 12);
 }
 
 static void conv_xg_delay_lcr(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoDelayLCR *info = (InfoDelayLCR *)ef->info;
 
-	info->ldelay = (double)clip_int(st->param_msb[0] * 128 + st->param_lsb[0], 1, 14860) / 10.0;
-	info->rdelay = (double)clip_int(st->param_msb[1] * 128 + st->param_lsb[1], 1, 14860) / 10.0;
-	info->cdelay = (double)clip_int(st->param_msb[2] * 128 + st->param_lsb[2], 1, 14860) / 10.0;
-	info->fdelay = (double)clip_int(st->param_msb[3] * 128 + st->param_lsb[3], 1, 14860) / 10.0;
-	info->feedback = (double)(st->param_lsb[4] - 64) * (0.763 * 2.0 / 100.0);
-	info->clevel = (double)st->param_lsb[5] / 127.0;
-	info->high_damp = (double)clip_int(st->param_lsb[6], 1, 10) / 10.0;
+	info->ldelay = (double)clip_int((st->param_msb[0] & 0x7F) * 128 + (st->param_lsb[0] & 0x7F), 1, 14860) / 10.0;
+	info->rdelay = (double)clip_int((st->param_msb[1] & 0x7F) * 128 + (st->param_lsb[1] & 0x7F), 1, 14860) / 10.0;
+	info->cdelay = (double)clip_int((st->param_msb[2] & 0x7F) * 128 + (st->param_lsb[2] & 0x7F), 1, 14860) / 10.0;
+	info->fdelay = (double)clip_int((st->param_msb[3] & 0x7F) * 128 + (st->param_lsb[3] & 0x7F), 1, 14860) / 10.0;
+	info->feedback = (double)((st->param_lsb[4] & 0x7F) - 64) * (0.763 * 2.0 / 100.0);
+	info->clevel = (double)(st->param_lsb[5] & 0x7F) / 127.0;
+	info->high_damp = (double)clip_int(st->param_lsb[6] & 0x7F, 1, 10) / 10.0;
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
 }
@@ -3550,12 +3630,12 @@ static void conv_xg_delay_lr(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoDelayLR *info = (InfoDelayLR *)ef->info;
 
-	info->ldelay = (double)clip_int(st->param_msb[0] * 128 + st->param_lsb[0], 1, 14860) / 10.0;
-	info->rdelay = (double)clip_int(st->param_msb[1] * 128 + st->param_lsb[1], 1, 14860) / 10.0;
-	info->fdelay1 = (double)clip_int(st->param_msb[2] * 128 + st->param_lsb[2], 1, 14860) / 10.0;
-	info->fdelay2 = (double)clip_int(st->param_msb[3] * 128 + st->param_lsb[3], 1, 14860) / 10.0;
-	info->feedback = (double)(st->param_lsb[4] - 64) * (0.763 * 2.0 / 100.0);
-	info->high_damp = (double)clip_int(st->param_lsb[5], 1, 10) / 10.0;
+	info->ldelay = (double)clip_int((st->param_msb[0] & 0x7F) * 128 + (st->param_lsb[0] & 0x7F), 1, 14860) / 10.0;
+	info->rdelay = (double)clip_int((st->param_msb[1] & 0x7F) * 128 + (st->param_lsb[1] & 0x7F), 1, 14860) / 10.0;
+	info->fdelay1 = (double)clip_int((st->param_msb[2] & 0x7F) * 128 + (st->param_lsb[2] & 0x7F), 1, 14860) / 10.0;
+	info->fdelay2 = (double)clip_int((st->param_msb[3] & 0x7F) * 128 + (st->param_lsb[3] & 0x7F), 1, 14860) / 10.0;
+	info->feedback = (double)((st->param_lsb[4] & 0x7F) - 64) * (0.763 * 2.0 / 100.0);
+	info->high_damp = (double)clip_int(st->param_lsb[5] & 0x7F, 1, 10) / 10.0;
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
 }
@@ -3577,16 +3657,20 @@ static void do_delay_lr(int32 *buf, int32 count, EffectList *ef)
 	if(count == MAGIC_INIT_EFFECT_INFO) {
 		info->size[0] = info->ldelay * play_mode->rate / 1000.0;
 		x = info->fdelay1 * play_mode->rate / 1000.0;
+		if (x < 1) {x = 1;}
+		if (info->size[0] < 1) {info->size[0] = 1;}
 		if (info->size[0] > x) {info->size[0] = x;}
 		x++;
 		set_delay(&(info->delayL), x);
-		info->index[0] = x - info->size[0];
+		info->index[0] = (x - info->size[0]) % x;
 		info->size[1] = info->rdelay * play_mode->rate / 1000.0;
 		x = info->fdelay2 * play_mode->rate / 1000.0;
+		if (x < 1) {x = 1;}
+		if (info->size[1] < 1) {info->size[1] = 1;}
 		if (info->size[1] > x) {info->size[1] = x;}
 		x++;
 		set_delay(&(info->delayR), x);
-		info->index[1] = x - info->size[1];
+		info->index[1] = (x - info->size[1]) % x;
 		info->feedbacki = TIM_FSCALE(info->feedback, 24);
 		info->dryi = TIM_FSCALE(info->dry, 24);
 		info->weti = TIM_FSCALE(info->wet, 24);
@@ -3596,6 +3680,9 @@ static void do_delay_lr(int32 *buf, int32 count, EffectList *ef)
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_delay(&(info->delayL));
 		free_delay(&(info->delayR));
+		return;
+	}
+	if (bufL == NULL || bufR == NULL) {
 		return;
 	}
 
@@ -3611,10 +3698,10 @@ static void do_delay_lr(int32 *buf, int32 count, EffectList *ef)
 		bufR[indexr] = buf[++i] + x;
 		buf[i] = imuldiv24(buf[i], dryi) + imuldiv24(bufR[index1], weti);
 
-		if (++index0 == sizel) {index0 = 0;}
-		if (++index1 == sizer) {index1 = 0;}
-		if (++indexl == sizel) {indexl = 0;}
-		if (++indexr == sizer) {indexr = 0;}
+		if (++index0 >= sizel) {index0 = 0;}
+		if (++index1 >= sizer) {index1 = 0;}
+		if (++indexl >= sizel) {indexl = 0;}
+		if (++indexr >= sizer) {indexr = 0;}
 	}
 	info->index[0] = index0, info->index[1] = index1;
 	lpf->x1l = x1l, lpf->x1r = x1r;
@@ -3625,14 +3712,14 @@ static void conv_xg_echo(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoEcho *info = (InfoEcho *)ef->info;
 
-	info->ldelay1 = (double)clip_int(st->param_msb[0] * 128 + st->param_lsb[0], 1, 7430) / 10.0;
-	info->lfeedback = (double)(st->param_lsb[1] - 64) * (0.763 * 2.0 / 100.0);
-	info->rdelay1 = (double)clip_int(st->param_msb[2] * 128 + st->param_lsb[2], 1, 7430) / 10.0;
-	info->rfeedback = (double)(st->param_lsb[3] - 64) * (0.763 * 2.0 / 100.0);
-	info->high_damp = (double)clip_int(st->param_lsb[4], 1, 10) / 10.0;
-	info->ldelay2 = (double)clip_int(st->param_msb[5] * 128 + st->param_lsb[5], 1, 7430) / 10.0;
-	info->rdelay2 = (double)clip_int(st->param_msb[6] * 128 + st->param_lsb[6], 1, 7430) / 10.0;
-	info->level = (double)st->param_lsb[7] / 127.0;
+	info->ldelay1 = (double)clip_int((st->param_msb[0] & 0x7F) * 128 + (st->param_lsb[0] & 0x7F), 1, 7430) / 10.0;
+	info->lfeedback = (double)((st->param_lsb[1] & 0x7F) - 64) * (0.763 * 2.0 / 100.0);
+	info->rdelay1 = (double)clip_int((st->param_msb[2] & 0x7F) * 128 + (st->param_lsb[2] & 0x7F), 1, 7430) / 10.0;
+	info->rfeedback = (double)((st->param_lsb[3] & 0x7F) - 64) * (0.763 * 2.0 / 100.0);
+	info->high_damp = (double)clip_int(st->param_lsb[4] & 0x7F, 1, 10) / 10.0;
+	info->ldelay2 = (double)clip_int((st->param_msb[5] & 0x7F) * 128 + (st->param_lsb[5] & 0x7F), 1, 7430) / 10.0;
+	info->rdelay2 = (double)clip_int((st->param_msb[6] & 0x7F) * 128 + (st->param_lsb[6] & 0x7F), 1, 7430) / 10.0;
+	info->level = (double)(st->param_lsb[7] & 0x7F) / 127.0;
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
 }
@@ -3654,16 +3741,20 @@ static void do_echo(int32 *buf, int32 count, EffectList *ef)
 	if(count == MAGIC_INIT_EFFECT_INFO) {
 		info->size[0] = info->ldelay2 * play_mode->rate / 1000.0;
 		x = info->ldelay1 * play_mode->rate / 1000.0;
+		if (x < 1) {x = 1;}
+		if (info->size[0] < 1) {info->size[0] = 1;}
 		if (info->size[0] > x) {info->size[0] = x;}
 		x++;
 		set_delay(&(info->delayL), x);
-		info->index[0] = x - info->size[0];
+		info->index[0] = (x - info->size[0]) % x;
 		info->size[1] = info->rdelay2 * play_mode->rate / 1000.0;
 		x = info->rdelay1 * play_mode->rate / 1000.0;
+		if (x < 1) {x = 1;}
+		if (info->size[1] < 1) {info->size[1] = 1;}
 		if (info->size[1] > x) {info->size[1] = x;}
 		x++;
 		set_delay(&(info->delayR), x);
-		info->index[1] = x - info->size[1];
+		info->index[1] = (x - info->size[1]) % x;
 		info->lfeedbacki = TIM_FSCALE(info->lfeedback, 24);
 		info->rfeedbacki = TIM_FSCALE(info->rfeedback, 24);
 		info->leveli = TIM_FSCALE(info->level, 24);
@@ -3675,6 +3766,9 @@ static void do_echo(int32 *buf, int32 count, EffectList *ef)
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_delay(&(info->delayL));
 		free_delay(&(info->delayR));
+		return;
+	}
+	if (bufL == NULL || bufR == NULL) {
 		return;
 	}
 
@@ -3692,10 +3786,10 @@ static void do_echo(int32 *buf, int32 count, EffectList *ef)
 		bufR[indexr] = buf[++i] + x;
 		buf[i] = imuldiv24(buf[i], dryi) + imuldiv24(y, weti);
 
-		if (++index0 == sizel) {index0 = 0;}
-		if (++index1 == sizer) {index1 = 0;}
-		if (++indexl == sizel) {indexl = 0;}
-		if (++indexr == sizer) {indexr = 0;}
+		if (++index0 >= sizel) {index0 = 0;}
+		if (++index1 >= sizer) {index1 = 0;}
+		if (++indexl >= sizel) {indexl = 0;}
+		if (++indexr >= sizer) {indexr = 0;}
 	}
 	info->index[0] = index0, info->index[1] = index1;
 	lpf->x1l = x1l, lpf->x1r = x1r;
@@ -3706,11 +3800,11 @@ static void conv_xg_cross_delay(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoCrossDelay *info = (InfoCrossDelay *)ef->info;
 
-	info->lrdelay = (double)clip_int(st->param_msb[0] * 128 + st->param_lsb[0], 1, 7430) / 10.0;
-	info->rldelay = (double)clip_int(st->param_msb[1] * 128 + st->param_lsb[1], 1, 7430) / 10.0;
-	info->feedback = (double)(st->param_lsb[2] - 64) * (0.763 * 2.0 / 100.0);
-	info->input_select = st->param_lsb[3];
-	info->high_damp = (double)clip_int(st->param_lsb[4], 1, 10) / 10.0;
+	info->lrdelay = (double)clip_int((st->param_msb[0] & 0x7F) * 128 + (st->param_lsb[0] & 0x7F), 1, 7430) / 10.0;
+	info->rldelay = (double)clip_int((st->param_msb[1] & 0x7F) * 128 + (st->param_lsb[1] & 0x7F), 1, 7430) / 10.0;
+	info->feedback = (double)((st->param_lsb[2] & 0x7F) - 64) * (0.763 * 2.0 / 100.0);
+	info->input_select = st->param_lsb[3] & 0x7F;
+	info->high_damp = (double)clip_int(st->param_lsb[4] & 0x7F, 1, 10) / 10.0;
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
 }
@@ -3742,6 +3836,9 @@ static void do_cross_delay(int32 *buf, int32 count, EffectList *ef)
 		free_delay(&(info->delayR));
 		return;
 	}
+	if (bufL == NULL || bufR == NULL) {
+		return;
+	}
 
 	for (i = 0; i < count; i++)
 	{
@@ -3756,8 +3853,8 @@ static void do_cross_delay(int32 *buf, int32 count, EffectList *ef)
 		bufR[indexr] = buf[++i] + lfb;
 		buf[i] = rout;
 
-		if (++indexl == sizel) {indexl = 0;}
-		if (++indexr == sizer) {indexr = 0;}
+		if (++indexl >= sizel) {indexl = 0;}
+		if (++indexr >= sizer) {indexr = 0;}
 	}
 	lpf->x1l = x1l, lpf->x1r = x1r;
 	delayL->index = indexl, delayR->index = indexr;
@@ -3767,12 +3864,12 @@ static void conv_gs_lofi1(struct insertion_effect_gs_t *st, EffectList *ef)
 {
 	InfoLoFi1 *info = (InfoLoFi1 *)ef->info;
 
-	info->pre_filter = st->parameter[0];
-	info->lofi_type = 1 + clip_int(st->parameter[1], 0, 8);
-	info->post_filter = st->parameter[2];
+	info->pre_filter = st->parameter[0] & 0x7F;
+	info->lofi_type = 1 + clip_int(st->parameter[1] & 0x7F, 0, 8);
+	info->post_filter = st->parameter[2] & 0x7F;
 	info->dry = calc_dry_gs(st->parameter[15] & 0x7F);
 	info->wet = calc_wet_gs(st->parameter[15] & 0x7F);
-	info->pan = st->parameter[18];
+	info->pan = st->parameter[18] & 0x7F;
 	info->level = (st->parameter[19] & 0x7F) / 127.0;
 }
 
@@ -3789,7 +3886,7 @@ static void do_lofi1(int32 *buf, int32 count, EffectList *ef)
 	const int32 level_shift = info->level_shift;
 
 	if(count == MAGIC_INIT_EFFECT_INFO) {
-		info->bit_mask = ~0L << (info->lofi_type * 2);
+		info->bit_mask = ~(int32)((1UL << (info->lofi_type * 2)) - 1UL);
 		info->level_shift = ~info->bit_mask >> 1;
 		info->dryi = TIM_FSCALE(info->dry * info->level, 24);
 		info->weti = TIM_FSCALE(info->wet * info->level, 24);
@@ -3814,24 +3911,24 @@ static void conv_gs_lofi2(struct insertion_effect_gs_t *st, EffectList *ef)
 {
 	InfoLoFi2 *info = (InfoLoFi2 *)ef->info;
 
-	info->lofi_type = 1 + clip_int(st->parameter[0], 0, 5);
-	info->fil_type = clip_int(st->parameter[1], 0, 2);
-	info->fil.freq = cutoff_freq_table_gs[st->parameter[2]];
-	info->rdetune = st->parameter[3];
-	info->rnz_lev = (double)st->parameter[4] / 127.0;
-	info->wp_sel = clip_int(st->parameter[5], 0, 1);
-	info->wp_lpf.freq = lpf_table_gs[st->parameter[6]];
-	info->wp_level = (double)st->parameter[7] / 127.0;
-	info->disc_type = clip_int(st->parameter[8], 0, 3);
-	info->disc_lpf.freq = lpf_table_gs[st->parameter[9]];
-	info->discnz_lev = (double)st->parameter[10] / 127.0;
-	info->hum_type = clip_int(st->parameter[11], 0, 1);
-	info->hum_lpf.freq = lpf_table_gs[st->parameter[12]];
-	info->hum_level = (double)st->parameter[13] / 127.0;
-	info->ms = clip_int(st->parameter[14], 0, 1);
+	info->lofi_type = 1 + clip_int(st->parameter[0] & 0x7F, 0, 5);
+	info->fil_type = clip_int(st->parameter[1] & 0x7F, 0, 2);
+	info->fil.freq = cutoff_freq_table_gs[st->parameter[2] & 0x7F];
+	info->rdetune = st->parameter[3] & 0x7F;
+	info->rnz_lev = (double)(st->parameter[4] & 0x7F) / 127.0;
+	info->wp_sel = clip_int(st->parameter[5] & 0x7F, 0, 1);
+	info->wp_lpf.freq = lpf_table_gs[st->parameter[6] & 0x7F];
+	info->wp_level = (double)(st->parameter[7] & 0x7F) / 127.0;
+	info->disc_type = clip_int(st->parameter[8] & 0x7F, 0, 3);
+	info->disc_lpf.freq = lpf_table_gs[st->parameter[9] & 0x7F];
+	info->discnz_lev = (double)(st->parameter[10] & 0x7F) / 127.0;
+	info->hum_type = clip_int(st->parameter[11] & 0x7F, 0, 1);
+	info->hum_lpf.freq = lpf_table_gs[st->parameter[12] & 0x7F];
+	info->hum_level = (double)(st->parameter[13] & 0x7F) / 127.0;
+	info->ms = clip_int(st->parameter[14] & 0x7F, 0, 1);
 	info->dry = calc_dry_gs(st->parameter[15] & 0x7F);
 	info->wet = calc_wet_gs(st->parameter[15] & 0x7F);
-	info->pan = st->parameter[18];
+	info->pan = st->parameter[18] & 0x7F;
 	info->level = (st->parameter[19] & 0x7F) / 127.0;
 }
 
@@ -3851,7 +3948,7 @@ static void do_lofi2(int32 *buf, int32 count, EffectList *ef)
 			fil->freq = -1;	/* bypass */
 			calc_filter_biquad_low(fil);
 		}
-		info->bit_mask = ~0L << (info->lofi_type * 2);
+		info->bit_mask = ~(int32)((1UL << (info->lofi_type * 2)) - 1UL);
 		info->level_shift = ~info->bit_mask >> 1;
 		info->dryi = TIM_FSCALE(info->dry * info->level, 24);
 		info->weti = TIM_FSCALE(info->wet * info->level, 24);
@@ -3877,14 +3974,14 @@ static void conv_xg_lofi(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoLoFi *info = (InfoLoFi *)ef->info;
 
-	info->srf.freq = lofi_sampling_freq_table_xg[st->param_lsb[0]] / 2.0;
-	info->word_length = st->param_lsb[1];
-	info->output_gain = clip_int(st->param_lsb[2], 0, 18);
-	info->lpf.freq = eq_freq_table_xg[clip_int(st->param_lsb[3], 10, 80)];
-	info->filter_type = st->param_lsb[4];
-	info->lpf.q = (double)clip_int(st->param_lsb[5], 10, 120) / 10.0;
-	info->bit_assign = clip_int(st->param_lsb[6], 0, 6);
-	info->emphasis = st->param_lsb[7];
+	info->srf.freq = lofi_sampling_freq_table_xg[st->param_lsb[0] & 0x7F] / 2.0;
+	info->word_length = st->param_lsb[1] & 0x7F;
+	info->output_gain = clip_int(st->param_lsb[2] & 0x7F, 0, 18);
+	info->lpf.freq = eq_freq_table_xg[clip_int(st->param_lsb[3] & 0x7F, 10, 60)];
+	info->filter_type = st->param_lsb[4] & 0x7F;
+	info->lpf.q = (double)clip_int(st->param_lsb[5] & 0x7F, 10, 120) / 10.0;
+	info->bit_assign = clip_int(st->param_lsb[6] & 0x7F, 0, 6);
+	info->emphasis = st->param_lsb[7] & 0x7F;
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
 }
@@ -3930,8 +4027,8 @@ static void conv_xg_auto_wah_od(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoXGAutoWahOD *info = (InfoXGAutoWahOD *)ef->info;
 
-	info->lpf.freq = eq_freq_table_xg[clip_int(st->param_lsb[13], 34, 80)];
-	info->level = (double)st->param_lsb[14] / 127.0;
+	info->lpf.freq = eq_freq_table_xg[clip_int(st->param_lsb[13] & 0x7F, 34, 60)];
+	info->level = (double)(st->param_lsb[14] & 0x7F) / 127.0;
 }
 
 static void conv_xg_auto_wah_od_eq3(struct effect_xg_t *st, EffectList *ef)
@@ -3939,9 +4036,9 @@ static void conv_xg_auto_wah_od_eq3(struct effect_xg_t *st, EffectList *ef)
 	InfoEQ3 *info = (InfoEQ3 *)ef->info;
 
 	info->low_freq = eq_freq_table_xg[24];
-	info->low_gain = clip_int(st->param_lsb[11] - 64, -12, 12);
+	info->low_gain = clip_int((st->param_lsb[11] & 0x7F) - 64, -12, 12);
 	info->mid_freq = eq_freq_table_xg[41];
-	info->mid_gain = clip_int(st->param_lsb[12] - 64, -12, 12);
+	info->mid_gain = clip_int((st->param_lsb[12] & 0x7F) - 64, -12, 12);
 	info->mid_width = 1.0;
 	info->high_freq = 0;
 	info->high_gain = 0;
@@ -3951,30 +4048,30 @@ static void conv_xg_auto_wah_eq2(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoEQ2 *info = (InfoEQ2 *)ef->info;
 
-	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[5], 4, 40)];
-	info->low_gain = clip_int(st->param_lsb[6] - 64, -12, 12);
-	info->high_freq = eq_freq_table_xg[clip_int(st->param_lsb[7], 28, 58)];
-	info->high_gain = clip_int(st->param_lsb[8] - 64, -12, 12);
+	info->low_freq = eq_freq_table_xg[clip_int(st->param_lsb[5] & 0x7F, 4, 40)];
+	info->low_gain = clip_int((st->param_lsb[6] & 0x7F) - 64, -12, 12);
+	info->high_freq = eq_freq_table_xg[clip_int(st->param_lsb[7] & 0x7F, 28, 58)];
+	info->high_gain = clip_int((st->param_lsb[8] & 0x7F) - 64, -12, 12);
 }
 
 static void conv_xg_auto_wah(struct effect_xg_t *st, EffectList *ef)
 {
 	InfoXGAutoWah *info = (InfoXGAutoWah *)ef->info;
 
-	info->lfo_freq = lfo_freq_table_xg[st->param_lsb[0]];
-	info->lfo_depth = st->param_lsb[1];
-	info->offset_freq = (double)(st->param_lsb[2]) * 3900.0 / 127.0 + 100.0;
-	info->resonance = (double)clip_int(st->param_lsb[3], 10, 120) / 10.0;
+	info->lfo_freq = lfo_freq_table_xg[st->param_lsb[0] & 0x7F];
+	info->lfo_depth = st->param_lsb[1] & 0x7F;
+	info->offset_freq = (double)(st->param_lsb[2] & 0x7F) * 3900.0 / 127.0 + 100.0;
+	info->resonance = (double)clip_int(st->param_lsb[3] & 0x7F, 10, 120) / 10.0;
 	info->dry = calc_dry_xg(st->param_lsb[9], st);
 	info->wet = calc_wet_xg(st->param_lsb[9], st);
-	info->drive = st->param_lsb[10];
+	info->drive = st->param_lsb[10] & 0x7F;
 }
 
 static inline double calc_xg_auto_wah_freq(int32 lfo_val, double offset_freq, int8 depth)
 {
-	double freq;
+	double freq, max_freq;
 	int32 fine;
-	fine = ((lfo_val - (1L << 15)) * depth) >> 7;	/* max: +-2^8 fine */
+	fine = ((lfo_val - (1L << 15)) * (depth & 0x7F)) >> 7;	/* max: +-2^8 fine */
 	if (fine >= 0) {
 		freq = offset_freq * bend_fine[fine & 0xff]
 			* bend_coarse[fine >> 8 & 0x7f];
@@ -3982,6 +4079,10 @@ static inline double calc_xg_auto_wah_freq(int32 lfo_val, double offset_freq, in
 		freq = offset_freq / (bend_fine[(-fine) & 0xff]
 			* bend_coarse[(-fine) >> 8 & 0x7f]);
 	}
+	max_freq = (double)(play_mode->rate / 2 - 1);
+	if (max_freq < 20.0) {max_freq = 20.0;}
+	if (freq > max_freq) {freq = max_freq;}
+	else if (freq < 20.0) {freq = 20.0;}
 	return freq;
 }
 
@@ -4002,7 +4103,7 @@ static void do_xg_auto_wah(int32 *buf, int32 count, EffectList *ef)
 	if(count == MAGIC_INIT_EFFECT_INFO) {
 		init_lfo(lfo, info->lfo_freq, LFO_TRIANGULAR, 0);
 		fil0->res_dB = fil1->res_dB = (info->resonance - 1.0) * 12.0 / 11.0;
-		fil0->dist = fil1->dist = 4.0 * sqrt((double)info->drive / 127.0);
+		fil0->dist = fil1->dist = 4.0 * sqrt((double)(info->drive & 0x7F) / 127.0);
 		val = do_lfo(lfo);
 		fil0->freq = fil1->freq = calc_xg_auto_wah_freq(val, info->offset_freq, info->lfo_depth);
 		calc_filter_moog_dist(fil0);
@@ -4011,6 +4112,7 @@ static void do_xg_auto_wah(int32 *buf, int32 count, EffectList *ef)
 		init_filter_moog_dist(fil1);
 		info->fil_count = 0;
 		info->fil_cycle = (int32)(44.0 * play_mode->rate / 44100.0);
+		if (info->fil_cycle < 1) {info->fil_cycle = 1;}
 		info->dryi = TIM_FSCALE(info->dry, 24);
 		info->weti = TIM_FSCALE(info->wet, 24);
 		return;
@@ -4036,7 +4138,7 @@ static void do_xg_auto_wah(int32 *buf, int32 count, EffectList *ef)
 
 		val = do_lfo(lfo);
 
-		if (++fil_count == fil_cycle) {
+		if (++fil_count >= fil_cycle) {
 			fil_count = 0;
 			fil0->freq = calc_xg_auto_wah_freq(val, offset_freq, lfo_depth);
 			calc_filter_moog_dist(fil0);

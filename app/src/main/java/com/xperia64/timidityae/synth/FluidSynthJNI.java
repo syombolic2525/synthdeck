@@ -44,11 +44,17 @@ final class FluidSynthJNI {
 										  int reverbActive, int reverbLevelPermille,
 										  int chorusActive, int chorusLevelPermille);
 
+	/**
+	 * Installs the GUS {@code %font} lookup tables (strided by {@link GusToneMap#ENTRY_STRIDE}:
+	 * {@code {bank, element, sfBank, sfPreset, sfontId, amp, pan, sfKey}}).
+	 */
 	static native void nativeSetGusMap(long handle, int[] melodic, int[] drums);
 
 	static native void nativeDelete(long handle);
 
 	static native int nativeLoadSoundfont(long handle, String path, int resetPresets);
+
+	static native int nativeLoadOverrideSoundfont(long handle, String path);
 
 	static native int nativeProgramSelect(long handle, int chan, int sfont, int bank, int preset);
 
@@ -71,6 +77,12 @@ final class FluidSynthJNI {
 	static native void nativeSetChannelVolumeOverride(long handle, int chan, int vol, int locked);
 
 	static native void nativeSetChannelProgramOverride(long handle, int chan, int prog, int locked);
+
+	static native void nativeSetChannelSoundfontOverride(long handle, int chan, int sfontId, int bank, int preset, int amp, int pan);
+
+	static native void nativeSetChannelDrumOverrideMap(long handle, int chan, int[] map);
+
+	static native void nativeGetChannelState(long handle, int[] progs, int[] banks, int[] vols, int[] drums);
 
 	static native int nativeRender(long handle, short[] out, int frames);
 
@@ -95,6 +107,10 @@ final class FluidSynthJNI {
 	static native int nativePlayerBpm(long handle);
 
 	static native int nativePlayerDivision(long handle);
+
+	static native long nativePlayerTickToMs(long handle, int ticks);
+
+	static native int nativePlayerMsToTick(long handle, long ms);
 
 	static native void nativePlayerSetTempo(long handle, int bpm);
 

@@ -48,6 +48,11 @@ public class FileBrowserFragment extends ListFragment {
 	private int loadGeneration = 0;
 	private ActionFileBackListener mCallback;
 	private Activity mActivity;
+	private android.widget.EditText searchBox;
+	private View searchClearBtn;
+	private String searchQuery = "";
+	private final android.os.Handler searchHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+	private Runnable pendingSearch;
 
 	private final OnItemLongClickListener longClick = new OnItemLongClickListener() {
 
@@ -80,7 +85,9 @@ public class FileBrowserFragment extends ListFragment {
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
-		if (getArguments() != null)
+		if (savedInstanceState != null)
+			currPath = savedInstanceState.getString(Constants.currFoldKey);
+		if (currPath == null && getArguments() != null)
 			currPath = getArguments().getString(Constants.currFoldKey);
 		if (currPath == null)
 			currPath = Environment.getExternalStorageDirectory().getAbsolutePath();
@@ -90,15 +97,53 @@ public class FileBrowserFragment extends ListFragment {
 
 	@Override
 	public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
-		return inflater.inflate(R.layout.list, container, false);
+		return inflater.inflate(R.layout.filebrowser, container, false);
 	}
 
 	@Override
 	public void onViewCreated(View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
+		searchBox = view.findViewById(R.id.fbSearchText);
+		searchClearBtn = view.findViewById(R.id.fbSearchClear);
+		if (searchClearBtn != null) {
+			searchClearBtn.setOnClickListener(v -> {
+				if (searchBox != null) searchBox.setText("");
+			});
+		}
+		if (searchBox != null) {
+			searchBox.addTextChangedListener(new android.text.TextWatcher() {
+				@Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+				@Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+				@Override public void afterTextChanged(android.text.Editable s) {
+					String q = s == null ? "" : s.toString().trim();
+					if (searchClearBtn != null) {
+						searchClearBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+					}
+					if (q.equals(searchQuery)) return;
+					searchQuery = q;
+					if (pendingSearch != null) searchHandler.removeCallbacks(pendingSearch);
+					pendingSearch = () -> {
+						if (searchQuery.isEmpty()) {
+							getDirInternal(currPath, false);
+						} else {
+							searchSubtree(currPath, searchQuery);
+						}
+					};
+					searchHandler.postDelayed(pendingSearch, q.isEmpty() ? 0 : 250);
+				}
+			});
+		}
 		if (!gotDir) {
 			gotDir = true;
 			getDir(currPath);
+		}
+	}
+
+	@Override
+	public void onResume() {
+		super.onResume();
+		if (getListAdapter() instanceof android.widget.BaseAdapter) {
+			((android.widget.BaseAdapter) getListAdapter()).notifyDataSetChanged();
 		}
 	}
 
@@ -136,17 +181,25 @@ public class FileBrowserFragment extends ListFragment {
 	}
 
 	public void refresh() {
-		getDir(currPath);
+		if (!searchQuery.isEmpty()) {
+			searchSubtree(currPath, searchQuery);
+		} else {
+			getDirInternal(currPath, false);
+		}
 	}
 
-	/**
-	 * Listing a folder is disk I/O: a few thousand entries used to be read,
-	 * sorted and pushed into an ArrayAdapter on the UI thread. The scan now
-	 * runs on a worker thread and only the adapter swap happens on main; a
-	 * generation counter drops results from a folder the user already left.
-	 */
 	public void getDir(String dirPath) {
+		getDirInternal(dirPath, true);
+	}
+
+	private void getDirInternal(String dirPath, boolean clearSearch) {
 		if (dirPath == null) return;
+		if (clearSearch && !searchQuery.isEmpty()) {
+			searchQuery = "";
+			if (pendingSearch != null) searchHandler.removeCallbacks(pendingSearch);
+			if (searchBox != null && searchBox.getText().length() > 0) searchBox.setText("");
+			if (searchClearBtn != null) searchClearBtn.setVisibility(View.GONE);
+		}
 		final String requested = dirPath;
 		final Activity activity = mActivity;
 		if (activity == null) return;
@@ -167,38 +220,94 @@ public class FileBrowserFragment extends ListFragment {
 		}, "timidity-file-browser").start();
 	}
 
+	private void searchSubtree(final String baseDir, final String query) {
+		if (baseDir == null) return;
+		final Activity activity = mActivity;
+		if (activity == null) return;
+		final int generation = ++loadGeneration;
+		final String needle = query.toLowerCase(Locale.ROOT);
+		new Thread(new Runnable() {
+			@Override
+			public void run() {
+				final Listing listing = scanSubtree(baseDir, needle);
+				activity.runOnUiThread(new Runnable() {
+					@Override
+					public void run() {
+						if (generation != loadGeneration) return;
+						if (!isAdded() || mActivity == null || getView() == null) return;
+						applyListing(listing, baseDir);
+					}
+				});
+			}
+		}, "timidity-file-search").start();
+	}
+
+	private static Listing scanSubtree(String baseDir, String needle) {
+		File root = new File(baseDir);
+		if (!root.exists() || !root.canRead()) return null;
+		Listing out = new Listing();
+		java.util.HashSet<String> visited = new java.util.HashSet<>();
+		String supported = Globals.getSupportedExtensions();
+		searchRecursive(root, "", needle, supported, visited, out, 0);
+		return out;
+	}
+
+	private static void searchRecursive(File dir, String relPrefix, String needle, String supported,
+			java.util.HashSet<String> visited, Listing out, int depth) {
+		if (depth > 16 || out.names.size() >= 500) return;
+		try {
+			if (!visited.add(dir.getCanonicalPath())) return;
+		} catch (Exception e) {
+			if (!visited.add(dir.getAbsolutePath())) return;
+		}
+		File[] files = dir.listFiles();
+		if (files == null || files.length == 0) return;
+		Arrays.sort(files, new FileComparator());
+		for (File file : files) {
+			if (out.names.size() >= 500) return;
+			String name = file.getName();
+			if (!SettingsStorage.showHiddenFiles && name.startsWith(".")) continue;
+			if (file.isDirectory()) {
+				searchRecursive(file, relPrefix.isEmpty() ? name : (relPrefix + "/" + name),
+						needle, supported, visited, out, depth + 1);
+			} else if (file.isFile()) {
+				String ext = Globals.getFileExtension(file);
+				if (ext != null && supported.contains("*" + ext + "*")
+						&& name.toLowerCase(Locale.ROOT).contains(needle)) {
+					out.paths.add(file.getAbsolutePath());
+					out.names.add(relPrefix.isEmpty() ? name : (relPrefix + "/" + name));
+					out.dirs.add(false);
+				}
+			}
+		}
+	}
+
 	private void applyListing(Listing listing, String requested) {
 		if (listing == null) {
 			warnUnreadable(new File(requested));
 			return;
 		}
-		currPath = requested;
+		currPath = listing.resolvedPath != null ? listing.resolvedPath : requested;
 		View root = getView();
 		if (root != null) {
 			android.widget.TextView pathView = root.findViewById(R.id.path);
 			if (pathView != null) pathView.setText(currPath);
-			View homeBtn = root.findViewById(R.id.fbHomeBtn);
-			if (homeBtn != null) {
-				homeBtn.setOnClickListener(new View.OnClickListener() {
-					@Override
-					public void onClick(View v) {
-						getDir(SettingsStorage.homeFolder);
-					}
-				});
-			}
-			View refreshBtn = root.findViewById(R.id.fbRefreshBtn);
-			if (refreshBtn != null) {
-				refreshBtn.setOnClickListener(new View.OnClickListener() {
-					@Override
-					public void onClick(View v) {
-						refresh();
-					}
-				});
-			}
+
 		}
 		path = listing.paths;
 		isDir = listing.dirs;
-		ArrayAdapter<String> fileList = new ArrayAdapter<>(mActivity, R.layout.row, listing.names);
+		ArrayAdapter<String> fileList = new ArrayAdapter<String>(mActivity, R.layout.row, listing.names) {
+			@Override
+			public View getView(int position, View convertView, ViewGroup parent) {
+				View rowView = super.getView(position, convertView, parent);
+				if (rowView instanceof android.widget.TextView) {
+					((android.widget.TextView) rowView).setTextSize(
+							android.util.TypedValue.COMPLEX_UNIT_SP,
+							SettingsStorage.getListFontSizeSp(getContext()));
+				}
+				return rowView;
+			}
+		};
 		getListView().setFastScrollEnabled(true);
 		getListView().setOnItemLongClickListener(longClick);
 		setListAdapter(fileList);
@@ -211,6 +320,7 @@ public class FileBrowserFragment extends ListFragment {
 		final List<String> names = new ArrayList<>();
 		final List<String> paths = new ArrayList<>();
 		final List<Boolean> dirs = new ArrayList<>();
+		String resolvedPath;
 		boolean updateBack;
 		boolean back;
 	}
@@ -228,6 +338,7 @@ public class FileBrowserFragment extends ListFragment {
 			return null;
 		}
 		Listing out = new Listing();
+		out.resolvedPath = currPath;
 		File[] files = f.listFiles();
 		if (files != null && files.length > 0) {
 			Arrays.sort(files, new FileComparator());
@@ -290,8 +401,7 @@ public class FileBrowserFragment extends ListFragment {
 
 	public void fixLongClick()
 	{
-		if(getListView()!=null)
-		{
+		if (getView() != null) {
 			getListView().setOnItemLongClickListener(longClick);
 		}
 	}
@@ -341,6 +451,19 @@ public class FileBrowserFragment extends ListFragment {
 		if (hasSafFolder) return;
 		Toast.makeText(mActivity, String.format("[%1$s] %2$s", file.getName(),
 				mActivity.getResources().getString(R.string.fb_cread)), Toast.LENGTH_SHORT).show();
+	}
+
+	@Override
+	public void onDestroyView() {
+		if (pendingSearch != null) {
+			searchHandler.removeCallbacks(pendingSearch);
+			pendingSearch = null;
+		}
+		gotDir = false;
+		searchQuery = "";
+		searchBox = null;
+		searchClearBtn = null;
+		super.onDestroyView();
 	}
 
 	@Override

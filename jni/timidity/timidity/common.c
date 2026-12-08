@@ -339,7 +339,7 @@ int is_url_prefix(const char *name)
 {
     int i;
 
-    static char *url_proto_names[] =
+    static const char * const url_proto_names[] =
     {
 	"file:",
 #ifdef SUPPORT_SOCKET
@@ -348,10 +348,11 @@ int is_url_prefix(const char *name)
 	"news://",
 #endif /* SUPPORT_SOCKET */
 	"mime:",
+	"fd://",
 	NULL
     };
     for(i = 0; url_proto_names[i]; i++)
-	if(strncmp(name, url_proto_names[i], strlen(url_proto_names[i])) == 0)
+	if(strncasecmp(name, url_proto_names[i], strlen(url_proto_names[i])) == 0)
 	    return 1;
     return 0;
 }
@@ -367,7 +368,7 @@ static int is_abs_path(const char *name)
 #endif /* __MACOS__ */
 #ifdef __W32__
     /* [A-Za-z]: (for Windows) */
-    if (isalpha(name[0]) && name[1] == ':')
+    if (isalpha((unsigned char)name[0]) && name[1] == ':')
 		return 1;
 #endif /* __W32__ */
 	if (is_url_prefix(name))
@@ -492,8 +493,8 @@ struct timidity_file *open_file_r(char *name, int decompress, int noise_mode)
 	if (noise_mode)
 		ctl->cmsg(CMSG_INFO, VERB_DEBUG, "Trying to open %s",
 				current_filename);
-	stat(current_filename, &st);
-	if (!S_ISDIR(st.st_mode))
+	errno = 0;
+	if (stat(current_filename, &st) != 0 || !S_ISDIR(st.st_mode))
 		if ((tf = try_to_open(current_filename, decompress)))
 			return tf;
 #ifdef __MACOS__
@@ -524,8 +525,8 @@ struct timidity_file *open_file_r(char *name, int decompress, int noise_mode)
 			if (noise_mode)
 				ctl->cmsg(CMSG_INFO, VERB_DEBUG,
 						"Trying to open %s", current_filename);
-			stat(current_filename, &st);
-			if (!S_ISDIR(st.st_mode))
+			errno = 0;
+			if (stat(current_filename, &st) != 0 || !S_ISDIR(st.st_mode))
 				if ((tf = try_to_open(current_filename, decompress)))
 					 return tf;
 #ifdef __MACOS__
@@ -778,14 +779,14 @@ int string_to_7bit_range(const char *string_, int *start, int *end)
 {
 	const char *string = string_;
 	
-	if(isdigit(*string)) {
+	if(isdigit((unsigned char)*string)) {
 		*start = atoi_limited(string, 0, 127);
-		while(isdigit(*++string)) ;
+		while(isdigit((unsigned char)*++string)) ;
 	} else
 		*start = 0;
 	if (*string == '-') {
 		string++;
-		*end = isdigit(*string) ? atoi_limited(string, 0, 127) : 127;
+		*end = isdigit((unsigned char)*string) ? atoi_limited(string, 0, 127) : 127;
 		if(*start > *end)
 			*end = *start;
 	} else
@@ -914,6 +915,7 @@ static void code_convert_japan(char *in, char *out, int maxlen,
 			       char *icode, char *ocode)
 {
     static char *mode = NULL, *wrd_mode = NULL;
+    static const char *cached_output_text_code = NULL;
 
     if(ocode != NULL && ocode != (char *)-1)
     {
@@ -923,8 +925,9 @@ static void code_convert_japan(char *in, char *out, int maxlen,
 	return;
     }
 
-    if(mode == NULL || wrd_mode == NULL)
+    if(mode == NULL || wrd_mode == NULL || cached_output_text_code != output_text_code)
     {
+	cached_output_text_code = output_text_code;
 	mode = output_text_code;
 	if(mode == NULL || strstr(mode, "AUTO"))
 	{

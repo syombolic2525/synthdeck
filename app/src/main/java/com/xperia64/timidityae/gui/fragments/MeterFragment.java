@@ -8,98 +8,354 @@
  ******************************************************************************/
 package com.xperia64.timidityae.gui.fragments;
 
+import android.content.res.ColorStateList;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import androidx.fragment.app.Fragment;
-import android.view.LayoutInflater;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.TextView;
+import android.widget.Toast;
 
-import com.xperia64.timidityae.R;
+import androidx.appcompat.app.AlertDialog;
+import androidx.core.view.ViewCompat;
+
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.xperia64.timidityae.JNIHandler;
+import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.gui.LevelMeterView;
+import com.xperia64.timidityae.gui.dialogs.ChannelSwapDialog;
+import com.xperia64.timidityae.util.SongMixPresetStore;
 
-public class MeterFragment extends Fragment {
+/**
+ * Unified Stereo Master VU Meter + Interactive MIDI Channel Mixer.
+ *
+ * <p>Combines live per-channel meters with one-tap Mute (M), multi-channel Solo (S),
+ * and live instrument/drum-kit swap + volume adjustment.</p>
+ */
+public class MeterFragment extends AudioAnalysisFragment implements LevelMeterView.OnMixerInteractionListener {
+    private LevelMeterView meterView;
+    private TextView filterBtn;
+    private TextView hintText;
+    private View badgesScroll;
+    private TextView clearSoloBtn;
+    private TextView clearMuteBtn;
+    private TextView saveSwapBtn;
+    private TextView resetSwapBtn;
+    private AlertDialog swapDialog;
+    private AlertDialog clearConfirmDialog;
+    private String lastObservedSongPath;
+    private String loadedPresetSongPath;
+    private SongMixPresetStore.SongMixPreset cachedSavedPreset;
+    private int presetLoadSeq = 0;
 
-	private static final int POLL_MS = 60;
+    public MeterFragment() {
+        super(R.layout.meter_fragment, R.id.meterView);
+    }
 
-	private LevelMeterView meterView;
-	private TextView summary;
-	private int[] voices;
-	private final Handler handler = new Handler(Looper.getMainLooper());
-	private boolean polling = false;
+    @Override
+    public void onViewCreated(View view, Bundle state) {
+        super.onViewCreated(view, state);
+        meterView = view.findViewById(R.id.meterView);
+        filterBtn = view.findViewById(R.id.meterFilterBtn);
+        hintText = view.findViewById(R.id.meterHintText);
+        badgesScroll = view.findViewById(R.id.meterBadgesScroll);
+        clearSoloBtn = view.findViewById(R.id.meterClearSoloBtn);
+        clearMuteBtn = view.findViewById(R.id.meterClearMuteBtn);
+        saveSwapBtn = view.findViewById(R.id.meterSaveSwapBtn);
+        resetSwapBtn = view.findViewById(R.id.meterResetSwapBtn);
 
-	private final Runnable poll = new Runnable() {
-		@Override
-		public void run() {
-			if (!polling || meterView == null) return;
-			update();
-			handler.postDelayed(this, POLL_MS);
-		}
-	};
+        if (clearSoloBtn != null) {
+            ViewCompat.setBackgroundTintList(clearSoloBtn, ColorStateList.valueOf(0xffeab34b));
+            clearSoloBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                JNIHandler.clearChannelSolos();
+                if (meterView != null) meterView.invalidate();
+                refreshMixerSummary();
+            });
+        }
+        if (clearMuteBtn != null) {
+            ViewCompat.setBackgroundTintList(clearMuteBtn, ColorStateList.valueOf(0xffd94b4b));
+            clearMuteBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                JNIHandler.clearChannelUserMutes();
+                if (meterView != null) meterView.invalidate();
+                refreshMixerSummary();
+            });
+        }
+        if (saveSwapBtn != null) {
+            ViewCompat.setBackgroundTintList(saveSwapBtn, ColorStateList.valueOf(0xff1e8e7e));
+            saveSwapBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (!isAdded() || getContext() == null) return;
+                final String songPath = JNIHandler.currentSongPath;
+                if (songPath == null || songPath.isEmpty()) {
+                    refreshMixerSummary();
+                    return;
+                }
+                if (countOverriddenChannels() <= 0) {
+                    refreshMixerSummary();
+                    return;
+                }
+                if (cachedSavedPreset != null && songPath.equals(loadedPresetSongPath)
+                        && SongMixPresetStore.matchesRuntime(cachedSavedPreset)) {
+                    Toast.makeText(getContext(), R.string.mixer_already_saved_toast, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                SongMixPresetStore.saveCurrentRuntimeAsync(requireContext(), songPath, null, (SongMixPresetStore.SaveCallback) (ok, saved) -> v.post(() -> {
+                    if (!isAdded() || getContext() == null) return;
+                    if (ok && songPath.equals(JNIHandler.currentSongPath)) {
+                        loadedPresetSongPath = songPath;
+                        cachedSavedPreset = saved;
+                    }
+                    refreshMixerSummary();
+                    Toast.makeText(getContext(), ok ? R.string.mixer_save_done : R.string.mixer_save_failed, Toast.LENGTH_SHORT).show();
+                }));
+            });
+        }
+        if (resetSwapBtn != null) {
+            ViewCompat.setBackgroundTintList(resetSwapBtn, ColorStateList.valueOf(0xff5ce6d6));
+            resetSwapBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (!isAdded() || getContext() == null) return;
+                final int count = countOverriddenChannels();
+                final String targetSongPath = JNIHandler.currentSongPath;
+                final boolean hasCachedSaved = targetSongPath != null
+                        && targetSongPath.equals(loadedPresetSongPath)
+                        && cachedSavedPreset != null && !cachedSavedPreset.isEmpty();
+                if (count <= 0 && !hasCachedSaved) {
+                    refreshMixerSummary();
+                    return;
+                }
+                final android.content.Context appCtx = requireContext().getApplicationContext();
+                new Thread(() -> {
+                    final boolean hasSaved = targetSongPath != null
+                            && !targetSongPath.isEmpty()
+                            && SongMixPresetStore.hasPreset(appCtx, targetSongPath);
+                    v.post(() -> {
+                        if (!isAdded() || getContext() == null) return;
+                        if (targetSongPath == null || !targetSongPath.equals(JNIHandler.currentSongPath)) {
+                            refreshMixerSummary();
+                            return;
+                        }
+                        if (!hasSaved) {
+                            JNIHandler.resetAllChannelOverrides();
+                            cachedSavedPreset = null;
+                            refreshMixerSummary();
+                            if (count > 0) {
+                                Toast.makeText(getContext(), R.string.mixer_reset_temp_done, Toast.LENGTH_SHORT).show();
+                            }
+                            return;
+                        }
+                        if (clearConfirmDialog != null && clearConfirmDialog.isShowing()) {
+                            try { clearConfirmDialog.dismiss(); } catch (Exception ignored) {}
+                        }
+                        int msgCount = count > 0 ? count : (cachedSavedPreset != null ? cachedSavedPreset.channels.size() : 1);
+                        clearConfirmDialog = new MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(R.string.mixer_clear_saved_title)
+                                .setMessage(getString(R.string.mixer_clear_saved_message, msgCount))
+                                .setPositiveButton(R.string.mixer_clear_saved_confirm, (d, which) -> {
+                                    if (targetSongPath.equals(JNIHandler.currentSongPath)) {
+                                        JNIHandler.resetAllChannelOverrides();
+                                    }
+                                    if (getContext() != null) {
+                                        SongMixPresetStore.deleteAsync(requireContext(), targetSongPath, (SongMixPresetStore.DeleteCallback) ok -> v.post(() -> {
+                                            if (!isAdded() || getContext() == null) return;
+                                            if (ok && targetSongPath.equals(JNIHandler.currentSongPath)) {
+                                                loadedPresetSongPath = targetSongPath;
+                                                cachedSavedPreset = null;
+                                            }
+                                            refreshMixerSummary();
+                                            Toast.makeText(getContext(), ok ? R.string.mixer_clear_saved_done : R.string.mixer_clear_saved_failed, Toast.LENGTH_SHORT).show();
+                                        }));
+                                    }
+                                    refreshMixerSummary();
+                                })
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .show();
+                    });
+                }, "meter-preset-check").start();
+            });
+        }
+        if (filterBtn != null) {
+            ViewCompat.setBackgroundTintList(filterBtn, ColorStateList.valueOf(0xff223342));
+            filterBtn.setOnClickListener(v -> {
+                if (meterView == null) return;
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                meterView.setShowAllChannels(!meterView.isShowAllChannels());
+                refreshMixerSummary();
+            });
+        }
+        if (meterView != null) {
+            meterView.setOnMixerInteractionListener(this);
+        }
+        refreshMixerSummary();
+    }
 
-	@Override
-	public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
-		return inflater.inflate(R.layout.meter_fragment, container, false);
-	}
+    @Override
+    public void onResume() {
+        super.onResume();
+        refreshMixerSummary();
+    }
 
-	@Override
-	public void onViewCreated(View view, Bundle savedInstanceState) {
-		meterView = (LevelMeterView) view.findViewById(R.id.meterView);
-		summary = (TextView) view.findViewById(R.id.meterSummary);
-		int n = Math.max(1, JNIHandler.MAX_CHANNELS);
-		voices = new int[n];
-		update();
-	}
+    @Override
+    public void onDestroyView() {
+        if (swapDialog != null && swapDialog.isShowing()) {
+            try { swapDialog.dismiss(); } catch (Exception ignored) {}
+        }
+        swapDialog = null;
+        if (clearConfirmDialog != null && clearConfirmDialog.isShowing()) {
+            try { clearConfirmDialog.dismiss(); } catch (Exception ignored) {}
+        }
+        clearConfirmDialog = null;
+        if (meterView != null) {
+            meterView.setOnMixerInteractionListener(null);
+        }
+        meterView = null;
+        filterBtn = null;
+        hintText = null;
+        badgesScroll = null;
+        clearSoloBtn = null;
+        clearMuteBtn = null;
+        saveSwapBtn = null;
+        resetSwapBtn = null;
+        super.onDestroyView();
+    }
 
-	@Override
-	public void onResume() {
-		super.onResume();
-		polling = true;
-		handler.removeCallbacks(poll);
-		handler.post(poll);
-	}
+    @Override
+    public void onMixerStateChanged() {
+        refreshMixerSummary();
+    }
 
-	@Override
-	public void onPause() {
-		polling = false;
-		handler.removeCallbacks(poll);
-		super.onPause();
-	}
+    @Override
+    public void onChannelSelected(int channel, int originalProgram) {
+        if (!isAdded() || getContext() == null) return;
+        if (swapDialog != null && swapDialog.isShowing()) {
+            try { swapDialog.dismiss(); } catch (Exception ignored) {}
+        }
+        swapDialog = ChannelSwapDialog.show(requireContext(), channel, originalProgram, () -> {
+            if (meterView != null) meterView.invalidate();
+            refreshMixerSummary();
+        });
+    }
 
-	@Override
-	public void onDestroyView() {
-		polling = false;
-		handler.removeCallbacks(poll);
-		meterView = null;
-		summary = null;
-		super.onDestroyView();
-	}
+    private void ensureSavedPresetLoaded(final String songPath) {
+        if (songPath == null || songPath.isEmpty()) {
+            loadedPresetSongPath = null;
+            cachedSavedPreset = null;
+            return;
+        }
+        if (SongMixPresetStore.hasCachedState(songPath)) {
+            loadedPresetSongPath = songPath;
+            cachedSavedPreset = SongMixPresetStore.peekCachedPreset(songPath);
+            return;
+        }
+        if (songPath.equals(loadedPresetSongPath)) return;
+        loadedPresetSongPath = songPath;
+        cachedSavedPreset = null;
+        final int seq = ++presetLoadSeq;
+        if (getContext() == null) return;
+        final android.view.View anchor = meterView;
+        SongMixPresetStore.loadAsync(getContext(), songPath, preset -> {
+            if (anchor == null) return;
+            anchor.post(() -> {
+                if (!isAdded() || seq != presetLoadSeq) return;
+                if (songPath.equals(JNIHandler.currentSongPath)) {
+                    cachedSavedPreset = preset;
+                    refreshMixerSummary();
+                }
+            });
+        });
+    }
 
-	private void update() {
-		if (meterView == null) return;
-		if (voices.length != Math.max(1, JNIHandler.MAX_CHANNELS)) {
-			voices = new int[Math.max(1, JNIHandler.MAX_CHANNELS)];
-		}
-		boolean engine = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY;
-		if (engine) {
-			try {
-				JNIHandler.fetchChannelActivity(voices);
-			} catch (Throwable ignored) {
-				java.util.Arrays.fill(voices, 0);
-			}
-		} else {
-			java.util.Arrays.fill(voices, 0);
-		}
-		meterView.setActivity(voices, JNIHandler.MAX_CHANNELS);
-		if (summary != null) {
-			if (engine) {
-				summary.setText(getString(R.string.meter_poly, JNIHandler.voice, JNIHandler.maxvoice));
-			} else {
-				summary.setText(R.string.meter_native);
-			}
-		}
-	}
+    public void refreshMixerSummary() {
+        if (!isAdded() || meterView == null) return;
+        String curSong = JNIHandler.currentSongPath;
+        if (lastObservedSongPath != null && !lastObservedSongPath.equals(curSong)) {
+            if (swapDialog != null && swapDialog.isShowing()) {
+                try { swapDialog.dismiss(); } catch (Exception ignored) {}
+            }
+            if (clearConfirmDialog != null && clearConfirmDialog.isShowing()) {
+                try { clearConfirmDialog.dismiss(); } catch (Exception ignored) {}
+            }
+        }
+        lastObservedSongPath = curSong;
+        ensureSavedPresetLoaded(curSong);
+        meterView.invalidate();
+        if (filterBtn != null) {
+            boolean all = meterView.isShowAllChannels();
+            filterBtn.setText(all
+                    ? getString(R.string.mixer_filter_all, meterView.getTotalEngineChannels())
+                    : getString(R.string.mixer_filter_active));
+            ViewCompat.setBackgroundTintList(filterBtn,
+                    ColorStateList.valueOf(all ? 0xff2f5266 : 0xff223342));
+        }
+        int soloCount = JNIHandler.mixerState.soloCount();
+        int muteCount = JNIHandler.mixerState.userMuteCount();
+        int swapCount = countOverriddenChannels();
+        boolean hasSaved = curSong != null && curSong.equals(loadedPresetSongPath)
+                && cachedSavedPreset != null && !cachedSavedPreset.isEmpty();
+        boolean inSync = hasSaved && swapCount > 0 && SongMixPresetStore.matchesRuntime(cachedSavedPreset);
+        boolean pendingClear = hasSaved && swapCount == 0;
+        boolean anyBadge = soloCount > 0 || muteCount > 0 || swapCount > 0 || pendingClear;
+
+        if (hintText != null) {
+            hintText.setVisibility(anyBadge ? View.GONE : View.VISIBLE);
+        }
+        if (badgesScroll != null) {
+            badgesScroll.setVisibility(anyBadge ? View.VISIBLE : View.GONE);
+        }
+        if (clearSoloBtn != null) {
+            clearSoloBtn.setVisibility(soloCount > 0 ? View.VISIBLE : View.GONE);
+            if (soloCount > 0) {
+                clearSoloBtn.setText(getString(R.string.mixer_clear_solo, soloCount));
+            }
+        }
+        if (clearMuteBtn != null) {
+            clearMuteBtn.setVisibility(muteCount > 0 ? View.VISIBLE : View.GONE);
+            if (muteCount > 0) {
+                clearMuteBtn.setText(getString(R.string.mixer_clear_mute, muteCount));
+            }
+        }
+        if (saveSwapBtn != null) {
+            if (swapCount > 0) {
+                saveSwapBtn.setVisibility(View.VISIBLE);
+                if (inSync) {
+                    saveSwapBtn.setText(R.string.mixer_saved_short);
+                    ViewCompat.setBackgroundTintList(saveSwapBtn, ColorStateList.valueOf(0xff263b47));
+                    saveSwapBtn.setTextColor(0xff8ce8dc);
+                } else {
+                    saveSwapBtn.setText(R.string.mixer_save_short);
+                    ViewCompat.setBackgroundTintList(saveSwapBtn, ColorStateList.valueOf(0xff1e8e7e));
+                    saveSwapBtn.setTextColor(0xffffffff);
+                }
+            } else {
+                saveSwapBtn.setVisibility(View.GONE);
+            }
+        }
+        if (resetSwapBtn != null) {
+            if (swapCount > 0) {
+                resetSwapBtn.setVisibility(View.VISIBLE);
+                resetSwapBtn.setText(getString(R.string.mixer_reset_swaps, swapCount));
+                ViewCompat.setBackgroundTintList(resetSwapBtn, ColorStateList.valueOf(0xff5ce6d6));
+                resetSwapBtn.setTextColor(0xff0e1a22);
+            } else if (pendingClear) {
+                resetSwapBtn.setVisibility(View.VISIBLE);
+                resetSwapBtn.setText(R.string.mixer_clear_saved_chip);
+                ViewCompat.setBackgroundTintList(resetSwapBtn, ColorStateList.valueOf(0xffd9774b));
+                resetSwapBtn.setTextColor(0xffffffff);
+            } else {
+                resetSwapBtn.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private static int countOverriddenChannels() {
+        int count = 0;
+        int limit = JNIHandler.isUsingFluidSynth() ? 16 : Math.min(64, JNIHandler.MAX_CHANNELS);
+        for (int i = 0; i < limit; i++) {
+            if (JNIHandler.isChannelInstOverridden(i) || JNIHandler.isChannelVolOverridden(i)) {
+                count++;
+            }
+        }
+        return count;
+    }
 }

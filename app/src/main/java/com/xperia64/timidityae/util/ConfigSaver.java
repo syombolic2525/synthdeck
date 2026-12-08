@@ -35,7 +35,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 	private Activity context;
 	private String currSongName;
 	private AlertDialog alerty;
-	private boolean localfinished;
+	private volatile boolean localfinished;
 
 	public ConfigSaver(Activity context, String currSongName) {
 		this.context = context;
@@ -173,7 +173,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
-				while (!localfinished && prog.isShowing()) {
+				while (!localfinished && !context.isFinishing() && !context.isDestroyed()) {
 					try {
 
 						Thread.sleep(25);
@@ -182,6 +182,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 
 				context.runOnUiThread(new Runnable() {
 					public void run() {
+						if (context.isFinishing() || context.isDestroyed()) return;
 						String trueName = finalval;
 						if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && DocumentFileUtils.docFileDevice != null && needToRename != null) {
 							if (DocumentFileUtils.renameDocumentFile(context, finalval, needToRename)) {

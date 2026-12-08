@@ -347,6 +347,9 @@ typedef struct {
   int8 temper_type;
   int8 forced_instrument;
   int8 forced_volume; // 0 to 127 hopefully?
+  int16 orig_program;
+  int16 orig_bank;
+  int8 orig_volume;
   int8 soft_pedal;
   int8 sostenuto;
   int8 damper_mode;
@@ -382,13 +385,14 @@ typedef struct {
 #define NO_PANNING -1
 
 typedef struct {
-	int16 freq, last_freq, orig_freq;
+	int32 freq, last_freq, orig_freq;
 	double reso_dB, last_reso_dB, orig_reso_dB, reso_lin; 
 	int8 type;	/* filter type. 0: Off, 1: 12dB/oct, 2: 24dB/oct */ 
-	int32 f, q, p;	/* coefficients in fixed-point */
-	int32 b0, b1, b2, b3, b4;
+	double f, q, p;	/* filter coefficients in double-precision */
+	double b0, b1, b2, b3, b4;
 	float gain;
 	int8 start_flag;
+	int32 bypass_ramp;
 } FilterCoefficients;
 
 #define ENABLE_PAN_DELAY

@@ -1,0 +1,12 @@
+SynthDeck は、手元の MIDI ファイル（.mid / .kar / .rmi 等）や MOD 系、各種音声ファイルを、お気に入りの SoundFont（.sf2 / .sf3）や TiMidity++ 用 .cfg 設定でじっくり楽しめるオープンソース音楽プレーヤーです。
+
+【主な特徴】
+• TiMidity++（高音質カスタム拡張入り）と FluidSynth 2.6.3 のデュアルエンジン対応
+• TiMidity .cfg ＆ 外部 SoundFont フォルダをコピーなしでそのまま読込（Android SAF 完全対応）
+• FluidSynth でも .cfg のバンク・ドラム・amp/pan マッピングを再現
+• 再生中に 1 タップで楽器ごとの音量変更・ミュート・ソロ・他 SF2 / .cfg からの音色差し替え（曲別保存対応）
+• Bluetooth 遅延補正付きの 60fps ピアノロール（横スクロール／縦フォール、0.2x〜2.0x 速度調整、ピンチズーム対応）
+• 64 バンドの高精細 FFT スペクトラム＆リアルタイムチャンネルメーター
+• Freeverb 出力のライブ微調整、DSP プリセット、テンポ・移調（ピッチ変更）、A-B リピート、歌詞表示、WAV 書き出し、USB/Bluetooth MIDI 入力対応
+
+xperia64 氏の TiMidity AE をもとに、TiMidity++（unko 版）の改良を取り入れた非公式フォークです。土台を築いてくださった作者の皆様に感謝いたします。

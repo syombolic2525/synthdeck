@@ -34,4 +34,6 @@
 void antialiasing(int16 *data, int32 data_length,
 		  int32 sample_rate, int32 output_rate);
 
+int do_voice_filter_dsp(int v, int32 *sp, int32 *lp, int32 count);
+
 #endif /* ___FILTER_H_ */

@@ -98,6 +98,26 @@ public final class TimiditySynthesisEngine implements SynthesisEngine {
 	}
 
 	@Override
+	public boolean setChannelExternalInstrument(int channel, int kind, String path, boolean isDrum,
+	                                            int sfBank, int sfPreset, int sfKey,
+	                                            int amp, int pan, int note) {
+		if (path == null || path.isEmpty() || kind <= 0) return false;
+		JNIHandler.setChannelExternalTimidityNative(channel, kind, path, isDrum ? 1 : 0,
+				sfBank, sfPreset, sfKey, amp, pan, note);
+		return true;
+	}
+
+	@Override
+	public boolean setChannelExternalDrumKit(int channel, int[] keys, int[] kinds, String[] paths,
+	                                         int[] sfBanks, int[] sfPresets, int[] sfKeys,
+	                                         int[] amps, int[] pans, int[] notes) {
+		if (keys == null || keys.length == 0) return false;
+		JNIHandler.setChannelExternalDrumTimidityNative(channel, keys, kinds, paths,
+				sfBanks, sfPresets, sfKeys, amps, pans, notes);
+		return true;
+	}
+
+	@Override
 	public void setChannelVolume(int channel, int volume) {
 		JNIHandler.setChannelVolumeTimidityNative(channel, volume);
 	}

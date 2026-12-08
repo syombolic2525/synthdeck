@@ -1,0 +1,555 @@
+/*******************************************************************************
+ * Copyright (C) 2026 TiMidity AE Reborn contributors
+ * <p>
+ * All rights reserved. This program and the accompanying materials
+ * are made available under the terms of the GNU Public License v2.0
+ * which accompanies this distribution, and is available at
+ * http://www.gnu.org/licenses/gpl.html
+ ******************************************************************************/
+package com.xperia64.timidityae.gui.dialogs;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.appcompat.app.AlertDialog;
+import androidx.core.view.ViewCompat;
+
+import com.google.android.material.color.MaterialColors;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.xperia64.timidityae.JNIHandler;
+import com.xperia64.timidityae.R;
+import com.xperia64.timidityae.synth.EngineManager;
+import com.xperia64.timidityae.util.AppBroadcast;
+import com.xperia64.timidityae.util.Constants;
+import com.xperia64.timidityae.util.DefaultSoundfontInstaller;
+import com.xperia64.timidityae.util.Globals;
+import com.xperia64.timidityae.util.ObjectSerializer;
+import com.xperia64.timidityae.util.SettingsStorage;
+import com.xperia64.timidityae.util.SoundfontCatalog;
+import com.xperia64.timidityae.util.SoundfontVault;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Quick real-time .cfg / .sf2 / .sf3 switcher accessible directly from the player top bar.
+ *
+ * <p>Preserves the user's configured SoundFont list by commenting out non-selected entries
+ * with {@code '#'} rather than erasing them, enables the chosen entry, updates
+ * {@link SettingsStorage}, and triggers a seamless live engine reload that keeps the
+ * current playback position, play/pause state, and per-song channel overrides.</p>
+ */
+public final class QuickSoundfontPickerDialog {
+
+    private static final int FILTER_ALL = 0;
+    private static final int FILTER_CFG = 1;
+    private static final int FILTER_SF2 = 2;
+
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "quick-sf-picker-io");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private QuickSoundfontPickerDialog() {}
+
+    public static AlertDialog show(final Context context, final Runnable onManageSoundfonts) {
+        if (context == null) return null;
+        if (JNIHandler.isExportingWav()) {
+            Toast.makeText(context, R.string.sf_quick_export_busy, Toast.LENGTH_SHORT).show();
+            return null;
+        }
+
+        final Context appCtx = context.getApplicationContext();
+        final Handler main = new Handler(Looper.getMainLooper());
+        final boolean isFluid = EngineManager.ID_FLUIDSYNTH.equals(EngineManager.active(appCtx).id());
+        final String engineName = EngineManager.active(appCtx).displayName();
+        final String activeSummary = SoundfontVault.activeSummary(appCtx);
+        final float dp = context.getResources().getDisplayMetrics().density;
+        final boolean isLand = context.getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int padH = Math.round(16 * dp);
+        root.setPadding(padH, Math.round((isLand ? 4 : 8) * dp), padH, Math.round(4 * dp));
+
+        final int defaultSurfaceColor = MaterialColors.getColor(
+                root, com.google.android.material.R.attr.colorSurfaceVariant, 0xff2a3b4a);
+        final int defaultTextColor = MaterialColors.getColor(
+                root, com.google.android.material.R.attr.colorOnSurface, Color.WHITE);
+        final int secondaryTextColor = MaterialColors.getColor(
+                root, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xff9fb2c2);
+        final int primaryContainer = MaterialColors.getColor(
+                root, com.google.android.material.R.attr.colorPrimaryContainer, 0xff1e4d5c);
+        final int onPrimaryContainer = MaterialColors.getColor(
+                root, com.google.android.material.R.attr.colorOnPrimaryContainer, Color.WHITE);
+
+        // Current engine + active SoundFont header
+        TextView currentTv = new TextView(context);
+        currentTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        currentTv.setTextColor(secondaryTextColor);
+        currentTv.setSingleLine(true);
+        currentTv.setEllipsize(TextUtils.TruncateAt.END);
+        currentTv.setText(context.getString(R.string.sf_quick_current, engineName,
+                activeSummary.isEmpty() ? "-" : activeSummary));
+        root.addView(currentTv);
+
+        if (SettingsStorage.manualConfig) {
+            TextView manualTv = new TextView(context);
+            manualTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            manualTv.setTextColor(0xffeab34b);
+            manualTv.setPadding(0, Math.round(4 * dp), 0, 0);
+            manualTv.setText(R.string.sf_quick_manual_note);
+            root.addView(manualTv);
+        }
+
+        if (JNIHandler.hasAnyChannelOverride()) {
+            TextView ovTv = new TextView(context);
+            ovTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            ovTv.setTextColor(0xff6ef0e0);
+            ovTv.setPadding(0, Math.round(3 * dp), 0, 0);
+            ovTv.setText(R.string.sf_quick_overrides_note);
+            root.addView(ovTv);
+        }
+
+        // Filter chip row: All / CFG / SF2
+        HorizontalScrollView filterScroll = new HorizontalScrollView(context);
+        filterScroll.setHorizontalScrollBarEnabled(false);
+        filterScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fLp.topMargin = Math.round(8 * dp);
+        filterScroll.setLayoutParams(fLp);
+        final LinearLayout filterRow = new LinearLayout(context);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setGravity(Gravity.CENTER_VERTICAL);
+        filterScroll.addView(filterRow);
+        root.addView(filterScroll);
+
+        // Status text (scanning / empty)
+        final TextView statusTv = new TextView(context);
+        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        statusTv.setTextColor(secondaryTextColor);
+        statusTv.setGravity(Gravity.CENTER);
+        statusTv.setPadding(0, Math.round(14 * dp), 0, Math.round(14 * dp));
+        statusTv.setText(R.string.sf_quick_scanning);
+        root.addView(statusTv);
+
+        // Selectable source list (adapts height cleanly on compact landscape screens)
+        final ListView listView = new ListView(context);
+        int listHeightPx = isLand
+                ? Math.max(Math.round(140 * dp), Math.min(Math.round(210 * dp),
+                        Math.round(context.getResources().getDisplayMetrics().heightPixels * 0.44f)))
+                : Math.round(300 * dp);
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listHeightPx);
+        listLp.topMargin = Math.round((isLand ? 6 : 8) * dp);
+        listView.setLayoutParams(listLp);
+        listView.setBackgroundResource(R.drawable.bg_studio_card);
+        listView.setDividerHeight(Math.max(1, Math.round(0.5f * dp)));
+        listView.setScrollbarFadingEnabled(!isLand);
+        listView.setVisibility(View.GONE);
+        root.addView(listView);
+
+        final int[] activeFilter = {FILTER_ALL};
+        final boolean[] dismissed = {false};
+        final boolean[] loaded = {false};
+        final List<SoundfontCatalog.SourceItem> allItems = new ArrayList<>();
+        final List<SoundfontCatalog.SourceItem> visibleItems = new ArrayList<>();
+        final String singleActiveKey = resolveSingleActiveKey(appCtx);
+
+        final SourceAdapter adapter = new SourceAdapter(
+                context, visibleItems, singleActiveKey,
+                primaryContainer, onPrimaryContainer, defaultTextColor, secondaryTextColor);
+        listView.setAdapter(adapter);
+
+        final Runnable applyFilter = () -> {
+            visibleItems.clear();
+            for (SoundfontCatalog.SourceItem item : allItems) {
+                if (activeFilter[0] == FILTER_CFG && !item.isCfg) continue;
+                if (activeFilter[0] == FILTER_SF2 && item.isCfg) continue;
+                visibleItems.add(item);
+            }
+            adapter.notifyDataSetChanged();
+            if (!loaded[0]) {
+                statusTv.setText(R.string.sf_quick_scanning);
+                statusTv.setVisibility(View.VISIBLE);
+                listView.setVisibility(View.GONE);
+            } else if (visibleItems.isEmpty()) {
+                statusTv.setText(R.string.sf_quick_empty);
+                statusTv.setVisibility(View.VISIBLE);
+                listView.setVisibility(View.GONE);
+            } else {
+                statusTv.setVisibility(View.GONE);
+                listView.setVisibility(View.VISIBLE);
+            }
+        };
+
+        final Runnable[] rebuildFiltersRef = new Runnable[1];
+        rebuildFiltersRef[0] = () -> {
+            filterRow.removeAllViews();
+            addChip(context, filterRow, dp, context.getString(R.string.sf_quick_filter_all),
+                    activeFilter[0] == FILTER_ALL, primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
+                    () -> { activeFilter[0] = FILTER_ALL; rebuildFiltersRef[0].run(); applyFilter.run(); });
+            addChip(context, filterRow, dp, context.getString(R.string.sf_quick_filter_cfg),
+                    activeFilter[0] == FILTER_CFG, primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
+                    () -> { activeFilter[0] = FILTER_CFG; rebuildFiltersRef[0].run(); applyFilter.run(); });
+            addChip(context, filterRow, dp, context.getString(R.string.sf_quick_filter_sf2),
+                    activeFilter[0] == FILTER_SF2, primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
+                    () -> { activeFilter[0] = FILTER_SF2; rebuildFiltersRef[0].run(); applyFilter.run(); });
+        };
+        rebuildFiltersRef[0].run();
+
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context)
+                .setTitle(R.string.sf_quick_title)
+                .setView(root)
+                .setNegativeButton(android.R.string.cancel, null);
+        if (onManageSoundfonts != null) {
+            builder.setNeutralButton(R.string.sf_quick_manage, (d, which) -> onManageSoundfonts.run());
+        }
+        final AlertDialog dialog = builder.create();
+        dialog.setOnDismissListener(d -> dismissed[0] = true);
+
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= visibleItems.size()) return;
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            if (JNIHandler.isExportingWav()) {
+                Toast.makeText(context, R.string.sf_quick_export_busy, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            final SoundfontCatalog.SourceItem chosen = visibleItems.get(position);
+            // No-op if already the sole active SoundFont in managed mode
+            if (!SettingsStorage.manualConfig && singleActiveKey != null
+                    && singleActiveKey.equals(normalizeKey(chosen.ref))) {
+                dialog.dismiss();
+                return;
+            }
+            dialog.dismiss();
+            applyQuickSelectionAsync(appCtx, chosen);
+        });
+
+        dialog.show();
+        if (isLand && dialog.getWindow() != null) {
+            android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+            int targetW = Math.min(Math.round(dm.widthPixels * 0.88f), Math.round(600 * dp));
+            dialog.getWindow().setLayout(targetW, android.view.WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+
+        // Async load of SoundFont manager list (falls back to library/built-in only if manager list is empty)
+        WORKER.execute(() -> {
+            List<SoundfontCatalog.SourceItem> configured = SoundfontCatalog.listConfiguredSources(appCtx, isFluid);
+            List<SoundfontCatalog.SourceItem> list;
+            if (!configured.isEmpty()) {
+                list = new ArrayList<>(configured);
+            } else {
+                list = new ArrayList<>(SoundfontCatalog.discoverSources(appCtx, isFluid));
+                // Ensure built-in TimGM6mb.sf2 is offered as a reliable fallback when list is empty
+                File builtIn = DefaultSoundfontInstaller.getDefaultSoundfontFile(appCtx.getFilesDir());
+                String builtInKey = normalizeKey(builtIn.getAbsolutePath());
+                boolean hasBuiltIn = false;
+                for (SoundfontCatalog.SourceItem item : list) {
+                    if (builtInKey.equals(normalizeKey(item.ref))
+                            || DefaultSoundfontInstaller.DEFAULT_SOUNDFONT_FILENAME.equalsIgnoreCase(item.displayName)) {
+                        hasBuiltIn = true;
+                        break;
+                    }
+                }
+                if (!hasBuiltIn) {
+                    list.add(new SoundfontCatalog.SourceItem(
+                            builtIn.getAbsolutePath(),
+                            DefaultSoundfontInstaller.DEFAULT_SOUNDFONT_FILENAME,
+                            false, false, false, builtIn.isFile() ? builtIn.length() : -1L));
+                }
+            }
+            main.post(() -> {
+                if (dismissed[0]) return;
+                allItems.clear();
+                allItems.addAll(list);
+                loaded[0] = true;
+                applyFilter.run();
+            });
+        });
+
+        return dialog;
+    }
+
+    /**
+     * Pure-Java helper that activates {@code selectedRef} while preserving all other
+     * configured SoundFonts as {@code '#'} commented-out entries.
+     */
+    public static ArrayList<String> buildSingleActiveList(List<String> current, String selectedRef) {
+        ArrayList<String> out = new ArrayList<>();
+        if (selectedRef == null || selectedRef.trim().isEmpty()) {
+            if (current != null) out.addAll(current);
+            return out;
+        }
+        String targetTrim = selectedRef.trim();
+        String targetKey = normalizeKey(targetTrim);
+        String targetBase = extractFileName(targetTrim);
+        boolean targetIsContent = targetTrim.startsWith("content://");
+        boolean matched = false;
+        if (current != null) {
+            for (String raw : current) {
+                if (raw == null) continue;
+                String trimmed = raw.trim();
+                if (trimmed.isEmpty()) continue;
+                boolean disabled = trimmed.startsWith("#");
+                String clean = disabled ? trimmed.substring(1).trim() : trimmed;
+                if (clean.isEmpty()) continue;
+                boolean same = targetKey.equals(normalizeKey(clean));
+                if (same) {
+                    if (!matched) {
+                        out.add(clean);
+                        matched = true;
+                    }
+                } else {
+                    out.add("#" + clean);
+                }
+            }
+        }
+        if (!matched) {
+            // Append at end so existing SoundFont manager ordering never shifts unexpectedly
+            out.add(selectedRef.trim());
+        }
+        return out;
+    }
+
+    private static String extractFileName(String ref) {
+        if (ref == null || ref.isEmpty()) return "";
+        String decoded = ref;
+        try {
+            String d = android.net.Uri.decode(ref);
+            if (d != null && !d.isEmpty()) decoded = d;
+        } catch (Throwable ignored) {}
+        int slash = Math.max(decoded.lastIndexOf('/'), decoded.lastIndexOf('\\'));
+        int colon = decoded.lastIndexOf(':');
+        int cut = Math.max(slash, colon);
+        String name = (cut >= 0 && cut + 1 < decoded.length()) ? decoded.substring(cut + 1) : decoded;
+        return name.trim();
+    }
+
+    private static void applyQuickSelectionAsync(final Context appCtx, final SoundfontCatalog.SourceItem chosen) {
+        WORKER.execute(() -> {
+            try {
+                // Install built-in TimGM6mb.sf2 if the user picked it before extraction
+                File builtIn = DefaultSoundfontInstaller.getDefaultSoundfontFile(appCtx.getFilesDir());
+                if (normalizeKey(builtIn.getAbsolutePath()).equals(normalizeKey(chosen.ref)) && !builtIn.isFile()) {
+                    DefaultSoundfontInstaller.install(appCtx.getFilesDir(), appCtx.getAssets()::open);
+                }
+                SharedPreferences prefs = SettingsStorage.prefs(appCtx);
+                String prevRawSf = prefs.getString(Constants.sett_soundfonts, null);
+                boolean prevManual = prefs.getBoolean(Constants.sett_man_config, false);
+
+                List<String> currentList = SettingsStorage.getSoundfontList(appCtx);
+                ArrayList<String> updatedList = buildSingleActiveList(currentList, chosen.ref);
+                String serialized;
+                try {
+                    serialized = ObjectSerializer.serialize(updatedList);
+                } catch (IOException e) {
+                    return;
+                }
+                prefs.edit()
+                        .putString(Constants.sett_soundfonts, serialized)
+                        .putBoolean(Constants.sett_man_config, false)
+                        .commit();
+                SettingsStorage.manualConfig = false;
+
+                Intent reload = new Intent(Constants.msrv_rec);
+                reload.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_reload_libs);
+                if (prevRawSf != null) {
+                    reload.putExtra(Constants.msrv_prev_soundfonts, prevRawSf);
+                }
+                reload.putExtra(Constants.msrv_prev_manual_cfg, prevManual);
+                reload.putExtra(Constants.msrv_soundfont_label, chosen.displayName);
+                AppBroadcast.send(appCtx, reload);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private static String resolveSingleActiveKey(Context appCtx) {
+        if (SettingsStorage.manualConfig) return null;
+        List<String> configured = SettingsStorage.getSoundfontList(appCtx);
+        String sole = null;
+        for (String raw : configured) {
+            if (raw == null) continue;
+            String trimmed = raw.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            if (sole != null) return null; // multiple active SoundFonts stacked
+            sole = normalizeKey(trimmed);
+        }
+        return sole;
+    }
+
+    private static String normalizeKey(String ref) {
+        if (ref == null) return "";
+        if (ref.startsWith("content://")) return ref;
+        try {
+            return new File(ref).getCanonicalPath();
+        } catch (Exception e) {
+            return ref;
+        }
+    }
+
+    private static void addChip(Context context, LinearLayout row, float dp, String label, boolean selected,
+                                int primaryContainer, int onPrimaryContainer, int surfaceColor, int textColor,
+                                Runnable onClick) {
+        TextView chip = new TextView(context);
+        chip.setText(label);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        chip.setGravity(Gravity.CENTER);
+        chip.setSingleLine(true);
+        chip.setBackgroundResource(R.drawable.bg_studio_chip);
+        chip.setPadding(Math.round(12 * dp), 0, Math.round(12 * dp), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, Math.round(30 * dp));
+        lp.setMarginEnd(Math.round(6 * dp));
+        chip.setLayoutParams(lp);
+        chip.setSelected(selected);
+        ViewCompat.setBackgroundTintList(chip, ColorStateList.valueOf(selected ? primaryContainer : surfaceColor));
+        chip.setTextColor(selected ? onPrimaryContainer : textColor);
+        chip.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            onClick.run();
+        });
+        row.addView(chip);
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes <= 0) return "";
+        if (bytes >= 1024L * 1024L) {
+            return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+        }
+        return String.format(Locale.US, "%d KB", Math.max(1L, bytes / 1024L));
+    }
+
+    private static final class SourceAdapter extends BaseAdapter {
+        private final Context context;
+        private final List<SoundfontCatalog.SourceItem> items;
+        private final String singleActiveKey;
+        private final int highlightBg;
+        private final int highlightFg;
+        private final int normalFg;
+        private final int subFg;
+        private final float dp;
+
+        SourceAdapter(Context context, List<SoundfontCatalog.SourceItem> items, String singleActiveKey,
+                      int highlightBg, int highlightFg, int normalFg, int subFg) {
+            this.context = context;
+            this.items = items;
+            this.singleActiveKey = singleActiveKey;
+            this.highlightBg = highlightBg;
+            this.highlightFg = highlightFg;
+            this.normalFg = normalFg;
+            this.subFg = subFg;
+            this.dp = context.getResources().getDisplayMetrics().density;
+        }
+
+        @Override public int getCount() { return items.size(); }
+        @Override public SoundfontCatalog.SourceItem getItem(int position) { return items.get(position); }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            LinearLayout row;
+            TextView titleTv;
+            TextView subTv;
+            TextView badgeTv;
+            if (convertView instanceof LinearLayout && convertView.getTag() instanceof TextView[]) {
+                row = (LinearLayout) convertView;
+                TextView[] holder = (TextView[]) convertView.getTag();
+                titleTv = holder[0];
+                subTv = holder[1];
+                badgeTv = holder[2];
+            } else {
+                row = new LinearLayout(context);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(Math.round(12 * dp), Math.round(9 * dp), Math.round(12 * dp), Math.round(9 * dp));
+
+                LinearLayout col = new LinearLayout(context);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                titleTv = new TextView(context);
+                titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                titleTv.setSingleLine(true);
+                titleTv.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(titleTv);
+
+                subTv = new TextView(context);
+                subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                subTv.setSingleLine(true);
+                subTv.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(subTv);
+
+                badgeTv = new TextView(context);
+                badgeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                badgeTv.setTypeface(Typeface.DEFAULT_BOLD);
+                badgeTv.setPadding(Math.round(8 * dp), 0, 0, 0);
+
+                row.addView(col);
+                row.addView(badgeTv);
+                row.setTag(new TextView[]{titleTv, subTv, badgeTv});
+            }
+
+            SoundfontCatalog.SourceItem item = items.get(position);
+            boolean isSoleActive = singleActiveKey != null && singleActiveKey.equals(normalizeKey(item.ref));
+            boolean isBuiltIn = DefaultSoundfontInstaller.DEFAULT_SOUNDFONT_FILENAME.equalsIgnoreCase(item.displayName);
+
+            row.setBackgroundColor(isSoleActive ? highlightBg : Color.TRANSPARENT);
+            titleTv.setText(item.displayName);
+            titleTv.setTextColor(isSoleActive ? highlightFg : normalFg);
+            titleTv.setTypeface(isSoleActive ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+
+            String kind = item.isCfg ? "CFG" : (item.isSf3 ? "SF3" : "SF2");
+            String size = formatSize(item.sizeHint);
+            StringBuilder sub = new StringBuilder(kind);
+            if (isBuiltIn) {
+                sub.append(" · ").append(context.getString(R.string.sf_quick_builtin_badge));
+            }
+            if (!size.isEmpty()) {
+                sub.append(" · ").append(size);
+            }
+            subTv.setText(sub.toString());
+            subTv.setTextColor(isSoleActive ? highlightFg : subFg);
+
+            if (isSoleActive) {
+                badgeTv.setText("✓ " + context.getString(R.string.sf_quick_active_badge));
+                badgeTv.setTextColor(0xff6ef0e0);
+                badgeTv.setVisibility(View.VISIBLE);
+            } else if (item.activeInConfig) {
+                badgeTv.setText("●");
+                badgeTv.setTextColor(0xff6ef0e0);
+                badgeTv.setVisibility(View.VISIBLE);
+            } else {
+                badgeTv.setVisibility(View.GONE);
+            }
+            return row;
+        }
+    }
+}

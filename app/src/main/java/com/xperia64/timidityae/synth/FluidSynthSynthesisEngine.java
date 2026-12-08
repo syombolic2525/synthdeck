@@ -20,14 +20,12 @@ import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.SettingsStorage;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -48,12 +46,16 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	private static final double MAX_TAIL_SECONDS = 4.0;
 	private static final int MAX_CFG_DEPTH = 8;
 
-	private final Object lock = new Object();
+	private final Object lifecycleLock = new Object();
+	private final Object nativeCallLock = new Object();
+	private int activeNativeCalls = 0;
 
 	private volatile long handle;
 	private volatile int sampleRate = 44100;
 	private volatile boolean stopping;
 	private volatile boolean liveMidiActive;
+	private volatile boolean livePumpRunning;
+	private volatile int seekEpoch;
 	private Thread liveAudioThread;
 
 	private GusToneMap toneMap = GusToneMap.parse(null);
@@ -63,12 +65,44 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	private volatile int division = 480;
 	private volatile int baseBpm = 120;
 	private volatile double tempoFactor = 1.0;
+	private volatile double prevTempoFactor = 1.0;
+	private static final class TempoSegment {
+		final long switchFrame;
+		final double factor;
+		final long songMs;
+		TempoSegment(long switchFrame, double factor, long songMs) {
+			this.switchFrame = switchFrame;
+			this.factor = factor;
+			this.songMs = songMs;
+		}
+	}
+	private final java.util.ArrayList<TempoSegment> tempoSegments = new java.util.ArrayList<>();
+	private volatile long renderedFramesSinceFlush = 0L;
 	private volatile int transpose;
+	private volatile long anchorSongMs = 0L;
+	private volatile long anchorPlayedFrames = 0L;
 
 	private final int[] channelVolume = new int[16];
 
 	public FluidSynthSynthesisEngine() {
 		for (int i = 0; i < channelVolume.length; i++) channelVolume[i] = 100;
+	}
+
+	private long acquireHandle() {
+		synchronized (nativeCallLock) {
+			long h = handle;
+			if (h != 0) {
+				activeNativeCalls++;
+			}
+			return h;
+		}
+	}
+
+	private void releaseHandle() {
+		synchronized (nativeCallLock) {
+			if (activeNativeCalls > 0) activeNativeCalls--;
+			if (activeNativeCalls == 0) nativeCallLock.notifyAll();
+		}
 	}
 
 	@Override
@@ -112,44 +146,79 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	public int init(String path, String file, int mono, int resamp, int buffer, int rate,
 					boolean preserveSilence, boolean reloading, boolean freeInsts,
 					int verbosity, int volume) {
-		if (!isAvailable()) return -1;
-		stopLiveAudioPump();
-		release();
-		sampleRate = rate > 0 ? rate : 44100;
-		toneMap = loadToneMap(path, file);
-		int gainPermille = volumeToGainPermille(volume > 0 ? volume : SettingsStorage.volume);
-		long created;
-		synchronized (lock) {
+		synchronized (lifecycleLock) {
+			if (!isAvailable()) return -1;
+			stopLiveAudioPump();
+			release();
+			sampleRate = rate > 0 ? rate : 44100;
+			toneMap = loadToneMap(path, file);
+			int gainPermille = (volume == 0) ? 0
+					: volumeToGainPermille(volume > 0 ? volume : SettingsStorage.volume);
+			long created;
+			int fonts;
 			created = FluidSynthJNI.nativeCreate(sampleRate, gainPermille, toneMap.isMapped() ? 0 : 1);
-			handle = created;
+			if (created == 0) {
+				Log.e(TAG, "nativeCreate failed (rate " + sampleRate + ")");
+				return -1;
+			}
+			applyDspSettings(created);
+			synchronized (loadedSfontIds) { loadedSfontIds.clear(); }
+			Map<String, Integer> sfontIds = new HashMap<>();
+			fonts = loadSoundfonts(created, path, file, sfontIds);
+			synchronized (loadedSfontIds) { loadedSfontIds.putAll(sfontIds); }
+			if (fonts <= 0) {
+				FluidSynthJNI.nativePlayerClose(created);
+				FluidSynthJNI.nativeDelete(created);
+				return -1;
+			}
+			FluidSynthJNI.nativeSetGusMap(created, toneMap.melodicTable(sfontIds), toneMap.drumTable(sfontIds));
+			// Publish handle only after SoundFont/DSP/GUS initialization completes so concurrent release() cannot UAF.
+			synchronized (nativeCallLock) {
+				handle = created;
+			}
+			Log.i(TAG, "init: rate " + sampleRate + ", gain " + gainPermille + "‰, " + fonts
+					+ " soundfont(s), refAmp " + toneMap.maxAmp() + ", fluid " + FluidSynthJNI.nativeVersion());
+			if (liveMidiActive && !JNIHandler.isActive()) {
+				startLiveAudioPump();
+			}
+			return 0;
 		}
-		if (created == 0) {
-			Log.e(TAG, "nativeCreate failed (rate " + sampleRate + ")");
-			return -1;
-		}
-		applyDspSettings(created);
-		FluidSynthJNI.nativeSetGusMap(created, toneMap.melodicTable(), toneMap.drumTable());
-		int fonts = loadSoundfonts(created, path, file);
-		Log.i(TAG, "init: rate " + sampleRate + ", gain " + gainPermille + "‰, " + fonts
-				+ " soundfont(s), fluid " + FluidSynthJNI.nativeVersion());
-		if (fonts > 0 && liveMidiActive) {
-			startLiveAudioPump();
-		}
-		return fonts > 0 ? 0 : -1;
 	}
 
 	private void applyDspSettings(long h) {
 		int poly = SettingsStorage.polyphony > 0 ? SettingsStorage.polyphony : 256;
 		int revOn = SettingsStorage.reverb != 0 ? 1 : 0;
-		int revPermille = SettingsStorage.reverbLevel >= 0
+		// 0 means "engine default" in SettingsStorage / TiMidity++ presets, not muted reverb/chorus.
+		int revPermille = SettingsStorage.reverbLevel > 0
 				? (int) Math.round(SettingsStorage.reverbLevel / 127.0 * 750.0)
 				: 450;
 		int choOn = SettingsStorage.chorus != 0 ? 1 : 0;
-		int choPermille = SettingsStorage.chorusLevel >= 0
+		int choPermille = SettingsStorage.chorusLevel > 0
 				? (int) Math.round(SettingsStorage.chorusLevel / 127.0 * 1500.0)
 				: 800;
 		FluidSynthJNI.nativeConfigureDsp(h, poly, revOn, revPermille, choOn, choPermille);
 		JNIHandler.updateMaxVoice(poly);
+	}
+
+	private final Map<String, Integer> loadedSfontIds = new HashMap<>();
+
+	private int ensureOverrideSoundfontLoaded(long h, String sfPath) {
+		if (sfPath == null || sfPath.isEmpty()) return -1;
+		String canon = sfPath;
+		try { canon = new File(sfPath).getCanonicalPath(); } catch (Exception ignored) {}
+		synchronized (loadedSfontIds) {
+			Integer id = loadedSfontIds.get(sfPath);
+			if (id == null) id = loadedSfontIds.get(canon);
+			if (id != null && id > 0) return id;
+		}
+		int loaded = FluidSynthJNI.nativeLoadOverrideSoundfont(h, sfPath);
+		if (loaded > 0) {
+			synchronized (loadedSfontIds) {
+				loadedSfontIds.put(sfPath, loaded);
+				loadedSfontIds.put(canon, loaded);
+			}
+		}
+		return loaded;
 	}
 
 	private static GusToneMap loadToneMap(String dir, String cfgName) {
@@ -157,14 +226,13 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 		return GusToneMap.parse(entry);
 	}
 
-	private int loadSoundfonts(long h, String dir, String cfgName) {
+	private int loadSoundfonts(long h, String dir, String cfgName, Map<String, Integer> sfontIds) {
 		List<String> fonts = new ArrayList<>();
-		Set<String> unique = new LinkedHashSet<>();
+		Set<String> seenFonts = new HashSet<>();
 		Set<String> seenCfgs = new HashSet<>();
 		List<File> searchDirs = new ArrayList<>();
 		File entry = new File(dir == null ? "" : dir, cfgName == null ? "timidity.cfg" : cfgName);
-		collectFonts(entry, unique, seenCfgs, searchDirs, 0);
-		fonts.addAll(unique);
+		collectFonts(entry, fonts, seenFonts, seenCfgs, searchDirs, 0);
 
 		int accepted = 0;
 		int total = fonts.size();
@@ -176,6 +244,13 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 			int id = FluidSynthJNI.nativeLoadSoundfont(h, font, reset);
 			if (id >= 0) {
 				accepted++;
+				if (sfontIds != null) {
+					sfontIds.put(font, id);
+					try {
+						sfontIds.put(new File(font).getCanonicalPath(), id);
+					} catch (Exception ignored) {
+					}
+				}
 			} else {
 				Log.w(TAG, "FluidSynth rejected soundfont " + font);
 			}
@@ -186,187 +261,218 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 		return accepted;
 	}
 
-	private void collectFonts(File cfg, Set<String> out, Set<String> seenCfgs,
+	private void collectFonts(File cfg, List<String> out, Set<String> seenFonts, Set<String> seenCfgs,
 							  List<File> searchDirs, int depth) {
 		if (cfg == null || depth > MAX_CFG_DEPTH || !cfg.isFile()) return;
-		String canon;
-		try {
-			canon = cfg.getCanonicalPath();
-		} catch (Exception e) {
-			canon = cfg.getAbsolutePath();
-		}
-		if (!seenCfgs.add(canon)) return;
+		if (!seenCfgs.add(GusToneMap.canonicalKey(cfg))) return;
 
-		String text = readText(cfg);
+		String text = GusToneMap.readCfgText(cfg);
 		if (text == null) return;
 		File base = cfg.getParentFile();
+		File canonicalBase = GusToneMap.canonicalParent(cfg);
 		for (String raw : text.split("\r?\n")) {
-			String line = raw;
-			int hash = line.indexOf('#');
-			if (hash >= 0) line = line.substring(0, hash);
-			String[] tok = tokenize(line);
+			if (GusToneMap.stripExtensionPrefix(raw) != null) continue;
+			String line = GusToneMap.stripComment(raw);
+			String[] tok = GusToneMap.tokenize(line);
 			if (tok.length < 2) continue;
 			if ("dir".equals(tok[0])) {
-				File d = resolve(base, tok[1], searchDirs);
-				if (d != null && d.isDirectory()) searchDirs.add(d);
+				for (int i = 1; i < tok.length; i++) {
+					File d = GusToneMap.resolveCfgDir(searchDirs, base, canonicalBase, tok[i]);
+					if (d != null && d.isDirectory()) searchDirs.add(0, d);
+				}
 				continue;
 			}
-			int at = isNumber(tok[0]) ? 1 : 0;
-			if (at + 1 >= tok.length) continue;
-			String directive = tok[at];
-			if ("%font".equals(directive) || "soundfont".equals(directive)) {
-				File resolved = resolve(base, tok[at + 1], searchDirs);
-				if (resolved != null) out.add(resolved.getAbsolutePath());
-			} else if ("source".equals(directive) || "trysource".equals(directive)) {
-				collectFonts(resolve(base, tok[at + 1], searchDirs), out, seenCfgs, searchDirs, depth + 1);
-			}
-		}
-	}
-
-	private static File resolve(File base, String name, List<File> searchDirs) {
-		if (name == null || name.isEmpty()) return null;
-		if (name.startsWith("/")) return new File(name);
-		if (base != null) {
-			File f = new File(base, name);
-			if (f.exists()) return f;
-		}
-		if (searchDirs != null) {
-			for (int i = searchDirs.size() - 1; i >= 0; i--) {
-				File f = new File(searchDirs.get(i), name);
-				if (f.exists()) return f;
-			}
-		}
-		return base == null ? new File(name) : new File(base, name);
-	}
-
-	private static boolean isNumber(String s) {
-		if (s.isEmpty()) return false;
-		for (int i = 0; i < s.length(); i++) {
-			if (!Character.isDigit(s.charAt(i))) return false;
-		}
-		return true;
-	}
-
-	private static String[] tokenize(String line) {
-		List<String> out = new ArrayList<>();
-		StringBuilder cur = new StringBuilder();
-		char quote = 0;
-		for (int i = 0; i < line.length(); i++) {
-			char c = line.charAt(i);
-			if (quote != 0) {
-				if (c == quote) quote = 0;
-				else cur.append(c);
-			} else if (c == '"' || c == '\'') {
-				quote = c;
-			} else if (Character.isWhitespace(c)) {
-				if (cur.length() > 0) {
-					out.add(cur.toString());
-					cur.setLength(0);
+			if ("source".equals(tok[0]) || "trysource".equals(tok[0])) {
+				for (int i = 1; i < tok.length; i++) {
+					File sub = GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[i]);
+					collectFonts(sub, out, seenFonts, seenCfgs, searchDirs, depth + 1);
 				}
-			} else {
-				cur.append(c);
+				continue;
+			}
+			if ("soundfont".equals(tok[0]) || "%font".equals(tok[0])) {
+				addUniqueFont(GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[1]), out, seenFonts);
+				continue;
+			}
+			if (GusToneMap.isNumber(tok[0]) && tok.length >= 3 && "%font".equals(tok[1])) {
+				addUniqueFont(GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[2]), out, seenFonts);
+				continue;
+			}
+			if ("bank".equals(tok[0]) || "drumset".equals(tok[0])) {
+				int argIdx = 1;
+				if (argIdx < tok.length && !GusToneMap.isNumber(tok[argIdx])) argIdx++;
+				if (argIdx + 3 < tok.length && GusToneMap.isNumber(tok[argIdx])
+						&& GusToneMap.isNumber(tok[argIdx + 1]) && "%font".equals(tok[argIdx + 2])) {
+					addUniqueFont(GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[argIdx + 3]),
+							out, seenFonts);
+				}
 			}
 		}
-		if (cur.length() > 0) out.add(cur.toString());
-		return out.toArray(new String[0]);
 	}
 
-	private static String readText(File f) {
-		InputStream in = null;
-		try {
-			in = new FileInputStream(f);
-			ByteArrayOutputStream bos = new ByteArrayOutputStream();
-			byte[] buf = new byte[8192];
-			int n;
-			while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-			return com.xperia64.timidityae.util.TextDecoder.decode(bos.toByteArray(), 0, bos.size());
-		} catch (Exception e) {
-			Log.w(TAG, "cannot read " + f, e);
-			return null;
-		} finally {
-			try {
-				if (in != null) in.close();
-			} catch (Exception ignored) {
-			}
+	private static void addUniqueFont(File resolved, List<String> out, Set<String> seenFonts) {
+		if (resolved == null) return;
+		String canon = GusToneMap.canonicalKey(resolved);
+		if (seenFonts.add(canon)) {
+			out.add(canon);
 		}
 	}
 
 	@Override
 	public int play(String song) {
-		long h = handle;
+		if (JNIHandler.state == JNIHandler.PlaybackState.STATE_REQSTOP) return 0;
+		stopping = false;
+		long h = acquireHandle();
 		if (h == 0) {
 			Log.e(TAG, "play() before a successful init()");
 			return -1;
 		}
 		stopLiveAudioPump();
-		if (FluidSynthJNI.nativePlayerOpen(h, song, 0) != 0) {
-			Log.e(TAG, "cannot open " + song);
-			return -1;
+		try {
+			if (FluidSynthJNI.nativePlayerOpen(h, song, 0) != 0) {
+				Log.e(TAG, "cannot open " + song);
+				return -1;
+			}
+			if (FluidSynthJNI.nativePlayerStart(h) != 0) {
+				Log.e(TAG, "player refused to start for " + song);
+				FluidSynthJNI.nativePlayerClose(h);
+				return -1;
+			}
+			totalTicks = 0;
+			bpm = 120;
+			baseBpm = 120;
+			division = 480;
+			tempoFactor = 1.0;
+			prevTempoFactor = 1.0;
+			synchronized (tempoSegments) { tempoSegments.clear(); }
+			renderedFramesSinceFlush = 0L;
+			transpose = 0;
+			anchorSongMs = 0L;
+			anchorPlayedFrames = 0L;
+			for (int i = 0; i < channelVolume.length; i++) channelVolume[i] = 100;
+			if (stopping) {
+				FluidSynthJNI.nativePlayerClose(h);
+				return 0;
+			}
+		} finally {
+			releaseHandle();
 		}
-		if (FluidSynthJNI.nativePlayerStart(h) != 0) {
-			Log.e(TAG, "player refused to start for " + song);
-			return -1;
-		}
-		totalTicks = 0;
-		bpm = 120;
-		baseBpm = 120;
-		division = 480;
-		tempoFactor = 1.0;
-		transpose = 0;
-		for (int i = 0; i < channelVolume.length; i++) channelVolume[i] = 100;
-		JNIHandler.initSeekBar(1);
-		stopping = false;
-		renderLoop(h);
-		if (liveMidiActive && handle != 0) {
-			startLiveAudioPump();
+		try {
+			renderLoop(h);
+		} finally {
+			long closeH = acquireHandle();
+			if (closeH != 0) {
+				try {
+					if (closeH == h) FluidSynthJNI.nativePlayerClose(closeH);
+				} finally {
+					releaseHandle();
+				}
+			}
 		}
 		return 0;
 	}
 
 	private void renderLoop(long h) {
 		short[] block = new short[BLOCK_FRAMES * 2];
+		int[] stProgs = new int[16];
+		int[] stBanks = new int[16];
+		int[] stVols = new int[16];
+		int[] stDrums = new int[16];
 		int maxTailBlocks = Math.max(24, (int) Math.ceil(MAX_TAIL_SECONDS * sampleRate / BLOCK_FRAMES));
 		int quietBlocks = 0;
 		int tailBlocks = 0;
 		int pollCounter = 0;
 
 		while (!stopping && handle == h) {
-			if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
-				sleep(20);
+			JNIHandler.PlaybackState st = JNIHandler.state;
+			if (!JNIHandler.isReadyToRenderSong()
+					|| st == JNIHandler.PlaybackState.STATE_PAUSED
+					|| st == JNIHandler.PlaybackState.STATE_SEEKING) {
+				sleep(15);
 				continue;
 			}
-			int frames = FluidSynthJNI.nativeRender(h, block, BLOCK_FRAMES);
-			if (frames <= 0) {
-				Log.e(TAG, "render failed, stopping");
+			int se = seekEpoch;
+			int ce = JNIHandler.getPlaybackClockEpoch();
+			int frames;
+			int total = 0;
+			int b = 0;
+			int d = 0;
+			int status;
+			int activeVoices = 0;
+			int curTick = 0;
+
+			long acquired = acquireHandle();
+			if (acquired == 0 || acquired != h) {
+				if (acquired != 0) releaseHandle();
 				break;
 			}
-			JNIHandler.outputS16(block, frames);
-
-			if (totalTicks == 0) {
-				int total = FluidSynthJNI.nativePlayerTotalTicks(h);
-				if (total > 0) {
-					totalTicks = total;
-					int b = FluidSynthJNI.nativePlayerBpm(h);
-					if (b > 0) {
-						bpm = b;
-						baseBpm = b;
-						JNIHandler.updateTempo(60000000 / b, 100);
-						JNIHandler.updateKey(transpose);
-					}
-					int d = FluidSynthJNI.nativePlayerDivision(h);
-					if (d > 0) division = d;
-					JNIHandler.initSeekBar(Math.max(1, tickToSeconds(totalTicks)));
-					Log.i(TAG, "player: ticks " + totalTicks + ", bpm " + bpm + ", division "
-							+ division + ", length " + tickToSeconds(totalTicks) + " s");
+			try {
+				frames = FluidSynthJNI.nativeRender(h, block, BLOCK_FRAMES);
+				if (frames <= 0) {
+					Log.e(TAG, "render failed, stopping");
+					break;
 				}
+				if (totalTicks == 0) {
+					total = FluidSynthJNI.nativePlayerTotalTicks(h);
+					if (total > 0) {
+						b = FluidSynthJNI.nativePlayerBpm(h);
+						d = FluidSynthJNI.nativePlayerDivision(h);
+					}
+				}
+				status = FluidSynthJNI.nativePlayerStatus(h);
+				if (status == FluidSynthJNI.PLAYER_DONE || status == FluidSynthJNI.PLAYER_STOPPED
+						|| status < 0) {
+					activeVoices = FluidSynthJNI.nativeGetActiveVoiceCount(h);
+				} else {
+					curTick = FluidSynthJNI.nativePlayerCurrentTick(h);
+					if (++pollCounter % 2 == 0) {
+						activeVoices = FluidSynthJNI.nativeGetActiveVoiceCount(h);
+					} else {
+						activeVoices = JNIHandler.voice;
+					}
+					if (pollCounter == 1 || pollCounter % 4 == 0) {
+						FluidSynthJNI.nativeGetChannelState(h, stProgs, stBanks, stVols, stDrums);
+						for (int ch = 0; ch < 16; ch++) {
+							JNIHandler.updateProgramInfo(ch, stProgs[ch]);
+							JNIHandler.updateBankInfo(ch, stBanks[ch]);
+							JNIHandler.updateVolInfo(ch, stVols[ch]);
+							JNIHandler.updateDrumInfo(ch, stDrums[ch]);
+						}
+					}
+				}
+			} finally {
+				releaseHandle();
 			}
 
-			int status = FluidSynthJNI.nativePlayerStatus(h);
+			if (seekEpoch != se || JNIHandler.getPlaybackClockEpoch() != ce) {
+				// Discard pre-seek audio block rendered concurrently with seekTo()/flushTrack().
+				continue;
+			}
+			if (!JNIHandler.isReadyToRenderSong()) {
+				continue;
+			}
+			JNIHandler.outputS16(block, frames);
+			renderedFramesSinceFlush += frames;
+
+			if (totalTicks == 0 && total > 0) {
+				totalTicks = total;
+				if (b > 0) {
+					bpm = b;
+					baseBpm = b;
+					JNIHandler.updateTempo(60000000 / b, 100);
+					JNIHandler.updateKey(transpose);
+				}
+				if (d > 0) division = d;
+				int totalSecs = Math.max(1, tickToSeconds(h, totalTicks));
+				JNIHandler.initSeekBar(totalSecs);
+				JNIHandler.readyForSeek = true;
+				Log.i(TAG, "player: ticks " + totalTicks + ", bpm " + bpm + ", division "
+						+ division + ", length " + totalSecs + " s");
+			}
+
 			if (status == FluidSynthJNI.PLAYER_DONE || status == FluidSynthJNI.PLAYER_STOPPED
 					|| status < 0) {
 				tailBlocks++;
 				int peak = peakAbs(block, frames * 2);
-				int activeVoices = FluidSynthJNI.nativeGetActiveVoiceCount(h);
 				if (activeVoices == 0 && peak <= TAIL_SILENCE_PEAK) {
 					if (++quietBlocks >= 4) break;
 				} else {
@@ -376,13 +482,11 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 			} else {
 				tailBlocks = 0;
 				quietBlocks = 0;
-				int curVoices = (++pollCounter % 2 == 0)
-						? FluidSynthJNI.nativeGetActiveVoiceCount(h) : JNIHandler.voice;
-				JNIHandler.updateSeekBar(tickToSeconds(FluidSynthJNI.nativePlayerCurrentTick(h)), curVoices);
+				JNIHandler.updateSeekBar(tickToSeconds(h, curTick), activeVoices);
 			}
 		}
 		if (totalTicks > 0 && !stopping) {
-			JNIHandler.updateSeekBar(tickToSeconds(totalTicks), 0);
+			JNIHandler.updateSeekBar(tickToSeconds(h, totalTicks), 0);
 		}
 	}
 
@@ -395,12 +499,21 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 		return p;
 	}
 
-	private int tickToSeconds(int ticks) {
-		return (int) (tickToMs(ticks) / 1000L);
+	private int tickToSeconds(long expectedH, int ticks) {
+		return (int) (tickToMs(expectedH, ticks) / 1000L);
 	}
 
-	private long tickToMs(int ticks) {
+	private long tickToMs(long expectedH, int ticks) {
 		if (ticks <= 0) return 0L;
+		long h = acquireHandle();
+		if (h != 0 && h == expectedH) {
+			try {
+				return FluidSynthJNI.nativePlayerTickToMs(h, ticks);
+			} finally {
+				releaseHandle();
+			}
+		}
+		if (h != 0) releaseHandle();
 		int b = bpm > 0 ? bpm : 120;
 		int d = division > 0 ? division : 480;
 		return (long) ticks * 60000L / ((long) b * d);
@@ -408,13 +521,26 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 
 	@Override
 	public long getPlaybackTimeMs() {
-		long h = handle;
-		if (h == 0) return -1L;
-		int ticks = FluidSynthJNI.nativePlayerCurrentTick(h);
-		if (ticks < 0) return -1L;
-		long rawMs = tickToMs(ticks);
-		// Compensate for ~100ms AudioTrack buffer latency so visual hit aligns with speaker.
-		return Math.max(0L, rawMs - 90L);
+		if (handle == 0) return -1L;
+		long played = JNIHandler.getAudioTrackPlayedFrames();
+		int sr = Math.max(8000, sampleRate);
+		synchronized (tempoSegments) {
+			long baseMs = anchorSongMs;
+			long baseFrame = anchorPlayedFrames;
+			double activeFactor = prevTempoFactor;
+			for (int i = 0; i < tempoSegments.size(); i++) {
+				TempoSegment seg = tempoSegments.get(i);
+				if (played < seg.switchFrame) {
+					long df = Math.max(0L, played - baseFrame);
+					return baseMs + Math.round((df * 1000.0 / sr) * activeFactor);
+				}
+				baseMs = seg.songMs;
+				baseFrame = seg.switchFrame;
+				activeFactor = seg.factor;
+			}
+			long df = Math.max(0L, played - baseFrame);
+			return baseMs + Math.round((df * 1000.0 / sr) * activeFactor);
+		}
 	}
 
 	private static void sleep(int ms) {
@@ -428,10 +554,14 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	@Override
 	public void stop() {
 		stopping = true;
-		long h = handle;
+		long h = acquireHandle();
 		if (h != 0) {
-			FluidSynthJNI.nativePlayerStop(h);
-			FluidSynthJNI.nativeAllNotesOff(h, -1);
+			try {
+				FluidSynthJNI.nativePlayerStop(h);
+				FluidSynthJNI.nativeAllNotesOff(h, -1);
+			} finally {
+				releaseHandle();
+			}
 		}
 	}
 
@@ -442,14 +572,31 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 
 	@Override
 	public void seekTo(int time) {
-		long h = handle;
-		if (h == 0 || totalTicks <= 0) return;
-		int duration = Math.max(1, tickToSeconds(totalTicks));
-		int clamped = Math.max(0, Math.min(duration, time));
-		int ticks = (int) ((long) clamped * totalTicks / duration);
-		FluidSynthJNI.nativePlayerSeek(h, ticks);
-		JNIHandler.flushTrack();
-		JNIHandler.updateSeekBar(tickToSeconds(ticks), FluidSynthJNI.nativeGetActiveVoiceCount(h));
+		long h = acquireHandle();
+		if (h == 0 || totalTicks <= 0) {
+			if (h != 0) releaseHandle();
+			return;
+		}
+		try {
+			seekEpoch++;
+			int duration = Math.max(1, tickToSeconds(h, totalTicks));
+			int clamped = Math.max(0, Math.min(duration, time));
+			int ticks = FluidSynthJNI.nativePlayerMsToTick(h, (long) clamped * 1000L);
+			if (ticks < 0) ticks = 0;
+			if (ticks > totalTicks) ticks = totalTicks;
+			FluidSynthJNI.nativePlayerSeek(h, ticks);
+			JNIHandler.flushTrack();
+			renderedFramesSinceFlush = 0L;
+			synchronized (tempoSegments) {
+				anchorSongMs = Math.max(0L, (long) clamped * 1000L);
+				anchorPlayedFrames = 0L;
+				prevTempoFactor = tempoFactor;
+				tempoSegments.clear();
+			}
+			JNIHandler.updateSeekBar(tickToSeconds(h, ticks), FluidSynthJNI.nativeGetActiveVoiceCount(h));
+		} finally {
+			releaseHandle();
+		}
 	}
 
 	@Override
@@ -459,79 +606,200 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 
 	@Override
 	public void changeTempo(int steps) {
-		long h = handle;
-		if (steps == 0 || h == 0) return;
-		double next = tempoFactor * Math.pow(2.0, steps / 24.0);
-		if (next < 0.25) next = 0.25;
-		if (next > 4.0) next = 4.0;
-		tempoFactor = next;
-		// Preserve all in-song MIDI Set Tempo events by scaling relative factor.
-		FluidSynthJNI.nativePlayerSetTempoFactor(h, next);
-		int curBpm = FluidSynthJNI.nativePlayerBpm(h);
-		int refBpm = curBpm > 0 ? curBpm : Math.max(1, baseBpm);
-		JNIHandler.updateTempo(60000000 / refBpm, (int) Math.round(next * 100.0));
-		Log.i(TAG, "tempo: " + steps + " steps -> factor " + String.format("%.3f", next)
-				+ " (" + Math.round(next * 100.0) + "%)");
+		if (steps == 0) return;
+		long h = acquireHandle();
+		if (h == 0) return;
+		try {
+			double next = tempoFactor * Math.pow(2.0, steps / 24.0);
+			if (next < 0.25) next = 0.25;
+			if (next > 4.0) next = 4.0;
+			synchronized (tempoSegments) {
+				long played = JNIHandler.getAudioTrackPlayedFrames();
+				long switchFrame = Math.max(played, renderedFramesSinceFlush);
+				long cur = getPlaybackTimeMs();
+				if (cur >= 0L) {
+					anchorSongMs = cur;
+				}
+				anchorPlayedFrames = played;
+				double oldFactor = tempoFactor;
+				long tailBaseMs = anchorSongMs;
+				long tailBaseFrame = played;
+				double tailFactor = oldFactor;
+				while (!tempoSegments.isEmpty() && tempoSegments.get(0).switchFrame <= played) {
+					tempoSegments.remove(0);
+				}
+				if (tempoSegments.isEmpty()) {
+					prevTempoFactor = oldFactor;
+				} else {
+					TempoSegment last = tempoSegments.get(tempoSegments.size() - 1);
+					tailBaseMs = last.songMs;
+					tailBaseFrame = last.switchFrame;
+					tailFactor = last.factor;
+				}
+				long swMs = tailBaseMs + Math.round((Math.max(0L, switchFrame - tailBaseFrame) * 1000.0 / Math.max(8000, sampleRate)) * tailFactor);
+				tempoSegments.add(new TempoSegment(switchFrame, next, swMs));
+				if (tempoSegments.size() > 16) tempoSegments.remove(0);
+				tempoFactor = next;
+			}
+			// Preserve all in-song MIDI Set Tempo events by scaling relative factor.
+			FluidSynthJNI.nativePlayerSetTempoFactor(h, next);
+			int curBpm = FluidSynthJNI.nativePlayerBpm(h);
+			int unscaledBpm = curBpm > 0 ? Math.max(1, (int) Math.round(curBpm / next)) : Math.max(1, baseBpm);
+			JNIHandler.updateTempo(60000000 / unscaledBpm, (int) Math.round(next * 100.0));
+			Log.i(TAG, "tempo: " + steps + " steps -> factor " + String.format("%.3f", next)
+					+ " (" + Math.round(next * 100.0) + "%)");
+		} finally {
+			releaseHandle();
+		}
 	}
 
 	@Override
 	public void shiftKey(int semitones) {
-		long h = handle;
-		if (semitones == 0 || h == 0) return;
-		int next = transpose + semitones;
-		if (next < -24) next = -24;
-		if (next > 24) next = 24;
-		transpose = next;
-		FluidSynthJNI.nativeSynthSetTranspose(h, next);
-		JNIHandler.updateKey(next);
-		Log.i(TAG, "transpose: " + next + " semitones");
+		if (semitones == 0) return;
+		long h = acquireHandle();
+		if (h == 0) return;
+		try {
+			int next = transpose + semitones;
+			if (next < -24) next = -24;
+			if (next > 24) next = 24;
+			transpose = next;
+			FluidSynthJNI.nativeSynthSetTranspose(h, next);
+			JNIHandler.updateKey(next);
+			Log.i(TAG, "transpose: " + next + " semitones");
+		} finally {
+			releaseHandle();
+		}
 	}
 
 	@Override
 	public void setChannelVolume(int channel, int volume) {
-		long h = handle;
+		if ((channel & ~(Constants.jni_tim_holdmask | Constants.jni_tim_unholdmask)) >= 16 || channel < 0) return;
+		long h = acquireHandle();
 		if (h == 0) return;
-		int ch = channel & 0xF;
-		boolean lockOverride = (channel & Constants.jni_tim_holdmask) != 0;
-		boolean unlockOverride = (channel & Constants.jni_tim_unholdmask) != 0;
-		int vol = Math.max(0, Math.min(127, volume));
-		channelVolume[ch] = vol;
-		if (unlockOverride) {
-			FluidSynthJNI.nativeSetChannelVolumeOverride(h, ch, vol, 0);
-		} else if (lockOverride) {
-			FluidSynthJNI.nativeSetChannelVolumeOverride(h, ch, vol, 1);
-		} else {
-			FluidSynthJNI.nativeControlChange(h, ch, 7, vol);
+		try {
+			int ch = channel & 0xF;
+			boolean lockOverride = (channel & Constants.jni_tim_holdmask) != 0;
+			boolean unlockOverride = (channel & Constants.jni_tim_unholdmask) != 0;
+			int vol = Math.max(0, Math.min(127, volume));
+			channelVolume[ch] = vol;
+			if (unlockOverride) {
+				FluidSynthJNI.nativeSetChannelVolumeOverride(h, ch, vol, 0);
+			} else if (lockOverride) {
+				FluidSynthJNI.nativeSetChannelVolumeOverride(h, ch, vol, 1);
+				JNIHandler.updateVolInfo(ch, vol);
+			} else {
+				FluidSynthJNI.nativeControlChange(h, ch, 7, vol);
+				JNIHandler.updateVolInfo(ch, vol);
+			}
+			if (unlockOverride) {
+				int[] p = new int[16], b = new int[16], v = new int[16], d = new int[16];
+				FluidSynthJNI.nativeGetChannelState(h, p, b, v, d);
+				JNIHandler.updateVolInfo(ch, v[ch]);
+			}
+		} finally {
+			releaseHandle();
 		}
 	}
 
 	@Override
 	public void setChannelMute(int channel, boolean mute) {
-		long h = handle;
+		if (channel < 0 || channel >= 16) return;
+		long h = acquireHandle();
 		if (h == 0) return;
-		FluidSynthJNI.nativeSetChannelMute(h, channel & 0xF, mute ? 1 : 0);
+		try {
+			FluidSynthJNI.nativeSetChannelMute(h, channel, mute ? 1 : 0);
+		} finally {
+			releaseHandle();
+		}
 	}
 
 	@Override
 	public void clearChannelMutes() {
-		long h = handle;
+		long h = acquireHandle();
 		if (h == 0) return;
-		FluidSynthJNI.nativeClearChannelMutes(h);
+		try {
+			FluidSynthJNI.nativeClearChannelMutes(h);
+		} finally {
+			releaseHandle();
+		}
 	}
 
 	@Override
 	public void setChannelProgram(int channel, int program) {
-		long h = handle;
+		if ((channel & ~(Constants.jni_tim_holdmask | Constants.jni_tim_unholdmask)) >= 16 || channel < 0) return;
+		long h = acquireHandle();
 		if (h == 0) return;
-		int ch = channel & 0xF;
-		boolean lockOverride = (channel & Constants.jni_tim_holdmask) != 0;
-		boolean unlockOverride = (channel & Constants.jni_tim_unholdmask) != 0;
-		if (unlockOverride) {
-			FluidSynthJNI.nativeSetChannelProgramOverride(h, ch, program, 0);
-		} else if (lockOverride) {
-			FluidSynthJNI.nativeSetChannelProgramOverride(h, ch, program, 1);
-		} else {
-			FluidSynthJNI.nativeProgramChange(h, ch, program);
+		try {
+			int ch = channel & 0xF;
+			boolean lockOverride = (channel & Constants.jni_tim_holdmask) != 0;
+			boolean unlockOverride = (channel & Constants.jni_tim_unholdmask) != 0;
+			if (unlockOverride) {
+				FluidSynthJNI.nativeSetChannelProgramOverride(h, ch, program, 0);
+				int[] p = new int[16], b = new int[16], v = new int[16], d = new int[16];
+				FluidSynthJNI.nativeGetChannelState(h, p, b, v, d);
+				JNIHandler.updateProgramInfo(ch, p[ch]);
+				JNIHandler.updateBankInfo(ch, b[ch]);
+			} else if (lockOverride) {
+				FluidSynthJNI.nativeSetChannelProgramOverride(h, ch, program, 1);
+				JNIHandler.updateProgramInfo(ch, program);
+			} else {
+				FluidSynthJNI.nativeProgramChange(h, ch, program);
+				JNIHandler.updateProgramInfo(ch, program);
+			}
+		} finally {
+			releaseHandle();
+		}
+	}
+
+	@Override
+	public boolean setChannelExternalInstrument(int channel, int kind, String path, boolean isDrum,
+	                                            int sfBank, int sfPreset, int sfKey,
+	                                            int amp, int pan, int note) {
+		if (channel < 0 || channel >= 16 || kind != 1 || path == null || path.isEmpty()) return false;
+		long h = acquireHandle();
+		if (h == 0) return false;
+		try {
+			int sfId = ensureOverrideSoundfontLoaded(h, path);
+			if (sfId <= 0) return false;
+			int targetBank = isDrum ? 128 : Math.max(0, sfBank);
+			int targetPreset = Math.max(0, Math.min(127, sfPreset));
+			FluidSynthJNI.nativeSetChannelSoundfontOverride(h, channel, sfId, targetBank, targetPreset, amp, pan);
+			JNIHandler.updateProgramInfo(channel, targetPreset);
+			return true;
+		} finally {
+			releaseHandle();
+		}
+	}
+
+	@Override
+	public boolean setChannelExternalDrumKit(int channel, int[] keys, int[] kinds, String[] paths,
+	                                         int[] sfBanks, int[] sfPresets, int[] sfKeys,
+	                                         int[] amps, int[] pans, int[] notes) {
+		if (channel < 0 || channel >= 16 || keys == null || keys.length == 0) return false;
+		long h = acquireHandle();
+		if (h == 0) return false;
+		try {
+			List<Integer> packed = new ArrayList<>();
+			for (int i = 0; i < keys.length; i++) {
+				if (kinds[i] != 1 || paths[i] == null || paths[i].isEmpty()) continue;
+				int sfId = ensureOverrideSoundfontLoaded(h, paths[i]);
+				if (sfId <= 0) continue;
+				packed.add(0);
+				packed.add(keys[i]);
+				packed.add(sfBanks != null ? sfBanks[i] : 128);
+				packed.add(sfPresets != null ? sfPresets[i] : 0);
+				packed.add(sfId);
+				packed.add(amps != null && amps[i] > 0 ? amps[i] : 100);
+				packed.add(pans != null ? pans[i] : -1);
+				packed.add(sfKeys != null ? sfKeys[i] : keys[i]);
+			}
+			if (packed.isEmpty()) return false;
+			int[] arr = new int[packed.size()];
+			for (int i = 0; i < arr.length; i++) arr[i] = packed.get(i);
+			FluidSynthJNI.nativeSetChannelDrumOverrideMap(h, channel, arr);
+			return true;
+		} finally {
+			releaseHandle();
 		}
 	}
 
@@ -542,16 +810,26 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 
 	@Override
 	public void getChannelActivity(int[] out) {
-		long h = handle;
-		if (h == 0 || out == null) return;
-		FluidSynthJNI.nativeGetChannelActivity(h, out);
+		if (out == null) return;
+		long h = acquireHandle();
+		if (h == 0) return;
+		try {
+			FluidSynthJNI.nativeGetChannelActivity(h, out);
+		} finally {
+			releaseHandle();
+		}
 	}
 
 	@Override
 	public void getActiveNotes(int[] out) {
-		long h = handle;
-		if (h == 0 || out == null) return;
-		FluidSynthJNI.nativeGetActiveNotes(h, out);
+		if (out == null) return;
+		long h = acquireHandle();
+		if (h == 0) return;
+		try {
+			FluidSynthJNI.nativeGetActiveNotes(h, out);
+		} finally {
+			releaseHandle();
+		}
 	}
 
 	@Override
@@ -561,13 +839,25 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 			startLiveAudioPump();
 		} else if (!active) {
 			stopLiveAudioPump();
+			long h = acquireHandle();
+			if (h != 0) {
+				try {
+					FluidSynthJNI.nativeAllNotesOff(h, -1);
+				} finally {
+					releaseHandle();
+				}
+			}
 		}
 	}
 
 	private synchronized void startLiveAudioPump() {
 		if (liveAudioThread != null && liveAudioThread.isAlive()) return;
-		final long h = handle;
+		final long h;
+		synchronized (nativeCallLock) {
+			h = handle;
+		}
 		if (h == 0) return;
+		livePumpRunning = true;
 		liveAudioThread = new Thread(new Runnable() {
 			@Override
 			public void run() {
@@ -600,10 +890,24 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 					}
 					track.play();
 					short[] block = new short[LIVE_BLOCK_FRAMES * 2];
-					while (liveMidiActive && handle == h && !JNIHandler.isActive()) {
-						int frames = FluidSynthJNI.nativeRender(h, block, LIVE_BLOCK_FRAMES);
+					while (livePumpRunning && liveMidiActive && handle == h && !JNIHandler.isActive()) {
+						long curH = acquireHandle();
+						if (curH == 0 || curH != h) {
+							if (curH != 0) releaseHandle();
+							break;
+						}
+						int frames;
+						try {
+							frames = FluidSynthJNI.nativeRender(h, block, LIVE_BLOCK_FRAMES);
+						} finally {
+							releaseHandle();
+						}
 						if (frames <= 0) break;
-						track.write(block, 0, frames * 2);
+						int written = track.write(block, 0, frames * 2);
+						if (written < 0) {
+							Log.w(TAG, "live MIDI AudioTrack.write error: " + written);
+							break;
+						}
 					}
 				} catch (Throwable t) {
 					Log.w(TAG, "live MIDI audio pump stopped", t);
@@ -621,12 +925,13 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	}
 
 	private synchronized void stopLiveAudioPump() {
+		livePumpRunning = false;
 		Thread t = liveAudioThread;
 		liveAudioThread = null;
 		if (t != null && t.isAlive()) {
 			t.interrupt();
 			try {
-				t.join(500);
+				t.join(2000);
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 			}
@@ -635,45 +940,68 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 
 	@Override
 	public void feedLiveMidi(int status, int data1, int data2) {
-		long h = handle;
-		if (h == 0) return;
-		if (liveMidiActive && !JNIHandler.isActive()) {
+		if (JNIHandler.isExportingWav()) return;
+		if (liveMidiActive && handle != 0 && !JNIHandler.isActive()) {
 			startLiveAudioPump();
 		}
-		int type = status & 0xF0;
-		int ch = status & 0x0F;
-		switch (type) {
-			case 0x90:
-				if (data2 > 0) FluidSynthJNI.nativeNoteOn(h, ch, data1, data2);
-				else FluidSynthJNI.nativeNoteOff(h, ch, data1);
-				break;
-			case 0x80:
-				FluidSynthJNI.nativeNoteOff(h, ch, data1);
-				break;
-			case 0xB0:
-				FluidSynthJNI.nativeControlChange(h, ch, data1, data2);
-				break;
-			case 0xC0:
-				FluidSynthJNI.nativeProgramChange(h, ch, data1);
-				break;
-			case 0xE0:
-				FluidSynthJNI.nativePitchBend(h, ch, (data1 & 0x7F) | ((data2 & 0x7F) << 7));
-				break;
-			default:
-				break;
+		long h = acquireHandle();
+		if (h == 0) return;
+		try {
+			int type = status & 0xF0;
+			int ch = status & 0x0F;
+			int d1 = data1 & 0x7F;
+			int d2 = data2 & 0x7F;
+			switch (type) {
+				case 0x90:
+					if (d2 > 0) FluidSynthJNI.nativeNoteOn(h, ch, d1, d2);
+					else FluidSynthJNI.nativeNoteOff(h, ch, d1);
+					break;
+				case 0x80:
+					FluidSynthJNI.nativeNoteOff(h, ch, d1);
+					break;
+				case 0xB0:
+					FluidSynthJNI.nativeControlChange(h, ch, d1, d2);
+					break;
+				case 0xC0:
+					FluidSynthJNI.nativeProgramChange(h, ch, d1);
+					break;
+				case 0xE0:
+					FluidSynthJNI.nativePitchBend(h, ch, d1 | (d2 << 7));
+					break;
+				default:
+					break;
+			}
+		} finally {
+			releaseHandle();
 		}
 	}
 
 	public void release() {
-		stopLiveAudioPump();
-		long h;
-		synchronized (lock) {
-			h = handle;
-			handle = 0;
-		}
-		if (h != 0) {
-			FluidSynthJNI.nativePlayerClose(h);
-			FluidSynthJNI.nativeDelete(h);
+		synchronized (lifecycleLock) {
+			stopping = true;
+			long h;
+			synchronized (nativeCallLock) {
+				h = handle;
+				handle = 0;
+				livePumpRunning = false;
+			}
+			stopLiveAudioPump();
+			boolean interrupted = false;
+			synchronized (nativeCallLock) {
+				while (activeNativeCalls > 0) {
+					try {
+						nativeCallLock.wait(50);
+					} catch (InterruptedException e) {
+						interrupted = true;
+					}
+				}
+			}
+			if (interrupted) Thread.currentThread().interrupt();
+			synchronized (loadedSfontIds) { loadedSfontIds.clear(); }
+			if (h != 0) {
+				FluidSynthJNI.nativePlayerClose(h);
+				FluidSynthJNI.nativeDelete(h);
+			}
 		}
 	}
 }

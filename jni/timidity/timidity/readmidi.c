@@ -796,21 +796,22 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 	SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_MSB, 0, addhigh, addmid);
 	num_events++;
 
-	for (ent = addlow; body <= body_end; body++, ent++) {
+	for (ent = addlow; body <= body_end && num_events < 256; body++, ent++) {
+	  uint8 bval = *body & 0x7F;
 	  if(addmid == 0x01) {	/* Effect 1 */
 	    switch(ent) {
 		case 0x00:	/* Reverb Type MSB */
-		    xg_reverb_type_msb = *body;
+		    xg_reverb_type_msb = bval;
 #if 0	/* XG specific reverb is not supported yet, use GS instead */
-		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 #endif
 		    break;
 
 		case 0x01:	/* Reverb Type LSB */
-		    xg_reverb_type_lsb = *body;
+		    xg_reverb_type_lsb = bval;
 #if 0	/* XG specific reverb is not supported yet, use GS instead */
-		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 #else
 		    v = set_xg_reverb_type(xg_reverb_type_msb, xg_reverb_type_lsb);
@@ -822,22 +823,22 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		    break;
 
 		case 0x0C:	/* Reverb Return */
-		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 		    break;
 
 		case 0x20:	/* Chorus Type MSB */
-		    xg_chorus_type_msb = *body;
+		    xg_chorus_type_msb = bval;
 #if 0	/* XG specific chorus is not supported yet, use GS instead */
-		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 #endif
 		    break;
 
 		case 0x21:	/* Chorus Type LSB */
-		    xg_chorus_type_lsb = *body;
+		    xg_chorus_type_lsb = bval;
 #if 0	/* XG specific chorus is not supported yet, use GS instead */
-		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 #else
 		    v = set_xg_chorus_type(xg_chorus_type_msb, xg_chorus_type_lsb);
@@ -849,12 +850,12 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		    break;
 
 		case 0x2C:	/* Chorus Return */
-		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 		    break;
 
 		default:
-		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+		    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 		    break;
 	    }
@@ -862,92 +863,92 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 	  else if(addmid == 0x40) {	/* Multi EQ */
 	    switch(ent) {
 		case 0x00:	/* EQ type */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 		    break;
 
 		case 0x01:	/* EQ gain1 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x02:	/* EQ frequency1 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x03:	/* EQ Q1 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x04:	/* EQ shape1 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x05:	/* EQ gain2 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x06:	/* EQ frequency2 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x07:	/* EQ Q2 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x09:	/* EQ gain3 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x0A:	/* EQ frequency3 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x0B:	/* EQ Q3 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x0D:	/* EQ gain4 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x0E:	/* EQ frequency4 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x0F:	/* EQ Q4 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x11:	/* EQ gain5 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x12:	/* EQ frequency5 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x13:	/* EQ Q5 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
 		case 0x14:	/* EQ shape5 */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, bval, ent);
 			num_events++;
 			break;
 
@@ -991,8 +992,8 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 	SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_MSB, 0, addhigh, addmid);
 	num_events++;
 
-	for (ent = addlow; body <= body_end; body++, ent++) {
-	    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body, ent);
+	for (ent = addlow; body <= body_end && num_events < 256; body++, ent++) {
+	    SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, 0, *body & 0x7F, ent);
 			 num_events++;
 	}
     }
@@ -1034,7 +1035,7 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 	SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_MSB, p, addhigh, addmid);
 	num_events++;
 
-	for (ent = addlow; body <= body_end; body++, ent++) {
+	for (ent = addlow; body <= body_end && num_events < 252; body++, ent++) {
 	    switch(ent) {
 		case 0x00:	/* Element Reserve */
 /*			ctl->cmsg(CMSG_INFO, VERB_NOISY, "Element Reserve is not supported. (CH:%d VAL:%d)", p, *body); */
@@ -1056,7 +1057,7 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		    break;
 
 		case 0x04:	/* Rcv CHANNEL */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, p, *body, 0x99);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, p, *body & 0x7F, 0x99);
 			num_events++;
 		    break;
 
@@ -1067,13 +1068,14 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		    break;
 
 		case 0x06:	/* Same Note Number Key On Assign */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, p, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, p, *body & 0x7F, ent);
 			num_events++;
 		    break;
 
 		case 0x07:	/* Part Mode */
-			drum_setup_xg[*body] = p;
-			SETMIDIEVENT(evm[num_events], 0, ME_DRUMPART, p, *body, SYSEX_TAG);
+			if((*body & 0x7F) < 16)
+				drum_setup_xg[*body & 0x7F] = p;
+			SETMIDIEVENT(evm[num_events], 0, ME_DRUMPART, p, *body & 0x7F, SYSEX_TAG);
 			num_events++;
 		    break;
 
@@ -1096,12 +1098,12 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		    break;
 
 		case 0x0C:	/* Velocity Sense Depth */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, p, *body, 0x21);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, p, *body & 0x7F, 0x21);
 			num_events++;
 			break;
 
 		case 0x0D:	/* Velocity Sense Offset */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, p, *body, 0x22);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, p, *body & 0x7F, 0x22);
 			num_events++;
 			break;
 
@@ -1116,17 +1118,17 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		    break;
 
 		case 0x0F:	/* Note Limit Low */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_LSB, p, *body, 0x42);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_LSB, p, *body & 0x7F, 0x42);
 			num_events++;
 		    break;
 
 		case 0x10:	/* Note Limit High */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_LSB, p, *body, 0x43);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_LSB, p, *body & 0x7F, 0x43);
 			num_events++;
 			break;
 
 		case 0x11:	/* Dry Level */
-			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, p, *body, ent);
+			SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_LSB, p, *body & 0x7F, ent);
 			num_events++;
 			break;
 
@@ -1602,14 +1604,18 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 	    body_end = val + len - 2;
 	}
 
-	dp = drum_setup_xg[(addhigh & 0x0F) + 1];
+	{
+	    int d_idx = (addhigh & 0x0F) + 1;
+	    dp = (d_idx >= 0 && d_idx < 16) ? drum_setup_xg[d_idx] : 9;
+	    if (dp >= MAX_CHANNELS) dp = 9;
+	}
 	note = addmid;
 
 	/* set the SYSEX_XG_MSB info */
 	SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_XG_MSB, dp, addhigh, addmid);
 	num_events++;
 
-	for (ent = addlow; body <= body_end; body++, ent++) {
+	for (ent = addlow; body <= body_end && num_events < 252; body++, ent++) {
 	    switch(ent) {
 		case 0x00:	/* Pitch Coarse */
 			SETMIDIEVENT(evm[num_events], 0, ME_NRPN_MSB, dp, 0x18, SYSEX_TAG);
@@ -1749,8 +1755,8 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
        val[2] == 0x42 && /* GS Model ID */
        val[3] == 0x12) /* Data Set Command */
     {
-		uint8 p, dp, udn, gslen, port = 0;
-		int i, addr, addr_h, addr_m, addr_l, checksum;
+		uint8 p, dp, udn, port = 0;
+		int i, gslen, addr, addr_h, addr_m, addr_l, checksum;
 		p = block_to_part(val[5], midi_port_number);
 
 		/* calculate checksum */
@@ -2759,39 +2765,39 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		case 0x04:	/* Device Control */
 			if (val[3] == 0x05)	{	/* Global Parameter Control */
 				if (val[7] == 0x01 && val[8] == 0x01) {	/* Reverb */
-					for (i = 9; i < len && val[i] != 0xf7; i+= 2) {
+					for (i = 9; i + 1 < len && val[i] != 0xf7 && num_events < 256; i+= 2) {
 						switch(val[i]) {
 						case 0x00:	/* Reverb Type */
-							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_LSB, 0, val[i + 1], 0x60);
+							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_LSB, 0, val[i + 1] & 0x7F, 0x60);
 							num_events++;
 							break;
 						case 0x01:	/* Reverb Time */
-							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, 0, val[i + 1], 0x09);
+							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, 0, val[i + 1] & 0x7F, 0x09);
 							num_events++;
 							break;
 						}
 					}
 				} else if (val[7] == 0x01 && val[8] == 0x02) {	/* Chorus */
-					for (i = 9; i < len && val[i] != 0xf7; i+= 2) {
+					for (i = 9; i + 1 < len && val[i] != 0xf7 && num_events < 256; i+= 2) {
 						switch(val[i]) {
 						case 0x00:	/* Chorus Type */
-							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_LSB, 0, val[i + 1], 0x61);
+							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_LSB, 0, val[i + 1] & 0x7F, 0x61);
 							num_events++;
 							break;
 						case 0x01:	/* Modulation Rate */
-							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, 0, val[i + 1], 0x12);
+							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, 0, val[i + 1] & 0x7F, 0x12);
 							num_events++;
 							break;
 						case 0x02:	/* Modulation Depth */
-							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, 0, val[i + 1], 0x13);
+							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, 0, val[i + 1] & 0x7F, 0x13);
 							num_events++;
 							break;
 						case 0x03:	/* Feedback */
-							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, 0, val[i + 1], 0x10);
+							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, 0, val[i + 1] & 0x7F, 0x10);
 							num_events++;
 							break;
 						case 0x04:	/* Send To Reverb */
-							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, 0, val[i + 1], 0x14);
+							SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_GS_LSB, 0, val[i + 1] & 0x7F, 0x14);
 							num_events++;
 							break;
 						}
@@ -2932,7 +2938,8 @@ int parse_sysex_event(uint8 *val, int32 len, MidiEvent *ev)
 
 	int32 addr,checksum,i;		/* SysEx address */
 	uint8 *body;		/* SysEx body */
-	uint8 p,gslen;		/* Channel part number [0..15] */
+	uint8 p;		/* Channel part number [0..15] */
+	int gslen;
 
 	/* check Checksum */
 	checksum = 0;
@@ -3280,6 +3287,7 @@ static int read_sysex_event(int32 at, int me, int32 len,
 	ev.time = at;
 	readmidi_add_event(&ev);
     }
+    memset(evm, 0, sizeof(evm));
     if ((ne = parse_sysex_event_multi(val, len, evm)))
     {
 	for (i = 0; (!readmidi_error_flag&&i < ne); i++) {
@@ -4529,7 +4537,7 @@ void readmidi_read_init(void)
 	init_userdrum();
 	init_userinst();
 	rhythm_part[0] = rhythm_part[1] = 9;
-	for(i = 0; i < 6; i++) {drum_setup_xg[i] = 9;}
+	for(i = 0; i < 16; i++) {drum_setup_xg[i] = 9;}
 
     /* Put a do-nothing event first in the list for easier processing */
     evlist = current_midi_point = alloc_midi_event();
@@ -5521,24 +5529,36 @@ void init_delay_status_gs(void)
 void recompute_delay_status_gs(void)
 {
 	struct delay_status_gs_t *p = &delay_status_gs;
-	p->time_center = delay_time_center_table[p->time_c > 0x73 ? 0x73 : p->time_c];
-	p->time_ratio_left = (double)p->time_l / 24;
-	p->time_ratio_right = (double)p->time_r / 24;
+	int time_c = p->time_c & 0x7F;
+	int time_l = p->time_l & 0x7F;
+	int time_r = p->time_r & 0x7F;
+	int level = p->level & 0x7F;
+	int level_center = p->level_center & 0x7F;
+	int level_left = p->level_left & 0x7F;
+	int level_right = p->level_right & 0x7F;
+	int feedback = p->feedback & 0x7F;
+	int send_reverb = p->send_reverb & 0x7F;
+	int pre_lpf = p->pre_lpf & 0x7F;
+
+	p->time_center = delay_time_center_table[time_c > 0x73 ? 0x73 : time_c];
+	p->time_ratio_left = (double)time_l / 24;
+	p->time_ratio_right = (double)time_r / 24;
 	p->sample[0] = p->time_center * play_mode->rate / 1000.0f;
 	p->sample[1] = p->sample[0] * p->time_ratio_left;
 	p->sample[2] = p->sample[0] * p->time_ratio_right;
-	p->level_ratio[0] = p->level * p->level_center / (127.0f * 127.0f);
-	p->level_ratio[1] = p->level * p->level_left / (127.0f * 127.0f);
-	p->level_ratio[2] = p->level * p->level_right / (127.0f * 127.0f);
-	p->feedback_ratio = (double)(p->feedback - 64) * (0.763f * 2.0f / 100.0f);
-	p->send_reverb_ratio = (double)p->send_reverb * (0.787f / 100.0f);
+	p->level_ratio[0] = level * level_center / (127.0f * 127.0f);
+	p->level_ratio[1] = level * level_left / (127.0f * 127.0f);
+	p->level_ratio[2] = level * level_right / (127.0f * 127.0f);
+	p->feedback_ratio = (double)(feedback - 64) * (0.763f * 2.0f / 100.0f);
+	p->send_reverb_ratio = (double)send_reverb * (0.787f / 100.0f);
 
-	if(p->level_left != 0 || (p->level_right != 0 && p->type == 0)) {
+	if(level_left != 0 || (level_right != 0 && p->type == 0)) {
 		p->type = 1;	/* it needs 3-tap delay effect. */
 	}
 
-	if(p->pre_lpf) {
-		p->lpf.a = 2.0 * ((double)(7 - p->pre_lpf) / 7.0f * 16000.0f + 200.0f) / play_mode->rate;
+	if(pre_lpf > 7) { pre_lpf = 7; }
+	if(pre_lpf) {
+		p->lpf.a = 2.0 * ((double)(7 - pre_lpf) / 7.0f * 16000.0f + 200.0f) / play_mode->rate;
 		init_filter_lowpass1(&(p->lpf));
 	}
 }
@@ -5547,6 +5567,7 @@ void recompute_delay_status_gs(void)
 void set_delay_macro_gs(int macro)
 {
 	struct delay_status_gs_t *p = &delay_status_gs;
+	if(macro < 0 || macro >= 10) { macro = 0; }
 	if(macro >= 4) {p->type = 2;}	/* cross delay */
 	macro *= 10;
 	p->time_center = delay_time_center_table[delay_macro_presets[macro + 1]];
@@ -5577,9 +5598,11 @@ void init_reverb_status_gs(void)
 void recompute_reverb_status_gs(void)
 {
 	struct reverb_status_gs_t *p = &reverb_status_gs;
+	int pre_lpf = p->pre_lpf & 0x7F;
 
-	if(p->pre_lpf) {
-		p->lpf.a = 2.0 * ((double)(7 - p->pre_lpf) / 7.0f * 16000.0f + 200.0f) / play_mode->rate;
+	if(pre_lpf > 7) { pre_lpf = 7; }
+	if(pre_lpf) {
+		p->lpf.a = 2.0 * ((double)(7 - pre_lpf) / 7.0f * 16000.0f + 200.0f) / play_mode->rate;
 		init_filter_lowpass1(&(p->lpf));
 	}
 }
@@ -5588,7 +5611,9 @@ void recompute_reverb_status_gs(void)
 void set_reverb_macro_gm2(int macro)
 {
 	struct reverb_status_gs_t *p = &reverb_status_gs;
-	int type = macro;
+	int type;
+	if(macro < 0 || macro > 8) { macro = 0; }
+	type = macro;
 	if (macro == 8) {macro = 5;}
 	macro *= 6;
 	p->character = reverb_macro_presets[macro];
@@ -5620,6 +5645,7 @@ void set_reverb_macro_gm2(int macro)
 void set_reverb_macro_gs(int macro)
 {
 	struct reverb_status_gs_t *p = &reverb_status_gs;
+	if(macro < 0 || macro >= 8) { macro = 0; }
 	macro *= 6;
 	p->character = reverb_macro_presets[macro];
 	p->pre_lpf = reverb_macro_presets[macro + 1];
@@ -5649,9 +5675,11 @@ void init_chorus_status_gs(void)
 void recompute_chorus_status_gs()
 {
 	struct chorus_status_gs_t *p = &chorus_status_gs;
+	int pre_lpf = p->pre_lpf & 0x7F;
 
-	if(p->pre_lpf) {
-		p->lpf.a = 2.0 * ((double)(7 - p->pre_lpf) / 7.0f * 16000.0f + 200.0f) / play_mode->rate;
+	if(pre_lpf > 7) { pre_lpf = 7; }
+	if(pre_lpf) {
+		p->lpf.a = 2.0 * ((double)(7 - pre_lpf) / 7.0f * 16000.0f + 200.0f) / play_mode->rate;
 		init_filter_lowpass1(&(p->lpf));
 	}
 }
@@ -5660,6 +5688,7 @@ void recompute_chorus_status_gs()
 void set_chorus_macro_gs(int macro)
 {
 	struct chorus_status_gs_t *p = &chorus_status_gs;
+	if(macro < 0 || macro >= 8) { macro = 0; }
 	macro *= 8;
 	p->pre_lpf = chorus_macro_presets[macro];
 	p->level = chorus_macro_presets[macro + 1];
@@ -5682,6 +5711,36 @@ void init_eq_status_gs(void)
 	recompute_eq_status_gs();
 }
 
+static int clip_eq_gain(int in)
+{
+	if(in < -12)
+		return -12;
+	else if(in > 12)
+		return 12;
+	else
+		return in;
+}
+
+static double clip_eq_q(int in)
+{
+	if(in < 1)
+		in = 1;
+	else if(in > 120)
+		in = 120;
+	return (double)in / 10.0;
+}
+
+static void set_shelving_bypass(filter_shelving *f)
+{
+	f->q = 0;
+	f->freq = 0;
+	f->gain = 0;
+	f->x1l = f->x2l = f->y1l = f->y2l = 0;
+	f->x1r = f->x2r = f->y1r = f->y2r = 0;
+	f->b0 = TIM_FSCALE(1.0, 24);
+	f->a1 = f->a2 = f->b1 = f->b2 = 0;
+}
+
 /*! recompute EQ (GS) */
 void recompute_eq_status_gs(void)
 {
@@ -5691,23 +5750,27 @@ void recompute_eq_status_gs(void)
 	/* Lowpass Shelving Filter */
 	if(p->low_freq == 0) {freq = 200;}
 	else {freq = 400;}
-	dbGain = p->low_gain - 0x40;
-	if(freq < play_mode->rate / 2) {
+	dbGain = clip_eq_gain(p->low_gain - 0x40);
+	if(freq > 0 && freq < play_mode->rate / 2) {
 		p->lsf.q = 0;
 		p->lsf.freq = freq;
 		p->lsf.gain = dbGain;
 		calc_filter_shelving_low(&(p->lsf));
+	} else {
+		set_shelving_bypass(&(p->lsf));
 	}
 
 	/* Highpass Shelving Filter */
 	if(p->high_freq == 0) {freq = 3000;}
 	else {freq = 6000;}
-	dbGain = p->high_gain - 0x40;
-	if(freq < play_mode->rate / 2) {
+	dbGain = clip_eq_gain(p->high_gain - 0x40);
+	if(freq > 0 && freq < play_mode->rate / 2) {
 		p->hsf.q = 0;
 		p->hsf.freq = freq;
 		p->hsf.gain = dbGain;
 		calc_filter_shelving_high(&(p->hsf));
+	} else {
+		set_shelving_bypass(&(p->hsf));
 	}
 }
 
@@ -5723,6 +5786,7 @@ void init_multi_eq_xg(void)
 void set_multi_eq_type_xg(int type)
 {
 	struct multi_eq_xg_t *p = &multi_eq_xg;
+	if(type < 0 || type >= 5) { type = 0; }
 	type *= 20;
 	p->gain1 = multi_eq_block_table_xg[type];
 	p->freq1 = multi_eq_block_table_xg[type + 1];
@@ -5747,56 +5811,112 @@ void set_multi_eq_type_xg(int type)
 void recompute_multi_eq_xg(void)
 {
 	struct multi_eq_xg_t *p = &multi_eq_xg;
+	double freq, gain, q;
+	int freq_idx, gain_val, q_val;
 
-	if(p->freq1 != 0 && p->freq1 < 60 && p->gain1 != 0x40) {
-		p->valid1 = 1;
-		if(p->shape1) {	/* peaking */
-			p->eq1p.q = (double)p->q1 / 10.0;
-			p->eq1p.freq = eq_freq_table_xg[p->freq1];
-			p->eq1p.gain = p->gain1 - 0x40;
-			calc_filter_peaking(&(p->eq1p));
-		} else {	/* shelving */
-			p->eq1s.q = (double)p->q1 / 10.0;
-			p->eq1s.freq = eq_freq_table_xg[p->freq1];
-			p->eq1s.gain = p->gain1 - 0x40;
-			calc_filter_shelving_low(&(p->eq1s));
+	p->valid1 = 0;
+	freq_idx = p->freq1 & 0x7F;
+	gain_val = p->gain1 & 0x7F;
+	q_val = p->q1 & 0x7F;
+	if(freq_idx > 0 && freq_idx < 61 && gain_val != 0x40) {
+		if     (freq_idx < 0x04) freq_idx = 0x04;
+		else if(freq_idx > 0x28) freq_idx = 0x28;
+		p->freq1 = freq_idx;
+		freq = eq_freq_table_xg[freq_idx];
+		if(freq > 0 && freq < play_mode->rate / 2) {
+			p->valid1 = 1;
+			gain = clip_eq_gain(gain_val - 0x40);
+			q = clip_eq_q(q_val);
+			if(p->shape1) {	/* peaking */
+				p->eq1p.q = q;
+				p->eq1p.freq = freq;
+				p->eq1p.gain = gain;
+				calc_filter_peaking(&(p->eq1p));
+			} else {	/* shelving */
+				p->eq1s.q = q;
+				p->eq1s.freq = freq;
+				p->eq1s.gain = gain;
+				calc_filter_shelving_low(&(p->eq1s));
+			}
 		}
-	} else {p->valid1 = 0;}
-	if(p->freq2 != 0 && p->freq2 < 60 && p->gain2 != 0x40) {
-		p->valid2 = 1;
-		p->eq2p.q = (double)p->q2 / 10.0;
-		p->eq2p.freq = eq_freq_table_xg[p->freq2];
-		p->eq2p.gain = p->gain2 - 0x40;
-		calc_filter_peaking(&(p->eq2p));
-	} else {p->valid2 = 0;}
-	if(p->freq3 != 0 && p->freq3 < 60 && p->gain3 != 0x40) {
-		p->valid3 = 1;
-		p->eq3p.q = (double)p->q3 / 10.0;
-		p->eq4p.freq = eq_freq_table_xg[p->freq3];
-		p->eq4p.gain = p->gain3 - 0x40;
-		calc_filter_peaking(&(p->eq3p));
-	} else {p->valid3 = 0;}
-	if(p->freq4 != 0 && p->freq4 < 60 && p->gain4 != 0x40) {
-		p->valid4 = 1;
-		p->eq4p.q = (double)p->q4 / 10.0;
-		p->eq4p.freq = eq_freq_table_xg[p->freq4];
-		p->eq4p.gain = p->gain4 - 0x40;
-		calc_filter_peaking(&(p->eq4p));
-	} else {p->valid4 = 0;}
-	if(p->freq5 != 0 && p->freq5 < 60 && p->gain5 != 0x40) {
-		p->valid5 = 1;
-		if(p->shape5) {	/* peaking */
-			p->eq5p.q = (double)p->q5 / 10.0;
-			p->eq5p.freq = eq_freq_table_xg[p->freq5];
-			p->eq5p.gain = p->gain5 - 0x40;
-			calc_filter_peaking(&(p->eq5p));
-		} else {	/* shelving */
-			p->eq5s.q = (double)p->q5 / 10.0;
-			p->eq5s.freq = eq_freq_table_xg[p->freq5];
-			p->eq5s.gain = p->gain5 - 0x40;
-			calc_filter_shelving_high(&(p->eq5s));
+	}
+	p->valid2 = 0;
+	freq_idx = p->freq2 & 0x7F;
+	gain_val = p->gain2 & 0x7F;
+	q_val = p->q2 & 0x7F;
+	if(freq_idx > 0 && freq_idx < 61 && gain_val != 0x40) {
+		if     (freq_idx < 0x0E) freq_idx = 0x0E;
+		else if(freq_idx > 0x36) freq_idx = 0x36;
+		p->freq2 = freq_idx;
+		freq = eq_freq_table_xg[freq_idx];
+		if(freq > 0 && freq < play_mode->rate / 2) {
+			p->valid2 = 1;
+			p->eq2p.q = clip_eq_q(q_val);
+			p->eq2p.freq = freq;
+			p->eq2p.gain = clip_eq_gain(gain_val - 0x40);
+			calc_filter_peaking(&(p->eq2p));
 		}
-	} else {p->valid5 = 0;}
+	}
+	p->valid3 = 0;
+	freq_idx = p->freq3 & 0x7F;
+	gain_val = p->gain3 & 0x7F;
+	q_val = p->q3 & 0x7F;
+	if(freq_idx > 0 && freq_idx < 61 && gain_val != 0x40) {
+		if     (freq_idx < 0x0E) freq_idx = 0x0E;
+		else if(freq_idx > 0x36) freq_idx = 0x36;
+		p->freq3 = freq_idx;
+		freq = eq_freq_table_xg[freq_idx];
+		if(freq > 0 && freq < play_mode->rate / 2) {
+			p->valid3 = 1;
+			p->eq3p.q = clip_eq_q(q_val);
+			p->eq3p.freq = freq;
+			p->eq3p.gain = clip_eq_gain(gain_val - 0x40);
+			calc_filter_peaking(&(p->eq3p));
+		}
+	}
+	p->valid4 = 0;
+	freq_idx = p->freq4 & 0x7F;
+	gain_val = p->gain4 & 0x7F;
+	q_val = p->q4 & 0x7F;
+	if(freq_idx > 0 && freq_idx < 61 && gain_val != 0x40) {
+		if     (freq_idx < 0x0E) freq_idx = 0x0E;
+		else if(freq_idx > 0x36) freq_idx = 0x36;
+		p->freq4 = freq_idx;
+		freq = eq_freq_table_xg[freq_idx];
+		if(freq > 0 && freq < play_mode->rate / 2) {
+			p->valid4 = 1;
+			p->eq4p.q = clip_eq_q(q_val);
+			p->eq4p.freq = freq;
+			p->eq4p.gain = clip_eq_gain(gain_val - 0x40);
+			calc_filter_peaking(&(p->eq4p));
+		}
+	}
+	p->valid5 = 0;
+	freq_idx = p->freq5 & 0x7F;
+	gain_val = p->gain5 & 0x7F;
+	q_val = p->q5 & 0x7F;
+	if(freq_idx > 0 && freq_idx < 61 && gain_val != 0x40) {
+		if     (freq_idx < 0x1C) freq_idx = 0x1C;
+		else if(freq_idx > 0x3A) freq_idx = 0x3A;
+		p->freq5 = freq_idx;
+		freq = eq_freq_table_xg[freq_idx];
+		if(freq > 0 && freq < play_mode->rate / 2) {
+			p->valid5 = 1;
+			gain = clip_eq_gain(gain_val - 0x40);
+			q = clip_eq_q(q_val);
+			if(p->shape5) {	/* peaking */
+				p->eq5p.q = q;
+				p->eq5p.freq = freq;
+				p->eq5p.gain = gain;
+				calc_filter_peaking(&(p->eq5p));
+			} else {	/* shelving */
+				p->eq5s.q = q;
+				p->eq5s.freq = freq;
+				p->eq5s.gain = gain;
+				calc_filter_shelving_high(&(p->eq5s));
+			}
+		}
+	}
 	p->valid = p->valid1 || p->valid2 || p->valid3 || p->valid4 || p->valid5;
 }
 
@@ -5843,33 +5963,36 @@ void init_userdrum()
 /*! recompute GS user drumset. */
 Instrument *recompute_userdrum(int bank, int prog)
 {
-	UserDrumset *p;
-	Instrument *ip = NULL;
+	unsigned char seen[2][128] = {{0}};
+	int kit = bank, note = prog;
+	ToneBankElement *target = &drumset[bank]->tone[prog];
+	Instrument *ip;
 
-	p = get_userdrum(bank, prog);
-
-	free_tone_bank_element(&drumset[bank]->tone[prog]);
-	if(drumset[p->source_prog]) {
-		ToneBankElement *source_tone = &drumset[p->source_prog]->tone[p->source_note];
-
-		if(source_tone->name == NULL /* NULL if "soundfont" directive is used */
-			  && source_tone->instrument == NULL) {
-			if((ip = load_instrument(1, p->source_prog, p->source_note)) == NULL) {
-				ip = MAGIC_ERROR_INSTRUMENT;
-			}
-			source_tone->instrument = ip;
-		}
-		if(source_tone->name) {
-			copy_tone_bank_element(&drumset[bank]->tone[prog], source_tone);
-			ctl->cmsg(CMSG_INFO,VERB_NOISY,"User Drumset (%d %d -> %d %d)", p->source_prog, p->source_note, bank, prog);
-		} else if(drumset[0]->tone[p->source_note].name) {
-			copy_tone_bank_element(&drumset[bank]->tone[prog], &drumset[0]->tone[p->source_note]);
-			ctl->cmsg(CMSG_INFO,VERB_NOISY,"User Drumset (%d %d -> %d %d)", 0, p->source_note, bank, prog);
-		} else {
-			ctl->cmsg(CMSG_WARNING, VERB_NORMAL, "Referring user drum set %d, note %d not found - this instrument will not be heard as expected", bank, prog);
-		}
+	/* A GS user key can point to a different key or kit. Resolve it before
+	 * loading so two keys never own the same SoundFont Instrument. */
+	while (kit == 64 || kit == 65) {
+		UserDrumset *p;
+		if (seen[kit - 64][note]) return MAGIC_ERROR_INSTRUMENT;
+		seen[kit - 64][note] = 1;
+		p = get_userdrum(kit, note);
+		kit = p->source_prog;
+		note = p->source_note;
+		if ((unsigned)kit >= 128 || (unsigned)note >= 128) return MAGIC_ERROR_INSTRUMENT;
 	}
-	return ip;
+	free_tone_bank_element(target);
+	alloc_instrument_bank(1, kit);
+	for (;;) {
+		ToneBankElement *source = &drumset[kit]->tone[note];
+		if (source->name && source->name[0]) {
+			copy_tone_bank_element(target, source);
+			target->instrument = NULL;
+			return NULL; /* load_instrument will load the copied CFG entry. */
+		}
+		ip = load_instrument(1, kit, note);
+		if (ip) return ip;
+		if (!kit) return MAGIC_ERROR_INSTRUMENT;
+		kit = 0;
+	}
 }
 
 /*! get pointer to requested GS user drumset.
@@ -5902,6 +6025,20 @@ UserDrumset *get_userdrum(int bank, int prog)
 void free_userdrum()
 {
 	UserDrumset *p, *next;
+	int i;
+
+	for(i = 0; i < 2; i++) {
+		if(drumset[64 + i] && drumset[64 + i]->alt) {
+			AlternateAssign *del = drumset[64 + i]->alt;
+			AlternateAssign *alt;
+			while(del) {
+				alt = del->next;
+				free(del);
+				del = alt;
+			}
+			drumset[64 + i]->alt = NULL;
+		}
+	}
 
 	for(p = userdrum_first; p != NULL; p = next){
 		next = p->next;
@@ -5927,9 +6064,11 @@ void recompute_userinst(int bank, int prog)
 	if(tonebank[p->source_bank]) {
 		if(tonebank[p->source_bank]->tone[p->source_prog].name) {
 			copy_tone_bank_element(&tonebank[bank]->tone[prog], &tonebank[p->source_bank]->tone[p->source_prog]);
+			tonebank[bank]->tone[prog].instrument = NULL;
 			ctl->cmsg(CMSG_INFO,VERB_NOISY,"User Instrument (%d %d -> %d %d)", p->source_bank, p->source_prog, bank, prog);
 		} else if(tonebank[0]->tone[p->source_prog].name) {
 			copy_tone_bank_element(&tonebank[bank]->tone[prog], &tonebank[0]->tone[p->source_prog]);
+			tonebank[bank]->tone[prog].instrument = NULL;
 			ctl->cmsg(CMSG_INFO,VERB_NOISY,"User Instrument (%d %d -> %d %d)", 0, p->source_prog, bank, prog);
 		}
 	}

@@ -84,12 +84,15 @@ public final class OutputLatency {
 
 	/** Current effective delay in milliseconds (route check cached ~2 s). */
 	public static int currentLatencyMs() {
-		return effectiveLatencyMs(configuredMs, forceAllOutputs, isBluetoothRouted());
+		android.content.Context context = com.xperia64.timidityae.TimidityApplication.appContext();
+		if (context == null) return effectiveLatencyMs(configuredMs, forceAllOutputs, isBluetoothRouted());
+		return AudioLatencyMonitor.calibratedLatency(JNIHandler.getAudioLatencySnapshot(context),
+				com.xperia64.timidityae.util.SettingsStorage.prefs(context));
 	}
 
 	/** Audible position for the current route. */
 	public static long audiblePositionMs(long engineMs) {
-		return audiblePositionMs(engineMs, currentLatencyMs());
+		return engineMs < 0 ? engineMs : Math.max(0L, engineMs - currentLatencyMs());
 	}
 
 	/** True when the app's own AudioTrack is routed to a Bluetooth sink. */

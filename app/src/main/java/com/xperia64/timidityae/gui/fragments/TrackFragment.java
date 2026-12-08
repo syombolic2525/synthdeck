@@ -60,8 +60,8 @@ public class TrackFragment extends Fragment {
 	private String[] instNames = EMPTY;
 	private String[] kitNames = EMPTY;
 
-	private final int[] voices = new int[JNIHandler.MAX_CHANNELS];
-	private final boolean[] active = new boolean[JNIHandler.MAX_CHANNELS];
+	private final int[] voices = new int[64];
+	private final boolean[] active = new boolean[64];
 	private int lastSignature = Integer.MIN_VALUE;
 
 	@Override
@@ -133,7 +133,7 @@ public class TrackFragment extends Fragment {
 		}
 
 		int sig = 1;
-		for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
+		for (int i = 0; i < channelCount(); i++) {
 			sig = sig * 31 + valueAt(JNIHandler.programs, i);
 			sig = sig * 31 + valueAt(JNIHandler.volumes, i);
 			sig = sig * 31 + valueAt(JNIHandler.banks, i);
@@ -150,6 +150,8 @@ public class TrackFragment extends Fragment {
 			refreshIndicators();
 		}
 	}
+
+	private static int channelCount() { return JNIHandler.isUsingFluidSynth() ? 16 : Math.min(64, JNIHandler.MAX_CHANNELS); }
 
 	private static int valueAt(ArrayList<Integer> list, int index) {
 		return index < list.size() ? list.get(index) : 0;
@@ -226,7 +228,7 @@ public class TrackFragment extends Fragment {
 	private static boolean isChannelSoloed(int ch) {
 		if (JNIHandler.isChannelMuted(ch)) return false;
 		boolean anyOtherMuted = false;
-		for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
+		for (int i = 0; i < channelCount(); i++) {
 			if (i == ch) continue;
 			if (!JNIHandler.isChannelMuted(i)) return false;
 			anyOtherMuted = true;
@@ -378,7 +380,7 @@ public class TrackFragment extends Fragment {
 
 		@Override
 		public int getCount() {
-			return JNIHandler.MAX_CHANNELS;
+			return channelCount();
 		}
 
 		@Override
@@ -439,7 +441,7 @@ public class TrackFragment extends Fragment {
 					if (isChannelSoloed(position)) {
 						JNIHandler.clearChannelMutes();
 					} else {
-						for (int i = 0; i < JNIHandler.MAX_CHANNELS; i++) {
+						for (int i = 0; i < channelCount(); i++) {
 							JNIHandler.setChannelMuted(i, i != position);
 						}
 					}

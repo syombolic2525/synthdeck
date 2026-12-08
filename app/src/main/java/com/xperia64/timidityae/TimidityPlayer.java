@@ -40,6 +40,8 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 			.addAll(Player.COMMAND_PLAY_PAUSE,
 					Player.COMMAND_STOP,
 					Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+					Player.COMMAND_SEEK_TO_NEXT,
+					Player.COMMAND_SEEK_TO_PREVIOUS,
 					Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
 					Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
 					Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
@@ -68,7 +70,12 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 		long positionMs = 0;
 		try {
 			durationMs = mediaPlayer ? JNIHandler.maxTime : JNIHandler.maxTime * 1000L;
-			positionMs = mediaPlayer ? JNIHandler.currTime : JNIHandler.currTime * 1000L;
+			if (mediaPlayer) {
+				long liveMs = JNIHandler.getPlaybackTimeMs();
+				positionMs = liveMs >= 0 ? liveMs : JNIHandler.currTime;
+			} else {
+				positionMs = service.enginePositionMs();
+			}
 		} catch (Throwable ignored) {
 		}
 		if (durationMs < 0) durationMs = 0;
@@ -102,6 +109,7 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 		String subtitle = service.currentSubtitle();
 		MediaMetadata.Builder metadata = new MediaMetadata.Builder()
 				.setTitle(title == null ? "" : title)
+				.setDurationMs(durationMs > 0 ? durationMs : null)
 				.setArtist(subtitle != null ? subtitle : service.getString(R.string.app_name))
 				.setAlbumTitle(service.getString(R.string.app_name))
 				.setIsPlayable(true);
@@ -111,21 +119,27 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 		}
 		String uid = service.currentMediaUid();
 		if (uid == null || uid.isEmpty()) uid = title == null ? EMPTY_UID : title;
+		MediaMetadata songMetadata = metadata.build();
 		MediaItem mediaItem = new MediaItem.Builder()
 				.setMediaId(uid)
-				.setMediaMetadata(metadata.build())
+				.setMediaMetadata(songMetadata)
 				.build();
 		List<MediaItemData> playlist = title == null
 				? Collections.emptyList()
 				: Collections.singletonList(new MediaItemData.Builder(uid)
 						.setMediaItem(mediaItem)
-						.setMediaMetadata(metadata.build())
+						.setMediaMetadata(songMetadata)
+						.setIsSeekable(durationMs > 0)
 						.setDurationUs(durationMs > 0 ? durationMs * 1000L : C.TIME_UNSET)
 						.build());
 
 		int repeatMode = Player.REPEAT_MODE_OFF;
 		if (service.loopMode == 1) repeatMode = Player.REPEAT_MODE_ALL;
 		else if (service.loopMode == 2) repeatMode = Player.REPEAT_MODE_ONE;
+		float speed = 1.0f;
+		if (!mediaPlayer && JNIHandler.playbackPercentage > 0) {
+			speed = Math.max(0.25f, Math.min(4.0f, JNIHandler.playbackPercentage / 100.0f));
+		}
 
 		return new State.Builder()
 				.setAvailableCommands(COMMANDS)
@@ -134,6 +148,7 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 				.setPlaybackState(playbackState)
 				.setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
 				.setContentPositionMs(positionMs)
+				.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(speed))
 				.setRepeatMode(repeatMode)
 				.setShuffleModeEnabled(service.shuffleMode != 0)
 				.build();

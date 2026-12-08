@@ -261,7 +261,7 @@ void s32tos16(int32 *lp, int32 c)
 
   for(i = 0; i < c; i++)
     {
-      l=(lp[i])>>(32-16-GUARD_BITS);
+      l = (int32)(((int64)lp[i] + ((int64)1 << (32 - 16 - GUARD_BITS - 1))) >> (32 - 16 - GUARD_BITS));
       if (l > 32767) l=32767;
       else if (l<-32768) l=-32768;
       sp[i] = (int16)(l);
@@ -289,7 +289,7 @@ void s32tos16x(int32 *lp, int32 c)
 
   for(i = 0; i < c; i++)
     {
-      l=(lp[i])>>(32-16-GUARD_BITS);
+      l = (int32)(((int64)lp[i] + ((int64)1 << (32 - 16 - GUARD_BITS - 1))) >> (32 - 16 - GUARD_BITS));
       if (l > 32767) l=32767;
       else if (l<-32768) l=-32768;
       sp[i] = XCHG_SHORT((int16)(l));

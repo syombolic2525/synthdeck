@@ -27,6 +27,8 @@ import android.util.SparseIntArray;
 import android.widget.BaseAdapter;
 import android.widget.Toast;
 
+import com.xperia64.timidityae.BuildConfig;
+import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
 import com.xperia64.timidityae.gui.dialogs.FileBrowserDialog;
@@ -35,6 +37,7 @@ import com.xperia64.timidityae.synth.EngineManager;
 import com.xperia64.timidityae.synth.LiveMidiInput;
 import com.xperia64.timidityae.synth.SynthesisEngine;
 import com.xperia64.timidityae.util.Constants;
+import com.xperia64.timidityae.util.DefaultSoundfontInstaller;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
 
@@ -65,6 +68,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 	private ListPreference dspPreset;
 	private ListPreference dspReverb;
 	private SeekBarPreference dspReverbLevel;
+	private SeekBarPreference dspFreeverbReturn;
 	private ListPreference dspChorus;
 	private SeekBarPreference dspChorusLevel;
 	private ListPreference dspDelay;
@@ -74,6 +78,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 
 	// Timidity AE Data Settings
 	private Preference reinstallSoundfont;
+	private Preference clearSongOverridesPref;
 	private Preference dataFoldPreference;
 	private EditTextPreference manDataFolder;
 
@@ -94,11 +99,22 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		rates = (ListPreference) findPreference("tplusRate");
 		volume = (EditTextPreference) findPreference("tplusVol");
 		bufferSize = (EditTextPreference) findPreference("tplusBuff");
+		if (volume != null) {
+			volume.setOnBindEditTextListener(et -> { et.setSingleLine(true); et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); });
+		}
+		if (bufferSize != null) {
+			bufferSize.setOnBindEditTextListener(et -> { et.setSingleLine(true); et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); });
+		}
 		verbosity = (ListPreference) findPreference("timidityVerbosity");
 
 		reinstallSoundfont = findPreference("reSF");
+		clearSongOverridesPref = findPreference("clearSongOverrides");
+		bindClearSongOverridesPref();
 		dataFoldPreference = findPreference("defData");
 		manDataFolder = (EditTextPreference) findPreference("dataDir");
+		if (manDataFolder != null) {
+			manDataFolder.setOnBindEditTextListener(et -> et.setSingleLine(true));
+		}
 
 		bindSynthEnginePref();
 		bindLiveMidiPref();
@@ -127,6 +143,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 				sfPref.setEnabled(!manual);
 				s.needRestart = true;
 				s.needUpdateSf = !manual;
+				updateDspUi(manTcfg, arg1);
 				return true;
 			}
 		});
@@ -135,7 +152,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 
 			@Override
 			public boolean onPreferenceClick(Preference preference) {
-				new SoundfontDialog().create(s.tmpSounds, s, s, s.getLayoutInflater(), s.prefs.getString("defaultPath", Environment.getExternalStorageDirectory().getPath()));
+				s.tmpSounds = SettingsStorage.getSoundfontList(s); new SoundfontDialog().create(s.tmpSounds, s, s, s.getLayoutInflater(), s.prefs.getString("defaultPath", Environment.getExternalStorageDirectory().getPath()));
 				return true;
 			}
 
@@ -290,38 +307,27 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 				dialog.setCancelable(true);
 				dialog.setButton(DialogInterface.BUTTON_POSITIVE, getResources().getString(android.R.string.ok), new DialogInterface.OnClickListener() {
 					public void onClick(DialogInterface dialog, int buttonId) {
-						AsyncTask<Void, Void, Integer> task = new AsyncTask<Void, Void, Integer>() {
-							ProgressDialog pd;
-							@Override
-							protected void onPreExecute() {
-								pd = new ProgressDialog(s);
-								pd.setTitle(getResources().getString(R.string.extract));
-								pd.setMessage(getResources().getString(R.string.extract_sum));
-								pd.setCancelable(false);
-								pd.setIndeterminate(true);
-								pd.show();
+						if (s == null) return;
+						final ProgressDialog pd = new ProgressDialog(s);
+						pd.setTitle(getResources().getString(R.string.extract));
+						pd.setMessage(getResources().getString(R.string.extract_sum));
+						pd.setCancelable(false);
+						pd.setIndeterminate(true);
+						pd.show();
+						arg0.setEnabled(false);
+						final android.content.Context app = s.getApplicationContext();
+						DefaultSoundfontInstaller.installAsync(app.getFilesDir(), app.getAssets()::open, s::runOnUiThread, res -> {
+							arg0.setEnabled(true);
+							try { pd.dismiss(); } catch (IllegalArgumentException ignored) {}
+							if (!isAdded() || s == null || s.isFinishing() || s.isDestroyed()) return;
+							if (!res.isSuccess()) {
+								Toast.makeText(s, getResources().getString(R.string.sett_resf_err), Toast.LENGTH_SHORT).show();
+							} else {
+								s.needRestart = true;
+								s.needUpdateSf = !SettingsStorage.manualConfig;
+								Toast.makeText(s, getResources().getString(R.string.extract_def), Toast.LENGTH_LONG).show();
 							}
-							@Override
-							protected Integer doInBackground(Void... arg0) {
-								return Globals.extract8Rock(s);
-							}
-							@Override
-							protected void onPostExecute(Integer result) {
-								if (pd != null) {
-									try {
-										pd.dismiss();
-									} catch (IllegalArgumentException ignored) {
-										// The dialog's window is already gone (activity restarted).
-									}
-									if (result != 777) {
-										Toast.makeText(s, getResources().getString(R.string.sett_resf_err), Toast.LENGTH_SHORT).show();
-									} else {
-										Toast.makeText(s, getResources().getString(R.string.extract_def), Toast.LENGTH_LONG).show();
-									}
-								}
-							}
-						};
-						task.execute((Void[]) null);
+						});
 					}
 				});
 				dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getResources().getString(android.R.string.cancel), new DialogInterface.OnClickListener() {
@@ -364,6 +370,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		dspPreset = (ListPreference) findPreference(Constants.sett_dsp_preset);
 		dspReverb = (ListPreference) findPreference(Constants.sett_dsp_reverb);
 		dspReverbLevel = (SeekBarPreference) findPreference(Constants.sett_dsp_reverb_level);
+		dspFreeverbReturn = (SeekBarPreference) findPreference(Constants.sett_freeverb_return);
 		dspChorus = (ListPreference) findPreference(Constants.sett_dsp_chorus);
 		dspChorusLevel = (SeekBarPreference) findPreference(Constants.sett_dsp_chorus_level);
 		dspDelay = (ListPreference) findPreference(Constants.sett_dsp_delay);
@@ -375,6 +382,20 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 			return;
 		}
 
+		if (dspFreeverbReturn != null) {
+			dspFreeverbReturn.setValue(JNIHandler.freeverbReturn(requireContext()));
+			dspFreeverbReturn.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
+				@Override
+				public boolean onPreferenceChange(Preference preference, Object newValue) {
+					int pct = newValue instanceof Number ? ((Number) newValue).intValue() : 100;
+					pct = Math.max(0, Math.min(100, pct));
+					JNIHandler.setFreeverbReturn(requireContext(), pct);
+					updateDspUi(dspFreeverbReturn, pct);
+					return true;
+				}
+			});
+		}
+
 		Preference.OnPreferenceChangeListener markCustom = new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
@@ -383,6 +404,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 				}
 				s.needRestart = true;
 				s.needUpdateSf = true;
+				updateDspUi(preference, newValue);
 				return true;
 			}
 		};
@@ -404,6 +426,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 					return true;
 				}
 				if (kind < 0 || kind > 4) {
+					updateDspUi(dspPreset, newValue);
 					return true; // Custom: leave the sliders alone
 				}
 				// reverb, reverb level, chorus, chorus level, delay, delay ms, polyphony
@@ -429,9 +452,156 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 				}
 				s.needRestart = true;
 				s.needUpdateSf = true;
+				updateDspUi(dspPreset, newValue);
 				return true;
 			}
 		});
+
+		updateDspUi(null, null);
+	}
+
+	private void updateDspUi(Preference changed, Object pendingValue) {
+		if (!isAdded() || dspPreset == null || dspReverb == null || dspReverbLevel == null
+				|| dspChorus == null || dspChorusLevel == null || dspDelay == null
+				|| dspDelayMs == null || dspPolyphony == null) {
+			return;
+		}
+		boolean manualCfg = (changed == manTcfg && pendingValue instanceof Boolean)
+				? (Boolean) pendingValue
+				: (manTcfg != null && manTcfg.isChecked());
+		String engineId = (changed == synthEngine && pendingValue != null)
+				? String.valueOf(pendingValue)
+				: (synthEngine != null && synthEngine.getValue() != null
+						? synthEngine.getValue()
+						: EngineManager.ID_TIMIDITY);
+		boolean isTimidity = EngineManager.ID_TIMIDITY.equals(engineId);
+
+		String presetVal = (changed == dspPreset && pendingValue != null)
+				? String.valueOf(pendingValue)
+				: (dspPreset.getValue() != null ? dspPreset.getValue() : "0");
+		String revVal = (changed == dspReverb && pendingValue != null)
+				? String.valueOf(pendingValue)
+				: (dspReverb.getValue() != null ? dspReverb.getValue() : "3");
+		int revLvl = (changed == dspReverbLevel && pendingValue instanceof Number)
+				? ((Number) pendingValue).intValue()
+				: dspReverbLevel.getValue();
+		int freeverbPct = (changed == dspFreeverbReturn && pendingValue instanceof Number)
+				? ((Number) pendingValue).intValue()
+				: (dspFreeverbReturn != null ? dspFreeverbReturn.getValue() : 100);
+		String choVal = (changed == dspChorus && pendingValue != null)
+				? String.valueOf(pendingValue)
+				: (dspChorus.getValue() != null ? dspChorus.getValue() : "1");
+		int choLvl = (changed == dspChorusLevel && pendingValue instanceof Number)
+				? ((Number) pendingValue).intValue()
+				: dspChorusLevel.getValue();
+		String delVal = (changed == dspDelay && pendingValue != null)
+				? String.valueOf(pendingValue)
+				: (dspDelay.getValue() != null ? dspDelay.getValue() : "0");
+		int delMs = (changed == dspDelayMs && pendingValue instanceof Number)
+				? ((Number) pendingValue).intValue()
+				: dspDelayMs.getValue();
+		int polyVal = (changed == dspPolyphony && pendingValue instanceof Number)
+				? ((Number) pendingValue).intValue()
+				: dspPolyphony.getValue();
+
+		int presetRes;
+		if ("1".equals(presetVal)) {
+			presetRes = R.string.dsp_preset_desc_dry;
+		} else if ("2".equals(presetVal)) {
+			presetRes = R.string.dsp_preset_desc_hall;
+		} else if ("3".equals(presetVal)) {
+			presetRes = R.string.dsp_preset_desc_chamber;
+		} else if ("4".equals(presetVal)) {
+			presetRes = R.string.dsp_preset_desc_wide;
+		} else if ("5".equals(presetVal)) {
+			presetRes = R.string.dsp_preset_desc_custom;
+		} else {
+			presetRes = R.string.dsp_preset_desc_default;
+		}
+		String presetDesc = getString(presetRes);
+		dspPreset.setSummary(manualCfg && isTimidity
+				? getString(R.string.dsp_preset_manual_note, presetDesc)
+				: presetDesc);
+
+		int revDescRes;
+		if ("0".equals(revVal)) {
+			revDescRes = R.string.dsp_reverb_desc_off;
+		} else if ("1".equals(revVal)) {
+			revDescRes = R.string.dsp_reverb_desc_old;
+		} else if ("4".equals(revVal)) {
+			revDescRes = R.string.dsp_reverb_desc_global;
+		} else {
+			revDescRes = R.string.dsp_reverb_desc_freeverb;
+		}
+		dspReverb.setSummary(revDescRes);
+
+		boolean revOn = !"0".equals(revVal);
+		dspReverbLevel.setEnabled(revOn);
+		if (!revOn) {
+			dspReverbLevel.setSummary(R.string.dsp_level_disabled_off);
+		} else if (revLvl <= 0) {
+			dspReverbLevel.setSummary(R.string.dsp_reverb_level_auto);
+		} else {
+			dspReverbLevel.setSummary(getString(R.string.dsp_reverb_level_fixed, revLvl));
+		}
+
+		if (dspFreeverbReturn != null) {
+			boolean freeverbMode = "3".equals(revVal) || "4".equals(revVal);
+			if (!isTimidity) {
+				dspFreeverbReturn.setEnabled(false);
+				dspFreeverbReturn.setSummary(R.string.dsp_freeverb_return_timidity_only);
+			} else if (!manualCfg && !freeverbMode) {
+				dspFreeverbReturn.setEnabled(false);
+				dspFreeverbReturn.setSummary(R.string.dsp_freeverb_return_need_freeverb);
+			} else {
+				dspFreeverbReturn.setEnabled(true);
+				dspFreeverbReturn.setSummary(getString(R.string.dsp_freeverb_return_active, freeverbPct));
+			}
+		}
+
+		int choDescRes;
+		if ("0".equals(choVal)) {
+			choDescRes = R.string.dsp_chorus_desc_off;
+		} else if ("2".equals(choVal)) {
+			choDescRes = R.string.dsp_chorus_desc_surround;
+		} else {
+			choDescRes = R.string.dsp_chorus_desc_normal;
+		}
+		dspChorus.setSummary(choDescRes);
+
+		boolean choOn = !"0".equals(choVal);
+		dspChorusLevel.setEnabled(choOn);
+		if (!choOn) {
+			dspChorusLevel.setSummary(R.string.dsp_level_disabled_off);
+		} else if (choLvl <= 0) {
+			dspChorusLevel.setSummary(R.string.dsp_chorus_level_auto);
+		} else {
+			dspChorusLevel.setSummary(getString(R.string.dsp_chorus_level_fixed, choLvl));
+		}
+
+		boolean delOn = !"0".equals(delVal);
+		if (!delOn) {
+			dspDelay.setSummary(R.string.dsp_delay_desc_off);
+		} else {
+			int idx = dspDelay.findIndexOfValue(delVal);
+			CharSequence[] entries = dspDelay.getEntries();
+			String label = (idx >= 0 && entries != null && idx < entries.length)
+					? entries[idx].toString()
+					: delVal;
+			dspDelay.setSummary(getString(R.string.dsp_delay_desc_side, label));
+		}
+		dspDelayMs.setEnabled(delOn);
+		if (!delOn) {
+			dspDelayMs.setSummary(R.string.dsp_level_disabled_off);
+		} else {
+			dspDelayMs.setSummary(getString(R.string.dsp_delay_ms_active, delMs));
+		}
+
+		if (polyVal <= 0) {
+			dspPolyphony.setSummary(R.string.dsp_polyphony_auto);
+		} else {
+			dspPolyphony.setSummary(getString(R.string.dsp_polyphony_fixed, polyVal));
+		}
 	}
 
 	/** Wires the "SoundFont folder" and optional all-files entries. */
@@ -446,6 +616,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 						@Override
 						public void run() {
 							// The vault saved the grant before this runs.
+							s.needRestart = true;
 							s.needUpdateSf = true;
 							updateLibrarySummary(lib);
 						}
@@ -456,14 +627,18 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		}
 		final Preference allFiles = findPreference("sfAllFiles");
 		if (allFiles != null) {
-			updateAllFilesSummary(allFiles);
-			allFiles.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-				@Override
-				public boolean onPreferenceClick(Preference preference) {
-					requestAllFilesAccess();
-					return true;
-				}
-			});
+			if (BuildConfig.PUBLIC_RELEASE || !BuildConfig.DEBUG) {
+				allFiles.setVisible(false);
+			} else {
+				updateAllFilesSummary(allFiles);
+				allFiles.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
+					@Override
+					public boolean onPreferenceClick(Preference preference) {
+						requestAllFilesAccess();
+						return true;
+					}
+				});
+			}
 		}
 	}
 
@@ -486,6 +661,7 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 					return false;
 				}
 				updateSynthEngineSummary(String.valueOf(value));
+				updateDspUi(synthEngine, value);
 				s.needRestart = true;
 				return true;
 			}
@@ -616,6 +792,74 @@ public class TimidityPrefsFragment extends PreferenceFragmentCompat {
 		if (lib != null) updateLibrarySummary(lib);
 		Preference allFiles = findPreference("sfAllFiles");
 		if (allFiles != null) updateAllFilesSummary(allFiles);
+		updateClearSongOverridesSummary();
+		if (dspFreeverbReturn != null) {
+			dspFreeverbReturn.setValue(JNIHandler.freeverbReturn(requireContext()));
+		}
+		updateDspUi(null, null);
+	}
+
+	private void bindClearSongOverridesPref() {
+		if (clearSongOverridesPref == null) return;
+		updateClearSongOverridesSummary();
+		clearSongOverridesPref.setOnPreferenceClickListener(preference -> {
+			if (!isAdded() || s == null) return true;
+			final android.content.Context appCtx = s.getApplicationContext();
+			new Thread(() -> {
+				final int count = com.xperia64.timidityae.util.SongMixPresetStore.countSavedSongs(appCtx);
+				if (s == null || s.isFinishing() || s.isDestroyed()) return;
+				s.runOnUiThread(() -> {
+					if (!isAdded() || s == null || s.isFinishing() || s.isDestroyed()) return;
+					if (count <= 0) {
+						applyClearSongOverridesCount(0);
+						return;
+					}
+					new AlertDialog.Builder(s)
+							.setTitle(R.string.sett_clear_song_overrides_confirm_title)
+							.setMessage(getString(R.string.sett_clear_song_overrides_confirm_msg, count))
+							.setPositiveButton(android.R.string.ok, (d, which) -> {
+								if (s == null) return;
+								new Thread(() -> {
+									com.xperia64.timidityae.util.SongMixPresetStore.deleteAll(appCtx);
+									if (s == null || s.isFinishing() || s.isDestroyed()) return;
+									s.runOnUiThread(() -> {
+										if (!isAdded() || s == null) return;
+										if (com.xperia64.timidityae.JNIHandler.isActive()
+												&& com.xperia64.timidityae.JNIHandler.mediaBackendFormat == com.xperia64.timidityae.JNIHandler.MediaFormat.FMT_TIMIDITY) {
+											com.xperia64.timidityae.JNIHandler.resetAllChannelOverrides();
+											android.content.Intent mixerIntent = new android.content.Intent(Constants.ta_rec);
+											mixerIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_mixer_state_changed);
+											com.xperia64.timidityae.util.AppBroadcast.send(appCtx, mixerIntent);
+										}
+										applyClearSongOverridesCount(0);
+										Toast.makeText(s, R.string.sett_clear_song_overrides_done, Toast.LENGTH_SHORT).show();
+									});
+								}, "clear-song-overrides").start();
+							})
+							.setNegativeButton(android.R.string.cancel, null)
+							.show();
+				});
+			}, "count-song-overrides").start();
+			return true;
+		});
+	}
+
+	private void updateClearSongOverridesSummary() {
+		if (clearSongOverridesPref == null || !isAdded() || getContext() == null) return;
+		final android.content.Context appCtx = requireContext().getApplicationContext();
+		new Thread(() -> {
+			final int count = com.xperia64.timidityae.util.SongMixPresetStore.countSavedSongs(appCtx);
+			if (s == null || s.isFinishing() || s.isDestroyed()) return;
+			s.runOnUiThread(() -> applyClearSongOverridesCount(count));
+		}, "count-song-overrides").start();
+	}
+
+	private void applyClearSongOverridesCount(int count) {
+		if (clearSongOverridesPref == null || !isAdded() || getContext() == null) return;
+		clearSongOverridesPref.setEnabled(count > 0);
+		clearSongOverridesPref.setSummary(count > 0
+				? getString(R.string.sett_clear_song_overrides_sum, count)
+				: getString(R.string.sett_clear_song_overrides_empty));
 	}
 
 	private void updateLibrarySummary(Preference p) {

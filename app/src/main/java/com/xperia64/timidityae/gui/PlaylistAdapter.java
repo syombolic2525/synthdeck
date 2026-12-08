@@ -43,13 +43,11 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 
 	public static class VH extends RecyclerView.ViewHolder {
 		final TextView text;
-		final ImageView menu;
 		final ImageView grip;
 
 		VH(View row) {
 			super(row);
 			text = row.findViewById(R.id.menuRowText);
-			menu = row.findViewById(R.id.menuRowButton);
 			grip = row.findViewById(R.id.dragHandle);
 		}
 	}
@@ -83,10 +81,22 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 	 */
 	public static String displayName(String raw) {
 		if (raw == null) return "";
-		int end = raw.lastIndexOf('*');
-		if (end < 0) end = raw.length();
 		int slash = raw.lastIndexOf('/');
-		return raw.substring(slash + 1, end);
+		int start = slash + 1;
+		int end = raw.length();
+		int star = raw.lastIndexOf('*');
+		if (star > start && star + 9 == raw.length()) {
+			boolean hex = true;
+			for (int i = star + 1; i < raw.length(); i++) {
+				char c = raw.charAt(i);
+				if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+					hex = false;
+					break;
+				}
+			}
+			if (hex) end = star;
+		}
+		return raw.substring(start, end);
 	}
 
 	private void rebuild() {
@@ -99,18 +109,10 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 			}
 			return;
 		}
-		Pattern p;
-		try {
-			String s = query.toLowerCase(Locale.ROOT);
-			if (!s.endsWith("$") && !s.startsWith("^")) s = "^.*" + s + ".*$";
-			p = Pattern.compile(s, Pattern.CASE_INSENSITIVE);
-		} catch (java.util.regex.PatternSyntaxException e) {
-			p = Pattern.compile("^.*" + Pattern.quote(query.toLowerCase(Locale.ROOT)) + ".*$",
-					Pattern.CASE_INSENSITIVE);
-		}
+		String needle = query.toLowerCase(Locale.ROOT);
 		for (int i = 0; i < all.size(); i++) {
 			String name = displayName(all.get(i));
-			if (p.matcher(name.toLowerCase(Locale.ROOT)).matches()) {
+			if (name.toLowerCase(Locale.ROOT).contains(needle)) {
 				shown.add(all.get(i));
 				realPositions.add(i);
 			}
@@ -150,16 +152,26 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 	@Override
 	public void onBindViewHolder(@NonNull VH holder, int position) {
 		holder.text.setText(displayName(shown.get(position)));
-		holder.menu.setVisibility(highlight ? View.GONE : View.VISIBLE);
+		holder.text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,
+				com.xperia64.timidityae.util.SettingsStorage.getListFontSizeSp(context));
 		holder.grip.setVisibility(showHandle ? View.VISIBLE : View.GONE);
 		if (highlight) {
 			int realPos = currentToReal(position);
-			int normalBg = com.google.android.material.color.MaterialColors.getColor(
-					holder.itemView, com.google.android.material.R.attr.colorSurface, android.graphics.Color.TRANSPARENT);
-			int activeBg = com.google.android.material.color.MaterialColors.getColor(
-					holder.itemView, com.google.android.material.R.attr.colorPrimaryContainer, 0xFF0B57D0);
-			holder.itemView.setBackgroundColor(realPos == Globals.highlightMe ? activeBg : normalBg);
+			if (realPos == Globals.highlightMe) {
+				int activeBg = com.google.android.material.color.MaterialColors.getColor(
+						holder.itemView, com.google.android.material.R.attr.colorPrimaryContainer, 0xFF0B57D0);
+				holder.itemView.setBackgroundColor(activeBg);
+			} else {
+				android.util.TypedValue out = new android.util.TypedValue();
+				if (context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, out, true)) {
+					holder.itemView.setBackgroundResource(out.resourceId);
+				} else {
+					holder.itemView.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+				}
+			}
 		}
+		holder.itemView.setClickable(true);
+		holder.itemView.setLongClickable(true);
 		holder.itemView.setOnClickListener(new View.OnClickListener() {
 			@Override
 			public void onClick(View v) {
@@ -172,15 +184,9 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 			public boolean onLongClick(View v) {
 				int p = holder.getBindingAdapterPosition();
 				if (p == RecyclerView.NO_POSITION) return false;
+				v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
 				listener.onRowMenu(p);
 				return true;
-			}
-		});
-		holder.menu.setOnClickListener(new View.OnClickListener() {
-			@Override
-			public void onClick(View v) {
-				int p = holder.getBindingAdapterPosition();
-				if (p != RecyclerView.NO_POSITION) listener.onRowMenu(p);
 			}
 		});
 		holder.grip.setOnLongClickListener(new View.OnLongClickListener() {

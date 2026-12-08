@@ -102,11 +102,22 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	int oldTheme;
 	boolean oldDynColor;
 	boolean oldAmoled;
+	float oldFontScale = 1.0f;
+
+	@Override
+	protected void attachBaseContext(Context newBase) {
+		super.attachBaseContext(SettingsStorage.wrapFontScaleContext(newBase));
+	}
 	boolean oldPlist;
+	boolean oldShowHidden;
+	boolean oldShowVideos;
+	boolean oldNativeMedia;
+	boolean oldOnlyNative;
 	boolean fromOnCreate = false;
 	boolean fixResume = false;
 	ArrayList<String> queuedPlist = null;
 	int queuedPosition = -1;
+	private final ArrayList<Intent> pendingServiceCommands = new ArrayList<>();
 	/** VIEW intents that arrive before the engine has finished init. */
 	private Intent pendingIntentData;
 	private boolean engineReady = false;
@@ -114,11 +125,14 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	private boolean twoPane = false;
 	// Studio App Shell chrome
 	private com.google.android.material.appbar.MaterialToolbar mainToolbar;
-	private com.google.android.material.bottomnavigation.BottomNavigationView bottomNav;
+	private View mainToolbarDivider;
+	private int topSystemInset = 0;
+	private com.google.android.material.navigation.NavigationBarView bottomNav;
 	private View miniPlayer;
 	private android.widget.ImageView miniArt;
 	private TextView miniTitle;
 	private TextView miniSubtitle;
+	private android.widget.ImageButton miniPrev;
 	private android.widget.ImageButton miniPlayPause;
 	private android.widget.ImageButton miniNext;
 	private String lastKnownTitle;
@@ -190,14 +204,14 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					if (!intent.getBooleanExtra(Constants.ta_pause, false) && Globals.hardStop) {
 						Globals.hardStop = false;
 						refreshPlayerMenuButtons();
-						if (playFrag != null) playFrag.setInterface(0);
+						if (playFrag != null) playFrag.onPlaybackStopped();
 						TimidityActivity.this.runOnUiThread(new Runnable() {
 							public void run() {
 								if (playFrag != null && playFrag.midiInfoDialog != null && playFrag.midiInfoDialog.isShowing()) {
 									try { playFrag.midiInfoDialog.dismiss(); } catch (Exception ignored) {}
 									playFrag.midiInfoDialog = null;
 								}
-								if (special != null && special.getAlertDialog() != null) {
+								if (special != null && !(special instanceof WavSaver) && special.getAlertDialog() != null) {
 									AlertDialog alerty = special.getAlertDialog();
 									if (alerty.isShowing()) {
 										try { alerty.dismiss(); } catch (Exception ignored) {}
@@ -224,7 +238,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				// fileFrag.localfinished=true;
 				// break;
 				case Constants.ta_cmd_special_notification_finished:
-					if (special != null) {
+					if (special instanceof WavSaver) {
+						((WavSaver) special).finishDocument(intent.getStringExtra(Constants.msrv_outuri), intent.getBooleanExtra("exportError", false));
+					} else if (special != null) {
 						special.setLocalFinished(true);
 					}
 					break;
@@ -235,11 +251,30 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						queuedPlist = null;
 						queuedPosition = -1;
 					}
-					if(fixResume) {
+					if (fixResume) {
 						fixResume = false;
-						loop(playFrag.loopMode);
-						shuffle(playFrag.shuffleMode);
+						if (playFrag != null) {
+							loop(playFrag.loopMode);
+							shuffle(playFrag.shuffleMode);
+						}
 					}
+					if (!pendingServiceCommands.isEmpty()) {
+						ArrayList<Intent> toFlush = new ArrayList<>(pendingServiceCommands);
+						pendingServiceCommands.clear();
+						for (Intent pending : toFlush) {
+							AppBroadcast.send(TimidityActivity.this, pending);
+						}
+					}
+					break;
+				case Constants.ta_cmd_soundfont_changed:
+					if (playFrag != null) playFrag.updateTelemetryChips();
+					updateMiniPlayer(lastKnownTitle, lastKnownPlaying);
+					break;
+				case Constants.ta_cmd_mixer_state_changed:
+					if (playFrag != null) playFrag.refreshMixerSummary();
+					break;
+				case Constants.ta_cmd_seek_synced:
+					if (playFrag != null) playFrag.onTransportRewind();
 					break;
 				case Constants.ta_cmd_sox_dialog:
 					new SoxEffectsDialog().create(TimidityActivity.this, getLayoutInflater());
@@ -259,10 +294,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if(!fromOnCreate) {
 			// TODO Does this die too?
 			registerActivityReceiver();
-			if(!isMyServiceRunning(MusicService.class)){
-				fixResume = true;
-				Globals.probablyFresh = 0;
-				startService(new Intent(this, MusicService.class));
+			if (!MusicService.isRunning() || !isMyServiceRunning(MusicService.class)) {
+				ensureMusicServiceRunning();
 			}
 		}
 		fromOnCreate = false;
@@ -317,6 +350,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				runOnUiThread(new Runnable() {
 					@Override
 					public void run() {
+						if (isFinishing() || isDestroyed()) return;
 						needInit = need;
 						readyForInit();
 						if (fileFrag != null) {
@@ -349,6 +383,10 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	@SuppressLint({"InlinedApi", "PrivateResource"})
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
+		if (savedInstanceState != null) {
+			exportSong = savedInstanceState.getString("exportSong");
+			exportCurrent = savedInstanceState.getBoolean("exportCurrent");
+		}
 		deadlyDeath = false;
 		if (savedInstanceState == null) {
 			SettingsStorage.reloadSettings(this, getAssets());
@@ -388,7 +426,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		oldTheme = SettingsStorage.theme;
 		oldDynColor = ThemeController.isDynamicColor(this);
 		oldAmoled = ThemeController.isAmoled(this);
+		oldFontScale = SettingsStorage.getAppFontScale(this);
 		oldPlist = SettingsStorage.enableDragNDrop;
+		oldShowHidden = SettingsStorage.showHiddenFiles;
+		oldShowVideos = SettingsStorage.showVideos;
+		oldNativeMedia = SettingsStorage.nativeMedia;
+		oldOnlyNative = SettingsStorage.onlyNative;
 		// The manifest theme is the Material 3 DayNight theme; the preference
 		// only selects which side of it the whole process uses. AMOLED is an
 		// overlay, so it is merged here, before the first view is inflated.
@@ -406,6 +449,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 		} else {
 			Log.i("Timidity", "Resuming...");
+			currSongName = savedInstanceState.getString("currSongName");
 			needService = !isMyServiceRunning(MusicService.class);
 			Fragment tmp = getSupportFragmentManager().getFragment(savedInstanceState, "playfrag");
 			if (tmp != null)
@@ -418,7 +462,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			tmp = getSupportFragmentManager().getFragment(savedInstanceState, "fffrag");
 			if (tmp != null)
 				fileFrag = (FileBrowserFragment) tmp;
-			if (needService) {
+			if (needService || JNIHandler.state == JNIHandler.PlaybackState.STATE_UNINIT) {
 				SettingsStorage.reloadSettings(this, getAssets());
 				initCallback2();
 				if (viewPager != null) {
@@ -426,6 +470,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						viewPager.setCurrentItem(0);
 					}
 				}
+			} else {
+				engineReady = true;
 			}
 			/*
 			 * if(!savedInstanceState.getBoolean("justtheme", false)) {
@@ -447,27 +493,54 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		twoPane = findViewById(R.id.browse_pane) != null;
 
 		mainToolbar = findViewById(R.id.main_toolbar);
+		mainToolbarDivider = findViewById(R.id.main_toolbar_divider);
 		if (mainToolbar != null) {
 			setSupportActionBar(mainToolbar);
-			mainToolbar.setSubtitle(com.xperia64.timidityae.synth.EngineManager.active(this).displayName());
+			updateEngineToolbarSubtitle();
 		}
 		bottomNav = findViewById(R.id.bottom_nav);
 		miniPlayer = findViewById(R.id.mini_player);
 		miniArt = findViewById(R.id.mini_art);
 		miniTitle = findViewById(R.id.mini_title);
 		miniSubtitle = findViewById(R.id.mini_subtitle);
+		miniPrev = findViewById(R.id.mini_prev);
 		miniPlayPause = findViewById(R.id.mini_play_pause);
 		miniNext = findViewById(R.id.mini_next);
 
 		final View mainRoot = findViewById(R.id.main_root);
+		final View mainBody = findViewById(R.id.main_content_body);
 		final View tabletBody = findViewById(R.id.tablet_body);
+		final boolean isLandscapeShell = findViewById(R.id.main_nav_divider) != null;
 		ViewCompat.setOnApplyWindowInsetsListener(mainRoot, new OnApplyWindowInsetsListener() {
 			@Override
 			public WindowInsetsCompat onApplyWindowInsets(View v, WindowInsetsCompat insets) {
 				Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
 						| WindowInsetsCompat.Type.displayCutout());
+				if (isLandscapeShell) {
+					topSystemInset = bars.top;
+					if (bottomNav != null) {
+						bottomNav.setPadding(bars.left, bars.top, 0, bars.bottom);
+					}
+					if (mainToolbar != null) {
+						mainToolbar.setPadding(0, bars.top, bars.right, 0);
+						if (viewPager != null) {
+							syncToolbarVisibilityForPage(pageId(viewPager.getCurrentItem()));
+						}
+					}
+					if (mainBody != null) {
+						mainBody.setPadding(0, 0, bars.right, bars.bottom);
+					}
+					return insets;
+				}
 				if (mainToolbar != null) {
+					topSystemInset = bars.top;
 					mainToolbar.setPadding(bars.left, bars.top, bars.right, 0);
+					if (viewPager != null) {
+						syncToolbarVisibilityForPage(pageId(viewPager.getCurrentItem()));
+					}
+				}
+				if (mainBody != null) {
+					mainBody.setPadding(bars.left, 0, bars.right, 0);
 				}
 				if (bottomNav != null) {
 					bottomNav.setPadding(bars.left, 0, bars.right, bars.bottom);
@@ -524,6 +597,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			public void onPageSelected(int index) {
 				int pid = pageId(index);
 				syncBottomNavToPage(pid);
+				syncToolbarVisibilityForPage(pid);
 				updateMiniPlayerVisibility();
 				switch (pid) {
 					case 0:
@@ -545,7 +619,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 							}
 							getSupportActionBar().setDisplayHomeAsUpEnabled(needFileBack);
 						}
-						if (fileFrag != null && fileFrag.getListView() != null) {
+						if (fileFrag != null && fileFrag.getView() != null) {
 							fileFrag.getListView().setFastScrollEnabled(true);
 							fileFrag.fixLongClick();
 						}
@@ -572,7 +646,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 								menuButtonL.setTitle(getResources().getString(R.string.add));
 								menuButtonL.setTitleCondensed(getResources().getString(R.string.addcon));
 								if (plistFrag != null) {
-									boolean showAdd = !(plistFrag.plistName != null && plistFrag.isPlaylist) || !plistFrag.plistName.equals("CURRENT");
+									boolean showAdd = !(plistFrag.plistName != null && plistFrag.isPlaylist)
+											|| (!"CURRENT".equals(plistFrag.plistName) && !"HISTORY".equals(plistFrag.plistName));
 									menuButtonL.setVisible(showAdd);
 									menuButtonL.setEnabled(showAdd);
 								}
@@ -589,12 +664,14 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			@Override
 			public void onPageScrollStateChanged(int arg0) {}
 		});
-		if (extras != null && extras.getInt("fragmentpage", -1) >= 0) {
+		if (savedInstanceState == null && extras != null && extras.getInt("fragmentpage", -1) >= 0) {
 			showPage(extras.getInt("fragmentpage", -1));
-		} else if (!twoPane) {
+			getIntent().removeExtra("fragmentpage");
+		} else if (savedInstanceState == null && !twoPane) {
 			showPage(0, false);
 		}
 		syncBottomNavToPage(pageId(viewPager.getCurrentItem()));
+		syncToolbarVisibilityForPage(pageId(viewPager.getCurrentItem()));
 
 		getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
 			@Override
@@ -616,7 +693,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			// worker already probed them (TimidityApplication.prewarm()).
 			int trueExt = SettingsStorage.getExternalVolumeCount(this);
 			if (permissions.isEmpty() && SettingsStorage.shouldExtStorageNag && trueExt > 1) {
-				new AlertDialog.Builder(this).setTitle("SD Card Access").setCancelable(false).setMessage("Would you like to give Timidity AE write access to your external sd card? This is recommended if you're converting files or would like to place Timidity AE's data directory there. Problems may occur if a directory other than the root of your SD card is selected.").setPositiveButton("Yes", new OnClickListener() {
+				new AlertDialog.Builder(this).setTitle("SD Card Access").setCancelable(false).setMessage("Would you like to give SynthDeck write access to your external sd card? This is recommended if you're converting files or would like to place SynthDeck's data directory there. Problems may occur if a directory other than the root of your SD card is selected.").setPositiveButton("Yes", new OnClickListener() {
 
 					@Override
 					public void onClick(DialogInterface dialog, int which) {
@@ -665,6 +742,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				runOnUiThread(new Runnable() {
 					@Override
 					public void run() {
+						if (isFinishing() || isDestroyed()) return;
 						finishInitCallback();
 					}
 				});
@@ -682,16 +760,20 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 							String.valueOf(com.xperia64.timidityae.util.SoundfontVault.getLastSkippedName())),
 					Toast.LENGTH_LONG).show();
 		}
-		int x = JNIHandler.init(SettingsStorage.dataFolder + "timidity/", "timidity.cfg", SettingsStorage.channelMode, SettingsStorage.defaultResamp,
+		int x = JNIHandler.init(SettingsStorage.normalizeDir(SettingsStorage.dataFolder) + "timidity/", "timidity.cfg", SettingsStorage.channelMode, SettingsStorage.defaultResamp,
 				SettingsStorage.bufferSize, SettingsStorage.audioRate, SettingsStorage.preserveSilence, false, SettingsStorage.freeInsts, SettingsStorage.verbosity, SettingsStorage.volume);
 		if (x != 0 && x != -99) {
 			SettingsStorage.onlyNative = SettingsStorage.nativeMidi = true;
+			updateEngineToolbarSubtitle();
 			Toast.makeText(this, String.format(getResources().getString(R.string.tcfg_error), x), Toast.LENGTH_LONG).show();
 			if (fileFrag != null) {
 				fileFrag.refresh();
 			}
 		}
 		engineReady = true;
+		Intent ready = new Intent(Constants.msrv_rec);
+		ready.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_init_finished);
+		AppBroadcast.send(this, ready);
 		Intent pending = pendingIntentData;
 		pendingIntentData = null;
 		handleIntentData(pending != null ? pending : getIntent());
@@ -889,10 +971,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				serviceStarted = isMyServiceRunning(MusicService.class);
 				if (in.getData().getScheme().equals("file")) {
 					scanFileIntent(data);
+					in.setData(null);
 				} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.FROYO && in.getData().getScheme().equals("http") || in.getData().getScheme().equals("https")) {
 					if (!data.endsWith("/")) {
-						if (!Globals.getExternalCacheDir(this).exists()) {
-							Globals.getExternalCacheDir(this).mkdirs();
+						File extCache = Globals.getExternalCacheDir(this);
+						if (extCache != null && !extCache.exists()) {
+							extCache.mkdirs();
 						}
 						final DownloadTask downloadTask = new DownloadTask(this);
 						downloadTask.execute(in.getData().toString(), in.getData().getLastPathSegment());
@@ -907,6 +991,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					// file managers hand out content:// document URIs on 11+.
 					final Uri contentUri = in.getData();
 					final String contentMime = in.getType();
+					in.setData(null);
 					new Thread(new Runnable() {
 						@Override
 						public void run() {
@@ -970,6 +1055,11 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	@Override
 	public void onDestroy() {
+		if (quickSfDialog != null && quickSfDialog.isShowing()) {
+			try { quickSfDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		quickSfDialog = null;
+		pendingServiceCommands.clear();
 		unregisterActivityReceiver();
 		super.onDestroy();
 	}
@@ -988,6 +1078,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	protected void onSaveInstanceState(Bundle icicle) {
 		super.onSaveInstanceState(icicle);
 		icicle.putBoolean("justtheme", true);
+		icicle.putString("currSongName", currSongName);
+		icicle.putString("exportSong", exportSong);
+		icicle.putBoolean("exportCurrent", exportCurrent);
 		if (playFrag != null && playFrag.isAdded())
 			getSupportFragmentManager().putFragment(icicle, "playfrag", playFrag);
 		if (plistFrag != null && plistFrag.isAdded())
@@ -1022,26 +1115,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					}
 					getSupportActionBar().setDisplayHomeAsUpEnabled(needFileBack);
 				}
-				if (fileFrag != null)
-					if (fileFrag.getListView() != null)
-						fileFrag.getListView().setFastScrollEnabled(true);
+				if (fileFrag != null && fileFrag.getView() != null)
+					fileFrag.getListView().setFastScrollEnabled(true);
 				break;
 			case 1:
+				refreshPlayerMenuButtons();
 				if (getSupportActionBar() != null) {
-					if (menuButtonR != null) {
-						menuButtonR.setIcon(R.drawable.ic_menu_agenda);
-						menuButtonR.setTitle(getResources().getString(R.string.view));
-						menuButtonR.setTitleCondensed(getResources().getString(R.string.viewcon));
-						menuButtonR.setVisible((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) && JNIHandler.isActive());
-						menuButtonR.setEnabled((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) && JNIHandler.isActive());
-					}
-					if (menuButtonL != null) {
-						menuButtonL.setIcon(R.drawable.ic_menu_info_details);
-						menuButtonL.setTitle(getResources().getString(R.string.playback));
-						menuButtonL.setTitleCondensed(getResources().getString(R.string.playbackcon));
-						menuButtonL.setVisible((JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_MEDIAPLAYER) && JNIHandler.isActive());
-						menuButtonL.setEnabled((JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_MEDIAPLAYER) && JNIHandler.isActive());
-					}
 					getSupportActionBar().setDisplayHomeAsUpEnabled(false);
 					getSupportActionBar().setHomeButtonEnabled(false);
 				}
@@ -1061,12 +1140,10 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						menuButtonL.setTitle(getResources().getString(R.string.add));
 						menuButtonL.setTitleCondensed(getResources().getString(R.string.addcon));
 						if (plistFrag != null) {
-							// Enable if:
-							// Not currently in a playlist OR
-							// the playlist is not in the current playlist.
-							// TODO: This could probably be simplified further
-							menuButtonL.setVisible(!(plistFrag.plistName != null && plistFrag.isPlaylist) || !plistFrag.plistName.equals("CURRENT"));
-							menuButtonL.setEnabled(!(plistFrag.plistName != null && plistFrag.isPlaylist) || !plistFrag.plistName.equals("CURRENT"));
+							boolean showAdd = !(plistFrag.plistName != null && plistFrag.isPlaylist)
+									|| (!"CURRENT".equals(plistFrag.plistName) && !"HISTORY".equals(plistFrag.plistName));
+							menuButtonL.setVisible(showAdd);
+							menuButtonL.setEnabled(showAdd);
 						}
 					}
 					if (needPlaylistBack) {
@@ -1104,7 +1181,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if (item.getItemId() == R.id.menuBtn1) { // menuButtonR
 			switch (pageId(viewPager.getCurrentItem())) {
 				case 0:
-					if (fileFrag != null) {
+					if (fileFrag != null && fileFrag.getView() != null) {
 						int x = fileFrag.getListView().getFirstVisiblePosition();
 						fileFrag.refresh();
 						fileFrag.setSelection(x);
@@ -1163,17 +1240,21 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			// instead: the service stops itself once playback is stopped.
 			finishAffinity();
 		} else if (item.getItemId() == R.id.asettings) {
+			oldShowHidden = SettingsStorage.showHiddenFiles;
+			oldShowVideos = SettingsStorage.showVideos;
+			oldNativeMedia = SettingsStorage.nativeMedia;
+			oldOnlyNative = SettingsStorage.onlyNative;
 			Intent mainact = new Intent(this, SettingsActivity.class);
 			mainact.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
 			startActivityForResult(mainact, 1);
 		} else if (item.getItemId() == R.id.ahelp) {
-			new AlertDialog.Builder(this).setTitle(R.string.helpt).setMessage(R.string.help_root).setNegativeButton("Cancel", new OnClickListener() {
+			new AlertDialog.Builder(this).setTitle(R.string.helpt).setMessage(R.string.help_root).setNegativeButton(android.R.string.cancel, new OnClickListener() {
 				@Override
 				public void onClick(DialogInterface dialog, int which){}
-			}).setPositiveButton("MIDI/General", new OnClickListener() {
+			}).setPositiveButton(R.string.help_midi_general, new OnClickListener() {
 				@Override
 				public void onClick(DialogInterface dialog, int which) {
-					new AlertDialog.Builder(TimidityActivity.this).setTitle(R.string.helpt).setMessage(R.string.thelper).setNegativeButton("OK", new OnClickListener() {
+					new AlertDialog.Builder(TimidityActivity.this).setTitle(R.string.helpt).setMessage(R.string.thelper).setNegativeButton(android.R.string.ok, new OnClickListener() {
 
 						@Override
 						public void onClick(DialogInterface dialog, int which) {
@@ -1182,7 +1263,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 					}).show();
 				}
-			}).setNeutralButton("SoX", new OnClickListener() {
+			}).setNeutralButton(R.string.help_sox, new OnClickListener() {
 				@Override
 				public void onClick(DialogInterface dialog, int which) {
 					final SpannableString s = new SpannableString(getResources().getString(R.string.shelper));
@@ -1212,6 +1293,14 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				showPage(1, true);
 			}
 		});
+		if (miniPrev != null) {
+			miniPrev.setOnClickListener(new View.OnClickListener() {
+				@Override
+				public void onClick(View v) {
+					prev();
+				}
+			});
+		}
 		if (miniPlayPause != null) {
 			miniPlayPause.setOnClickListener(new View.OnClickListener() {
 				@Override
@@ -1297,13 +1386,87 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 	}
 
+	private void syncToolbarVisibilityForPage(int pid) {
+		if (twoPane || mainToolbar == null) return;
+		boolean onPlayer = (pid == 1);
+		mainToolbar.setVisibility(onPlayer ? View.GONE : View.VISIBLE);
+		if (mainToolbarDivider != null) {
+			mainToolbarDivider.setVisibility(onPlayer ? View.GONE : View.VISIBLE);
+		}
+		if (viewPager != null) {
+			viewPager.setPadding(
+					viewPager.getPaddingLeft(),
+					onPlayer ? topSystemInset : 0,
+					viewPager.getPaddingRight(),
+					viewPager.getPaddingBottom());
+		}
+	}
+
+	private androidx.appcompat.app.AlertDialog quickSfDialog;
+
+	public void showQuickSoundfontPicker() {
+		if (quickSfDialog != null && quickSfDialog.isShowing()) {
+			try { quickSfDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		quickSfDialog = com.xperia64.timidityae.gui.dialogs.QuickSoundfontPickerDialog.show(this, this::openSoundfontManager);
+	}
+
+	private void openSoundfontManager() {
+		if (isFinishing() || isDestroyed()) return;
+		final android.content.SharedPreferences prefs = SettingsStorage.prefs(this);
+		final String prevRaw = prefs.getString(Constants.sett_soundfonts, null);
+		final boolean prevManual = prefs.getBoolean(Constants.sett_man_config, false);
+		final ArrayList<String> currentList = new ArrayList<>(SettingsStorage.getSoundfontList(this));
+		new com.xperia64.timidityae.gui.dialogs.SoundfontDialog().create(
+				currentList,
+				new com.xperia64.timidityae.gui.dialogs.SoundfontDialog.SoundfontDialogListener() {
+					@Override
+					public void writeSoundfonts(ArrayList<String> l) {
+						try {
+							String serialized = com.xperia64.timidityae.util.ObjectSerializer.serialize(l);
+							prefs.edit()
+									.putString(Constants.sett_soundfonts, serialized)
+									.putBoolean(Constants.sett_man_config, false)
+									.commit();
+							SettingsStorage.manualConfig = false;
+							Intent reload = new Intent(Constants.msrv_rec);
+							reload.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_reload_libs);
+							if (prevRaw != null) reload.putExtra(Constants.msrv_prev_soundfonts, prevRaw);
+							reload.putExtra(Constants.msrv_prev_manual_cfg, prevManual);
+							AppBroadcast.send(TimidityActivity.this, reload);
+						} catch (IOException ignored) {}
+					}
+				},
+				this,
+				getLayoutInflater(),
+				SettingsStorage.homeFolder);
+	}
+
+	public void showPlayerOverflowMenu(View anchor) {
+		if (anchor == null) return;
+		androidx.appcompat.widget.PopupMenu popup = new androidx.appcompat.widget.PopupMenu(this, anchor);
+		popup.getMenuInflater().inflate(R.menu.main_menu, popup.getMenu());
+		Menu m = popup.getMenu();
+		MenuItem b1 = m.findItem(R.id.menuBtn1);
+		if (b1 != null) b1.setVisible(false);
+		MenuItem b2 = m.findItem(R.id.menuBtn2);
+		if (b2 != null) b2.setVisible(false);
+		popup.setOnMenuItemClickListener(new androidx.appcompat.widget.PopupMenu.OnMenuItemClickListener() {
+			@Override
+			public boolean onMenuItemClick(MenuItem item) {
+				return onOptionsItemSelected(item);
+			}
+		});
+		popup.show();
+	}
+
 	private void refreshPlayerMenuButtons() {
 		if (viewPager == null || pageId(viewPager.getCurrentItem()) != 1) return;
 		if (menuButtonR != null) {
 			menuButtonR.setIcon(R.drawable.ic_menu_agenda);
 			menuButtonR.setTitle(getResources().getString(R.string.view));
 			menuButtonR.setTitleCondensed(getResources().getString(R.string.viewcon));
-			boolean showR = (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) && JNIHandler.isActive();
+			boolean showR = false;
 			menuButtonR.setVisible(showR);
 			menuButtonR.setEnabled(showR);
 		}
@@ -1311,7 +1474,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			menuButtonL.setIcon(R.drawable.ic_menu_info_details);
 			menuButtonL.setTitle(getResources().getString(R.string.playback));
 			menuButtonL.setTitleCondensed(getResources().getString(R.string.playbackcon));
-			boolean showL = (JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_MEDIAPLAYER) && JNIHandler.isActive();
+			boolean showL = false;
 			menuButtonL.setVisible(showL);
 			menuButtonL.setEnabled(showL);
 		}
@@ -1334,6 +1497,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					return true;
 				}
 			} else if (page == 1 && fromPlaylist) {
+				if (SettingsStorage.useDefaultBack) return false;
 				showPage(2);
 				return true;
 			}
@@ -1382,11 +1546,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if (plistFrag != null && copyPlist) {
 			plistFrag.currPlist = files;
 		}
+		// MusicService.play() performs an internal stop without tearing down audio focus or foreground notification.
 		Intent new_intent = new Intent();
-		new_intent.setAction(Constants.msrv_rec);
-		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-		AppBroadcast.send(TimidityActivity.this, new_intent);
-		new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_load_plist_play);
 
@@ -1396,7 +1557,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		new_intent.putExtra(Constants.msrv_songnum, songNumber);
 		new_intent.putExtra(Constants.msrv_begin, begin);
 		new_intent.putExtra(Constants.msrv_cpplist, copyPlist);
-		AppBroadcast.send(TimidityActivity.this, new_intent);
+		sendServiceCommand(new_intent);
 	}
 
 
@@ -1419,56 +1580,75 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	@Override
 	public void needPlaylistBackCallback(boolean yes, boolean current) {
-		if (menuButtonL == null)
-			return;
 		needPlaylistBack = yes;
-		if (getSupportActionBar() != null) {
-			if (pageId(viewPager.getCurrentItem()) == 2) {
-				if (needPlaylistBack) {
-					getSupportActionBar().setDisplayHomeAsUpEnabled(true);
-					menuButtonL.setVisible(!current);
-					menuButtonL.setEnabled(!current);
-				} else {
-					menuButtonL.setVisible(true);
-					menuButtonL.setEnabled(true);
-					getSupportActionBar().setDisplayHomeAsUpEnabled(false);
+		if (viewPager != null && pageId(viewPager.getCurrentItem()) == 2) {
+			if (getSupportActionBar() != null) {
+				getSupportActionBar().setDisplayHomeAsUpEnabled(needPlaylistBack);
+				if (!needPlaylistBack) {
 					getSupportActionBar().setHomeButtonEnabled(false);
 				}
+			}
+			if (menuButtonL != null) {
+				boolean showAdd = !needPlaylistBack || !current;
+				menuButtonL.setVisible(showAdd);
+				menuButtonL.setEnabled(showAdd);
 			}
 		}
 	}
 
 	// Broadcast actions
-	// This is painful.
+	private void ensureMusicServiceRunning() {
+		if (MusicService.isRunning()) return;
+		serviceStarted = false;
+		fixResume = true;
+		Globals.probablyFresh = 0;
+		try {
+			startService(new Intent(this, MusicService.class));
+		} catch (IllegalStateException e) {
+			Log.w("Timidity", "startService(MusicService) deferred: " + e.getMessage());
+		}
+	}
+
+	private void sendServiceCommand(Intent intent) {
+		if (intent == null) return;
+		if (MusicService.isRunning()) {
+			AppBroadcast.send(TimidityActivity.this, intent);
+			return;
+		}
+		pendingServiceCommands.add(new Intent(intent));
+		ensureMusicServiceRunning();
+	}
+
 	public void play() {
 		Intent playIntent = new Intent();
 		playIntent.setAction(Constants.msrv_rec);
 		playIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_play);
-		AppBroadcast.send(TimidityActivity.this, playIntent);
+		sendServiceCommand(playIntent);
 	}
 
 	public void pause() {
 		Intent pauseIntent = new Intent();
 		pauseIntent.setAction(Constants.msrv_rec);
 		pauseIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_pause);
-		AppBroadcast.send(TimidityActivity.this, pauseIntent);
+		sendServiceCommand(pauseIntent);
 	}
 
 	public void next() {
 		Intent nextIntent = new Intent();
 		nextIntent.setAction(Constants.msrv_rec);
 		nextIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_next);
-		AppBroadcast.send(TimidityActivity.this, nextIntent);
+		sendServiceCommand(nextIntent);
 	}
 
 	public void prev() {
 		Intent new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_prev);
-		AppBroadcast.send(TimidityActivity.this, new_intent);
+		sendServiceCommand(new_intent);
 	}
 
 	public void stop() {
+		if (!MusicService.isRunning()) return;
 		Intent stopIntent = new Intent();
 		stopIntent.setAction(Constants.msrv_rec);
 		stopIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
@@ -1480,7 +1660,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		loopIntent.setAction(Constants.msrv_rec);
 		loopIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_loop_mode);
 		loopIntent.putExtra(Constants.msrv_loopmode, mode);
-		AppBroadcast.send(TimidityActivity.this, loopIntent);
+		sendServiceCommand(loopIntent);
 	}
 
 	public void shuffle(int mode) {
@@ -1488,7 +1668,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		shuffleIntent.setAction(Constants.msrv_rec);
 		shuffleIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_shuf_mode);
 		shuffleIntent.putExtra(Constants.msrv_shufmode, mode);
-		AppBroadcast.send(TimidityActivity.this, shuffleIntent);
+		sendServiceCommand(shuffleIntent);
 	}
 
 	public void seek(int time) {
@@ -1496,7 +1676,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		seekIntent.setAction(Constants.msrv_rec);
 		seekIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_seek);
 		seekIntent.putExtra(Constants.msrv_seektime, time);
-		AppBroadcast.send(TimidityActivity.this, seekIntent);
+		sendServiceCommand(seekIntent);
 	}
 
 	public void writeFile(String input, String output) {
@@ -1511,6 +1691,24 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	@SuppressLint("NewApi")
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+		super.onActivityResult(requestCode, resultCode, data);
+		if (requestCode == CREATE_WAV || requestCode == CREATE_CFG) {
+			if (resultCode == RESULT_OK && data != null && data.getData() != null && exportSong != null) {
+				if (requestCode == CREATE_WAV) {
+					boolean current = exportCurrent && exportSong.equals(JNIHandler.currentSongPath) && JNIHandler.isActive();
+					WavSaver writer = new WavSaver(this, exportSong, current);
+					special = writer;
+					writer.writeDocument(data.getData());
+				} else if (exportSong.equals(JNIHandler.currentSongPath) && JNIHandler.isActive()) {
+					Intent save = new Intent(Constants.msrv_rec);
+					save.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_save_cfg);
+					save.putExtra(Constants.msrv_outfile, data.getData().toString());
+					AppBroadcast.send(this, save);
+				}
+			}
+			exportSong = null;
+			return;
+		}
 		if (com.xperia64.timidityae.util.SoundfontVault.handleActivityResult(this, requestCode, resultCode, data)) {
 			return;
 		}
@@ -1519,14 +1717,28 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 		// Check which request we're responding to
 		if (requestCode == 1) {
-			if (mainToolbar != null) {
-				mainToolbar.setSubtitle(com.xperia64.timidityae.synth.EngineManager.active(this).displayName());
+			SettingsStorage.reloadSettings(this, getAssets());
+			updateEngineToolbarSubtitle();
+			if (playFrag != null) {
+				playFrag.updateTelemetryChips();
+			}
+			boolean fileFilterChanged = oldShowHidden != SettingsStorage.showHiddenFiles
+					|| oldShowVideos != SettingsStorage.showVideos
+					|| oldNativeMedia != SettingsStorage.nativeMedia
+					|| oldOnlyNative != SettingsStorage.onlyNative;
+			oldShowHidden = SettingsStorage.showHiddenFiles;
+			oldShowVideos = SettingsStorage.showVideos;
+			oldNativeMedia = SettingsStorage.nativeMedia;
+			oldOnlyNative = SettingsStorage.onlyNative;
+			if (fileFilterChanged && fileFrag != null) {
+				fileFrag.refresh();
 			}
 			if (oldTheme != SettingsStorage.theme
 					|| oldDynColor != ThemeController.isDynamicColor(this)
 					|| oldAmoled != ThemeController.isAmoled(this)
+					|| Math.abs(oldFontScale - SettingsStorage.getAppFontScale(this)) > 0.005f
 					|| oldPlist != SettingsStorage.enableDragNDrop) {
-				Intent intent = getIntent();
+				Intent intent = new Intent(this, TimidityActivity.class);
 				intent.putExtra("justtheme", true);
 				intent.putExtra("needservice", false);
 				intent.putExtra("fragmentpage", pageId(viewPager.getCurrentItem()));
@@ -1541,6 +1753,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			}
 			initCallback2();
 		}
+	}
+
+	private void updateEngineToolbarSubtitle() {
+		if (mainToolbar == null) return;
+		mainToolbar.setSubtitle(SettingsStorage.nativeMidi
+				? getString(R.string.sett_nm)
+				: com.xperia64.timidityae.synth.EngineManager.active(this).displayName());
 	}
 
 	public void readyForInit() {
@@ -1586,22 +1805,27 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 	}
 
-	public void dynExport(boolean whilePlaying) {
-		WavSaver ws = new WavSaver(this, currSongName, whilePlaying);
-		special = ws;
-		ws.dynExport();
+	private static final int CREATE_WAV = 2281, CREATE_CFG = 2282;
+	private String exportSong;
+	private boolean exportCurrent;
+	private void createExportDocument(int request, String song, String ext, String type) {
+		if (song == null || !Globals.isMidi(song)) return;
+		String name = new File(song).getName();
+		int dot = name.lastIndexOf('.');
+		Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type);
+		picker.putExtra(Intent.EXTRA_TITLE, (dot > 0 ? name.substring(0, dot) : name) + ext);
+		startActivityForResult(picker, request);
 	}
-
+	public void dynExport(boolean whilePlaying) { dynExport(currSongName, whilePlaying); }
 	public void dynExport(String filename, boolean whilePlaying) {
-		WavSaver ws = new WavSaver(this, filename, whilePlaying);
-		special = ws;
-		ws.dynExport();
+		exportSong = filename;
+		exportCurrent = whilePlaying;
+		createExportDocument(CREATE_WAV, filename, ".wav", "audio/wav");
 	}
-
 	public void saveCfg() {
-		ConfigSaver cs = new ConfigSaver(this, currSongName);
-		special = cs;
-		cs.promptSaveCfg();
+		exportSong = currSongName;
+		if (JNIHandler.isActive()) createExportDocument(CREATE_CFG, currSongName,
+				SettingsStorage.compressCfg ? ".tzf" : ".tcf", "application/octet-stream");
 	}
 
 	public void saveCfgPart2(String s1, String s2) {
@@ -1675,12 +1899,17 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				getString(R.string.tab_playlists)};
 
 		TimidityFragmentPagerAdapter() {
-			super(getSupportFragmentManager());
+			super(getSupportFragmentManager(), BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT);
 		}
 
 		@Override
 		public int getCount() {
 			return pages.length;
+		}
+
+		@Override
+		public long getItemId(int position) {
+			return pageId(position);
 		}
 
 		@Override

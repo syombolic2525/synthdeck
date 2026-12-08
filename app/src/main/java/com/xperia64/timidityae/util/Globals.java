@@ -94,8 +94,9 @@ public class Globals {
 	}
 
 	// Requires TiMidity to be loaded to play these files:
+	private static final String NATIVE_MIDI_FILES = "*.mid*.midi*.smf*.kar*";
 	private static final String TIMIDITY_FILES = "*.mid*.midi*.smf*.kar*.mod*.xm*.s3m*.it*.669*.amf*.dsm*.far*.gdm*.imf*.med*.mtm*.stm*.stx*.ult*.uni*";
-	private static final String MEDIA_FILES = "*.mp3*.m4a*.wav*.ogg*.flac*.mid*.smf*.kar*";
+	private static final String MEDIA_FILES = "*.mp3*.m4a*.wav*.ogg*.flac*.mid*.midi*.smf*.kar*";
 	private static final String VIDEO_FILES = "*.mp4*.3gp*";
 
 	private static final String SOX_FILES = "*.mp4*.m4a*.flac*.ogg*.wv*.wav*.mp3*.opus*.aif*.aiff*.vox*.wve*.gsm*.vorbis*.sox*.caf*.voc*";
@@ -134,7 +135,7 @@ public class Globals {
 
 	public static String playlistFiles = "*.tpl*";
 	public static String configFiles = "*.tcf*.tzf*";
-	public static String fontFiles = "*.sf2*.sfark*.sfark.exe*";
+	public static String fontFiles = "*.sf2*.sf3*.cfg*";
 	public static int defaultListColor = -1;
 
 
@@ -202,8 +203,19 @@ public class Globals {
 		}
 	}
 
+	public static boolean isNativeMidiFile(String fileName) {
+		if (fileName == null) return false;
+		String ext = getFileExtension(fileName);
+		if (ext != null) {
+			return NATIVE_MIDI_FILES.contains("*" + ext.toLowerCase(Locale.US) + "*");
+		}
+		return false;
+	}
+
 	public static boolean isMidi(String songFileName) {
-		return !SettingsStorage.nativeMidi && isTimidityRenderable(songFileName);
+		if (SettingsStorage.onlyNative || !isTimidityRenderable(songFileName)) return false;
+		if (SettingsStorage.nativeMidi && isNativeMidiFile(songFileName)) return false;
+		return true;
 	}
 
 	/**
@@ -230,104 +242,13 @@ public class Globals {
 		return false;
 	}
 
-	public static int extract8Rock(Context c) {
-		InputStream in = null;
-		try {
-			in = c.getAssets().open("8Rock11e.sfArk");
-		} catch (IOException e) {
-			e.printStackTrace();
-		}
-		String[] needLol = null;
-		try {
-			new FileOutputStream(SettingsStorage.dataFolder + "/soundfonts/8Rock11e.sfArk", true).close();
-		} catch (FileNotFoundException e) {
-			needLol = DocumentFileUtils.getExternalFilePaths(c, SettingsStorage.dataFolder);
-		} catch (IOException e) {
-			e.printStackTrace();
-		}
+	public static File getDefaultSoundfontFile(Context c) {
+		return DefaultSoundfontInstaller.getDefaultSoundfontFile(c.getApplicationContext().getFilesDir());
+	}
 
-		if (needLol != null) {
-			File f = new File(SettingsStorage.dataFolder + "/soundfonts/8Rock11e.sfArk");
-			if (f.exists())
-				DocumentFileUtils.tryToDeleteFile(c, SettingsStorage.dataFolder + "/soundfonts/8Rock11e.sfArk");
-			OutputStream out = null;
-			String probablyTheDirectory = needLol[0];
-			String probablyTheRoot = needLol[1];
-			String needRename;
-			String value;
-			String value2;
-			if (probablyTheDirectory.length() > 1) {
-				needRename = SettingsStorage.dataFolder.substring(SettingsStorage.dataFolder.indexOf(probablyTheRoot) + probablyTheRoot.length()) + "/soundfonts/8Rock11e.sf2";
-				value = probablyTheDirectory + '/' + "8Rock11e.sfArk";
-				value2 = probablyTheDirectory + '/' + "8Rock11e.sf2";
-			} else {
-				return -9;
-			}
-			try {
-				out = new FileOutputStream(value);
-			} catch (FileNotFoundException e) {
-				e.printStackTrace();
-			}
-			if (out == null)
-				return -1;
-			byte buf[] = new byte[1024];
-			int len;
-			try {
-				while ((len = in.read(buf)) > 0)
-					out.write(buf, 0, len);
-			} catch (IOException e1) {
-				e1.printStackTrace();
-			}
-			try {
-				out.close();
-			} catch (IOException e) {
-				e.printStackTrace();
-			}
-			try {
-				in.close();
-			} catch (IOException e) {
-				e.printStackTrace();
-			}
-			JNIHandler.decompressSFArk(value, "8Rock11e.sf2");
-			DocumentFileUtils.renameDocumentFile(c, value2, needRename);
-			DocumentFileUtils.tryToDeleteFile(c, value);
-		} else {
-			File f = new File(SettingsStorage.dataFolder + "/soundfonts/8Rock11e.sfArk");
-			if (f.exists())
-				f.delete();
-			OutputStream out = null;
-			try {
-				out = new FileOutputStream(SettingsStorage.dataFolder + "/soundfonts/8Rock11e.sfArk");
-			} catch (FileNotFoundException e) {
-				e.printStackTrace();
-			}
-			if (out == null)
-				return -1;
-			byte buf[] = new byte[1024];
-			int len;
-			try {
-				while ((len = in.read(buf)) > 0)
-					out.write(buf, 0, len);
-			} catch (IOException e1) {
-				e1.printStackTrace();
-			}
-			try {
-				out.close();
-			} catch (IOException e) {
-				e.printStackTrace();
-			}
-			try {
-				in.close();
-			} catch (IOException e) {
-				e.printStackTrace();
-			}
-			JNIHandler.decompressSFArk(SettingsStorage.dataFolder + "/soundfonts/8Rock11e.sfArk", "8Rock11e.sf2");
-			//System.out.println("decompresed sfark");
-			new File(SettingsStorage.dataFolder + "/soundfonts/8Rock11e.sfArk").delete();
-		}
-
-		return 777;
-
+	public static DefaultSoundfontInstaller.InstallResult installDefaultSoundfont(Context c) {
+		Context app = c.getApplicationContext();
+		return DefaultSoundfontInstaller.installWithRetry(app.getFilesDir(), app.getAssets()::open, 2);
 	}
 
 

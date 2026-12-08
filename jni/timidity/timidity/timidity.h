@@ -298,7 +298,11 @@ typedef double FLOAT_T;
 /* Japanese */
 #ifndef __W32__
 /* UNIX (Select "AUTO" or "ASCII" or "NOCNV" or "EUC" or "JIS" or "SJIS") */
+#ifdef __ANDROID_API__
+#define OUTPUT_TEXT_CODE "NOCNV"
+#else
 #define OUTPUT_TEXT_CODE "AUTO"
+#endif
 #else
 /* Windows (Select "ASCII" or "NOCNV" or "SJIS") */
 #define OUTPUT_TEXT_CODE "SJIS"

@@ -88,6 +88,7 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 			@Override
 			public void onClick(View v) {
 				TextDecoder.cycleOverrideMode();
+				JNIHandler.redecodeLyrics();
 				render(true);
 			}
 		});
@@ -102,8 +103,20 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 			}
 		});
 
+		render(true);
+	}
+
+	@Override
+	public void onResume() {
+		super.onResume();
 		JNIHandler.addLyricListener(this);
 		render(true);
+	}
+
+	@Override
+	public void onPause() {
+		JNIHandler.removeLyricListener(this);
+		super.onPause();
 	}
 
 	@Override
@@ -129,12 +142,9 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 	private void render(boolean force) {
 		if (lyrics == null || !isAdded()) return;
 		String text = JNIHandler.currentLyric;
-		boolean haveLyrics = !text.isEmpty();
+		boolean haveLyrics = text != null && !text.trim().isEmpty();
 		if (!haveLyrics) {
-			/* Songs without lyrics used to dump the engine trace here, which
-			 * made the tab look broken. Show it dimmed instead, and only
-			 * when there is nothing to sing. */
-			text = JNIHandler.engineLog;
+			text = "";
 		}
 		String enc = TextDecoder.getLastEncoding();
 		if (!force && text.equals(lastText) && enc.equals(lastEnc)) return;
@@ -143,12 +153,13 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 
 		encodingLabel.setText(getString(R.string.lyr_encoding, enc));
 
-		if (text.isEmpty()) {
+		if (!haveLyrics) {
 			lyrics.setText(getString(R.string.lyr_none));
+			lyrics.setAlpha(0.6f);
 			return;
 		}
-		lyrics.setText(haveLyrics ? highlightCurrentLine(text) : text);
-		lyrics.setAlpha(haveLyrics ? 1f : 0.6f);
+		lyrics.setText(highlightCurrentLine(text));
+		lyrics.setAlpha(1f);
 		lyrics.invalidate();
 		if (follow && !userScrolled) {
 			scrollToBottom();

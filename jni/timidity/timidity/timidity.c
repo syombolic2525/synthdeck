@@ -237,7 +237,7 @@ static const struct option longopts[] = {
 #endif
 	{ "volume",                 required_argument, NULL, TIM_OPT_VOLUME },
 	{ "drum-power",             required_argument, NULL, TIM_OPT_DRUM_POWER },
-	{ "no-volume-compensation", no_argument,       NULL, TIM_OPT_DRUM_POWER },
+	{ "no-volume-compensation", no_argument,       NULL, TIM_OPT_VOLUME_COMP },
 	{ "volume-compensation",    optional_argument, NULL, TIM_OPT_VOLUME_COMP },
 	{ "no-anti-alias",          no_argument,       NULL, TIM_OPT_ANTI_ALIAS },
 	{ "anti-alias",             optional_argument, NULL, TIM_OPT_ANTI_ALIAS },
@@ -380,6 +380,7 @@ static const struct option longopts[] = {
 #endif /* main */
 
 MAIN_INTERFACE void timidity_start_initialize(void);
+MAIN_INTERFACE void timidity_reset_options(void);
 MAIN_INTERFACE int timidity_pre_load_configuration(void);
 MAIN_INTERFACE int timidity_post_load_configuration(void);
 MAIN_INTERFACE void timidity_init_player(void);
@@ -599,6 +600,7 @@ int free_instruments_afterwards=0;
 #endif
 int def_prog = -1;
 char def_instr_name[256]="";
+static int config_soundfont_loaded = 0;
 VOLATILE int intr = 0;
 
 #ifdef __W32__
@@ -648,7 +650,7 @@ static void copybank(ToneBank *to, ToneBank *from, int mapid, int bankmapfrom, i
 	ToneBankElement *toelm, *fromelm;
 	int i;
 
-	if (from == NULL)
+	if (to == NULL || from == NULL || to == from)
 		return;
 	for(i = 0; i < 128; i++)
 	{
@@ -851,15 +853,18 @@ static int set_gus_patchconf_opts(char *name,
 		else if (! strcmp(cp, "right"))
 			k = 127;
 		else {
-			k = ((atoi(cp) + 100) * 100) / 157;
-			if ((k < 0 || k > 127)
-					|| (k == 0 && *cp != '-' && (*cp < '0' || *cp > '9'))) {
+			char *endp = NULL;
+			long val = strtol(cp, &endp, 10);
+			if (*cp == '\0' || *endp != '\0' || val < -100 || val > 100) {
 				ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 						"%s: line %d: panning must be left, right, "
 						"center, or between -100 and 100",
 						name, line);
 				return 1;
 			}
+			k = (val == 0) ? 64 : (int)(((val + 100) * 100) / 157);
+			if (k < 0) k = 0;
+			if (k > 127) k = 127;
 		}
 		tone->pan = k;
 	} else if (! strcmp(opts, "tune"))
@@ -1011,7 +1016,7 @@ static int set_gus_patchconf(char *name, int line,
 	    tone->font_bank = atoi(opts[1]);
 	    tone->font_preset = atoi(opts[2]);
 
-	    if(opts[3] && isdigit(opts[3][0]))
+	    if(opts[3] && isdigit((unsigned char)opts[3][0]))
 	    {
 		tone->font_keynote = atoi(opts[3]);
 		opts += 4;
@@ -1031,6 +1036,10 @@ static int set_gus_patchconf(char *name, int line,
 	{
 	    ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 		      "%s: line %d: Syntax error", name, line);
+#ifdef SET_GUS_PATCHCONF_COMMENT
+	    if(old_name != NULL)
+		free(old_name);
+#endif
 	    return 1;
 	}
 	tone->name = safe_strdup(opts[0]);
@@ -1152,11 +1161,13 @@ static int mapname2id(char *name, int *isdrum)
 /* string[0] should not be '#' */
 static int strip_trailing_comment(char *string, int next_token_index)
 {
+    if (next_token_index <= 0)
+	return next_token_index;
     if (string[next_token_index - 1] == '#'	/* strip \1 in /^\S+(#*[ \t].*)/ */
 	&& (string[next_token_index] == ' ' || string[next_token_index] == '\t'))
     {
 	string[next_token_index] = '\0';	/* new c-string terminator */
-	while(string[--next_token_index - 1] == '#')
+	while(next_token_index > 1 && string[--next_token_index - 1] == '#')
 	    ;
     }
     return next_token_index;
@@ -1180,10 +1191,15 @@ static char *expand_variables(char *string, MBlockList *varbuf, const char *base
 	{
 		if (explen + copylen + 1 > limlen)
 		{
+			char *newstr;
 			limlen += copylen + 128;
-			expstr = memcpy(new_segment(varbuf, limlen), expstr, explen);
+			newstr = (char *)new_segment(varbuf, limlen);
+			if (expstr && explen > 0)
+				memcpy(newstr, expstr, explen);
+			expstr = newstr;
 		}
-		memcpy(&expstr[explen], copystr, copylen);
+		if (copylen > 0)
+			memcpy(&expstr[explen], copystr, copylen);
 		explen += copylen;
 		if (*string == '\0')
 			break;
@@ -1198,7 +1214,7 @@ static char *expand_variables(char *string, MBlockList *varbuf, const char *base
 					string++;
 			}
 			else
-				for(p = string; isalnum(*p) || *p == '_'; p++) ;
+				for(p = string; isalnum((unsigned char)*p) || *p == '_'; p++) ;
 			if (p == string)	/* empty */
 			{
 				copystr = "${";
@@ -1236,6 +1252,7 @@ static char *expand_variables(char *string, MBlockList *varbuf, const char *base
   if(++errcnt >= 10) { \
     ctl->cmsg(CMSG_ERROR, VERB_NORMAL, \
       "Too many errors... Give up read %s", name); \
+    free(linebuf); \
     reuse_mblock(&varbuf); \
     close_file(tf); return 1; }
 
@@ -1243,24 +1260,93 @@ static char *expand_variables(char *string, MBlockList *varbuf, const char *base
 #define READ_CONFIG_ERROR          1
 #define READ_CONFIG_RECURSION      2 /* Too much recursion */
 #define READ_CONFIG_FILE_NOT_FOUND 3 /* Returned only w. allow_missing_file */
-static int read_config_file(char *name, int self, int allow_missing_file)
+
+static int rcf_count = 0;
+
+static int is_cfg_disallowed_opt(int c)
+{
+	switch (c) {
+	case '?':
+	case ':':
+	case 'h':
+	case 'v':
+	case 'i':
+	case 'o':
+	case 'c':
+	case TIM_OPT_HELP:
+	case TIM_OPT_VERSION:
+	case TIM_OPT_INTERFACE:
+	case TIM_OPT_OUTPUT_FILE:
+	case TIM_OPT_CONFIG_FILE:
+		return 1;
+	default:
+		return (c <= 0);
+	}
+}
+
+static int is_nonneg_int_str(const char *s)
+{
+	const unsigned char *p = (const unsigned char *)s;
+	if (!p || !*p)
+		return 0;
+	while (*p) {
+		if (!isdigit(*p))
+			return 0;
+		p++;
+	}
+	return 1;
+}
+
+static char *read_config_line(struct timidity_file *tf, char **bufp, size_t *capp)
+{
+	size_t len = 0;
+	if (*bufp == NULL) {
+		*capp = 1024;
+		*bufp = (char *)safe_malloc(*capp);
+	}
+	(*bufp)[0] = '\0';
+	for (;;) {
+		size_t chunk_len;
+		if (*capp - len < 2) {
+			if (*capp > (size_t)MAX_SAFE_MALLOC_SIZE / 2) {
+				char drain[1024];
+				while (tf_gets(drain, sizeof(drain), tf) != NULL) {
+					size_t dlen = strlen(drain);
+					if (dlen > 0 && (drain[dlen - 1] == '\n' || drain[dlen - 1] == '\r'))
+						break;
+					if (dlen + 1 < sizeof(drain))
+						break;
+				}
+				break;
+			}
+			*capp *= 2;
+			*bufp = (char *)safe_realloc(*bufp, *capp);
+		}
+		if (tf_gets(*bufp + len, (int)(*capp - len), tf) == NULL)
+			return (len > 0) ? *bufp : NULL;
+		chunk_len = strlen(*bufp + len);
+		len += chunk_len;
+		if (len > 0 && ((*bufp)[len - 1] == '\n' || (*bufp)[len - 1] == '\r'))
+			break;
+		if (len + 1 < *capp)
+			break;
+	}
+	return *bufp;
+}
+
+static int read_config_file(char *name, int self, int allow_missing_file);
+
+static int read_config_file_inner(char *name, int self, int allow_missing_file)
 {
     struct timidity_file *tf;
-    char buf[1024], *tmp, *w[MAXWORDS + 1], *cp;
+    char *linebuf = NULL, *tmp, *w[MAXWORDS + 1], *cp;
+    size_t linecap = 0;
     ToneBank *bank = NULL;
     int i, j, k, line = 0, words, errcnt = 0;
-    static int rcf_count = 0;
     int dr = 0, bankno = 0, mapid = INST_NO_MAP, origbankno = 0x7FFFFFFF;
     int extension_flag, param_parse_err;
     MBlockList varbuf;
     char *basedir, *sep;
-
-    if(rcf_count > 50)
-    {
-	ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
-		  "Probable source loop in configuration files");
-	return READ_CONFIG_RECURSION;
-    }
 
     if(self)
     {
@@ -1309,10 +1395,16 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 #endif
 
     errno = 0;
-    while(tf_gets(buf, sizeof(buf), tf))
+    while(read_config_line(tf, &linebuf, &linecap))
     {
 	line++;
-	if(strncmp(buf, "#extension", 10) == 0) {
+	if(line == 1 &&
+	   (unsigned char)linebuf[0] == 0xEF &&
+	   (unsigned char)linebuf[1] == 0xBB &&
+	   (unsigned char)linebuf[2] == 0xBF) {
+	    memmove(linebuf, linebuf + 3, strlen(linebuf + 3) + 1);
+	}
+	if(strncmp(linebuf, "#extension", 10) == 0) {
 	    extension_flag = 1;
 	    i = 10;
 	}
@@ -1322,24 +1414,32 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 	    i = 0;
 	}
 
-	while(isspace(buf[i]))			/* skip /^\s*(?#)/ */
+	while(isspace((unsigned char)linebuf[i]))		/* skip /^\s*(?#)/ */
 	    i++;
-	if (buf[i] == '#' || buf[i] == '\0')	/* /^#|^$/ */
+	if (linebuf[i] == '#' || linebuf[i] == '\0')	/* /^#|^$/ */
 	    continue;
-	tmp = expand_variables(buf, &varbuf, basedir);
-	j = strcspn(tmp + i, " \t\r\n\240");
+	tmp = expand_variables(linebuf, &varbuf, basedir);
+	while(isspace((unsigned char)tmp[i]))
+	    i++;
+	if (tmp[i] == '#' || tmp[i] == '\0')
+	    continue;
+	j = strcspn(tmp + i, " \t\r\n");
 	if (j == 0)
 		j = strlen(tmp + i);
 	j = strip_trailing_comment(tmp + i, j);
-	tmp[i + j] = '\0';			/* terminate the first token */
 	w[0] = tmp + i;
-	i += j + 1;
+	if (tmp[i + j] != '\0') {
+		tmp[i + j] = '\0';		/* terminate the first token */
+		i += j + 1;
+	} else {
+		i += j;
+	}
 	words = param_parse_err = 0;
 	while(words < MAXWORDS - 1)		/* -1 : next arg */
 	{
 	    char *terminator;
 
-	    while(isspace(tmp[i]))		/* skip /^\s*(?#)/ */
+	    while(isspace((unsigned char)tmp[i]))		/* skip /^\s*(?#)/ */
 		i++;
 	    if (tmp[i] == '\0'
 		    || tmp[i] == '#')		/* /\s#/ */
@@ -1347,7 +1447,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 	    if ((tmp[i] == '"' || tmp[i] == '\'')
 		    && (terminator = strchr(tmp + i + 1, tmp[i])) != NULL)
 	    {
-		if (!isspace(terminator[1]) && terminator[1] != '\0')
+		if (!isspace((unsigned char)terminator[1]) && terminator[1] != '\0')
 		{
 		    ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 			"%s: line %d: there must be at least one whitespace between "
@@ -1362,7 +1462,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 	    }
 	    else	/* not terminated */
 	    {
-		j = strcspn(tmp + i, " \t\r\n\240");
+		j = strcspn(tmp + i, " \t\r\n");
 		if (j > 0)
 		    j = strip_trailing_comment(tmp + i, j);
 		w[++words] = tmp + i;
@@ -1675,7 +1775,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 	}
 	/* #extension opt [-]{option}[optarg] */
 	else if (strcmp(w[0], "opt") == 0) {
-		int c, longind, err;
+		int c, longind = 0, err;
 		char *p, *cmd, *arg;
 		
 		if (words != 2 && words != 3) {
@@ -1686,16 +1786,24 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 		}
 		if (*w[1] == '-') {
 			int optind_save = optind;
+			char *optarg_save = optarg;
 			optind = 0;
 #if defined(__MINGW32__) || defined(__CYGWIN__)
 			optreset = 1;
 #endif
 			c = getopt_long(words, w, optcommands, longopts, &longind);
-			err = set_tim_opt_long(c, optarg, longind);
+			if (is_cfg_disallowed_opt(c))
+				err = 1;
+			else
+				err = set_tim_opt_long(c, optarg, longind);
 			optind = optind_save;
+			optarg = optarg_save;
 		} else {
 			/* backward compatibility */
-			if ((p = strchr(optcommands, c = *(cmd = w[1]))) == NULL)
+			cmd = w[1];
+			if (cmd[0] == '\0' ||
+			    (p = strchr(optcommands, c = (unsigned char)cmd[0])) == NULL ||
+			    is_cfg_disallowed_opt(c))
 				err = 1;
 			else {
 				if (*(p + 1) == ':')
@@ -2038,8 +2146,9 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 	}
 	else if(!strcmp(w[0], "soundfont"))
 	{
-	    int order, cutoff, isremove, reso, amp;
+	    int order, cutoff, isremove, reso, amp, opt_err;
 	    char *sf_file;
+	    extern int has_current_soundfont(void);
 
 	    if(words < 2)
 	    {
@@ -2053,6 +2162,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 	    sf_file = w[1];
 	    order = cutoff = reso = amp = -1;
 	    isremove = 0;
+	    opt_err = 0;
 	    for(j = 2; j < words; j++)
 	    {
 		if(strcmp(w[j], "remove") == 0)
@@ -2065,7 +2175,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 		    ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 			      "%s: line %d: bad patch option %s",
 			      name, line, w[j]);
-		    CHECKERRLIMIT;
+		    opt_err = 1;
 		    break;
 		}
 		*cp++=0;
@@ -2077,7 +2187,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 			ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 				  "%s: line %d: order must be a digit",
 				  name, line);
-			CHECKERRLIMIT;
+			opt_err = 1;
 			break;
 		    }
 		    order = k;
@@ -2089,7 +2199,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 			ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 				  "%s: line %d: cutoff must be a digit",
 				  name, line);
-			CHECKERRLIMIT;
+			opt_err = 1;
 			break;
 		    }
 		    cutoff = k;
@@ -2101,20 +2211,36 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 			ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 				  "%s: line %d: reso must be a digit",
 				  name, line);
-			CHECKERRLIMIT;
+			opt_err = 1;
 			break;
 		    }
 		    reso = k;
 		}
 		else if(!strcmp(w[j], "amp"))
 		{
+		    if(k < 0 || (*cp < '0' || *cp > '9'))
+		    {
+			ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
+				  "%s: line %d: amp must be a non-negative integer",
+				  name, line);
+			opt_err = 1;
+			break;
+		    }
 		    amp = k;
 		}
 	    }
-	    if(isremove)
+	    if(opt_err)
+	    {
+		CHECKERRLIMIT;
+		continue;
+	    }
+	    if(isremove) {
 		remove_soundfont(sf_file);
-	    else
+		config_soundfont_loaded = has_current_soundfont();
+	    } else {
 		add_soundfont(sf_file, order, cutoff, reso, amp);
+		config_soundfont_loaded = 1;
+	    }
 	}
 	else if(!strcmp(w[0], "font"))
 	{
@@ -2145,7 +2271,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 		    keynote = atoi(w[4]);
 		else
 		    keynote = -1;
-		if(exclude_soundfont(bank, preset, keynote))
+		if(!config_soundfont_loaded || exclude_soundfont(bank, preset, keynote))
 		{
 		    ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 			      "%s: line %d: No soundfont is given",
@@ -2174,7 +2300,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 		    keynote = atoi(w[5]);
 		else
 		    keynote = -1;
-		if(order_soundfont(bank, preset, keynote, order))
+		if(!config_soundfont_loaded || order_soundfont(bank, preset, keynote, order))
 		{
 		    ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 			      "%s: line %d: No soundfont is given",
@@ -2265,9 +2391,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 	    for(i = 1; i < words; i++)
 	    {
 		int status;
-		rcf_count++;
 		status = read_config_file(w[i], 0, !strcmp(w[0], "trysource"));
-		rcf_count--;
 		switch (status) {
 		case READ_CONFIG_SUCCESS:
 		    break;
@@ -2275,6 +2399,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 		    CHECKERRLIMIT;
 		    continue;
 		case READ_CONFIG_RECURSION:
+		    free(linebuf);
 		    reuse_mblock(&varbuf);
 		    close_file(tf);
 		    return READ_CONFIG_RECURSION;
@@ -2309,7 +2434,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 		CHECKERRLIMIT;
 		continue;
 	    }
-	    if (words != 2 && !isdigit(*w[1]))
+	    if (words != 2 && !isdigit((unsigned char)*w[1]))
 	    {
 		if ((newmapid = mapname2id(w[1], &isdrum)) == -1 || !isdrum)
 		{
@@ -2323,6 +2448,15 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 	    }
 	    else
 		newmapid = INST_NO_MAP;
+	    if (!is_nonneg_int_str(w[1]))
+	    {
+		ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
+			  "%s: line %d: Drum set must be between %d and %d",
+			  name, line,
+			  progbase, progbase + 127);
+		CHECKERRLIMIT;
+		continue;
+	    }
 	    i = atoi(w[1]) - progbase;
 	    if(i < 0 || i > 127)
 	    {
@@ -2381,7 +2515,7 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 		CHECKERRLIMIT;
 		continue;
 	    }
-	    if (words != 2 && !isdigit(*w[1]))
+	    if (words != 2 && !isdigit((unsigned char)*w[1]))
 	    {
 		if ((newmapid = mapname2id(w[1], &isdrum)) == -1 || isdrum)
 		{
@@ -2395,6 +2529,14 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 	    }
 	    else
 		newmapid = INST_NO_MAP;
+	    if (!is_nonneg_int_str(w[1]))
+	    {
+		ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
+			  "%s: line %d: Tone bank must be between 0 and 127",
+			  name, line);
+		CHECKERRLIMIT;
+		continue;
+	    }
 	    i = atoi(w[1]);
 	    if(i < 0 || i > 127)
 	    {
@@ -2464,9 +2606,27 @@ static int read_config_file(char *name, int self, int allow_missing_file)
 		  "Can't read %s: %s", name, strerror(errno));
 	errcnt++;
     }
+    free(linebuf);
     reuse_mblock(&varbuf);
     close_file(tf);
     return (errcnt == 0) ? READ_CONFIG_SUCCESS : READ_CONFIG_ERROR;
+}
+
+static int read_config_file(char *name, int self, int allow_missing_file)
+{
+    int status;
+
+    if(rcf_count > 50)
+    {
+	ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
+		  "Probable source loop in configuration files");
+	return READ_CONFIG_RECURSION;
+    }
+
+    rcf_count++;
+    status = read_config_file_inner(name, self, allow_missing_file);
+    rcf_count--;
+    return status;
 }
 
 #ifdef SUPPORT_SOCKET
@@ -3138,25 +3298,25 @@ static inline int parse_opt_E(char *arg)
 		case 'b':
 			if (parse_opt_default_bank(arg + 1))
 				err++;
-			while (isdigit(*(arg + 1)))
+			while (isdigit((unsigned char)*(arg + 1)))
 				arg++;
 			break;
 		case 'B':
 			if (parse_opt_force_bank(arg + 1))
 				err++;
-			while (isdigit(*(arg + 1)))
+			while (isdigit((unsigned char)*(arg + 1)))
 				arg++;
 			break;
 		case 'i':
 			if (parse_opt_default_program(arg + 1))
 				err++;
-			while (isdigit(*(arg + 1)) || *(arg + 1) == '/')
+			while (isdigit((unsigned char)*(arg + 1)) || *(arg + 1) == '/')
 				arg++;
 			break;
 		case 'I':
 			if (parse_opt_force_program(arg + 1))
 				err++;
-			while (isdigit(*(arg + 1)) || *(arg + 1) == '/')
+			while (isdigit((unsigned char)*(arg + 1)) || *(arg + 1) == '/')
 				arg++;
 			break;
 		case 'F':
@@ -4720,16 +4880,18 @@ static inline int parse_opt_q(const char *arg)
 	char *max_buff = safe_strdup(arg);
 	char *fill_buff = strchr(max_buff, '/');
 	
-	if (fill_buff != max_buff) {
-		if (opt_aq_max_buff)
-			free(opt_aq_max_buff);
-		opt_aq_max_buff = max_buff;
-	}
 	if (fill_buff) {
 		*fill_buff = '\0';
 		if (opt_aq_fill_buff)
 			free(opt_aq_fill_buff);
-		opt_aq_fill_buff = ++fill_buff;
+		opt_aq_fill_buff = safe_strdup(fill_buff + 1);
+	}
+	if (fill_buff != max_buff) {
+		if (opt_aq_max_buff)
+			free(opt_aq_max_buff);
+		opt_aq_max_buff = max_buff;
+	} else {
+		free(max_buff);
 	}
 	return 0;
 }
@@ -5198,6 +5360,160 @@ static PlayMode null_play_mode = {
     NULL                        /* detect */
 };
 
+MAIN_INTERFACE void timidity_reset_options(void)
+{
+	voices = DEFAULT_VOICES;
+	max_voices = DEFAULT_VOICES;
+	amplification = DEFAULT_AMPLIFICATION;
+	opt_drum_power = 100;
+	opt_amp_compensation = 0;
+	antialiasing_allowed = 0;
+	opt_buffer_fragments = -1;
+	audio_buffer_bits = DEFAULT_AUDIO_BUFFER_BITS;
+	control_ratio = 0;
+	opt_control_ratio = 0;
+#ifdef IA_DYNAMIC
+	if (dynamic_lib_root) {
+		free(dynamic_lib_root);
+		dynamic_lib_root = safe_strdup(SHARED_LIB_PATH);
+	}
+#endif
+#ifdef MODULATION_WHEEL_ALLOW
+	opt_modulation_wheel = 1;
+#else
+	opt_modulation_wheel = 0;
+#endif
+#ifdef PORTAMENTO_ALLOW
+	opt_portamento = 1;
+#else
+	opt_portamento = 0;
+#endif
+#ifdef NRPN_VIBRATO_ALLOW
+	opt_nrpn_vibrato = 1;
+#else
+	opt_nrpn_vibrato = 0;
+#endif
+#ifdef GM_CHANNEL_PRESSURE_ALLOW
+	opt_channel_pressure = 1;
+#else
+	opt_channel_pressure = 0;
+#endif
+#ifdef MODULATION_ENVELOPE_ALLOW
+	opt_modulation_envelope = 1;
+#else
+	opt_modulation_envelope = 0;
+#endif
+#ifdef ALWAYS_TRACE_TEXT_META_EVENT
+	opt_trace_text_meta_event = 1;
+#else
+	opt_trace_text_meta_event = 0;
+#endif
+#ifdef OVERLAP_VOICE_ALLOW
+	opt_overlap_voice_allow = 1;
+#else
+	opt_overlap_voice_allow = 0;
+#endif
+#ifdef TEMPER_CONTROL_ALLOW
+	opt_temper_control = 1;
+#else
+	opt_temper_control = 0;
+#endif
+	opt_default_mid = 0;
+	opt_system_mid = 0;
+	default_tonebank = 0;
+	special_tonebank = -1;
+	def_prog = -1;
+	effect_lr_mode = -1;
+	effect_lr_delay_msec = 25;
+#ifdef CHORUS_CONTROL_ALLOW
+	opt_chorus_control = 1;
+#else
+	opt_chorus_control = 0;
+#endif
+#ifdef SURROUND_CHORUS_ALLOW
+	opt_surround_chorus = 1;
+#else
+	opt_surround_chorus = 0;
+#endif
+#ifdef REVERB_CONTROL_ALLOW
+	opt_reverb_control = 1;
+#elif defined(FREEVERB_CONTROL_ALLOW)
+	opt_reverb_control = 3;
+#else
+	opt_reverb_control = 0;
+#endif
+	freeverb_scaleroom = 0.28;
+	freeverb_offsetroom = 0.7;
+	reverb_predelay_factor = 1.0;
+#ifdef VOICE_CHAMBERLIN_LPF_ALLOW
+	opt_lpf_def = 1;
+#elif defined(VOICE_MOOG_LPF_ALLOW)
+	opt_lpf_def = 2;
+#else
+	opt_lpf_def = 0;
+#endif
+	noise_sharp_type = 4;
+#ifndef FIXED_RESAMPLATION
+	set_current_resampler(RESAMPLE_LINEAR);
+#endif
+#ifdef __W32__
+	opt_evil_mode = 0;
+#ifdef SMFCONV
+	opt_rcpcv_dll = 0;
+#endif
+#endif
+	adjust_panning_immediately = 1;
+#ifdef FAST_DECAY
+	fast_decay = 1;
+#else
+	fast_decay = 0;
+#endif
+	opt_force_keysig = 8;
+	opt_realtime_playing = 0;
+	key_adjust = 0;
+	reduce_voice_threshold = 10;
+	if (pcm_alternate_file) {
+		free(pcm_alternate_file);
+		pcm_alternate_file = NULL;
+	}
+	min_sustain_time = 5000;
+	no_4point_interpolation = 0;
+	if (opt_output_name) {
+		free(opt_output_name);
+		opt_output_name = NULL;
+	}
+	def_instr_name[0] = '\0';
+	auto_reduce_polyphony = 1;
+	temper_type_mute = 0;
+	opt_preserve_silence = 1;
+	if (opt_aq_max_buff)
+		free(opt_aq_max_buff);
+	opt_aq_max_buff = safe_strdup("5.0");
+	if (opt_aq_fill_buff)
+		free(opt_aq_fill_buff);
+	opt_aq_fill_buff = safe_strdup("100%");
+	modify_release = 0;
+	allocate_cache_size = DEFAULT_CACHE_DATA_SIZE;
+	opt_output_rate = 0;
+	tempo_adjust = 1.0;
+	if (output_text_code)
+		free(output_text_code);
+	output_text_code = safe_strdup(OUTPUT_TEXT_CODE);
+#ifdef __ANDROID_API__
+	free_instruments_afterwards = 1;
+#else
+	free_instruments_afterwards = 0;
+#endif
+	opt_user_volume_curve = 0;
+	if (wrdt_open_opts) {
+		free(wrdt_open_opts);
+		wrdt_open_opts = NULL;
+	}
+	opt_pure_intonation = 0;
+	opt_init_keysig = 8;
+	opt_default_module = MODULE_TIMIDITY_DEFAULT;
+}
+
 MAIN_INTERFACE void timidity_start_initialize(void)
 {
     int i;
@@ -5305,6 +5621,39 @@ MAIN_INTERFACE void timidity_start_initialize(void)
 	int_rand(-1);	/* initialize random seed */
 	int_rand(42);	/* the 1st number generated is not very random */
 	ML_RegisterAllLoaders ();
+    }
+    else
+    {
+	/* In-process reload: clear prior SoundFonts, instruments, tone banks,
+	 * instrument maps, path list, and config flags so stale banks cannot
+	 * remain active underneath the new configuration. */
+	config_soundfont_loaded = 0;
+	default_instrument = NULL;
+	default_instrument_name = NULL;
+	def_instr_name[0] = '\0';
+	def_prog = -1;
+	progbase = 0;
+	default_tonebank = 0;
+	special_tonebank = -1;
+	try_config_again = 0;
+	control_ratio = opt_control_ratio = 0;
+	CLEAR_CHANNELMASK(default_drumchannel_mask);
+	delete_string_table(&opt_config_string);
+	free_special_patch(-1);
+	clear_all_channel_ext_overrides();
+	free_instruments(0);
+	free_soundfonts();
+	tmdy_free_config();
+	/* free_tone_bank() keeps static tonebank[0]/drumset[0] allocated after
+	 * freeing their element pointers; zero them to clear non-pointer state. */
+	if(tonebank[0] != NULL)
+	    memset(tonebank[0], 0, sizeof(ToneBank));
+	if(drumset[0] != NULL)
+	    memset(drumset[0], 0, sizeof(ToneBank));
+	if(allocate_cache_size > 0)
+	    resamp_cache_reset();
+	timidity_reset_options();
+	got_a_configuration = 0;
     }
 
     is_first = 0;
@@ -5470,8 +5819,13 @@ MAIN_INTERFACE int timidity_post_load_configuration(void)
     }
 
     if (play_mode == &null_play_mode) {
+#ifdef __ANDROID_API__
+	andro_timidity_log_print("TIMIDITY", "Couldn't find a TiMidity++ output device");
+	return 1;
+#else
 	fprintf(stderr, "Couldn't open output device" NLS);
 	exit(1);
+#endif
     }
     else {
         /* apply changes made for null play mode to actual play mode */
@@ -5519,13 +5873,25 @@ MAIN_INTERFACE int timidity_post_load_configuration(void)
     return cmderr;
 }
 
+#ifdef __ANDROID_API__
+extern void droid_lock_voice_table(void);
+extern void droid_unlock_voice_table(void);
+#endif
+
 MAIN_INTERFACE void timidity_init_player(void)
 {
     initialize_resampler_coeffs();
 
     /* Allocate voice[] */
+#ifdef __ANDROID_API__
+    droid_lock_voice_table();
+#endif
+    upper_voices = 0;
     voice = (Voice *) safe_realloc(voice, max_voices * sizeof(Voice));
 	memset(voice, 0, max_voices * sizeof(Voice));
+#ifdef __ANDROID_API__
+    droid_unlock_voice_table();
+#endif
 
     /* Set play mode parameters */
     if(opt_output_rate != 0)
@@ -5584,6 +5950,14 @@ MAIN_INTERFACE int timidity_play_main(int nfiles, char **files)
     int i;
     int output_fail = 0;
     int retval;
+
+#ifdef __ANDROID_API__
+    if (play_mode == NULL || play_mode == &null_play_mode)
+    {
+	andro_timidity_log_print("TIMIDITY", "TiMidity++ output mode has not been selected");
+	return 2;
+    }
+#endif
 
     if(nfiles == 0 && !strchr(INTERACTIVE_INTERFACE_IDS, ctl->id_character))
 	return 0;
@@ -6060,6 +6434,7 @@ int main(int argc, char **argv)
 		free(files);
 	}
 	free_soft_queue();
+	clear_all_channel_ext_overrides();
 	free_instruments(0);
 	free_soundfonts();
 	free_cache_data();

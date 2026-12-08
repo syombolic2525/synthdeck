@@ -29,6 +29,9 @@ public class Constants {
 	public static final String msrv_outuri = msrv + "_OutputUri";
 	public static final String msrv_reset = msrv + "_Reset";
 	public static final String msrv_cpplist = msrv + "_CopyPlist";
+	public static final String msrv_prev_soundfonts = msrv + "_PrevSoundfonts";
+	public static final String msrv_prev_manual_cfg = msrv + "_PrevManualCfg";
+	public static final String msrv_soundfont_label = msrv + "_SoundfontLabel";
 
 	// MusicService Broadcast Commands
 	public static final int msrv_cmd_error = -5;
@@ -51,6 +54,10 @@ public class Constants {
 	public static final int msrv_cmd_save_cfg = 16;
 	public static final int msrv_cmd_load_cfg = 17;
 	public static final int msrv_cmd_reload_libs = 18;
+	public static final int msrv_cmd_init_finished = 19;
+	public static final int msrv_cmd_ab_marker = 20;
+	public static final int msrv_cmd_remove_plist_item = 21;
+	public static final int msrv_cmd_switch_backend = 22;
 
 	// TimidityActivity Broadcast Arguments
 	private static final String ta_PRFX = ".TimidityActivity";
@@ -81,10 +88,15 @@ public class Constants {
 	public static final int ta_cmd_special_notification_finished = 8;
 	public static final int ta_cmd_service_started = 9;
 	public static final int ta_cmd_sox_dialog = 10;
+	public static final int ta_cmd_soundfont_changed = 11;
+	public static final int ta_cmd_mixer_state_changed = 12;
+	public static final int ta_cmd_seek_synced = 13;
 
 	// Settings names
 	public static final String sett_first_run = "tplusFirstRun";
 	public static final String sett_theme = "fbTheme";
+	public static final String sett_default_player_view = "defaultPlayerView";
+	public static final String sett_last_player_view = "lastPlayerView";
 	public static final String sett_show_hidden_files = "hiddenSwitch";
 	public static final String sett_home_folder = "defaultPath";
 	public static final String sett_data_folder = "dataDir";
@@ -111,6 +123,7 @@ public class Constants {
 	// TiMidity++ DSP settings (rendered into timidity.cfg as #extension opt).
 	public static final String sett_dsp_preset = "dspPreset";
 	public static final String sett_dsp_reverb = "dspReverb";
+	public static final String sett_freeverb_return = "freeverbReturnPercent";
 	public static final String sett_dsp_reverb_level = "dspReverbLevel";
 	public static final String sett_dsp_chorus = "dspChorus";
 	public static final String sett_dsp_chorus_level = "dspChorusLevel";

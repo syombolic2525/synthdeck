@@ -5,12 +5,53 @@
 				  android:layout_height="match_parent">
 	<PreferenceCategory android:title="@string/sett_ds">
 		<ListPreference
+			android:defaultValue=""
+			android:entries="@array/app_language_items"
+			android:entryValues="@array/app_language_values"
+			android:key="appLanguage"
+			android:title="@string/sett_language"
+			app:useSimpleSummaryProvider="true"/>
+
+		<ListPreference
 			android:defaultValue="0"
 			android:entries="@array/theme_items"
 			android:entryValues="@array/background_theme_items"
 			android:key="fbTheme"
 			android:summary="@string/sett_theme_sum"
 			android:title="@string/sett_theme"/>
+
+		<ListPreference
+			android:defaultValue="4"
+			android:entries="@array/default_player_view_items"
+			android:entryValues="@array/default_player_view_values"
+			android:key="defaultPlayerView"
+			android:title="@string/sett_default_view"
+			app:useSimpleSummaryProvider="true"/>
+
+		<ListPreference
+			android:defaultValue="studio"
+			android:entries="@array/fft_color_items"
+			android:entryValues="@array/fft_color_values"
+			android:key="fftColorScheme"
+			android:title="@string/sett_fft_color"
+			app:useSimpleSummaryProvider="true"/>
+
+		<ListPreference
+			android:defaultValue="1.0"
+			android:entries="@array/app_font_scale_items"
+			android:entryValues="@array/app_font_scale_values"
+			android:key="appFontScale"
+			android:title="@string/sett_app_font_scale"
+			app:useSimpleSummaryProvider="true"/>
+
+		<SeekBarPreference
+			android:defaultValue="18"
+			android:key="listFontSizeSp"
+			android:max="28"
+			android:summary="@string/sett_list_font_size_sum"
+			android:title="@string/sett_list_font_size"
+			app:min="12"
+			app:showSeekBarValue="true"/>
 
 		<CheckBoxPreference
 			android:defaultValue="true"

@@ -31,7 +31,7 @@ public class WavWriter {
 	 * pwrite instead of reopening a path (SAF paths are not writable files).
 	 */
 	private FileDescriptor fd = null;
-	public boolean finishedWriting = false;
+	public volatile boolean finishedWriting = false;
 	//public boolean dataWritten = false;
 	private DataOutputStream outFile;
 
@@ -94,22 +94,31 @@ public class WavWriter {
 		h[at + 1] = (byte) ((v >> 8) & 0xFF);
 	}
 
-	public void setupOutputFile(String filename, boolean mono, long mySampleRate) {
+	public boolean setupOutputFile(String filename, boolean mono, long mySampleRate) {
 		//this.sampleRate = sampleRate;
 		this.mono = mono;
 		finishedWriting = false;
 		fileToWrite = filename;
 		this.fd = null;
 		filesize = 0;
+		outFile = null;
 		try {
 			OutputStream os;
 			os = new FileOutputStream(new File(fileToWrite));
 			BufferedOutputStream bos = new BufferedOutputStream(os);
 			outFile = new DataOutputStream(bos);
 			outFile.write(wavHeader(mono, mySampleRate, 0));
-
+			return true;
 		} catch (IOException e) {
 			e.printStackTrace();
+			if (outFile != null) {
+				try {
+					outFile.close();
+				} catch (IOException ignored) {}
+				outFile = null;
+			}
+			finishedWriting = true;
+			return false;
 		}
 	}
 
@@ -119,17 +128,23 @@ public class WavWriter {
 	 * caller keeps ownership and must keep the descriptor open until
 	 * {@link #finishOutput()} returns.
 	 */
-	public void setupOutputFile(FileDescriptor fd, boolean mono, long mySampleRate) {
+	public boolean setupOutputFile(FileDescriptor fd, boolean mono, long mySampleRate) {
 		this.mono = mono;
 		finishedWriting = false;
 		fileToWrite = "";
 		this.fd = fd;
 		filesize = 0;
+		outFile = null;
 		try {
 			outFile = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(fd)));
 			outFile.write(wavHeader(mono, mySampleRate, 0));
+			return true;
 		} catch (IOException e) {
 			e.printStackTrace();
+			outFile = null;
+			this.fd = null;
+			finishedWriting = true;
+			return false;
 		}
 	}
 
@@ -174,20 +189,11 @@ public class WavWriter {
 			return;
 		}
 
-		RandomAccessFile raf = null;
-		try {
-			raf = new RandomAccessFile(fileToWrite, "rw");
-		} catch (FileNotFoundException e) {
-			e.printStackTrace();
-			return;
-		}
-
-		try {
-			raf.seek(04);
+		try (RandomAccessFile raf = new RandomAccessFile(fileToWrite, "rw")) {
+			raf.seek(4);
 			raf.write(intToByteArray((int) myChunkSize));
 			raf.seek(40);
 			raf.write(intToByteArray((int) myDataSize));
-			raf.close();
 		} catch (Exception e) {
 			e.printStackTrace();
 		}

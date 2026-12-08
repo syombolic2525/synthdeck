@@ -44,6 +44,9 @@
 #include "common.h"
 #include "controls.h"
 #include "instrum.h"
+#include "playmidi.h"
+#include "output.h"
+#include "tables.h"
 #include "filter.h"
 
 /*  bessel  function   */
@@ -208,4 +211,285 @@ void antialiasing(int16 *data, int32 data_length,
     filter(data, temp, data_length, fir_symetric);
 
     free(temp);
+}
+
+/***********************************************************************/
+/* Voice LPF (Chamberlin 12dB/oct with 2x/3x oversampling & Moog VCF) */
+/***********************************************************************/
+#define MOOG_RESONANCE_MAX 0.88f
+#define VOICE_LPF_BYPASS_HZ 19900
+#define VOICE_LPF_MAX_OUT 262143.0 /* 262143 * MAX_AMP_VALUE (8191) < INT32_MAX */
+#define VOICE_LPF_BYPASS_RAMP 64
+
+static inline int32 clamp_voice_lpf_out(double v)
+{
+    if (!(v == v)) { return 0; } /* NaN guard */
+    if (v > VOICE_LPF_MAX_OUT) { return (int32)VOICE_LPF_MAX_OUT; }
+    if (v < -VOICE_LPF_MAX_OUT) { return -(int32)VOICE_LPF_MAX_OUT; }
+    return (int32)llround(v);
+}
+
+static inline void reset_voice_filter_state(FilterCoefficients *fc)
+{
+    fc->b0 = fc->b1 = fc->b2 = fc->b3 = fc->b4 = 0.0;
+    fc->last_freq = -1;
+    fc->last_reso_dB = -1.0;
+    fc->bypass_ramp = 0;
+}
+
+static inline void recalc_voice_resonance_dsp(FilterCoefficients *fc)
+{
+    double reso_dB = fc->reso_dB;
+
+    if (reso_dB < 0.0) { reso_dB = 0.0; }
+    if (reso_dB != fc->last_reso_dB || fc->q <= 0.0) {
+        fc->last_reso_dB = reso_dB;
+        if (fc->type == 1) {
+            int idx;
+            if (reso_dB > 24.0) { reso_dB = 24.0; }
+            idx = (int)(reso_dB * 4.0 + 0.5);
+            if (idx < 0) { idx = 0; }
+            else if (idx > 96) { idx = 96; }
+            fc->q = 1.0 / (double)chamberlin_filter_db_to_q_table[idx];
+            if (fc->q <= 0.0) { fc->q = 1.0; }
+        } else if (fc->type == 2) {
+            fc->reso_lin = reso_dB * MOOG_RESONANCE_MAX / 20.0;
+            if (fc->reso_lin > MOOG_RESONANCE_MAX) { fc->reso_lin = MOOG_RESONANCE_MAX; }
+            else if (fc->reso_lin < 0.0) { fc->reso_lin = 0.0; }
+        }
+        fc->last_freq = -1;
+    }
+}
+
+static inline int recalc_voice_fc_dsp(FilterCoefficients *fc, int32 rate)
+{
+    double f, p, q, fr;
+    int ov = 1;
+
+    if (fc->type == 1) {
+        int32 lim1 = rate / 6;
+        int32 lim2 = rate / 3;
+        double eff_rate;
+
+        if (fc->freq <= lim1) {
+            ov = 1;
+            eff_rate = (double)rate;
+        } else if (fc->freq <= lim2) {
+            ov = 2;
+            eff_rate = (double)rate * 2.0;
+        } else {
+            ov = 3;
+            eff_rate = (double)rate * 3.0;
+        }
+
+        if (fc->freq != fc->last_freq || fc->f <= 0.0) {
+            double fc_hz = (double)fc->freq;
+            double max_hz = (double)rate * 0.499;
+            if (fc_hz > max_hz) { fc_hz = max_hz; }
+            else if (fc_hz < 5.0) { fc_hz = 5.0; }
+            f = 2.0 * sin(M_PI * fc_hz / eff_rate);
+            fc->f = f;
+            fc->last_freq = fc->freq;
+        }
+    } else if (fc->type == 2) {
+        if (fc->freq != fc->last_freq || fc->p <= 0.0) {
+            double fc_hz = (double)fc->freq;
+            double max_hz = (double)rate * 0.499;
+            if (fc_hz > max_hz) { fc_hz = max_hz; }
+            else if (fc_hz < 5.0) { fc_hz = 5.0; }
+            fr = 2.0 * fc_hz / (double)rate;
+            if (fr > 0.999) { fr = 0.999; }
+            else if (fr < 0.0001) { fr = 0.0001; }
+            q = 1.0 - fr;
+            p = fr + 0.8 * fr * q;
+            f = p + p - 1.0;
+            q = fc->reso_lin * (1.0 + 0.5 * q * (1.0 - q + 5.6 * q * q));
+            fc->f = f;
+            fc->p = p;
+            fc->q = q;
+            fc->last_freq = fc->freq;
+        }
+    }
+    return ov;
+}
+
+int do_voice_filter_dsp(int v, int32 *sp, int32 *lp, int32 count)
+{
+    FilterCoefficients *fc = &(voice[v].fc);
+    int32 rate, i, nyquist_bypass;
+    double f, q, p, b0, b1, b2, b3, b4, t1, t2, x;
+    int ov;
+
+    if (count <= 0) {
+        return 0;
+    }
+
+    if (fc->type != 1 && fc->type != 2) {
+        if (fc->start_flag != 0) {
+            reset_voice_filter_state(fc);
+            fc->start_flag = 0;
+        }
+        return 0;
+    }
+
+    rate = (play_mode->rate > 0) ? play_mode->rate : 44100;
+    nyquist_bypass = rate / 2 - 200;
+    if (fc->freq >= nyquist_bypass || (fc->freq >= VOICE_LPF_BYPASS_HZ && fc->reso_dB <= 0.01)) {
+        if (fc->start_flag == 1 || fc->start_flag == 2) {
+            /* Smoothly crossfade out to dry input to prevent audible clicks when crossing bypass */
+            int32 ramp_n = (count < VOICE_LPF_BYPASS_RAMP) ? count : VOICE_LPF_BYPASS_RAMP;
+            recalc_voice_resonance_dsp(fc);
+            ov = recalc_voice_fc_dsp(fc, rate);
+            f = fc->f; q = fc->q; p = fc->p;
+            b0 = fc->b0; b1 = fc->b1; b2 = fc->b2; b3 = fc->b3; b4 = fc->b4;
+            for (i = 0; i < ramp_n; i++) {
+                double wet, dry = (double)sp[i];
+                double alpha = (double)(i + 1) / (double)ramp_n;
+                if (fc->start_flag == 1) {
+                    int s;
+                    for (s = 0; s < ov; s++) {
+                        b0 = b0 + b2 * f;
+                        b1 = dry - b0 - b2 * q;
+                        b2 = b1 * f + b2;
+                    }
+                    wet = b0;
+                } else {
+                    x = dry - q * b4;
+                    t1 = b1; b1 = (x + b0) * p - b1 * f;
+                    t2 = b2; b2 = (b1 + t1) * p - b2 * f;
+                    t1 = b3; b3 = (b2 + t2) * p - b3 * f;
+                    b4 = (b3 + t1) * p - b4 * f;
+                    b0 = x;
+                    wet = b4;
+                }
+                lp[i] = clamp_voice_lpf_out(wet + (dry - wet) * alpha);
+            }
+            for (; i < count; i++) {
+                lp[i] = sp[i];
+            }
+            reset_voice_filter_state(fc);
+            fc->start_flag = -1;
+            return 1;
+        }
+        if (fc->start_flag != -1) {
+            reset_voice_filter_state(fc);
+            fc->start_flag = -1;
+        }
+        return 0;
+    }
+
+    if (fc->start_flag != fc->type) {
+        int8 prev_flag = fc->start_flag;
+        reset_voice_filter_state(fc);
+        recalc_voice_resonance_dsp(fc);
+        ov = recalc_voice_fc_dsp(fc, rate);
+        if (prev_flag == -1) {
+            if (fc->type == 1) {
+                fc->b0 = (double)sp[0];
+            } else if (fc->type == 2) {
+                double ss = (double)sp[0] / (1.0 + fc->q);
+                fc->b0 = fc->b1 = fc->b2 = fc->b3 = fc->b4 = ss;
+            }
+            fc->bypass_ramp = VOICE_LPF_BYPASS_RAMP;
+        }
+        fc->start_flag = fc->type;
+    } else {
+        recalc_voice_resonance_dsp(fc);
+        ov = recalc_voice_fc_dsp(fc, rate);
+    }
+
+    if (fc->type == 1) {
+        f = fc->f;
+        q = fc->q;
+        b0 = fc->b0;
+        b1 = fc->b1;
+        b2 = fc->b2;
+        if (ov == 1) {
+            for (i = 0; i < count; i++) {
+                x = (double)sp[i];
+                b0 = b0 + b2 * f;
+                b1 = x - b0 - b2 * q;
+                b2 = b1 * f + b2;
+                if (fc->bypass_ramp > 0) {
+                    double alpha = (double)fc->bypass_ramp / (double)VOICE_LPF_BYPASS_RAMP;
+                    fc->bypass_ramp--;
+                    lp[i] = clamp_voice_lpf_out(b0 + (x - b0) * alpha);
+                } else {
+                    lp[i] = clamp_voice_lpf_out(b0);
+                }
+            }
+        } else if (ov == 2) {
+            for (i = 0; i < count; i++) {
+                x = (double)sp[i];
+                b0 = b0 + b2 * f;
+                b1 = x - b0 - b2 * q;
+                b2 = b1 * f + b2;
+                b0 = b0 + b2 * f;
+                b1 = x - b0 - b2 * q;
+                b2 = b1 * f + b2;
+                if (fc->bypass_ramp > 0) {
+                    double alpha = (double)fc->bypass_ramp / (double)VOICE_LPF_BYPASS_RAMP;
+                    fc->bypass_ramp--;
+                    lp[i] = clamp_voice_lpf_out(b0 + (x - b0) * alpha);
+                } else {
+                    lp[i] = clamp_voice_lpf_out(b0);
+                }
+            }
+        } else {
+            for (i = 0; i < count; i++) {
+                x = (double)sp[i];
+                b0 = b0 + b2 * f;
+                b1 = x - b0 - b2 * q;
+                b2 = b1 * f + b2;
+                b0 = b0 + b2 * f;
+                b1 = x - b0 - b2 * q;
+                b2 = b1 * f + b2;
+                b0 = b0 + b2 * f;
+                b1 = x - b0 - b2 * q;
+                b2 = b1 * f + b2;
+                if (fc->bypass_ramp > 0) {
+                    double alpha = (double)fc->bypass_ramp / (double)VOICE_LPF_BYPASS_RAMP;
+                    fc->bypass_ramp--;
+                    lp[i] = clamp_voice_lpf_out(b0 + (x - b0) * alpha);
+                } else {
+                    lp[i] = clamp_voice_lpf_out(b0);
+                }
+            }
+        }
+        fc->b0 = b0;
+        fc->b1 = b1;
+        fc->b2 = b2;
+        return 1;
+    }
+
+    f = fc->f;
+    q = fc->q;
+    p = fc->p;
+    b0 = fc->b0;
+    b1 = fc->b1;
+    b2 = fc->b2;
+    b3 = fc->b3;
+    b4 = fc->b4;
+    for (i = 0; i < count; i++) {
+        double dry = (double)sp[i];
+        x = dry - q * b4; /* feedback */
+        t1 = b1; b1 = (x + b0) * p - b1 * f;
+        t2 = b2; b2 = (b1 + t1) * p - b2 * f;
+        t1 = b3; b3 = (b2 + t2) * p - b3 * f;
+        b4 = (b3 + t1) * p - b4 * f;
+        b0 = x;
+        if (fc->bypass_ramp > 0) {
+            double alpha = (double)fc->bypass_ramp / (double)VOICE_LPF_BYPASS_RAMP;
+            fc->bypass_ramp--;
+            lp[i] = clamp_voice_lpf_out(b4 + (dry - b4) * alpha);
+        } else {
+            lp[i] = clamp_voice_lpf_out(b4);
+        }
+    }
+    fc->b0 = b0;
+    fc->b1 = b1;
+    fc->b2 = b2;
+    fc->b3 = b3;
+    fc->b4 = b4;
+    return 1;
 }

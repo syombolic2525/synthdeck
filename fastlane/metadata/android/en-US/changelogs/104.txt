@@ -1,0 +1,5 @@
+- Dual TiMidity++ / FluidSynth 2.6.3 engines with SAF in-place .cfg / .sf2 / .sf3 loading
+- Audio-synced 60fps Piano Roll (horizontal/vertical, 0.2x-2.0x speed + pinch zoom, BT latency compensation)
+- 64-band dual-rate FFT spectrum, live channel mixer & cross-SoundFont instrument swapper
+- DSP preset summaries, live Freeverb output level trim, and background queue persistence
+- Added About SynthDeck to Settings

@@ -155,8 +155,8 @@ public class TimidityApplication extends Application {
 		if (nm == null) return;
 		String id = "timidity_playing_channel";
 		if (nm.getNotificationChannel(id) != null) return;
-		NotificationChannel channel = new NotificationChannel(id, "Playback", NotificationManager.IMPORTANCE_LOW);
-		channel.setDescription("Playback controls for TiMidity AE");
+		NotificationChannel channel = new NotificationChannel(id, "SynthDeck", NotificationManager.IMPORTANCE_LOW);
+		channel.setDescription("SynthDeck Playback Controls");
 		channel.enableVibration(false);
 		channel.enableLights(false);
 		channel.setShowBadge(false);

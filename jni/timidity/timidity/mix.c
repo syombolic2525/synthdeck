@@ -35,6 +35,7 @@
 #include "controls.h"
 #include "tables.h"
 #include "resample.h"
+#include "filter.h"
 #include "mix.h"
 
 #ifdef SMOOTH_MIXING
@@ -57,20 +58,60 @@
 typedef int32 mix_t;
 
 #ifdef LOOKUP_HACK
-#define MIXATION(a) *lp++ += mixup[(a << 8) | (uint8) s]
+#define MIX_AMP_MAX MAX_AMP_VALUE
 #else
-#define MIXATION(a) *lp++ += (a) * s
+/* Provide 4x envelope headroom above MAX_AMP_VALUE (8191 -> 32767) without
+ * changing AMP_BITS or nominal output gain, so high-amp .cfg entries (e.g.
+ * amp=200..450) are not squashed before mixing and do_limiter(). */
+#define MIX_AMP_MAX (((MAX_AMP_VALUE + 1) * 4) - 1)
 #endif
 
-#define DELAYED_MIXATION(a) *lp++ += pan_delay_buf[pan_delay_spt];	\
-	if (++pan_delay_spt == PAN_DELAY_BUF_MAX) {pan_delay_spt = 0;}	\
-	pan_delay_buf[pan_delay_wpt] = (a) * s;	\
-	if (++pan_delay_wpt == PAN_DELAY_BUF_MAX) {pan_delay_wpt = 0;}
+#ifndef INT32_MAX
+#define INT32_MAX 0x7fffffff
+#endif
+#ifndef INT32_MIN
+#define INT32_MIN (-0x7fffffff - 1)
+#endif
+
+/* Accumulate with 64-bit saturation so high-amp multi-voice peaks cannot wrap
+ * int32 before reaching do_limiter(). */
+static inline int32 mix_sat_add(int32 cur, int64 add)
+{
+	int64 acc = (int64)cur + add;
+	if (acc > (int64)INT32_MAX)
+		return INT32_MAX;
+	if (acc < (int64)INT32_MIN)
+		return INT32_MIN;
+	return (int32)acc;
+}
+
+static inline int32 mix_scale_amp(FLOAT_T amp)
+{
+	double scaled = TIM_FSCALE(amp, AMP_BITS);
+	if (scaled > (double)MIX_AMP_MAX)
+		return MIX_AMP_MAX;
+	return (int32)scaled;
+}
+
+#ifdef LOOKUP_HACK
+#define MIXATION(a) *lp++ += mixup[(a << 8) | (uint8) s]
+#else
+#define MIXATION(a) do { \
+	*lp = mix_sat_add(*lp, (int64)(a) * (int64)s); \
+	lp++; \
+} while (0)
+#endif
+
+#define DELAYED_MIXATION(a) do { \
+	*lp = mix_sat_add(*lp, (int64)pan_delay_buf[pan_delay_spt]); \
+	lp++; \
+	if (++pan_delay_spt == PAN_DELAY_BUF_MAX) {pan_delay_spt = 0;} \
+	pan_delay_buf[pan_delay_wpt] = mix_sat_add(0, (int64)(a) * (int64)s); \
+	if (++pan_delay_wpt == PAN_DELAY_BUF_MAX) {pan_delay_wpt = 0;} \
+} while (0)
 
 void mix_voice(int32 *, int, int32);
 static inline int do_voice_filter(int, resample_t*, mix_t*, int32);
-static inline void recalc_voice_resonance(int);
-static inline void recalc_voice_fc(int);
 static inline void ramp_out(mix_t *, int32 *, int, int32);
 static inline void mix_mono_signal(mix_t *, int32 *, int, int);
 static inline void mix_mono(mix_t *, int32 *, int, int);
@@ -173,85 +214,7 @@ static int do_voice_filter(int v, resample_t *sp, mix_t *lp, int32 count)
 static inline int do_voice_filter(int v, resample_t *sp, mix_t *lp, int32 count)
 #endif
 {
-	FilterCoefficients *fc = &(voice[v].fc);
-	int32 i, f, q, p, b0, b1, b2, b3, b4, t1, t2, x;
-	
-	if (fc->type == 1) {	/* copy with applying Chamberlin's lowpass filter. */
-		recalc_voice_resonance(v);
-		recalc_voice_fc(v);
-		f = fc->f, q = fc->q, b0 = fc->b0, b1 = fc->b1, b2 = fc->b2;
-		for(i = 0; i < count; i++) {
-			b0 = b0 + imuldiv24(b2, f);
-			b1 = sp[i] - b0 - imuldiv24(b2, q);
-			b2 = imuldiv24(b1, f) + b2;
-			lp[i] = b0;
-		}
-		fc->b0 = b0, fc->b1 = b1, fc->b2 = b2;
-		return 1;
-	} else if(fc->type == 2) {	/* copy with applying Moog lowpass VCF. */
-		recalc_voice_resonance(v);
-		recalc_voice_fc(v);
-		f = fc->f, q = fc->q, p = fc->p, b0 = fc->b0, b1 = fc->b1,
-			b2 = fc->b2, b3 = fc->b3, b4 = fc->b4;
-		for(i = 0; i < count; i++) {
-			x = sp[i] - imuldiv24(q, b4);	/* feedback */
-			t1 = b1;  b1 = imuldiv24(x + b0, p) - imuldiv24(b1, f);
-			t2 = b2;  b2 = imuldiv24(b1 + t1, p) - imuldiv24(b2, f);
-			t1 = b3;  b3 = imuldiv24(b2 + t2, p) - imuldiv24(b3, f);
-			lp[i] = b4 = imuldiv24(b3 + t1, p) - imuldiv24(b4, f);
-			b0 = x;
-		}
-		fc->b0 = b0, fc->b1 = b1, fc->b2 = b2, fc->b3 = b3, fc->b4 = b4;
-		return 1;
-	} else {
-		return 0;
-	}
-}
-
-//#define MOOG_RESONANCE_MAX 0.897638f
-#define MOOG_RESONANCE_MAX 0.88f
-
-static inline void recalc_voice_resonance(int v)
-{
-	double q;
-	FilterCoefficients *fc = &(voice[v].fc);
-	
-	if (fc->reso_dB != fc->last_reso_dB || fc->q == 0) {
-		fc->last_reso_dB = fc->reso_dB;
-		if(fc->type == 1) {
-			q = 1.0 / chamberlin_filter_db_to_q_table[(int)(fc->reso_dB * 4)];
-			fc->q = TIM_FSCALE(q, 24);
-			if(fc->q <= 0) {fc->q = 1;}	/* must never be 0. */
-		} else if(fc->type == 2) {
-			fc->reso_lin = fc->reso_dB * MOOG_RESONANCE_MAX / 20.0f;
-			if (fc->reso_lin > MOOG_RESONANCE_MAX) {fc->reso_lin = MOOG_RESONANCE_MAX;}
-			else if(fc->reso_lin < 0) {fc->reso_lin = 0;}
-		}
-		fc->last_freq = -1;
-	}
-}
-
-static inline void recalc_voice_fc(int v)
-{
-	double f, p, q, fr;
-	FilterCoefficients *fc = &(voice[v].fc);
-
-	if (fc->freq != fc->last_freq) {
-		if(fc->type == 1) {
-			f = 2.0 * sin(M_PI * (double)fc->freq / (double)play_mode->rate);
-			fc->f = TIM_FSCALE(f, 24);
-		} else if(fc->type == 2) {
-			fr = 2.0 * (double)fc->freq / (double)play_mode->rate;
-			q = 1.0 - fr;
-			p = fr + 0.8 * fr * q;
-			f = p + p - 1.0;
-			q = fc->reso_lin * (1.0 + 0.5 * q * (1.0 - q + 5.6 * q * q));
-			fc->f = TIM_FSCALE(f, 24);
-			fc->p = TIM_FSCALE(p, 24);
-			fc->q = TIM_FSCALE(q, 24);
-		}
-		fc->last_freq = fc->freq;
-	}
+	return do_voice_filter_dsp(v, sp, lp, count);
 }
 
 /* Ramp a note out in c samples */
@@ -408,8 +371,8 @@ static inline void mix_mono_signal(
 			linear_left = FROM_FINAL_VOLUME(left);
 			if (vp->left_mix_offset) {
 				linear_left += vp->left_mix_offset;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -419,8 +382,8 @@ static inline void mix_mono_signal(
 				MIXATION(left);
 				vp->left_mix_offset += vp->left_mix_inc;
 				linear_left += vp->left_mix_inc;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -446,8 +409,8 @@ static inline void mix_mono_signal(
 			linear_left = FROM_FINAL_VOLUME(left);
 			if (vp->left_mix_offset) {
 				linear_left += vp->left_mix_offset;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -457,8 +420,8 @@ static inline void mix_mono_signal(
 				MIXATION(left);
 				vp->left_mix_offset += vp->left_mix_inc;
 				linear_left += vp->left_mix_inc;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -493,8 +456,8 @@ static inline void mix_mono(mix_t *sp, int32 *lp, int v, int count)
 	linear_left = FROM_FINAL_VOLUME(left);
 	if (vp->left_mix_offset) {
 		linear_left += vp->left_mix_offset;
-		if (linear_left > MAX_AMP_VALUE) {
-			linear_left = MAX_AMP_VALUE;
+		if (linear_left > MIX_AMP_MAX) {
+			linear_left = MIX_AMP_MAX;
 			vp->left_mix_offset = 0;
 		}
 		left = FINAL_VOLUME(linear_left);
@@ -502,11 +465,10 @@ static inline void mix_mono(mix_t *sp, int32 *lp, int v, int count)
 	for (i = 0; vp->left_mix_offset && i < count; i++) {
 		s = *sp++;
 		MIXATION(left);
-		MIXATION(left);
 		vp->left_mix_offset += vp->left_mix_inc;
 		linear_left += vp->left_mix_inc;
-		if (linear_left > MAX_AMP_VALUE) {
-			linear_left = MAX_AMP_VALUE;
+		if (linear_left > MIX_AMP_MAX) {
+			linear_left = MIX_AMP_MAX;
 			vp->left_mix_offset = 0;
 		}
 		left = FINAL_VOLUME(linear_left);
@@ -557,8 +519,8 @@ static inline void mix_mystery_signal(
 			linear_left = FROM_FINAL_VOLUME(left);
 			if (vp->left_mix_offset) {
 				linear_left += vp->left_mix_offset;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -566,8 +528,8 @@ static inline void mix_mystery_signal(
 			linear_right = FROM_FINAL_VOLUME(right);
 			if (vp->right_mix_offset) {
 				linear_right += vp->right_mix_offset;
-				if (linear_right > MAX_AMP_VALUE) {
-					linear_right = MAX_AMP_VALUE;
+				if (linear_right > MIX_AMP_MAX) {
+					linear_right = MIX_AMP_MAX;
 					vp->right_mix_offset = 0;
 				}
 				right = FINAL_VOLUME(linear_right);
@@ -581,8 +543,8 @@ static inline void mix_mystery_signal(
 					if (vp->left_mix_offset) {
 						vp->left_mix_offset += vp->left_mix_inc;
 						linear_left += vp->left_mix_inc;
-						if (linear_left > MAX_AMP_VALUE) {
-							linear_left = MAX_AMP_VALUE;
+						if (linear_left > MIX_AMP_MAX) {
+							linear_left = MIX_AMP_MAX;
 							vp->left_mix_offset = 0;
 						}
 						left = FINAL_VOLUME(linear_left);
@@ -590,8 +552,8 @@ static inline void mix_mystery_signal(
 					if (vp->right_mix_offset) {
 						vp->right_mix_offset += vp->right_mix_inc;
 						linear_right += vp->right_mix_inc;
-						if (linear_right > MAX_AMP_VALUE) {
-							linear_right = MAX_AMP_VALUE;
+						if (linear_right > MIX_AMP_MAX) {
+							linear_right = MIX_AMP_MAX;
 							vp->right_mix_offset = 0;
 						}
 						right = FINAL_VOLUME(linear_right);
@@ -606,8 +568,8 @@ static inline void mix_mystery_signal(
 					if (vp->left_mix_offset) {
 						vp->left_mix_offset += vp->left_mix_inc;
 						linear_left += vp->left_mix_inc;
-						if (linear_left > MAX_AMP_VALUE) {
-							linear_left = MAX_AMP_VALUE;
+						if (linear_left > MIX_AMP_MAX) {
+							linear_left = MIX_AMP_MAX;
 							vp->left_mix_offset = 0;
 						}
 						left = FINAL_VOLUME(linear_left);
@@ -615,8 +577,8 @@ static inline void mix_mystery_signal(
 					if (vp->right_mix_offset) {
 						vp->right_mix_offset += vp->right_mix_inc;
 						linear_right += vp->right_mix_inc;
-						if (linear_right > MAX_AMP_VALUE) {
-							linear_right = MAX_AMP_VALUE;
+						if (linear_right > MIX_AMP_MAX) {
+							linear_right = MIX_AMP_MAX;
 							vp->right_mix_offset = 0;
 						}
 						right = FINAL_VOLUME(linear_right);
@@ -631,8 +593,8 @@ static inline void mix_mystery_signal(
 					if (vp->left_mix_offset) {
 						vp->left_mix_offset += vp->left_mix_inc;
 						linear_left += vp->left_mix_inc;
-						if (linear_left > MAX_AMP_VALUE) {
-							linear_left = MAX_AMP_VALUE;
+						if (linear_left > MIX_AMP_MAX) {
+							linear_left = MIX_AMP_MAX;
 							vp->left_mix_offset = 0;
 						}
 						left = FINAL_VOLUME(linear_left);
@@ -640,8 +602,8 @@ static inline void mix_mystery_signal(
 					if (vp->right_mix_offset) {
 						vp->right_mix_offset += vp->right_mix_inc;
 						linear_right += vp->right_mix_inc;
-						if (linear_right > MAX_AMP_VALUE) {
-							linear_right = MAX_AMP_VALUE;
+						if (linear_right > MIX_AMP_MAX) {
+							linear_right = MIX_AMP_MAX;
 							vp->right_mix_offset = 0;
 						}
 						right = FINAL_VOLUME(linear_right);
@@ -687,8 +649,8 @@ static inline void mix_mystery_signal(
 			linear_left = FROM_FINAL_VOLUME(left);
 			if (vp->left_mix_offset) {
 				linear_left += vp->left_mix_offset;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -696,8 +658,8 @@ static inline void mix_mystery_signal(
 			linear_right = FROM_FINAL_VOLUME(right);
 			if (vp->right_mix_offset) {
 				linear_right += vp->right_mix_offset;
-				if (linear_right > MAX_AMP_VALUE) {
-					linear_right = MAX_AMP_VALUE;
+				if (linear_right > MIX_AMP_MAX) {
+					linear_right = MIX_AMP_MAX;
 					vp->right_mix_offset = 0;
 				}
 				right = FINAL_VOLUME(linear_right);
@@ -711,8 +673,8 @@ static inline void mix_mystery_signal(
 					if (vp->left_mix_offset) {
 						vp->left_mix_offset += vp->left_mix_inc;
 						linear_left += vp->left_mix_inc;
-						if (linear_left > MAX_AMP_VALUE) {
-							linear_left = MAX_AMP_VALUE;
+						if (linear_left > MIX_AMP_MAX) {
+							linear_left = MIX_AMP_MAX;
 							vp->left_mix_offset = 0;
 						}
 						left = FINAL_VOLUME(linear_left);
@@ -720,8 +682,8 @@ static inline void mix_mystery_signal(
 					if (vp->right_mix_offset) {
 						vp->right_mix_offset += vp->right_mix_inc;
 						linear_right += vp->right_mix_inc;
-						if (linear_right > MAX_AMP_VALUE) {
-							linear_right = MAX_AMP_VALUE;
+						if (linear_right > MIX_AMP_MAX) {
+							linear_right = MIX_AMP_MAX;
 							vp->right_mix_offset = 0;
 						}
 						right = FINAL_VOLUME(linear_right);
@@ -736,8 +698,8 @@ static inline void mix_mystery_signal(
 					if (vp->left_mix_offset) {
 						vp->left_mix_offset += vp->left_mix_inc;
 						linear_left += vp->left_mix_inc;
-						if (linear_left > MAX_AMP_VALUE) {
-							linear_left = MAX_AMP_VALUE;
+						if (linear_left > MIX_AMP_MAX) {
+							linear_left = MIX_AMP_MAX;
 							vp->left_mix_offset = 0;
 						}
 						left = FINAL_VOLUME(linear_left);
@@ -745,8 +707,8 @@ static inline void mix_mystery_signal(
 					if (vp->right_mix_offset) {
 						vp->right_mix_offset += vp->right_mix_inc;
 						linear_right += vp->right_mix_inc;
-						if (linear_right > MAX_AMP_VALUE) {
-							linear_right = MAX_AMP_VALUE;
+						if (linear_right > MIX_AMP_MAX) {
+							linear_right = MIX_AMP_MAX;
 							vp->right_mix_offset = 0;
 						}
 						right = FINAL_VOLUME(linear_right);
@@ -761,8 +723,8 @@ static inline void mix_mystery_signal(
 					if (vp->left_mix_offset) {
 						vp->left_mix_offset += vp->left_mix_inc;
 						linear_left += vp->left_mix_inc;
-						if (linear_left > MAX_AMP_VALUE) {
-							linear_left = MAX_AMP_VALUE;
+						if (linear_left > MIX_AMP_MAX) {
+							linear_left = MIX_AMP_MAX;
 							vp->left_mix_offset = 0;
 						}
 						left = FINAL_VOLUME(linear_left);
@@ -770,8 +732,8 @@ static inline void mix_mystery_signal(
 					if (vp->right_mix_offset) {
 						vp->right_mix_offset += vp->right_mix_inc;
 						linear_right += vp->right_mix_inc;
-						if (linear_right > MAX_AMP_VALUE) {
-							linear_right = MAX_AMP_VALUE;
+						if (linear_right > MIX_AMP_MAX) {
+							linear_right = MIX_AMP_MAX;
 							vp->right_mix_offset = 0;
 						}
 						right = FINAL_VOLUME(linear_right);
@@ -837,8 +799,8 @@ static inline void mix_mystery_signal(
 			linear_left = FROM_FINAL_VOLUME(left);
 			if (vp->left_mix_offset) {
 				linear_left += vp->left_mix_offset;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -846,8 +808,8 @@ static inline void mix_mystery_signal(
 			linear_right = FROM_FINAL_VOLUME(right);
 			if (vp->right_mix_offset) {
 				linear_right += vp->right_mix_offset;
-				if (linear_right > MAX_AMP_VALUE) {
-					linear_right = MAX_AMP_VALUE;
+				if (linear_right > MIX_AMP_MAX) {
+					linear_right = MIX_AMP_MAX;
 					vp->right_mix_offset = 0;
 				}
 				right = FINAL_VOLUME(linear_right);
@@ -860,8 +822,8 @@ static inline void mix_mystery_signal(
 				if (vp->left_mix_offset) {
 					vp->left_mix_offset += vp->left_mix_inc;
 					linear_left += vp->left_mix_inc;
-					if (linear_left > MAX_AMP_VALUE) {
-						linear_left = MAX_AMP_VALUE;
+					if (linear_left > MIX_AMP_MAX) {
+						linear_left = MIX_AMP_MAX;
 						vp->left_mix_offset = 0;
 					}
 					left = FINAL_VOLUME(linear_left);
@@ -869,8 +831,8 @@ static inline void mix_mystery_signal(
 				if (vp->right_mix_offset) {
 					vp->right_mix_offset += vp->right_mix_inc;
 					linear_right += vp->right_mix_inc;
-					if (linear_right > MAX_AMP_VALUE) {
-						linear_right = MAX_AMP_VALUE;
+					if (linear_right > MIX_AMP_MAX) {
+						linear_right = MIX_AMP_MAX;
 						vp->right_mix_offset = 0;
 					}
 					right = FINAL_VOLUME(linear_right);
@@ -900,8 +862,8 @@ static inline void mix_mystery_signal(
 			linear_left = FROM_FINAL_VOLUME(left);
 			if (vp->left_mix_offset) {
 				linear_left += vp->left_mix_offset;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -909,8 +871,8 @@ static inline void mix_mystery_signal(
 			linear_right = FROM_FINAL_VOLUME(right);
 			if (vp->right_mix_offset) {
 				linear_right += vp->right_mix_offset;
-				if (linear_right > MAX_AMP_VALUE) {
-					linear_right = MAX_AMP_VALUE;
+				if (linear_right > MIX_AMP_MAX) {
+					linear_right = MIX_AMP_MAX;
 					vp->right_mix_offset = 0;
 				}
 				right = FINAL_VOLUME(linear_right);
@@ -923,8 +885,8 @@ static inline void mix_mystery_signal(
 				if (vp->left_mix_offset) {
 					vp->left_mix_offset += vp->left_mix_inc;
 					linear_left += vp->left_mix_inc;
-					if (linear_left > MAX_AMP_VALUE) {
-						linear_left = MAX_AMP_VALUE;
+					if (linear_left > MIX_AMP_MAX) {
+						linear_left = MIX_AMP_MAX;
 						vp->left_mix_offset = 0;
 					}
 					left = FINAL_VOLUME(linear_left);
@@ -932,8 +894,8 @@ static inline void mix_mystery_signal(
 				if (vp->right_mix_offset) {
 					vp->right_mix_offset += vp->right_mix_inc;
 					linear_right += vp->right_mix_inc;
-					if (linear_right > MAX_AMP_VALUE) {
-						linear_right = MAX_AMP_VALUE;
+					if (linear_right > MIX_AMP_MAX) {
+						linear_right = MIX_AMP_MAX;
 						vp->right_mix_offset = 0;
 					}
 					right = FINAL_VOLUME(linear_right);
@@ -975,8 +937,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 	linear_left = FROM_FINAL_VOLUME(left);
 	if (vp->left_mix_offset) {
 		linear_left += vp->left_mix_offset;
-		if (linear_left > MAX_AMP_VALUE) {
-			linear_left = MAX_AMP_VALUE;
+		if (linear_left > MIX_AMP_MAX) {
+			linear_left = MIX_AMP_MAX;
 			vp->left_mix_offset = 0;
 		}
 		left = FINAL_VOLUME(linear_left);
@@ -984,8 +946,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 	linear_right = FROM_FINAL_VOLUME(right);
 	if (vp->right_mix_offset) {
 		linear_right += vp->right_mix_offset;
-		if (linear_right > MAX_AMP_VALUE) {
-			linear_right = MAX_AMP_VALUE;
+		if (linear_right > MIX_AMP_MAX) {
+			linear_right = MIX_AMP_MAX;
 			vp->right_mix_offset = 0;
 		}
 		right = FINAL_VOLUME(linear_right);
@@ -999,8 +961,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 			if (vp->left_mix_offset) {
 				vp->left_mix_offset += vp->left_mix_inc;
 				linear_left += vp->left_mix_inc;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1008,8 +970,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 			if (vp->right_mix_offset) {
 				vp->right_mix_offset += vp->right_mix_inc;
 				linear_right += vp->right_mix_inc;
-				if (linear_right > MAX_AMP_VALUE) {
-					linear_right = MAX_AMP_VALUE;
+				if (linear_right > MIX_AMP_MAX) {
+					linear_right = MIX_AMP_MAX;
 					vp->right_mix_offset = 0;
 				}
 				right = FINAL_VOLUME(linear_right);
@@ -1024,8 +986,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 			if (vp->left_mix_offset) {
 				vp->left_mix_offset += vp->left_mix_inc;
 				linear_left += vp->left_mix_inc;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1033,8 +995,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 			if (vp->right_mix_offset) {
 				vp->right_mix_offset += vp->right_mix_inc;
 				linear_right += vp->right_mix_inc;
-				if (linear_right > MAX_AMP_VALUE) {
-					linear_right = MAX_AMP_VALUE;
+				if (linear_right > MIX_AMP_MAX) {
+					linear_right = MIX_AMP_MAX;
 					vp->right_mix_offset = 0;
 				}
 				right = FINAL_VOLUME(linear_right);
@@ -1049,8 +1011,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 			if (vp->left_mix_offset) {
 				vp->left_mix_offset += vp->left_mix_inc;
 				linear_left += vp->left_mix_inc;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1058,8 +1020,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 			if (vp->right_mix_offset) {
 				vp->right_mix_offset += vp->right_mix_inc;
 				linear_right += vp->right_mix_inc;
-				if (linear_right > MAX_AMP_VALUE) {
-					linear_right = MAX_AMP_VALUE;
+				if (linear_right > MIX_AMP_MAX) {
+					linear_right = MIX_AMP_MAX;
 					vp->right_mix_offset = 0;
 				}
 				right = FINAL_VOLUME(linear_right);
@@ -1109,8 +1071,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 	linear_left = FROM_FINAL_VOLUME(left);
 	if (vp->left_mix_offset) {
 		linear_left += vp->left_mix_offset;
-		if (linear_left > MAX_AMP_VALUE) {
-			linear_left = MAX_AMP_VALUE;
+		if (linear_left > MIX_AMP_MAX) {
+			linear_left = MIX_AMP_MAX;
 			vp->left_mix_offset = 0;
 		}
 		left = FINAL_VOLUME(linear_left);
@@ -1118,8 +1080,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 	linear_right = FROM_FINAL_VOLUME(right);
 	if (vp->right_mix_offset) {
 		linear_right += vp->right_mix_offset;
-		if (linear_right > MAX_AMP_VALUE) {
-			linear_right = MAX_AMP_VALUE;
+		if (linear_right > MIX_AMP_MAX) {
+			linear_right = MIX_AMP_MAX;
 			vp->right_mix_offset = 0;
 		}
 		right = FINAL_VOLUME(linear_right);
@@ -1132,8 +1094,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 		if (vp->left_mix_offset) {
 			vp->left_mix_offset += vp->left_mix_inc;
 			linear_left += vp->left_mix_inc;
-			if (linear_left > MAX_AMP_VALUE) {
-				linear_left = MAX_AMP_VALUE;
+			if (linear_left > MIX_AMP_MAX) {
+				linear_left = MIX_AMP_MAX;
 				vp->left_mix_offset = 0;
 			}
 			left = FINAL_VOLUME(linear_left);
@@ -1141,8 +1103,8 @@ static inline void mix_mystery(mix_t *sp, int32 *lp, int v, int count)
 		if (vp->right_mix_offset) {
 			vp->right_mix_offset += vp->right_mix_inc;
 			linear_right += vp->right_mix_inc;
-			if (linear_right > MAX_AMP_VALUE) {
-				linear_right = MAX_AMP_VALUE;
+			if (linear_right > MIX_AMP_MAX) {
+				linear_right = MIX_AMP_MAX;
 				vp->right_mix_offset = 0;
 			}
 			right = FINAL_VOLUME(linear_right);
@@ -1194,8 +1156,8 @@ static inline void mix_center_signal(
 			linear_left = FROM_FINAL_VOLUME(left);
 			if (vp->left_mix_offset) {
 				linear_left += vp->left_mix_offset;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1206,8 +1168,8 @@ static inline void mix_center_signal(
 				MIXATION(left);
 				vp->left_mix_offset += vp->left_mix_inc;
 				linear_left += vp->left_mix_inc;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1234,8 +1196,8 @@ static inline void mix_center_signal(
 			linear_left = FROM_FINAL_VOLUME(left);
 			if (vp->left_mix_offset) {
 				linear_left += vp->left_mix_offset;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1246,8 +1208,8 @@ static inline void mix_center_signal(
 				MIXATION(left);
 				vp->left_mix_offset += vp->left_mix_inc;
 				linear_left += vp->left_mix_inc;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1283,8 +1245,8 @@ static inline void mix_center(mix_t *sp, int32 *lp, int v, int count)
 	linear_left = FROM_FINAL_VOLUME(left);
 	if (vp->left_mix_offset) {
 		linear_left += vp->left_mix_offset;
-		if (linear_left > MAX_AMP_VALUE) {
-			linear_left = MAX_AMP_VALUE;
+		if (linear_left > MIX_AMP_MAX) {
+			linear_left = MIX_AMP_MAX;
 			vp->left_mix_offset = 0;
 		}
 		left = FINAL_VOLUME(linear_left);
@@ -1292,11 +1254,10 @@ static inline void mix_center(mix_t *sp, int32 *lp, int v, int count)
 	for (i = 0; vp->left_mix_offset && i < count; i++) {
 		s = *sp++;
 		MIXATION(left);
-		MIXATION(left);
 		vp->left_mix_offset += vp->left_mix_inc;
 		linear_left += vp->left_mix_inc;
-		if (linear_left > MAX_AMP_VALUE) {
-			linear_left = MAX_AMP_VALUE;
+		if (linear_left > MIX_AMP_MAX) {
+			linear_left = MIX_AMP_MAX;
 			vp->left_mix_offset = 0;
 		}
 		left = FINAL_VOLUME(linear_left);
@@ -1344,8 +1305,8 @@ static inline void mix_single_signal(
 			linear_left = FROM_FINAL_VOLUME(left);
 			if (vp->left_mix_offset) {
 				linear_left += vp->left_mix_offset;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1356,8 +1317,8 @@ static inline void mix_single_signal(
 				lp++;
 				vp->left_mix_offset += vp->left_mix_inc;
 				linear_left += vp->left_mix_inc;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1384,8 +1345,8 @@ static inline void mix_single_signal(
 			linear_left = FROM_FINAL_VOLUME(left);
 			if (vp->left_mix_offset) {
 				linear_left += vp->left_mix_offset;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1396,8 +1357,8 @@ static inline void mix_single_signal(
 				lp++;
 				vp->left_mix_offset += vp->left_mix_inc;
 				linear_left += vp->left_mix_inc;
-				if (linear_left > MAX_AMP_VALUE) {
-					linear_left = MAX_AMP_VALUE;
+				if (linear_left > MIX_AMP_MAX) {
+					linear_left = MIX_AMP_MAX;
 					vp->left_mix_offset = 0;
 				}
 				left = FINAL_VOLUME(linear_left);
@@ -1433,8 +1394,8 @@ static inline void mix_single(mix_t *sp, int32 *lp, int v, int count)
 	linear_left = FROM_FINAL_VOLUME(left);
 	if (vp->left_mix_offset) {
 		linear_left += vp->left_mix_offset;
-		if (linear_left > MAX_AMP_VALUE) {
-			linear_left = MAX_AMP_VALUE;
+		if (linear_left > MIX_AMP_MAX) {
+			linear_left = MIX_AMP_MAX;
 			vp->left_mix_offset = 0;
 		}
 		left = FINAL_VOLUME(linear_left);
@@ -1445,8 +1406,8 @@ static inline void mix_single(mix_t *sp, int32 *lp, int v, int count)
 		lp++;
 		vp->left_mix_offset += vp->left_mix_inc;
 		linear_left += vp->left_mix_inc;
-		if (linear_left > MAX_AMP_VALUE) {
-			linear_left = MAX_AMP_VALUE;
+		if (linear_left > MIX_AMP_MAX) {
+			linear_left = MIX_AMP_MAX;
 			vp->left_mix_offset = 0;
 		}
 		left = FINAL_VOLUME(linear_left);
@@ -1643,8 +1604,10 @@ static inline int next_stage(int v)
 	eg_stage = get_eg_stage(v, stage);
 
 	/* HACK -- force ramps to occur over 20 msec windows to avoid pops */
-	/* Do not apply to attack envelope */
-	if (eg_stage > EG_ATTACK)
+	/* Do not apply to attack envelope or SF2 hold/decay stages */
+	if (eg_stage > EG_ATTACK &&
+		!(vp->sample->inst_type == INST_SF2 &&
+		  (stage == EG_SF_HOLD || stage == EG_SF_DECAY)))
 	{
 		temp_rate = control_ratio * (labs(vp->envelope_volume - offset) /
 					(play_mode->rate * 0.02));
@@ -1724,9 +1687,11 @@ static inline int next_stage(int v)
 	}
 
 	/* HACK -- force ramps to occur over 20 msec windows to avoid pops */
-	/* Do not apply to attack envelope */
+	/* Do not apply to attack envelope or SF2 hold/decay stages */
 	/* Must check again in case the above conditions shortened it */
-	if (eg_stage > EG_ATTACK)
+	if (eg_stage > EG_ATTACK &&
+		!(vp->sample->inst_type == INST_SF2 &&
+		  (stage == EG_SF_HOLD || stage == EG_SF_DECAY)))
 	{
 		temp_rate = control_ratio * (labs(vp->envelope_volume - offset) /
 					(play_mode->rate * 0.02));
@@ -1822,12 +1787,8 @@ int apply_envelope_to_amp(int v)
 			lamp *= vp->last_envelope_volume;
 			ramp *= vp->last_envelope_volume;
 		}
-		la = TIM_FSCALE(lamp, AMP_BITS);
-		if (la > MAX_AMP_VALUE)
-			la = MAX_AMP_VALUE;
-		ra = TIM_FSCALE(ramp, AMP_BITS);
-		if (ra > MAX_AMP_VALUE)
-			ra = MAX_AMP_VALUE;
+		la = mix_scale_amp(lamp);
+		ra = mix_scale_amp(ramp);
 		if ((vp->status & (VOICE_OFF | VOICE_SUSTAINED))
 				&& (la | ra) <= 0) {
 			free_voice(v);
@@ -1853,9 +1814,7 @@ int apply_envelope_to_amp(int v)
 				vp->envelope_volume >> 20];
 			lamp *= vp->last_envelope_volume;
 		}
-		la = TIM_FSCALE(lamp, AMP_BITS);
-		if (la > MAX_AMP_VALUE)
-		la = MAX_AMP_VALUE;
+		la = mix_scale_amp(lamp);
 		if ((vp->status & (VOICE_OFF | VOICE_SUSTAINED))
 				&& la <= 0) {
 			free_voice(v);

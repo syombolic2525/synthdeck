@@ -5,8 +5,10 @@
 
 int outputOpen = 0;
 int rate = 44100;
+static int soxInitialized;
 static jclass pushClazz;
 static jmethodID pushBuffit;
+static jmethodID flushId;
 static jmethodID seekInitId;
 static jmethodID updateSeekId;
 static jmethodID soxOverId;
@@ -28,16 +30,36 @@ static JNIEnv *playEnv;
 static int fail_flag = 0;
 static uint64_t currPos = 0;
 
+static int is_valid_sox_length(sox_uint64_t len)
+{
+	return len != SOX_UNSPEC && len != SOX_UNKNOWN_LEN && len != SOX_IGNORE_LENGTH;
+}
+
 static int update_status(sox_bool all_done, void * client_data)
 {
 	(void)all_done;
-	(void)client_data;
 	int target = __atomic_exchange_n(&jumps, -1, __ATOMIC_ACQ_REL);
 	if (target >= 0 && in != NULL)
 	{
 		int64_t jump = (int64_t)irate * (int64_t)target * (int64_t)ichan;
-		currPos = (uint64_t)((double)rate * (double)target * (double)timescale * (double)soxchannels);
-		sox_seek(in, (sox_uint64_t)jump, SOX_SEEK_SET);
+		if (jump >= 0 && sox_seek(in, (sox_uint64_t)jump, SOX_SEEK_SET) == SOX_SUCCESS)
+		{
+			currPos = (uint64_t)((double)rate * (double)target * (double)timescale * (double)soxchannels);
+			sox_effects_chain_t *chain = (sox_effects_chain_t *)client_data;
+			if (chain != NULL)
+			{
+				for (size_t i = 0; i < chain->length; i++)
+				{
+					if (chain->effects[i] != NULL)
+					{
+						chain->effects[i]->obeg = 0;
+						chain->effects[i]->oend = 0;
+					}
+				}
+			}
+			if (playEnv != NULL && pushClazz != NULL && flushId != NULL)
+				(*playEnv)->CallStaticVoidMethod(playEnv, pushClazz, flushId);
+		}
 	}
 	{
 		double denom = (double)rate * (double)timescale * (double)soxchannels;
@@ -77,22 +99,31 @@ JNIEXPORT int JNICALL
 Java_com_xperia64_timidityae_JNIHandler_soxInit(JNIEnv * env, jobject this, jint jreloading, jint jrate)
 {
 	(void)this;
-	int retcode = 0;
-	if (!jreloading)
+	(void)jreloading;
+	// The helper remains loaded when TiMidity++ is reloaded. Its FFT cache
+	// must be initialized exactly once for this shared library's lifetime.
+	// JNIHandler.soxInit serializes initialization and callback registration.
+	if (!soxInitialized) {
+		int rc = sox_init();
+		if (rc != SOX_SUCCESS) return rc;
+		soxInitialized = 1;
+	}
+	if (pushClazz == NULL)
 	{
-		retcode = sox_init();
 		jclass localClazz = (*env)->FindClass(env, "com/xperia64/timidityae/JNIHandler");
 		if (localClazz != NULL) {
 			pushClazz = (*env)->NewGlobalRef(env, localClazz);
 			(*env)->DeleteLocalRef(env, localClazz);
+			if (pushClazz == NULL) return SOX_EOF;
 			pushBuffit = (*env)->GetStaticMethodID(env, pushClazz, "buffsox", "([SI)V");
+			flushId = (*env)->GetStaticMethodID(env, pushClazz, "flushTrack", "()V");
 			seekInitId = (*env)->GetStaticMethodID(env, pushClazz, "initSeekBar", "(I)V");
 			updateSeekId = (*env)->GetStaticMethodID(env, pushClazz, "updateSeekBar", "(II)V");
 			soxOverId = (*env)->GetStaticMethodID(env, pushClazz, "soxOverDone", "()V");
 		}
 	}
 	rate = jrate > 0 ? jrate : 44100;
-	return retcode;
+	return pushClazz != NULL ? SOX_SUCCESS : SOX_EOF;
 }
 
 JNIEXPORT int JNICALL
@@ -153,11 +184,15 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 	int outCh = (ichan >= 2) ? 2 : 1;
 	soxchannels = outCh;
 
-	int64_t ilength = (int64_t)in->signal.length;
-	double origDuration = (double)ilength / ((double)irate * (double)ichan);
-	int64_t total = ilength / ((int64_t)irate * (int64_t)ichan);
-	if (total > 0x7fffffffLL) total = 0x7fffffffLL;
-	if (total < 0) total = 0;
+	double origDuration = 0.0;
+	int64_t total = 0;
+	if (is_valid_sox_length(in->signal.length))
+	{
+		sox_uint64_t ilength = in->signal.length;
+		origDuration = (double)ilength / ((double)irate * (double)ichan);
+		sox_uint64_t totalU = ilength / ((sox_uint64_t)irate * (sox_uint64_t)ichan);
+		total = (totalU > (sox_uint64_t)0x7fffffffLL) ? 0x7fffffffLL : (int64_t)totalU;
+	}
 	if (pushClazz != NULL)
 		(*env)->CallStaticVoidMethod(env, pushClazz, seekInitId, (jint)total);
 
@@ -221,12 +256,14 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 		}
 
 		if (!badEffect) {
+			fail_flag = 0;
 			e = sox_create_effect(sox_find_effect(effName));
 			if (e != NULL) {
-				sox_effect_options(e, argcnt, args);
-				if (!(fail_flag && !jignoreSafety)) {
-					sox_add_effect(chain, e, &interm, &out->signal);
-				} else {
+				int optRc = sox_effect_options(e, argcnt, args);
+				if (optRc != SOX_SUCCESS || (fail_flag && !jignoreSafety)) {
+					badEffect = 1;
+				} else if (sox_add_effect(chain, e, &interm, &out->signal) != SOX_SUCCESS
+						|| (fail_flag && !jignoreSafety)) {
 					badEffect = 1;
 				}
 				free(e);
@@ -260,8 +297,13 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 
 	if (interm.rate != out->signal.rate) {
 		e = sox_create_effect(sox_find_effect("rate"));
-		sox_effect_options(e, 0, NULL);
-		sox_add_effect(chain, e, &interm, &out->signal);
+		if (e == NULL || sox_effect_options(e, 0, NULL) != SOX_SUCCESS
+				|| sox_add_effect(chain, e, &interm, &out->signal) != SOX_SUCCESS) {
+			free(e);
+			e = NULL;
+			ret = -103;
+			goto done;
+		}
 		free(e);
 		e = NULL;
 	}
@@ -270,14 +312,19 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 	 * so AudioTrack always matches the actual output stream. */
 	if (interm.channels != out->signal.channels) {
 		e = sox_create_effect(sox_find_effect("channels"));
-		sox_effect_options(e, 0, NULL);
-		sox_add_effect(chain, e, &interm, &out->signal);
+		if (e == NULL || sox_effect_options(e, 0, NULL) != SOX_SUCCESS
+				|| sox_add_effect(chain, e, &interm, &out->signal) != SOX_SUCCESS) {
+			free(e);
+			e = NULL;
+			ret = -103;
+			goto done;
+		}
 		free(e);
 		e = NULL;
 	}
 
 	{
-		double newDuration = (interm.rate > 0 && interm.channels > 0)
+		double newDuration = (is_valid_sox_length(interm.length) && interm.rate > 0 && interm.channels > 0)
 				? (double)interm.length / ((double)interm.rate * (double)interm.channels)
 				: 0.0;
 		timescale = (origDuration > 0.0 && newDuration > 0.0) ? (float)(newDuration / origDuration) : 1.0f;
@@ -285,12 +332,17 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 
 	e = sox_create_effect(sox_find_effect("output"));
 	sargs[0] = (char *)out;
-	sox_effect_options(e, 1, sargs);
-	sox_add_effect(chain, e, &interm, &out->signal);
+	if (e == NULL || sox_effect_options(e, 1, sargs) != SOX_SUCCESS
+			|| sox_add_effect(chain, e, &interm, &out->signal) != SOX_SUCCESS) {
+		free(e);
+		e = NULL;
+		ret = -103;
+		goto done;
+	}
 	free(e);
 	e = NULL;
 
-	sox_flow_effects(chain, update_status, NULL);
+	sox_flow_effects(chain, update_status, chain);
 
 done:
 	if (chain != NULL) sox_delete_effects_chain(chain);

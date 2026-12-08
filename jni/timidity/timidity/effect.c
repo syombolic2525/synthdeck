@@ -35,6 +35,7 @@
 #include <strings.h>
 #endif
 
+#include <math.h>
 #include <stdlib.h>
 
 #include "mt19937ar.h"
@@ -61,6 +62,8 @@ static void ns_shaping16_trad(int32 *, int32);
 static void do_soft_clipping1(int32 *, int32);
 static void do_soft_clipping2(int32 *, int32);
 static void ns_shaping16_9(int32 *, int32);
+static void do_limiter(int32 *, int32);
+void init_limiter(void);
 static inline unsigned long frand(void);
 static inline int32 my_mod(int32, int32);
 
@@ -90,6 +93,7 @@ void init_effect(void)
 	init_ch_delay();
 	init_ch_chorus();
 	init_eq_gs();
+	init_limiter();
 }
 
 /*
@@ -108,6 +112,9 @@ static void effect_left_right_delay(int32 *buff, int32 count)
 	
 	if (buff == NULL) {
 		memset(prev, 0, sizeof(prev));
+		turn_counter = 0;
+		tc = 0;
+		status = 0;
 		return;
 	}
 	if (play_mode->encoding & PE_MONO)
@@ -256,12 +263,13 @@ void do_effect(int32 *buf, int32 count)
 			? -opt_reverb_control & 0x7f : DEFAULT_REVERB_SEND_LEVEL;
 
 	/* reverb in mono */
-	if (opt_reverb_control && play_mode->encoding & PE_MONO)
+	if (opt_reverb_control && (play_mode->encoding & PE_MONO))
 		do_mono_reverb(buf, count);
 	/* for static reverb / chorus level */
-	if (opt_reverb_control == 2 || opt_reverb_control == 4
+	if (!(play_mode->encoding & PE_MONO) &&
+			(opt_reverb_control == 2 || opt_reverb_control == 4
 			|| (opt_reverb_control < 0 && ! (opt_reverb_control & 0x80))
-			|| opt_chorus_control < 0) {
+			|| opt_chorus_control < 0)) {
 		set_dry_signal(buf, nsamples);
 		/* chorus sounds horrible
 		 * if applied globally on top of channel chorus
@@ -287,6 +295,8 @@ void do_effect(int32 *buf, int32 count)
 	}
 	/* L/R Delay */
 	effect_left_right_delay(buf, count);
+	/* 8ms Lookahead Stereo Peak Limiter */
+	do_limiter(buf, count);
 	/* Noise shaping filter must apply at last */
 	if (play_mode->encoding & PE_24BIT) {}
 	else if (! (play_mode->encoding & (PE_16BIT | PE_ULAW | PE_ALAW)))
@@ -481,11 +491,13 @@ static void ns_shaping16_9(int32 *lp, int32 c)
 				- ns9_coef[0] * ns9_ehl[ns9_histposl];
 #endif
 		l = sample >> (32 - 16 - GUARD_BITS);
-		output = l * (1U << (32 - 16 - GUARD_BITS))
-				+ ((ns9_r1l - ns9_r2l) >> 30);
+		output = l * (1 << (32 - 16 - GUARD_BITS))
+				+ ((int32)(ns9_r1l >> 30) - (int32)(ns9_r2l >> 30));
 		ns9_histposl = my_mod((ns9_histposl + 8), ns9_order);
 		ns9_ehl[ns9_histposl + 9] = ns9_ehl[ns9_histposl] = output - sample;
 		lp[i] = output;
+		if (play_mode->encoding & PE_MONO)
+			continue;
 		/* right channel */
 		i++;
 		ns9_r2r = ns9_r1r;
@@ -514,8 +526,8 @@ static void ns_shaping16_9(int32 *lp, int32 c)
 				- ns9_coef[0] * ns9_ehr[ns9_histposr];
 #endif
 		l = sample >> (32 - 16 - GUARD_BITS);
-		output = l * (1U << (32 - 16 - GUARD_BITS))
-				+ ((ns9_r1r - ns9_r2r) >> 30);
+		output = l * (1 << (32 - 16 - GUARD_BITS))
+				+ ((int32)(ns9_r1r >> 30) - (int32)(ns9_r2r >> 30));
 		ns9_histposr = my_mod((ns9_histposr + 8), ns9_order);
 		ns9_ehr[ns9_histposr + 9] = ns9_ehr[ns9_histposr] = output - sample;
 		lp[i] = output;
@@ -532,5 +544,177 @@ static inline int32 my_mod(int32 x, int32 n)
 	if (x >= n)
 		x -= n;
 	return x;
+}
+
+/**************** 8ms Lookahead Stereo Peak Limiter *********************/
+
+#define LIMITER_AHEAD_TIME 8       /* ms */
+#define LIMITER_ATTACK_TIME 4      /* ms */
+#define LIMITER_HOLD_TIME 50       /* ms */
+#define LIMITER_RELEASE_TIME 400   /* ms */
+#define LIMITER_MAX_FIX 0.98
+#define LIMITER_BUFFER_SIZE (LIMITER_AHEAD_TIME * 400 * 2)
+#ifndef MAX_BITS
+#define MAX_BITS 32
+#endif
+#define LIMITER_MAX ((int32)((1U << (MAX_BITS - GUARD_BITS - 1)) - 1))
+#define limiter_max ((double)LIMITER_MAX * LIMITER_MAX_FIX)
+
+static double limiter_buffer[LIMITER_BUFFER_SIZE];
+static double limiter_peak_tmp, limiter_peak_hold, limiter_env,
+	limiter_att, limiter_rel, limiter_level;
+static int32 limiter_buf_size, limiter_write_cnt, limiter_read_cnt,
+	limiter_wnd_cnt, limiter_wnd_size, limiter_hold_len, limiter_hold_cnt,
+	limiter_env_cnt, limiter_last_rate;
+static int limiter_dir, limiter_initialized, limiter_last_realtime, limiter_last_mono;
+
+void init_limiter(void)
+{
+	int32 rate = (play_mode && play_mode->rate > 0) ? play_mode->rate : 44100;
+	int is_mono = (play_mode && (play_mode->encoding & PE_MONO)) ? 1 : 0;
+	int is_realtime = opt_realtime_playing ? 1 : 0;
+	double rate_ms = (double)rate / 1000.0;
+	int32 ahead_cnt = is_realtime ? 0 : (int32)(rate_ms * LIMITER_AHEAD_TIME + 0.5);
+	int32 ch_stride = is_mono ? 1 : 2;
+
+	if (!is_realtime && ahead_cnt < 1) { ahead_cnt = 1; }
+	if (ahead_cnt * ch_stride >= LIMITER_BUFFER_SIZE) {
+		ahead_cnt = LIMITER_BUFFER_SIZE / ch_stride - 1;
+	}
+
+	limiter_last_rate = rate;
+	limiter_last_mono = is_mono;
+	limiter_last_realtime = is_realtime;
+	limiter_initialized = 1;
+	limiter_buf_size = LIMITER_BUFFER_SIZE;
+	memset(limiter_buffer, 0, sizeof(limiter_buffer));
+
+	limiter_write_cnt = ahead_cnt * ch_stride;
+	limiter_read_cnt = 0;
+	limiter_wnd_cnt = 0;
+	limiter_wnd_size = (rate >= 1000) ? (rate / 1000) : 1;
+	limiter_hold_len = (int32)(rate_ms * LIMITER_HOLD_TIME);
+	limiter_hold_cnt = 0;
+	limiter_env_cnt = 0;
+	limiter_dir = 0;
+
+	limiter_peak_tmp = limiter_max;
+	limiter_peak_hold = limiter_max;
+	limiter_env = limiter_max;
+	limiter_att = exp(-1.0 / (rate_ms * LIMITER_ATTACK_TIME / 8.0));
+	limiter_rel = exp(-1.0 / (rate_ms * LIMITER_RELEASE_TIME / 8.0));
+	limiter_level = 1.0;
+}
+
+static inline int32 limiter_clamp_int32(double v)
+{
+	if (v >= (double)LIMITER_MAX) { return LIMITER_MAX; }
+	if (v <= -(double)LIMITER_MAX) { return -LIMITER_MAX; }
+	return (int32)v;
+}
+
+static inline void limiter_step_envelope(double peak_abs)
+{
+	double theta;
+
+	if (peak_abs > limiter_peak_tmp) {
+		limiter_peak_tmp = peak_abs;
+	}
+	if (peak_abs > limiter_peak_hold) {
+		limiter_peak_hold = peak_abs;
+		limiter_hold_cnt = 0;
+		limiter_dir = 0;
+	}
+	if (!(limiter_env_cnt++ & 0x7)) {
+		theta = (limiter_peak_hold > limiter_env) ? limiter_att : limiter_rel;
+		limiter_env = (1.0 - theta) * limiter_peak_hold + theta * limiter_env;
+		if (limiter_env <= limiter_max * (1.0 + 1e-9)) {
+			limiter_env = limiter_max;
+		}
+		limiter_level = limiter_max / limiter_env;
+	}
+}
+
+static inline void limiter_advance_window(void)
+{
+	if (++limiter_wnd_cnt >= limiter_wnd_size) {
+		if (limiter_peak_tmp > limiter_peak_hold) {
+			limiter_peak_hold = limiter_peak_tmp;
+			limiter_hold_cnt = 0;
+			limiter_dir = 0;
+		} else if (limiter_peak_tmp < limiter_peak_hold) {
+			switch (limiter_dir) {
+			case 0:
+				limiter_dir = 1;
+				/* fall through */
+			case 1:
+				if ((limiter_hold_cnt += limiter_wnd_cnt) <= limiter_hold_len)
+					break;
+				limiter_dir = 2;
+				/* fall through */
+			case 2:
+				limiter_peak_hold = limiter_peak_tmp;
+				if (limiter_peak_hold > limiter_max) {
+					limiter_hold_cnt = 0;
+					limiter_dir = 1;
+				}
+				break;
+			}
+		}
+		limiter_wnd_cnt = 0;
+		limiter_peak_tmp = limiter_max;
+	}
+}
+
+static void do_limiter(int32 *lp, int32 count)
+{
+	int32 i, rate;
+	int is_mono, is_realtime;
+
+	if (lp == NULL || count <= 0) {
+		return;
+	}
+	rate = (play_mode && play_mode->rate > 0) ? play_mode->rate : 44100;
+	is_mono = (play_mode && (play_mode->encoding & PE_MONO)) ? 1 : 0;
+	is_realtime = opt_realtime_playing ? 1 : 0;
+	if (!limiter_initialized || limiter_last_rate != rate ||
+	    limiter_last_mono != is_mono || limiter_last_realtime != is_realtime) {
+		init_limiter();
+	}
+
+	if (is_mono) {
+		for (i = 0; i < count; i++) {
+			double in = (double)lp[i];
+			limiter_step_envelope(fabs(in));
+			limiter_buffer[limiter_write_cnt++] = in;
+			lp[i] = limiter_clamp_int32(limiter_level * limiter_buffer[limiter_read_cnt++]);
+			if (limiter_write_cnt >= limiter_buf_size) { limiter_write_cnt = 0; }
+			if (limiter_read_cnt >= limiter_buf_size) { limiter_read_cnt = 0; }
+			limiter_advance_window();
+		}
+	} else {
+		int32 count2 = count * 2;
+		for (i = 0; i < count2; i += 2) {
+			double in_l = (double)lp[i];
+			double in_r = (double)lp[i + 1];
+			double peak_lr = fabs(in_l);
+			double abs_r = fabs(in_r);
+			if (abs_r > peak_lr) { peak_lr = abs_r; }
+
+			limiter_step_envelope(peak_lr);
+
+			limiter_buffer[limiter_write_cnt++] = in_l;
+			if (limiter_write_cnt >= limiter_buf_size) { limiter_write_cnt = 0; }
+			limiter_buffer[limiter_write_cnt++] = in_r;
+			if (limiter_write_cnt >= limiter_buf_size) { limiter_write_cnt = 0; }
+
+			lp[i] = limiter_clamp_int32(limiter_level * limiter_buffer[limiter_read_cnt++]);
+			if (limiter_read_cnt >= limiter_buf_size) { limiter_read_cnt = 0; }
+			lp[i + 1] = limiter_clamp_int32(limiter_level * limiter_buffer[limiter_read_cnt++]);
+			if (limiter_read_cnt >= limiter_buf_size) { limiter_read_cnt = 0; }
+
+			limiter_advance_window();
+		}
+	}
 }
 

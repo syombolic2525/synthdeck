@@ -20,6 +20,11 @@
 
 	<PreferenceCategory android:title="@string/sett_other">
 		<CheckBoxPreference
+			android:key="btStartPauseGuard"
+			android:defaultValue="true"
+			android:title="@string/bt_start_pause_guard"
+			android:summary="@string/bt_start_pause_guard_summary"/>
+		<CheckBoxPreference
 			android:defaultValue="false"
 			android:key="reShuffle"
 			android:summary="@string/sett_reshuff_sum"
@@ -54,6 +59,17 @@
 			android:key="compressCfg"
 			android:summary="@string/sett_compcfg_sum"
 			android:title="@string/sett_compcfg"/>
+	</PreferenceCategory>
+
+	<PreferenceCategory android:title="@string/sett_about_category">
+		<Preference
+			android:key="aboutSynthDeck"
+			android:summary="@string/about_synthdeck_sum"
+			android:title="@string/about_synthdeck"/>
+		<Preference
+			android:key="releaseNotices"
+			android:summary="@string/release_notices_sum"
+			android:title="@string/release_notices"/>
 	</PreferenceCategory>
 
 </PreferenceScreen>

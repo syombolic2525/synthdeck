@@ -29,12 +29,15 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Bridges the user's own SoundFont library into the native TiMidity++ engine.
@@ -65,8 +68,8 @@ public final class SoundfontVault {
 	private static final String KEY_TREE = "library_tree";
 	private static final String KEY_TREE_LABEL = "library_tree_label";
 
-	/** Extensions the engine or the sfArk extractor can actually consume. */
-	public static final String[] SUPPORTED_EXT = {"sf2", "sfark", "sf3", "sfz", "dls", "cfg", "pat"};
+	/** Extensions shown in the SoundFont picker UI (excludes raw .pat files). */
+	public static final String[] SUPPORTED_EXT = {"sf2", "sf3", "sfz", "dls", "cfg"};
 
 	private static final Map<String, ParcelFileDescriptor> openFds = new HashMap<>();
 	/**
@@ -77,7 +80,22 @@ public final class SoundfontVault {
 	 * reads as an empty SoundFont instead of failing loudly.
 	 */
 	private static final List<ParcelFileDescriptor> retiredFds = new ArrayList<>();
-	private static final Map<String, File> materialized = new HashMap<>();
+
+	private static final class MaterializedEntry {
+		final File file;
+		final long size;
+		final long lastModified;
+		final boolean isDirect;
+
+		MaterializedEntry(File file, long size, long lastModified, boolean isDirect) {
+			this.file = file;
+			this.size = size;
+			this.lastModified = lastModified;
+			this.isDirect = isDirect;
+		}
+	}
+
+	private static final Map<String, MaterializedEntry> materialized = new HashMap<>();
 
 	/**
 	 * Number of entries the last {@link #resolveAll} had to drop, and the last
@@ -146,6 +164,7 @@ public final class SoundfontVault {
 		}
 		prefs(c).edit().putString(KEY_TREE, tree.toString())
 				.putString(KEY_TREE_LABEL, label).apply();
+		clearStagedCaches();
 		return hasReadPermission(c, tree);
 	}
 
@@ -159,6 +178,7 @@ public final class SoundfontVault {
 			}
 		}
 		prefs(c).edit().remove(KEY_TREE).remove(KEY_TREE_LABEL).apply();
+		clearStagedCaches();
 	}
 
 	// ------------------------------------------------------------------
@@ -266,7 +286,6 @@ public final class SoundfontVault {
 	public static boolean isSupportedName(String name) {
 		if (name == null) return false;
 		String lower = name.toLowerCase(Locale.US);
-		if (lower.endsWith(".sfark.exe")) return true;
 		for (String ext : SUPPORTED_EXT) {
 			if (lower.endsWith("." + ext)) return true;
 		}
@@ -279,6 +298,21 @@ public final class SoundfontVault {
 	 * expected to run this off the main thread.
 	 */
 	public static List<Entry> listLibrary(Context c) {
+		ArrayList<Entry> out = listLibraryInternal(c, true, MAX_DEPTH, MAX_ENTRIES);
+		describe(c, out);
+		return out;
+	}
+
+	/** Fast library listing without per-file header inspection (for cached catalog scans). */
+	public static List<Entry> listLibraryFast(Context c) {
+		return listLibraryInternal(c, true, MAX_DEPTH, MAX_ENTRIES);
+	}
+
+	private static List<Entry> listLibraryForStaging(Context c) {
+		return listLibraryInternal(c, false, MAX_RESOLVE_DEPTH, MAX_RESOLVE_ENTRIES);
+	}
+
+	private static ArrayList<Entry> listLibraryInternal(Context c, boolean supportedOnly, int maxDepth, int maxEntries) {
 		ArrayList<Entry> out = new ArrayList<>();
 		Uri tree = getLibraryTree(c);
 		if (tree == null) return out;
@@ -290,8 +324,7 @@ public final class SoundfontVault {
 			return out;
 		}
 		if (root == null) return out;
-		walk(root, "", 0, out);
-		describe(c, out);
+		walk(root, "", 0, maxDepth, maxEntries, supportedOnly, out);
 		return out;
 	}
 
@@ -363,9 +396,12 @@ public final class SoundfontVault {
 
 	private static final int MAX_DEPTH = 6;
 	private static final int MAX_ENTRIES = 4000;
+	private static final int MAX_RESOLVE_DEPTH = 12;
+	private static final int MAX_RESOLVE_ENTRIES = 20000;
 
-	private static void walk(DocumentFile dir, String prefix, int depth, List<Entry> out) {
-		if (depth > MAX_DEPTH || out.size() >= MAX_ENTRIES) return;
+	private static void walk(DocumentFile dir, String prefix, int depth, int maxDepth, int maxEntries,
+			boolean supportedOnly, List<Entry> out) {
+		if (depth > maxDepth || out.size() >= maxEntries) return;
 		DocumentFile[] children;
 		try {
 			children = dir.listFiles();
@@ -374,13 +410,13 @@ public final class SoundfontVault {
 		}
 		if (children == null) return;
 		for (DocumentFile f : children) {
-			if (out.size() >= MAX_ENTRIES) return;
+			if (out.size() >= maxEntries) return;
 			String name = f.getName();
 			if (name == null) continue;
 			String rel = prefix.isEmpty() ? name : prefix + "/" + name;
 			if (f.isDirectory()) {
-				walk(f, rel, depth + 1, out);
-			} else if (isSupportedName(name)) {
+				walk(f, rel, depth + 1, maxDepth, maxEntries, supportedOnly, out);
+			} else if (!supportedOnly || isSupportedName(name)) {
 				long len;
 				try {
 					len = f.length();
@@ -406,51 +442,75 @@ public final class SoundfontVault {
 		int skipped = 0;
 		String skippedName = null;
 		if (stored == null) return out;
+		@SuppressWarnings("unchecked")
+		List<Entry>[] libCache = new List[1];
 		for (String s : stored) {
 			if (s == null) continue;
-			boolean disabled = s.startsWith("#");
-			String raw = disabled ? s.substring(1) : s;
+			String trimmed = s.trim();
+			if (trimmed.startsWith("#")) {
+				out.add(trimmed);
+				continue;
+			}
 			String resolved;
 			try {
-				resolved = enginePathFor(c, raw);
+				resolved = enginePathFor(c, trimmed, libCache);
 			} catch (Exception e) {
-				Log.w(TAG, "Cannot resolve soundfont " + raw, e);
+				Log.w(TAG, "Cannot resolve soundfont " + trimmed, e);
 				resolved = null;
 			}
 			if (resolved == null) {
-				Log.w(TAG, "Skipping unresolvable soundfont: " + raw);
+				Log.w(TAG, "Skipping unresolvable soundfont: " + trimmed);
 				skipped++;
-				skippedName = prettyName(c, raw);
+				skippedName = prettyName(c, trimmed);
 				continue;
 			}
-			out.add(disabled ? "#" + resolved : resolved);
+			out.add(resolved);
 		}
 		lastSkippedCount = skipped;
 		lastSkippedName = skippedName;
 		return out;
 	}
 
+	private static List<Entry> getCachedResolveLib(Context c, List<Entry>[] libCache) {
+		if (libCache[0] == null) {
+			libCache[0] = listLibraryForStaging(c);
+		}
+		return libCache[0];
+	}
+
 	/** Turns a stored entry (URI or path) into something the engine can open. */
 	public static String enginePathFor(Context c, String stored) {
+		@SuppressWarnings("unchecked")
+		List<Entry>[] libCache = new List[1];
+		return enginePathFor(c, stored, libCache);
+	}
+
+	private static String enginePathFor(Context c, String stored, List<Entry>[] libCache) {
 		if (stored == null || stored.isEmpty()) return null;
 		if (stored.startsWith("content://")) {
 			if (isCfgName(prettyName(c, stored))) {
-				String staged = stageCfg(c, stored);
+				String staged = stageCfgWithLibrary(c, stored, getCachedResolveLib(c, libCache));
 				if (staged != null) return staged;
 			}
 			return materialize(c, Uri.parse(stored));
 		}
 		if (stored.startsWith("/")) {
 			File direct = new File(stored);
-			if (direct.canRead()) return stored;
+			if (direct.canRead()) {
+				if (isCfgName(stored) && !isInCfgStagingDir(c, direct)) {
+					String staged = stageCfgWithLibrary(c, stored, getCachedResolveLib(c, libCache));
+					if (staged != null) return staged;
+				}
+				return isSafeForCfg(stored) ? stored : linkDirectFile(c, direct);
+			}
 			// Legacy absolute path that this process can no longer read:
 			// try to find it inside a renamed/moved library tree.
 			String name = direct.getName();
-			List<Entry> lib = listLibrary(c);
+			List<Entry> lib = getCachedResolveLib(c, libCache);
 			for (Entry e : lib) {
 				if (e.name.equalsIgnoreCase(name)) {
 					if (isCfgName(e.name)) {
-						String staged = stageCfg(c, e.uri);
+						String staged = stageCfgWithLibrary(c, e.uri, lib);
 						if (staged != null) return staged;
 					}
 					return materialize(c, Uri.parse(e.uri));
@@ -459,12 +519,44 @@ public final class SoundfontVault {
 			return null;
 		}
 		// Bare relative name inside the library.
-		for (Entry e : listLibrary(c)) {
+		List<Entry> lib = getCachedResolveLib(c, libCache);
+		for (Entry e : lib) {
 			if (e.relativePath.equalsIgnoreCase(stored) || e.name.equalsIgnoreCase(stored)) {
+				if (isCfgName(e.name)) {
+					String staged = stageCfgWithLibrary(c, e.uri, lib);
+					if (staged != null) return staged;
+				}
 				return materialize(c, Uri.parse(e.uri));
 			}
 		}
 		return null;
+	}
+
+	private static boolean isInCfgStagingDir(Context c, File f) {
+		try {
+			String cfgRoot = new File(c.getFilesDir(), "sf-cfg").getCanonicalPath() + File.separator;
+			return f.getCanonicalPath().startsWith(cfgRoot);
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
+	private static String linkDirectFile(Context c, File direct) {
+		String ext = extensionOf(direct.getName());
+		File link = new File(linkDir(c), sha1(direct.getAbsolutePath()) + (ext.isEmpty() ? "" : "." + ext));
+		if (link.exists()) {
+			try {
+				Os.remove(link.getAbsolutePath());
+			} catch (ErrnoException ignored) {
+			}
+		}
+		try {
+			Os.symlink(direct.getAbsolutePath(), link.getAbsolutePath());
+			return link.getAbsolutePath();
+		} catch (ErrnoException e) {
+			Log.w(TAG, "Cannot symlink direct file " + direct, e);
+			return null;
+		}
 	}
 
 	private static File linkDir(Context c) {
@@ -500,10 +592,57 @@ public final class SoundfontVault {
 	 * where it is. Re-opening {@code /proc/self/fd/N} by path is not used:
 	 * scoped storage re-validates the path on open and answers EACCES.
 	 */
+	static boolean isSafeForCfg(String path) {
+		if (path == null || path.isEmpty()) return false;
+		if (path.indexOf('$') >= 0 || path.indexOf('\n') >= 0 || path.indexOf('\r') >= 0) {
+			return false;
+		}
+		return !(path.indexOf('"') >= 0 && path.indexOf('\'') >= 0);
+	}
+
+	private static long[] queryDocMeta(Context c, Uri doc) {
+		long[] meta = new long[]{-1L, -1L};
+		Cursor cursor = null;
+		try {
+			cursor = c.getContentResolver().query(doc,
+					new String[]{
+							DocumentsContract.Document.COLUMN_SIZE,
+							DocumentsContract.Document.COLUMN_LAST_MODIFIED
+					}, null, null, null);
+			if (cursor != null && cursor.moveToFirst()) {
+				if (!cursor.isNull(0)) meta[0] = cursor.getLong(0);
+				if (!cursor.isNull(1)) meta[1] = cursor.getLong(1);
+			}
+		} catch (Exception ignored) {
+		} finally {
+			if (cursor != null) {
+				try {
+					cursor.close();
+				} catch (Exception ignored) {
+				}
+			}
+		}
+		return meta;
+	}
+
 	public static synchronized String materialize(Context c, Uri doc) {
 		String key = doc.toString();
-		File existing = materialized.get(key);
-		if (existing != null && existing.exists()) return existing.getAbsolutePath();
+		long[] meta = queryDocMeta(c, doc);
+		MaterializedEntry existing = materialized.get(key);
+		if (existing != null && existing.file.exists()) {
+			if (existing.isDirect) {
+				if (isSafeForCfg(existing.file.getAbsolutePath()) && existing.file.canRead()
+						&& existing.lastModified > 0
+						&& existing.size == existing.file.length()
+						&& existing.lastModified == existing.file.lastModified()) {
+					return existing.file.getAbsolutePath();
+				}
+			} else if (meta[0] >= 0 && meta[0] == existing.size
+					&& ((meta[1] > 0 && meta[1] == existing.lastModified)
+						|| (meta[1] <= 0 && existing.lastModified <= 0 && openFds.containsKey(key)))) {
+				return existing.file.getAbsolutePath();
+			}
+		}
 
 		String ext = extensionOf(displayName(c, doc));
 		String id = sha1(key);
@@ -512,11 +651,14 @@ public final class SoundfontVault {
 		// If the provider exposes a real path (external storage volume) and we
 		// are allowed to read it directly, prefer the plain path: zero copies,
 		// zero descriptors, and the engine's own file handling is happiest.
+		// Paths with '$' or both quote characters cannot be represented in
+		// timidity.cfg, so those fall through to an ASCII sf-links stand-in.
 		String directPath = directPathFor(c, doc);
-		if (directPath != null) {
+		if (directPath != null && isSafeForCfg(directPath)) {
 			File direct = new File(directPath);
 			if (direct.canRead()) {
-				materialized.put(key, direct);
+				materialized.put(key, new MaterializedEntry(
+						direct, direct.length(), direct.lastModified(), true));
 				return directPath;
 			}
 		}
@@ -548,7 +690,7 @@ public final class SoundfontVault {
 			}
 			File copy = copyToAppStorage(c, doc, id, ext);
 			if (copy != null) {
-				materialized.put(key, copy);
+				materialized.put(key, new MaterializedEntry(copy, meta[0], meta[1], false));
 				return copy.getAbsolutePath();
 			}
 			return null;
@@ -590,7 +732,7 @@ public final class SoundfontVault {
 				}
 			}
 		}
-		materialized.put(key, link);
+		materialized.put(key, new MaterializedEntry(link, meta[0], meta[1], false));
 		return link.getAbsolutePath();
 	}
 	/** Writes the tiny {@code fd://N} stand-in the native file layer understands. */
@@ -664,38 +806,319 @@ public final class SoundfontVault {
 	 * A TiMidity/GUS config is only useful together with the soundfonts it
 	 * names, and those names are usually relative ("%font ESFM.SF2 0 0") and
 	 * resolved against the config's own directory. A SAF document has no
-	 * directory we can hand to the engine, so this builds a small app-private
-	 * one: a copy of the config plus a link to every file it references. The
-	 * fonts themselves are never copied.
+	 * directory we can hand to the engine, so this builds a shared app-private
+	 * root under {@code sf-cfg/<root_sha1>/}: rewritten UTF-8 configs plus links
+	 * to every file they reference. The fonts themselves are never copied.
 	 *
 	 * @return absolute path of the staged config, or null when unreadable.
 	 */
 	public static String stageCfg(Context c, String stored) {
-		return stageCfgInternal(c, stored, new java.util.HashSet<String>(), 0);
+		return stageCfgWithLibrary(c, stored, listLibraryForStaging(c));
 	}
 
-	private static String stageCfgInternal(Context c, String stored, java.util.Set<String> seen, int depth) {
-		if (stored == null || stored.isEmpty() || depth > 8 || !seen.add(stored)) return null;
-		String cfgName = prettyName(c, stored);
-		if (cfgName == null || cfgName.isEmpty()) cfgName = "config.cfg";
-		File dir = new File(c.getFilesDir(), "sf-cfg/" + sha1(stored));
-		if (!dir.isDirectory() && !dir.mkdirs()) {
-			Log.w(TAG, "Cannot create cfg staging directory " + dir);
-			return null;
+	private static String stageCfgWithLibrary(final Context c, String stored, final List<Entry> lib) {
+		if (stored == null || stored.isEmpty()) return null;
+		File rootDir = new File(c.getFilesDir(), "sf-cfg/" + sha1(stored));
+		final Map<String, Entry> libByUri = new HashMap<>();
+		if (lib != null) {
+			for (Entry e : lib) {
+				libByUri.put(e.uri, e);
+			}
 		}
-		byte[] raw = readAllBytes(c, stored);
+		final File rootLocalDir = stored.startsWith("content://") ? null : new File(stored).getParentFile();
+		CfgStagingBackend backend = new CfgStagingBackend() {
+			@Override
+			public byte[] readConfigBytes(String sourceKey) {
+				return readAllBytes(c, sourceKey);
+			}
+
+			@Override
+			public String configRelDir(String sourceKey) {
+				Entry e = libByUri.get(sourceKey);
+				return e != null ? parentRelDir(e.relativePath) : "";
+			}
+
+			@Override
+			public String configFileName(String sourceKey) {
+				Entry e = libByUri.get(sourceKey);
+				if (e != null && !e.name.isEmpty()) return e.name;
+				String name = prettyName(c, sourceKey);
+				return (name == null || name.isEmpty()) ? "config.cfg" : name;
+			}
+
+			@Override
+			public StagedTarget resolveRef(String sourceKey, String cfgRelDir, List<String> activeDirs,
+					String ref, boolean isConfigRef) {
+				Entry match = findEntry(lib, cfgRelDir, activeDirs, ref);
+				if (match != null) {
+					return new StagedTarget(match.uri, sanitizeRelPath(match.relativePath),
+							match.uri, isConfigRef || isCfgName(match.name));
+				}
+				if (!sourceKey.startsWith("content://")) {
+					File localFile = resolveLocalFile(new File(sourceKey).getParentFile(), activeDirs, ref);
+					if (localFile != null) {
+						String canon = canonicalOrAbsolute(localFile);
+						String rel = localStagedRelPath(rootLocalDir, localFile, canon);
+						return new StagedTarget(canon, rel, canon, isConfigRef || isCfgName(localFile.getName()));
+					}
+				}
+				Log.w(TAG, "Config references a file that is not in the library: " + ref);
+				return null;
+			}
+
+			@Override
+			public boolean placeTarget(File dir, String stagedRelPath, StagedTarget target) {
+				String resolved = target.payload.startsWith("content://")
+						? materialize(c, Uri.parse(target.payload))
+						: target.payload;
+				if (resolved == null) return false;
+				return linkInto(dir, stagedRelPath, resolved);
+			}
+		};
+		return stageCfgTree(rootDir, stored, backend);
+	}
+
+	private static File resolveLocalFile(File cfgParent, List<String> activeDirs, String ref) {
+		File exact = resolveLocalFileExact(cfgParent, activeDirs, ref);
+		if (exact != null) return exact;
+		if (ref != null && !ref.isEmpty() && !ref.toLowerCase(Locale.ROOT).endsWith(".pat")) {
+			int slash = Math.max(ref.lastIndexOf('/'), ref.lastIndexOf('\\'));
+			int dot = ref.lastIndexOf('.');
+			if (dot <= slash) {
+				return resolveLocalFileExact(cfgParent, activeDirs, ref + ".pat");
+			}
+		}
+		return null;
+	}
+
+	private static File resolveLocalFileExact(File cfgParent, List<String> activeDirs, String ref) {
+		if (ref == null || ref.isEmpty()) return null;
+		String norm = ref.replace('\\', '/');
+		if (!isAbsoluteOrDrivePath(norm)) {
+			if (cfgParent != null) {
+				File f = new File(cfgParent, norm);
+				if (f.isFile() && f.canRead()) return f;
+			}
+			if (activeDirs != null) {
+				for (int i = activeDirs.size() - 1; i >= 0; i--) {
+					String d = activeDirs.get(i).replace('\\', '/');
+					File dirFile = isAbsoluteOrDrivePath(d) ? new File(d)
+							: (cfgParent != null ? new File(cfgParent, d) : new File(d));
+					File f = new File(dirFile, norm);
+					if (f.isFile() && f.canRead()) return f;
+				}
+			}
+		} else if (norm.startsWith("/")) {
+			File f = new File(norm);
+			if (f.isFile() && f.canRead()) return f;
+		}
+		// Suffix / basename fallback inside cfgParent or activeDirs for Windows paths
+		String stripped = stripDriveAndLeadingSlashes(norm);
+		int slash = stripped.lastIndexOf('/');
+		String base = slash >= 0 ? stripped.substring(slash + 1) : stripped;
+		if (cfgParent != null && !base.isEmpty()) {
+			File f = new File(cfgParent, base);
+			if (f.isFile() && f.canRead()) return f;
+		}
+		return null;
+	}
+
+	private static String canonicalOrAbsolute(File f) {
+		try {
+			return f.getCanonicalPath();
+		} catch (IOException e) {
+			return f.getAbsolutePath();
+		}
+	}
+
+	private static String localStagedRelPath(File rootLocalDir, File file, String canon) {
+		if (rootLocalDir != null) {
+			try {
+				String rootCanon = rootLocalDir.getCanonicalPath();
+				String prefix = rootCanon.endsWith(File.separator) ? rootCanon : rootCanon + File.separator;
+				if (canon.startsWith(prefix)) {
+					return sanitizeRelPath(canon.substring(prefix.length()));
+				}
+			} catch (IOException ignored) {
+			}
+		}
+		return "_ext/" + sha1(canon).substring(0, 12) + "_" + sanitizeFileName(file.getName());
+	}
+
+	interface CfgStagingBackend {
+		byte[] readConfigBytes(String sourceKey);
+		String configRelDir(String sourceKey);
+		String configFileName(String sourceKey);
+		StagedTarget resolveRef(String sourceKey, String cfgRelDir, List<String> activeDirs,
+				String ref, boolean isConfigRef);
+		boolean placeTarget(File rootDir, String stagedRelPath, StagedTarget target);
+	}
+
+	static final class StagedTarget {
+		final String key;
+		final String stagedRelPath;
+		final String payload;
+		final boolean isConfig;
+
+		StagedTarget(String key, String stagedRelPath, String payload, boolean isConfig) {
+			this.key = key;
+			this.stagedRelPath = stagedRelPath;
+			this.payload = payload;
+			this.isConfig = isConfig;
+		}
+	}
+
+	private static final int MAX_CFG_DEPTH = 12;
+
+	static synchronized String stageCfgTree(File rootDir, String rootKey, CfgStagingBackend backend) {
+		if (rootDir == null || rootKey == null || rootKey.isEmpty() || backend == null) return null;
+		if (!rootDir.isDirectory() && !rootDir.mkdirs()) return null;
+		Set<String> keepRelPaths = new HashSet<>();
+		Map<String, String> stagedCfgRelPaths = new HashMap<>();
+		Map<String, String> stagedFileKeys = new HashMap<>();
+		Set<String> activeStack = new HashSet<>();
+		String rootRel = stageCfgNode(rootDir, rootKey, null, backend, new ArrayList<String>(),
+				stagedCfgRelPaths, stagedFileKeys, activeStack, keepRelPaths, 0);
+		if (rootRel == null) return null;
+		cleanStaleEntries(rootDir, rootDir, keepRelPaths);
+		return new File(rootDir, rootRel).getAbsolutePath();
+	}
+
+	private static String stageCfgNode(File rootDir, String sourceKey, String forcedStagedRel,
+			CfgStagingBackend backend, List<String> activeDirs, Map<String, String> stagedCfgRelPaths,
+			Map<String, String> stagedFileKeys, Set<String> activeStack, Set<String> keepRelPaths, int depth) {
+		if (sourceKey == null || sourceKey.isEmpty() || depth > MAX_CFG_DEPTH) return null;
+		String already = stagedCfgRelPaths.get(sourceKey);
+		if (already != null) return already;
+		if (!activeStack.add(sourceKey)) return null;
+
+		String cfgLibDir = backend.configRelDir(sourceKey);
+		String stagedCfgRel = forcedStagedRel;
+		if (stagedCfgRel == null || stagedCfgRel.isEmpty()) {
+			String dir = sanitizeRelPath(cfgLibDir);
+			String name = sanitizeFileName(backend.configFileName(sourceKey));
+			stagedCfgRel = dir.isEmpty() ? name : dir + "/" + name;
+		} else {
+			stagedCfgRel = sanitizeRelPath(stagedCfgRel);
+		}
+
+		byte[] raw = backend.readConfigBytes(sourceKey);
 		if (raw == null) {
-			Log.w(TAG, "Cannot read config " + stored);
+			activeStack.remove(sourceKey);
 			return null;
 		}
-		String text = TextDecoder.decode(raw, 0, raw.length);
-		File stagedCfg = new File(dir, cfgName);
+		stagedCfgRelPaths.put(sourceKey, stagedCfgRel);
+
+		String text = TextDecoder.stripBom(TextDecoder.decodeAuto(raw, 0, raw.length));
+		String cfgStagedDir = parentRelDir(stagedCfgRel);
+		StringBuilder rewritten = new StringBuilder(text.length() + 64);
+		Map<String, StagedTarget> resolvedFileRefs = new HashMap<>();
+
+		String[] lines = text.split("\r?\n", -1);
+		for (int li = 0; li < lines.length; li++) {
+			String line = lines[li];
+			if (li == lines.length - 1 && line.isEmpty()) break;
+			String trimmed = line.trim();
+			if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+				// Preserves comments and #extension / #@extension directives verbatim.
+				rewritten.append(line).append('\n');
+				continue;
+			}
+			String codePart = stripInlineComment(line);
+			String[] tok = tokenize(codePart);
+			if (tok.length == 0) {
+				rewritten.append(line).append('\n');
+				continue;
+			}
+			if ("dir".equalsIgnoreCase(tok[0])) {
+				resolvedFileRefs.clear();
+				boolean hasAbsOrDrive = false;
+				for (int k = 1; k < tok.length; k++) {
+					String normDir = tok[k].replace('\\', '/');
+					if (!normDir.isEmpty()) {
+						activeDirs.add(normDir);
+						if (isAbsoluteOrDrivePath(normDir)) hasAbsOrDrive = true;
+					}
+					tok[k] = normDir;
+				}
+				if (hasAbsOrDrive) {
+					rewritten.append("# ").append(line).append('\n');
+				} else {
+					rewritten.append(joinCfgTokens(tok)).append('\n');
+				}
+				continue;
+			}
+			if ("source".equalsIgnoreCase(tok[0]) || "trysource".equalsIgnoreCase(tok[0])) {
+				for (int k = 1; k < tok.length; k++) {
+					String ref = tok[k];
+					if (ref.isEmpty() || ref.startsWith("#")) continue;
+					StagedTarget child = backend.resolveRef(sourceKey, cfgLibDir, activeDirs, ref, true);
+					if (child != null) {
+						String childRel = stageCfgNode(rootDir, child.key, child.stagedRelPath, backend,
+								activeDirs, stagedCfgRelPaths, stagedFileKeys,
+								activeStack, keepRelPaths, depth + 1);
+						if (childRel != null) {
+							tok[k] = computeRelativePath(cfgStagedDir, childRel);
+						} else {
+							tok[k] = ref.replace('\\', '/');
+						}
+					} else {
+						tok[k] = ref.replace('\\', '/');
+					}
+				}
+				rewritten.append(joinCfgTokens(tok)).append('\n');
+				continue;
+			}
+
+			int fileIdx = findFileTokenIndex(tok);
+			if (fileIdx >= 0) {
+				String ref = tok[fileIdx];
+				if (!ref.isEmpty() && !ref.startsWith("#")) {
+					StagedTarget target = resolvedFileRefs.computeIfAbsent(ref,
+							name -> backend.resolveRef(sourceKey, cfgLibDir, activeDirs, name, false));
+					if (target != null) {
+						if (target.isConfig) {
+							String childRel = stageCfgNode(rootDir, target.key, target.stagedRelPath, backend,
+										activeDirs, stagedCfgRelPaths, stagedFileKeys,
+										activeStack, keepRelPaths, depth + 1);
+							if (childRel != null) {
+								tok[fileIdx] = computeRelativePath(cfgStagedDir, childRel);
+							}
+						} else {
+							String rel = target.stagedRelPath;
+							String stagedKey = stagedFileKeys.get(rel);
+							if (stagedKey == null && backend.placeTarget(rootDir, rel, target)) {
+								stagedKey = target.key;
+								stagedFileKeys.put(rel, stagedKey);
+								keepRelPaths.add(rel);
+							}
+							if (target.key.equals(stagedKey)) {
+								tok[fileIdx] = computeRelativePath(cfgStagedDir, rel);
+							}
+						}
+					} else {
+						tok[fileIdx] = ref.replace('\\', '/');
+					}
+				}
+				rewritten.append(joinCfgTokens(tok)).append('\n');
+				continue;
+			}
+
+			rewritten.append(line).append('\n');
+		}
+
+		File stagedCfg = new File(rootDir, stagedCfgRel);
+		File parent = stagedCfg.getParentFile();
+		if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+			activeStack.remove(sourceKey);
+			return null;
+		}
 		FileOutputStream fos = null;
 		try {
 			fos = new FileOutputStream(stagedCfg);
-			fos.write(text.getBytes("UTF-8"));
+			fos.write(rewritten.toString().getBytes(StandardCharsets.UTF_8));
 		} catch (IOException e) {
-			Log.w(TAG, "Cannot write staged config " + stagedCfg, e);
+			activeStack.remove(sourceKey);
 			return null;
 		} finally {
 			try {
@@ -703,22 +1126,45 @@ public final class SoundfontVault {
 			} catch (IOException ignored) {
 			}
 		}
-		List<Entry> lib = listLibrary(c);
-		String cfgDir = relativeDirOf(lib, stored);
-		for (String ref : referencedFiles(text)) {
-			if (ref.isEmpty() || ref.startsWith("/") || ref.startsWith("#")) continue;
-			Entry match = findEntry(lib, cfgDir, ref);
-			if (match == null) {
-				Log.w(TAG, "Config references a file that is not in the library: " + ref);
-				continue;
+		keepRelPaths.add(stagedCfgRel);
+		activeStack.remove(sourceKey);
+		return stagedCfgRel;
+	}
+
+	private static void cleanStaleEntries(File rootDir, File dir, Set<String> keepRelPaths) {
+		File[] children = dir.listFiles();
+		if (children == null) return;
+		for (File child : children) {
+			boolean descend = child.isDirectory();
+			if (descend) {
+				try {
+					File directChild = new File(dir.getCanonicalFile(), child.getName());
+					descend = directChild.equals(child.getCanonicalFile());
+				} catch (IOException unknownTarget) {
+					continue;
+				}
 			}
-			String target = isCfgName(match.name)
-					? stageCfgInternal(c, match.uri, seen, depth + 1)
-					: materialize(c, Uri.parse(match.uri));
-			if (target == null) continue;
-			linkInto(dir, ref, target);
+			if (descend) {
+				cleanStaleEntries(rootDir, child, keepRelPaths);
+				File[] remaining = child.listFiles();
+				if (remaining == null || remaining.length == 0) {
+					child.delete();
+				}
+			} else {
+				String rel = relativeToDir(rootDir, child);
+				if (rel == null || !keepRelPaths.contains(rel)) {
+					child.delete();
+				}
+			}
 		}
-		return stagedCfg.getAbsolutePath();
+	}
+
+	private static String relativeToDir(File rootDir, File file) {
+		String rootPath = rootDir.getAbsolutePath();
+		String filePath = file.getAbsolutePath();
+		String prefix = rootPath.endsWith(File.separator) ? rootPath : rootPath + File.separator;
+		if (!filePath.startsWith(prefix)) return null;
+		return filePath.substring(prefix.length()).replace('\\', '/');
 	}
 
 	private static byte[] readAllBytes(Context c, String stored) {
@@ -746,39 +1192,87 @@ public final class SoundfontVault {
 		}
 	}
 
-	/** Directives whose first argument is a file name. */
+	/** Directives whose arguments are file names. */
 	private static final String[] FILE_DIRECTIVES =
-			{"%font", "%sample", "source", "trysource", "soundfont", "bank", "drumset"};
+			{"%font", "%sample", "source", "trysource", "soundfont", "default"};
 
 	/**
-	 * Extracts the relative file names a config mentions: both the plain
-	 * directive form ("source x.cfg", "%font x.sf2 0 0") and the GUS element
-	 * form ("0 %font x.sf2 0 0", "0 x.pat"). Numeric arguments are skipped.
+	 * Extracts the file names a config mentions: both the plain directive form
+	 * ("source x.cfg", "%font x.sf2 0 0", "default x.pat") and the GUS element
+	 * form ("0 %font x.sf2 0 0", "0 x.pat", "bank 0 0 %font x.sf2 0 0").
+	 * Numeric arguments, {@code dir}, {@code bank [map] num}, and {@code #}
+	 * comments are skipped.
 	 */
 	public static List<String> referencedFiles(String text) {
 		ArrayList<String> out = new ArrayList<>();
 		if (text == null) return out;
+		text = TextDecoder.stripBom(text);
 		for (String line : text.split("\r?\n")) {
-			String trimmed = line.trim();
-			if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
-			int hash = trimmed.indexOf(" #");
-			if (hash > 0) trimmed = trimmed.substring(0, hash).trim();
-			String[] tok = tokenize(trimmed);
+			String stripped = stripInlineComment(line).trim();
+			if (stripped.isEmpty()) continue;
+			String[] tok = tokenize(stripped);
 			if (tok.length < 2) continue;
-			int start = isNumber(tok[0]) ? 1 : 0;
-			if (start >= tok.length) continue;
-			String file = null;
-			String d = tok[start];
-			if (isFileDirective(d)) {
-				if (start + 1 < tok.length) file = tok[start + 1];
-			} else if (start == 1 && !isFileDirective(tok[0])) {
-				// GUS element line: "<program> <patch-file> [options]".
-				file = d;
+			if ("source".equalsIgnoreCase(tok[0]) || "trysource".equalsIgnoreCase(tok[0])) {
+				for (int k = 1; k < tok.length; k++) {
+					String f = tok[k];
+					if (!f.isEmpty() && !isNumber(f) && !f.startsWith("#") && !out.contains(f)) {
+						out.add(f);
+					}
+				}
+				continue;
 			}
+			int fileIdx = findFileTokenIndex(tok);
+			if (fileIdx < 0 || fileIdx >= tok.length) continue;
+			String file = tok[fileIdx];
 			if (file == null || file.isEmpty() || isNumber(file) || file.startsWith("#")) continue;
 			if (!out.contains(file)) out.add(file);
 		}
 		return out;
+	}
+
+	private static int findFileTokenIndex(String[] tok) {
+		if (tok.length < 2) return -1;
+		if ("bank".equalsIgnoreCase(tok[0]) || "drumset".equalsIgnoreCase(tok[0])) {
+			for (int i = 2; i + 1 < tok.length; i++) {
+				if ("%font".equalsIgnoreCase(tok[i]) || "%sample".equalsIgnoreCase(tok[i])) {
+					return i + 1;
+				}
+			}
+			return -1;
+		}
+		int start = isNumber(tok[0]) ? 1 : 0;
+		if (start >= tok.length) return -1;
+		String d = tok[start];
+		if (isFileDirective(d)) {
+			return (start + 1 < tok.length) ? start + 1 : -1;
+		}
+		if (start == 1 && !isFileDirective(tok[0])) {
+			// GUS element line: "<program> <patch-file> [options]".
+			return start;
+		}
+		return -1;
+	}
+
+	/**
+	 * Strips {@code #} comments at start of line or preceded by whitespace,
+	 * preserving {@code #} inside single or double quotes. Quotes only open at
+	 * token boundaries so mid-token apostrophes (e.g. {@code Bob's.sf2}) do
+	 * not enter quote mode.
+	 */
+	static String stripInlineComment(String line) {
+		if (line == null) return "";
+		char quote = 0;
+		for (int i = 0; i < line.length(); i++) {
+			char c = line.charAt(i);
+			if (quote != 0) {
+				if (c == quote) quote = 0;
+			} else if ((c == '"' || c == '\'') && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+				quote = c;
+			} else if (c == '#' && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+				return line.substring(0, i);
+			}
+		}
+		return line;
 	}
 
 	private static boolean isFileDirective(String s) {
@@ -796,9 +1290,13 @@ public final class SoundfontVault {
 		return true;
 	}
 
-	/** Splits a config line into tokens, honouring "quoted strings". */
+	/**
+	 * Splits a config line into tokens, honouring quoted strings that open at
+	 * token boundaries while keeping mid-token quotes literal (e.g. {@code Bob's.sf2}).
+	 */
 	static String[] tokenize(String line) {
 		ArrayList<String> out = new ArrayList<>();
+		if (line == null) return new String[0];
 		StringBuilder cur = new StringBuilder();
 		char quote = 0;
 		for (int i = 0; i < line.length(); i++) {
@@ -806,9 +1304,11 @@ public final class SoundfontVault {
 			if (quote != 0) {
 				if (ch == quote) quote = 0;
 				else cur.append(ch);
-			} else if (ch == '"' || ch == '\'') {
+			} else if ((ch == '"' || ch == '\'')
+					&& cur.length() == 0
+					&& (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
 				quote = ch;
-			} else if (ch == ' ' || ch == '\t') {
+			} else if (Character.isWhitespace(ch)) {
 				if (cur.length() > 0) {
 					out.add(cur.toString());
 					cur.setLength(0);
@@ -821,77 +1321,289 @@ public final class SoundfontVault {
 		return out.toArray(new String[0]);
 	}
 
-	private static String relativeDirOf(List<Entry> lib, String stored) {
-		for (Entry e : lib) {
-			if (e.uri.equals(stored)) {
-				int slash = e.relativePath.lastIndexOf('/');
-				return slash > 0 ? e.relativePath.substring(0, slash) : "";
+	private static String joinCfgTokens(String[] tok) {
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < tok.length; i++) {
+			if (i > 0) sb.append(' ');
+			sb.append(quoteCfgToken(tok[i]));
+		}
+		return sb.toString();
+	}
+
+	private static String quoteCfgToken(String t) {
+		if (t == null || t.isEmpty()) return "\"\"";
+		boolean needsQuote = false;
+		for (int i = 0; i < t.length(); i++) {
+			char c = t.charAt(i);
+			if (Character.isWhitespace(c) || c == '#' || c == '"' || c == '\'') {
+				needsQuote = true;
+				break;
 			}
 		}
-		return "";
+		if (!needsQuote) return t;
+		if (t.indexOf('"') < 0) return '"' + t + '"';
+		if (t.indexOf('\'') < 0) return '\'' + t + '\'';
+		return '"' + t + '"';
 	}
 
-	private static Entry findEntry(List<Entry> lib, String dirPrefix, String ref) {
-		String want = ref.replace('\\', '/');
-		String full = (dirPrefix == null || dirPrefix.isEmpty()) ? want : dirPrefix + "/" + want;
-		int slash = want.lastIndexOf('/');
-		String baseName = slash >= 0 ? want.substring(slash + 1) : want;
-		Entry byName = null;
-		for (Entry e : lib) {
-			if (e.relativePath.equalsIgnoreCase(full)) return e;
-			if (byName == null && e.name.equalsIgnoreCase(baseName)) byName = e;
+	private static String parentRelDir(String relPath) {
+		if (relPath == null || relPath.isEmpty()) return "";
+		int slash = relPath.lastIndexOf('/');
+		return slash > 0 ? relPath.substring(0, slash) : "";
+	}
+
+	static boolean isAbsoluteOrDrivePath(String p) {
+		if (p == null || p.isEmpty()) return false;
+		if (p.startsWith("/")) return true;
+		return p.length() >= 2 && Character.isLetter(p.charAt(0)) && p.charAt(1) == ':';
+	}
+
+	static String stripDriveAndLeadingSlashes(String p) {
+		if (p == null) return "";
+		String s = p.replace('\\', '/');
+		if (s.length() >= 2 && Character.isLetter(s.charAt(0)) && s.charAt(1) == ':') {
+			s = s.substring(2);
 		}
-		return byName;
+		while (s.startsWith("/")) s = s.substring(1);
+		return s;
 	}
 
-	private static void linkInto(File dir, String ref, String target) {
-		String rel = ref.replace('\\', '/');
-		while (rel.startsWith("/")) rel = rel.substring(1);
-		File link = new File(dir, rel);
+	static String resolveRelativePath(String baseDir, String rel) {
+		if (rel == null) return null;
+		String norm = rel.replace('\\', '/');
+		if (isAbsoluteOrDrivePath(norm)) return null;
+		ArrayList<String> parts = new ArrayList<>();
+		if (baseDir != null && !baseDir.isEmpty()) {
+			for (String seg : baseDir.replace('\\', '/').split("/")) {
+				if (seg.isEmpty() || ".".equals(seg)) continue;
+				if ("..".equals(seg)) {
+					if (parts.isEmpty()) return null;
+					parts.remove(parts.size() - 1);
+				} else {
+					parts.add(seg);
+				}
+			}
+		}
+		for (String seg : norm.split("/")) {
+			if (seg.isEmpty() || ".".equals(seg)) continue;
+			if ("..".equals(seg)) {
+				if (parts.isEmpty()) return null;
+				parts.remove(parts.size() - 1);
+			} else {
+				parts.add(seg);
+			}
+		}
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < parts.size(); i++) {
+			if (i > 0) sb.append('/');
+			sb.append(parts.get(i));
+		}
+		return sb.toString();
+	}
+
+	static String computeRelativePath(String fromDir, String toFile) {
+		String[] fromParts = (fromDir == null || fromDir.isEmpty()) ? new String[0] : fromDir.split("/");
+		String[] toParts = toFile.split("/");
+		int common = 0;
+		while (common < fromParts.length && common < toParts.length - 1
+				&& fromParts[common].equals(toParts[common])) {
+			common++;
+		}
+		StringBuilder sb = new StringBuilder();
+		for (int i = common; i < fromParts.length; i++) {
+			if (fromParts[i].isEmpty()) continue;
+			if (sb.length() > 0) sb.append('/');
+			sb.append("..");
+		}
+		for (int i = common; i < toParts.length; i++) {
+			if (toParts[i].isEmpty()) continue;
+			if (sb.length() > 0) sb.append('/');
+			sb.append(toParts[i]);
+		}
+		return sb.toString();
+	}
+
+	private static String sanitizeSegmentChars(String s) {
+		return s.replace('$', '_').replace('"', '_').replace('\'', '_').replace('\r', '_').replace('\n', '_');
+	}
+
+	private static String sanitizeRelPath(String rel) {
+		if (rel == null) return "";
+		String s = stripDriveAndLeadingSlashes(rel);
+		StringBuilder sb = new StringBuilder();
+		for (String seg : s.split("/")) {
+			if (seg.isEmpty() || ".".equals(seg) || "..".equals(seg)) continue;
+			if (sb.length() > 0) sb.append('/');
+			sb.append(sanitizeSegmentChars(seg));
+		}
+		return sb.toString();
+	}
+
+	private static String sanitizeFileName(String name) {
+		if (name == null || name.isEmpty()) return "config.cfg";
+		String s = name.replace('\\', '/');
+		int slash = s.lastIndexOf('/');
+		if (slash >= 0) s = s.substring(slash + 1);
+		if (s.isEmpty() || ".".equals(s) || "..".equals(s)) return "config.cfg";
+		return sanitizeSegmentChars(s);
+	}
+
+	static Entry findEntry(List<Entry> lib, String cfgDir, List<String> activeDirs, String ref) {
+		Entry exact = findEntryExact(lib, cfgDir, activeDirs, ref);
+		if (exact != null) return exact;
+		if (ref != null && !ref.isEmpty() && !ref.toLowerCase(Locale.ROOT).endsWith(".pat")) {
+			int slash = Math.max(ref.lastIndexOf('/'), ref.lastIndexOf('\\'));
+			int dot = ref.lastIndexOf('.');
+			if (dot <= slash) {
+				return findEntryExact(lib, cfgDir, activeDirs, ref + ".pat");
+			}
+		}
+		return null;
+	}
+
+	static Entry findEntryExact(List<Entry> lib, String cfgDir, List<String> activeDirs, String ref) {
+		if (lib == null || lib.isEmpty() || ref == null || ref.isEmpty()) return null;
+		String want = ref.replace('\\', '/');
+		if (!isAbsoluteOrDrivePath(want)) {
+			String exactRel = resolveRelativePath(cfgDir, want);
+			Entry exact = matchExactRel(lib, exactRel);
+			if (exact != null) return exact;
+			if (activeDirs != null) {
+				for (int i = activeDirs.size() - 1; i >= 0; i--) {
+					String d = activeDirs.get(i).replace('\\', '/');
+					if (!isAbsoluteOrDrivePath(d)) {
+						String combinedDir = resolveRelativePath(cfgDir, d);
+						Entry m = matchExactRel(lib, resolveRelativePath(combinedDir, want));
+						if (m != null) return m;
+						m = matchExactRel(lib, resolveRelativePath(d, want));
+						if (m != null) return m;
+					} else {
+						String dStripped = stripDriveAndLeadingSlashes(d);
+						String combined = resolveRelativePath(dStripped, want);
+						Entry m = matchLongestSuffix(lib, combined);
+						if (m != null) return m;
+					}
+				}
+			}
+		} else {
+			String stripped = stripDriveAndLeadingSlashes(want);
+			Entry exact = matchExactRel(lib, stripped);
+			if (exact != null) return exact;
+			Entry suffix = matchLongestSuffix(lib, stripped);
+			if (suffix != null) return suffix;
+		}
+		// Final basename fallback (handles Windows/moved-folder refs cleanly).
+		String stripped = stripDriveAndLeadingSlashes(want);
+		int slash = stripped.lastIndexOf('/');
+		String baseName = slash >= 0 ? stripped.substring(slash + 1) : stripped;
+		for (Entry e : lib) {
+			if (e.name.equalsIgnoreCase(baseName)) return e;
+		}
+		return null;
+	}
+
+	private static Entry matchExactRel(List<Entry> lib, String rel) {
+		if (rel == null || rel.isEmpty()) return null;
+		for (Entry e : lib) {
+			if (e.relativePath.equalsIgnoreCase(rel)) return e;
+		}
+		return null;
+	}
+
+	private static Entry matchLongestSuffix(List<Entry> lib, String path) {
+		if (path == null || path.isEmpty()) return null;
+		String[] parts = path.split("/");
+		for (int start = 0; start < parts.length; start++) {
+			StringBuilder sb = new StringBuilder();
+			for (int i = start; i < parts.length; i++) {
+				if (parts[i].isEmpty()) continue;
+				if (sb.length() > 0) sb.append('/');
+				sb.append(parts[i]);
+			}
+			String suffix = sb.toString();
+			if (suffix.isEmpty()) continue;
+			String slashSuffix = "/" + suffix.toLowerCase(Locale.US);
+			String lowerSuffix = suffix.toLowerCase(Locale.US);
+			for (Entry e : lib) {
+				String relLower = e.relativePath.toLowerCase(Locale.US);
+				if (relLower.equals(lowerSuffix) || relLower.endsWith(slashSuffix)) {
+					return e;
+				}
+			}
+		}
+		return null;
+	}
+
+	static File cfgStagingDestination(File dir, String ref) {
+		if (ref.isEmpty() || !ref.equals(sanitizeRelPath(ref))) return null;
+		File destination = new File(dir, ref);
 		try {
-			String baseCanon = dir.getCanonicalPath() + File.separator;
-			String linkCanon = link.getCanonicalPath();
-			if (!linkCanon.startsWith(baseCanon)) {
+			String root = dir.getCanonicalPath();
+			String prefix = root.endsWith(File.separator) ? root : root + File.separator;
+			// Check the existing ancestor even when some subdirectories need creation.
+			// The leaf itself can be a link to a font outside the staging tree.
+			File ancestor = destination.getParentFile();
+			while (!ancestor.equals(dir) && !ancestor.exists()) ancestor = ancestor.getParentFile();
+			String parent = ancestor.getCanonicalPath();
+			if (!parent.equals(root) && !parent.startsWith(prefix)) {
 				Log.w(TAG, "Refusing path-traversal reference in cfg: " + ref);
-				return;
+				return null;
 			}
 		} catch (IOException e) {
 			Log.w(TAG, "Cannot canonicalize cfg reference: " + ref, e);
-			return;
+			return null;
 		}
+		return destination;
+	}
+
+	private static boolean createStagingDirectories(File dir) {
+		if (dir.isDirectory()) return true;
+		File parent = dir.getParentFile();
+		// Create each component in place so a dangling directory link cannot redirect mkdirs().
+		return parent != null && createStagingDirectories(parent) && (dir.mkdir() || dir.isDirectory());
+	}
+
+	static boolean linkInto(File dir, String ref, String target) {
+		File link = cfgStagingDestination(dir, ref);
+		if (link == null) return false;
 		File parent = link.getParentFile();
-		if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return;
-		if (link.exists()) {
-			try {
-				Os.remove(link.getAbsolutePath());
-			} catch (ErrnoException ignored) {
-			}
-		}
-		// A descriptor reference is a tiny text file; copy its content so the
-		// config's plain relative name ("%font ESFM.SF2 0 0") resolves to the
-		// live descriptor instead of a path the process cannot re-open.
+		if (!createStagingDirectories(parent)) return false;
+		String linkPath = link.getAbsolutePath();
 		byte[] fdRef = readFdRef(target);
-		if (fdRef != null) {
-			FileOutputStream fos = null;
-			try {
-				fos = new FileOutputStream(link);
-				fos.write(fdRef);
-			} catch (IOException e) {
-				Log.w(TAG, "Cannot write descriptor reference " + link, e);
-			} finally {
+		File replacement = null;
+		try {
+			if (fdRef == null) {
 				try {
-					if (fos != null) fos.close();
-				} catch (IOException ignored) {
+					Os.symlink(target, linkPath);
+					return true;
+				} catch (ErrnoException e) {
+					if (e.errno != OsConstants.EEXIST) throw e;
+				}
+				try {
+					if (target.equals(Os.readlink(linkPath))) return true;
+				} catch (ErrnoException e) {
+					if (e.errno != OsConstants.EINVAL && e.errno != OsConstants.ENOENT) throw e;
 				}
 			}
-			return;
-		}
-		try {
-			Os.symlink(target, link.getAbsolutePath());
-		} catch (ErrnoException e) {
-			// Copying the font would defeat the point of the library folder,
-			// so leave the reference unresolved and let the engine report it.
-			Log.w(TAG, "Cannot link " + link + " -> " + target, e);
+			// Rename over a stale or dangling leaf without opening its target.
+			replacement = File.createTempFile(".stage-", ".tmp", parent);
+			String replacementPath = replacement.getAbsolutePath();
+			if (fdRef == null) {
+				Os.remove(replacementPath);
+				Os.symlink(target, replacementPath);
+			} else {
+				// Only the tiny descriptor marker is copied; the font stays external.
+				try (FileOutputStream out = new FileOutputStream(replacement)) {
+					out.write(fdRef);
+				}
+			}
+			Os.rename(replacementPath, linkPath);
+			return true;
+		} catch (IOException | ErrnoException e) {
+			Log.w(TAG, "Cannot stage cfg reference " + link + " -> " + target, e);
+			return false;
+		} finally {
+			if (replacement != null) replacement.delete();
 		}
 	}
 	/** @return the bytes of a stand-in file whose content is "fd://N", or null. */
@@ -971,13 +1683,23 @@ public final class SoundfontVault {
 		return slash >= 0 ? s.substring(slash + 1) : s;
 	}
 
+	private static volatile String cachedSummaryRaw = null;
+	private static volatile String cachedSummaryValue = "";
+
 	/** Short summary of the currently enabled SoundFont(s) for the Studio Deck subtitle. */
 	@SuppressWarnings("unchecked")
 	public static String activeSummary(Context c) {
 		if (c == null) return "";
 		try {
 			String raw = SettingsStorage.prefs(c).getString("tplusSoundfonts", "");
-			if (raw == null || raw.isEmpty()) return "";
+			if (raw == null || raw.isEmpty()) {
+				cachedSummaryRaw = "";
+				cachedSummaryValue = "";
+				return "";
+			}
+			if (raw.equals(cachedSummaryRaw)) {
+				return cachedSummaryValue;
+			}
 			Object obj = ObjectSerializer.deserialize(raw);
 			if (!(obj instanceof java.util.List)) return "";
 			java.util.List<?> list = (java.util.List<?>) obj;
@@ -990,8 +1712,10 @@ public final class SoundfontVault {
 				if (first == null) first = prettyName(c, entry);
 				activeCount++;
 			}
-			if (first == null) return "";
-			return activeCount > 1 ? first + " +" + (activeCount - 1) : first;
+			String summary = first == null ? "" : (activeCount > 1 ? first + " +" + (activeCount - 1) : first);
+			cachedSummaryRaw = raw;
+			cachedSummaryValue = summary;
+			return summary;
 		} catch (Exception ignored) {
 			return "";
 		}
@@ -1002,6 +1726,27 @@ public final class SoundfontVault {
 		int dot = name.lastIndexOf('.');
 		if (dot < 0 || dot == name.length() - 1) return "";
 		return name.substring(dot + 1).toLowerCase(Locale.US);
+	}
+
+	/**
+	 * Invalidates cached materialization entries so subsequent {@link #resolveAll}
+	 * or {@link #stageCfg} calls re-check storage metadata and re-open changed files.
+	 * Active descriptors remain open until {@link #releaseAll()} so ongoing playback
+	 * is never broken.
+	 */
+	public static synchronized void clearStagedCaches() {
+		materialized.clear();
+	}
+
+	/** Closes descriptors retired by earlier cache invalidations (safe after engine unload). */
+	public static synchronized void releaseRetiredFds() {
+		for (ParcelFileDescriptor p : retiredFds) {
+			try {
+				p.close();
+			} catch (IOException ignored) {
+			}
+		}
+		retiredFds.clear();
 	}
 
 	/** Releases every descriptor held for the engine. */

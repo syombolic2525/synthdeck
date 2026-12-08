@@ -51,33 +51,213 @@ static float newt_coeffs[58][58] = {
 
 int sample_bounds_min, sample_bounds_max; /* min/max bounds for sample data */
 
+enum {
+    RS_MODE_PLAIN = 0,
+    RS_MODE_LOOP,
+    RS_MODE_BIDIR_LOOP
+};
+
+static int cur_resample_mode = RS_MODE_PLAIN;
+static int32 cur_resample_incr = 1;
+
+static inline sample_t fetch_sample_at(const sample_t *src, int32 ofsi, int32 idx,
+                                       const resample_rec_t *rec)
+{
+    const int32 ofsdl = (int32)(rec->data_length >> FRACTION_BITS);
+    if (ofsdl <= 0)
+        return 0;
+
+    if (cur_resample_mode == RS_MODE_LOOP) {
+        const int32 ofsls = (int32)(rec->loop_start >> FRACTION_BITS);
+        const int32 ofsle = (int32)(rec->loop_end >> FRACTION_BITS);
+        const int32 len = ofsle - ofsls;
+        if (len > 0) {
+            if (idx >= ofsle) {
+                idx = ofsls + (idx - ofsls) % len;
+            } else if (idx < ofsls) {
+                if (ofsi >= ofsls) {
+                    int32 rem = (ofsls - idx) % len;
+                    idx = (rem == 0) ? ofsls : (ofsle - rem);
+                } else if (idx < 0) {
+                    idx = 0;
+                }
+            }
+        }
+    } else if (cur_resample_mode == RS_MODE_BIDIR_LOOP) {
+        const int32 ofsls = (int32)(rec->loop_start >> FRACTION_BITS);
+        const int32 ofsle = (int32)(rec->loop_end >> FRACTION_BITS);
+        const int32 len = ofsle - ofsls;
+        if (len > 0) {
+            if (ofsi >= ofsls || idx >= ofsle) {
+                int32 period = len * 2;
+                int32 rel = (idx - ofsls) % period;
+                if (rel < 0) rel += period;
+                idx = (rel <= len) ? (ofsls + rel) : (ofsle - (rel - len));
+            } else if (idx < 0) {
+                idx = 0;
+            }
+        }
+    }
+
+    if (idx < 0) idx = 0;
+    else if (idx >= ofsdl) idx = ofsdl - 1;
+    return src[idx];
+}
+
+static inline int fetch_4pt_samples(const sample_t *src, splen_t ofs,
+                                    const resample_rec_t *rec,
+                                    int32 v[4], int32 *ofsf_out)
+{
+    const int32 ofsi = (int32)(ofs >> FRACTION_BITS);
+    int32 ofsf = (int32)(ofs & FRACTION_MASK);
+    const int32 ofsls = (int32)(rec->loop_start >> FRACTION_BITS);
+    const int32 ofsle = (int32)(rec->loop_end >> FRACTION_BITS);
+    const int32 ofsdl = (int32)(rec->data_length >> FRACTION_BITS);
+    int32 len, ofstmp, dir, i;
+
+    switch (cur_resample_mode) {
+    case RS_MODE_PLAIN:
+        if (ofsi < 1 || ofsi + 2 >= ofsdl)
+            return 0;
+        break;
+
+    case RS_MODE_LOOP:
+        if (ofsi < ofsls) {
+            if (ofsi < 1)
+                return 0;
+            if (ofsi + 2 < ofsle)
+                break;
+            len = ofsle - ofsls;
+            if (len <= 0)
+                return 0;
+            v[0] = (int32)src[ofsi - 1];
+            v[1] = (int32)src[ofsi];
+            ofstmp = ofsi + 1;
+            for (i = 2; i < 4; i++) {
+                while (ofstmp >= ofsle)
+                    ofstmp -= len;
+                v[i] = (int32)src[ofstmp++];
+            }
+            *ofsf_out = ofsf;
+            return 1;
+        }
+        if ((ofsi - 1 >= ofsls) && (ofsi + 2 < ofsle))
+            break;
+        len = ofsle - ofsls;
+        if (len <= 0)
+            return 0;
+        ofstmp = ofsi - 1;
+        for (i = 0; i < 4; i++) {
+            while (ofstmp < ofsls)
+                ofstmp += len;
+            while (ofstmp >= ofsle)
+                ofstmp -= len;
+            v[i] = (int32)src[ofstmp++];
+        }
+        *ofsf_out = ofsf;
+        return 1;
+
+    case RS_MODE_BIDIR_LOOP:
+        if (cur_resample_incr >= 0) {
+            if (ofsi < ofsls) {
+                if (ofsi < 1)
+                    return 0;
+                if (ofsi + 2 < ofsle)
+                    break;
+                if (ofsle <= ofsls)
+                    return 0;
+                v[0] = (int32)src[ofsi - 1];
+                v[1] = (int32)src[ofsi];
+                dir = 1;
+                ofstmp = ofsi + 1;
+                for (i = 2; i < 4; i++) {
+                    if (ofstmp >= ofsle) {
+                        ofstmp = (ofsle << 1) - ofstmp;
+                        dir = -1;
+                    }
+                    if (ofstmp < ofsls) {
+                        ofstmp = (ofsls << 1) - ofstmp;
+                        dir = 1;
+                    }
+                    if (ofstmp < ofsls) ofstmp = ofsls;
+                    if (ofstmp > ofsle) ofstmp = ofsle;
+                    v[i] = (int32)src[ofstmp];
+                    ofstmp += dir;
+                }
+                *ofsf_out = ofsf;
+                return 1;
+            }
+            if ((ofsi - 1 >= ofsls) && (ofsi + 2 < ofsle))
+                break;
+            if (ofsle <= ofsls)
+                return 0;
+            dir = 1;
+            ofstmp = ofsi - 1;
+            if (ofstmp < ofsls) {
+                ofstmp = (ofsls << 1) - ofstmp;
+                dir = -1;
+            }
+        } else {
+            if (ofsle <= ofsls)
+                return 0;
+            dir = -1;
+            ofstmp = ofsi + 2;
+            if (ofstmp > ofsle) {
+                ofstmp = (ofsle << 1) - ofstmp;
+                dir = 1;
+            }
+            ofsf = (1L << FRACTION_BITS) - ofsf;
+        }
+        for (i = 0; i < 4; i++) {
+            int32 idx = ofstmp;
+            if (idx < ofsls) idx = ofsls;
+            if (idx > ofsle) idx = ofsle;
+            v[i] = (int32)src[idx];
+            ofstmp += dir;
+            if (dir < 0) {
+                if (ofstmp <= ofsls) {
+                    ofstmp = (ofsls << 1) - ofstmp;
+                    dir = 1;
+                }
+            } else {
+                if (ofstmp >= ofsle) {
+                    ofstmp = (ofsle << 1) - ofstmp;
+                    dir = -1;
+                }
+            }
+        }
+        *ofsf_out = ofsf;
+        return 1;
+    }
+
+    v[0] = (int32)src[ofsi - 1];
+    v[1] = (int32)src[ofsi];
+    v[2] = (int32)src[ofsi + 1];
+    v[3] = (int32)src[ofsi + 2];
+    *ofsf_out = ofsf;
+    return 1;
+}
+
 /* 4-point interpolation by cubic spline curve. */
 
 static resample_t resample_cspline(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
-    int32 ofsi, ofsf, v0, v1, v2, v3, temp;
+    int32 v[4], ofsf;
 
-    ofsi = ofs >> FRACTION_BITS;
-    v1 = src[ofsi];
-    v2 = src[ofsi + 1];
-    if((ofs<rec->loop_start+(1L<<FRACTION_BITS))||
-       ((ofs+(2L<<FRACTION_BITS))>rec->loop_end)){
-	return (v1 + ((resample_t)((v2 - v1) * (ofs & FRACTION_MASK)) >> FRACTION_BITS));
+    if (!fetch_4pt_samples(src, ofs, rec, v, &ofsf)) {
+        int32 ofsi = (int32)(ofs >> FRACTION_BITS);
+        int32 v1 = (int32)fetch_sample_at(src, ofsi, ofsi, rec);
+        int32 v2 = (int32)fetch_sample_at(src, ofsi, ofsi + 1, rec);
+        return (v1 + ((resample_t)((v2 - v1) * (ofs & FRACTION_MASK)) >> FRACTION_BITS));
     } else {
-	v0 = src[ofsi - 1];
-	v3 = src[ofsi + 2];
-	ofsf = ofs & FRACTION_MASK;
-	temp = v2;
-	v2 = (6 * v2 + ((((5 * v3 - 11 * v2 + 7 * v1 - v0) >> 2) *
-			 (ofsf + (1L << FRACTION_BITS)) >> FRACTION_BITS) *
-			(ofsf - (1L << FRACTION_BITS)) >> FRACTION_BITS))
-	    * ofsf;
-	v1 = (((6 * v1+((((5 * v0 - 11 * v1 + 7 * temp - v3) >> 2) *
-			 ofsf >> FRACTION_BITS) * (ofsf - (2L << FRACTION_BITS))
-			>> FRACTION_BITS)) * ((1L << FRACTION_BITS) - ofsf)) + v2)
-	    / (6L << FRACTION_BITS);
-	return ((v1 > sample_bounds_max) ? sample_bounds_max :
-		((v1 < sample_bounds_min) ? sample_bounds_min : v1));
+        double x = (double)ofsf / (double)(1L << FRACTION_BITS);
+        double d0 = (double)v[0], d1 = (double)v[1], d2 = (double)v[2], d3 = (double)v[3];
+        double temp1 = 6.0 * d1 + ((5.0 * d0 - 11.0 * d1 + 7.0 * d2 - d3) * 0.25) * x * (x - 2.0);
+        double temp2 = 6.0 * d2 + ((5.0 * d3 - 11.0 * d2 + 7.0 * d1 - d0) * 0.25) * (x + 1.0) * (x - 1.0);
+        double res = (temp1 * (1.0 - x) + temp2 * x) / 6.0;
+        int32 out = (int32)(res >= 0.0 ? res + 0.5 : res - 0.5);
+        return ((out > sample_bounds_max) ? sample_bounds_max :
+                ((out < sample_bounds_min) ? sample_bounds_min : out));
     }
 }
 
@@ -94,30 +274,23 @@ static resample_t resample_cspline(sample_t *src, splen_t ofs, resample_rec_t *r
 
 static resample_t resample_lagrange(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
-    int32 ofsi, ofsf, v0, v1, v2, v3;
+    int32 v[4], ofsf;
 
-    ofsi = ofs >> FRACTION_BITS;
-    v1 = (int32)src[ofsi];
-    v2 = (int32)src[ofsi + 1];
-    if((ofs<rec->loop_start+(1L<<FRACTION_BITS))||
-       ((ofs+(2L<<FRACTION_BITS))>rec->loop_end)) {
-	return (v1 + ((resample_t)((v2 - v1) * (ofs & FRACTION_MASK)) >> FRACTION_BITS));
+    if (!fetch_4pt_samples(src, ofs, rec, v, &ofsf)) {
+        int32 ofsi = (int32)(ofs >> FRACTION_BITS);
+        int32 v1 = (int32)fetch_sample_at(src, ofsi, ofsi, rec);
+        int32 v2 = (int32)fetch_sample_at(src, ofsi, ofsi + 1, rec);
+        return (v1 + ((resample_t)((v2 - v1) * (ofs & FRACTION_MASK)) >> FRACTION_BITS));
     } else {
-	v0 = (int32)src[ofsi - 1];
-	v3 = (int32)src[ofsi + 2];
-	ofsf = (ofs & FRACTION_MASK) + (1<<FRACTION_BITS);
-	v3 += -3*v2 + 3*v1 - v0;
-	v3 *= (ofsf - (2<<FRACTION_BITS)) / 6;
-	v3 >>= FRACTION_BITS;
-	v3 += v2 - v1 - v1 + v0;
-	v3 *= (ofsf - (1<<FRACTION_BITS)) >> 1;
-	v3 >>= FRACTION_BITS;
-	v3 += v1 - v0;
-	v3 *= ofsf;
-	v3 >>= FRACTION_BITS;
-	v3 += v0;
-	return ((v3 > sample_bounds_max) ? sample_bounds_max :
-		((v3 < sample_bounds_min) ? sample_bounds_min : v3));
+        double x = (double)ofsf / (double)(1L << FRACTION_BITS);
+        double d0 = (double)v[0], d1 = (double)v[1], d2 = (double)v[2], d3 = (double)v[3];
+        double c3 = d3 - 3.0 * d2 + 3.0 * d1 - d0;
+        double c2 = d2 - 2.0 * d1 + d0;
+        double c1 = d1 - d0;
+        double res = (((c3 * (x - 1.0) / 6.0 + c2 * 0.5) * x + c1) * (x + 1.0)) + d0;
+        int32 out = (int32)(res >= 0.0 ? res + 0.5 : res - 0.5);
+        return ((out > sample_bounds_max) ? sample_bounds_max :
+                ((out < sample_bounds_min) ? sample_bounds_min : out));
     }
 }
 
@@ -152,78 +325,78 @@ static int gauss_n = DEFAULT_GAUSS_ORDER;
 static resample_t resample_gauss(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
     sample_t *sptr;
-    int32 left, right, temp_n;
+    sample_t tmp[36];
+    int32 left, right, temp_n, ofsdl, half, interior;
 
-    left = (ofs>>FRACTION_BITS);
-    right = (rec->data_length>>FRACTION_BITS) - left - 1;
-    temp_n = (right<<1)-1;
-    if (temp_n > (left<<1)+1)
-	temp_n = (left<<1)+1;
-    if (temp_n < gauss_n) {
-	int ii, jj;
-	float xd, y;
-	if (temp_n <= 0)
-	    temp_n = 1;
-	xd = ofs & FRACTION_MASK;
-	xd /= (1L<<FRACTION_BITS);
-	xd += temp_n>>1;
-	y = 0;
-	sptr = src + (ofs>>FRACTION_BITS) - (temp_n>>1);
-	for (ii = temp_n; ii;) {
-	    for (jj = 0; jj <= ii; jj++)
-		y += sptr[jj] * newt_coeffs[ii][jj];
-	    y *= xd - --ii;
-	}
-	y += *sptr;
-	return ((y > sample_bounds_max) ? sample_bounds_max :
-		((y < sample_bounds_min) ? sample_bounds_min : y));
+    left = (int32)(ofs >> FRACTION_BITS);
+    ofsdl = (int32)(rec->data_length >> FRACTION_BITS);
+    half = gauss_n >> 1;
+
+    if (cur_resample_mode == RS_MODE_PLAIN) {
+        right = ofsdl - left - 1;
+        if (left < 0 || right <= 0 || ofsdl <= 1) {
+            return (resample_t)fetch_sample_at(src, left, left, rec);
+        }
+        temp_n = (right << 1) - 1;
+        if (temp_n > (left << 1) + 1)
+            temp_n = (left << 1) + 1;
+        if (temp_n < gauss_n) {
+            int ii, jj;
+            float xd, y;
+            if (temp_n <= 0)
+                temp_n = 1;
+            xd = ofs & FRACTION_MASK;
+            xd /= (1L << FRACTION_BITS);
+            xd += temp_n >> 1;
+            y = 0;
+            sptr = src + left - (temp_n >> 1);
+            for (ii = temp_n; ii;) {
+                for (jj = 0; jj <= ii; jj++)
+                    y += sptr[jj] * newt_coeffs[ii][jj];
+                y *= xd - --ii;
+            }
+            y += *sptr;
+            return ((y > sample_bounds_max) ? sample_bounds_max :
+                    ((y < sample_bounds_min) ? sample_bounds_min : y));
+        }
+        interior = 1;
     } else {
-	float *gptr, *gend;
-	float y;
-	y = 0;
-	sptr = src + left - (gauss_n>>1);
-	gptr = gauss_table[ofs&FRACTION_MASK];
-	if (gauss_n == DEFAULT_GAUSS_ORDER) {
-	    /* expanding the loop for the default case.
-	     * this will allow intensive optimization when compiled
-	     * with SSE2 capability.
-	     */
+        int32 ofsls = (int32)(rec->loop_start >> FRACTION_BITS);
+        int32 ofsle = (int32)(rec->loop_end >> FRACTION_BITS);
+        interior = (left - half >= ofsls && left + (gauss_n - half) < ofsle && ofsle <= ofsdl);
+    }
+
+    {
+        float *gptr, *gend;
+        float y = 0;
+        if (interior) {
+            sptr = src + left - half;
+        } else {
+            int k;
+            int n_pts = (gauss_n <= 34) ? gauss_n : 34;
+            for (k = 0; k <= n_pts; k++) {
+                tmp[k] = fetch_sample_at(src, left, left - half + k, rec);
+            }
+            sptr = tmp;
+        }
+        gptr = gauss_table[ofs & FRACTION_MASK];
+        if (gauss_n == DEFAULT_GAUSS_ORDER) {
 #define do_gauss  y += *(sptr++) * *(gptr++);
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    do_gauss;
-	    y += *sptr * *gptr;
+            do_gauss; do_gauss; do_gauss; do_gauss; do_gauss;
+            do_gauss; do_gauss; do_gauss; do_gauss; do_gauss;
+            do_gauss; do_gauss; do_gauss; do_gauss; do_gauss;
+            do_gauss; do_gauss; do_gauss; do_gauss; do_gauss;
+            do_gauss; do_gauss; do_gauss; do_gauss; do_gauss;
+            y += *sptr * *gptr;
 #undef do_gauss
-	} else {
-	    gend = gptr + gauss_n;
-	    do {
-		y += *(sptr++) * *(gptr++);
-	    } while (gptr <= gend);
-	}
-	return ((y > sample_bounds_max) ? sample_bounds_max :
-		((y < sample_bounds_min) ? sample_bounds_min : y));
+        } else {
+            gend = gptr + gauss_n;
+            do {
+                y += *(sptr++) * *(gptr++);
+            } while (gptr <= gend);
+        }
+        return ((y > sample_bounds_max) ? sample_bounds_max :
+                ((y < sample_bounds_min) ? sample_bounds_min : y));
     }
 }
 
@@ -237,10 +410,7 @@ static resample_t resample_gauss(sample_t *src, splen_t ofs, resample_rec_t *rec
    accuracy and save CPU. */
 
 static int newt_n = 11;
-static int32 newt_old_trunc_x = -1;
-static int newt_grow = -1;
 static int newt_max = 13;
-static double newt_divd[60][60];
 static double newt_recip[60] = { 0, 1, 1.0/2, 1.0/3, 1.0/4, 1.0/5, 1.0/6, 1.0/7,
 			1.0/8, 1.0/9, 1.0/10, 1.0/11, 1.0/12, 1.0/13, 1.0/14,
 			1.0/15, 1.0/16, 1.0/17, 1.0/18, 1.0/19, 1.0/20, 1.0/21,
@@ -250,77 +420,52 @@ static double newt_recip[60] = { 0, 1, 1.0/2, 1.0/3, 1.0/4, 1.0/5, 1.0/6, 1.0/7,
 			1.0/43, 1.0/44, 1.0/45, 1.0/46, 1.0/47, 1.0/48, 1.0/49,
 			1.0/50, 1.0/51, 1.0/52, 1.0/53, 1.0/54, 1.0/55, 1.0/56,
 			1.0/57, 1.0/58, 1.0/59 };
-static sample_t *newt_old_src = NULL;
 
 static resample_t resample_newton(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
-    int n_new, n_old;
-    int32 v1, v2, diff = 0;
-    sample_t *sptr;
+    double d[60];
     double y, xd;
-    int32 left, right, temp_n;
-    int ii, jj;
+    int32 left, ofsdl;
+    int order, half, k, j;
 
-    left = (ofs>>FRACTION_BITS);
-    right = (rec->data_length>>FRACTION_BITS)-(ofs>>FRACTION_BITS)-1;
-    temp_n = (right<<1)-1;
-    if (temp_n <= 0)
-	temp_n = 1;
-    if (temp_n > (left<<1)+1)
-	temp_n = (left<<1)+1;
-    if (temp_n < newt_n) {
-	xd = ofs & FRACTION_MASK;
-	xd /= (1L<<FRACTION_BITS);
-	xd += temp_n>>1;
-	y = 0;
-	sptr = src + (ofs>>FRACTION_BITS) - (temp_n>>1);
-	for (ii = temp_n; ii;) {
-	    for (jj = 0; jj <= ii; jj++)
-		y += sptr[jj] * newt_coeffs[ii][jj];
-	    y *= xd - --ii;
-	} y += *sptr;
-    }else{
-	if (newt_grow >= 0 && src == newt_old_src &&
-	    (diff = (ofs>>FRACTION_BITS) - newt_old_trunc_x) > 0){
-	    n_new = newt_n + ((newt_grow + diff)<<1);
-	    if (n_new <= newt_max){
-		n_old = newt_n + (newt_grow<<1);
-		newt_grow += diff;
-		for (v1=(ofs>>FRACTION_BITS)+(n_new>>1)+1,v2=n_new;
-		     v2 > n_old; --v1, --v2){
-		    newt_divd[0][v2] = src[v1];
-		}for (v1 = 1; v1 <= n_new; v1++)
-		    for (v2 = n_new; v2 > n_old; --v2)
-			newt_divd[v1][v2] = (newt_divd[v1-1][v2] -
-					     newt_divd[v1-1][v2-1]) *
-			    newt_recip[v1];
-	    }else newt_grow = -1;
-	}
-	if (newt_grow < 0 || src != newt_old_src || diff < 0){
-	    newt_grow = 0;
-	    for (v1=(ofs>>FRACTION_BITS)-(newt_n>>1),v2=0;
-		 v2 <= newt_n; v1++, v2++){
-		newt_divd[0][v2] = src[v1];
-	    }for (v1 = 1; v1 <= newt_n; v1++)
-		for (v2 = newt_n; v2 >= v1; --v2)
-		    newt_divd[v1][v2] = (newt_divd[v1-1][v2] -
-					 newt_divd[v1-1][v2-1]) *
-			newt_recip[v1];
-	}
-	n_new = newt_n + (newt_grow<<1);
-	v2 = n_new;
-	y = newt_divd[v2][v2];
-	xd = (double)(ofs&FRACTION_MASK) / (1L<<FRACTION_BITS) +
-	    (newt_n>>1) + newt_grow;
-	for (--v2; v2; --v2){
-	    y *= xd - v2;
-	    y += newt_divd[v2][v2];
-	}y = y*xd + **newt_divd;
-	newt_old_src = src;
-	newt_old_trunc_x = (ofs>>FRACTION_BITS);
+    left = (int32)(ofs >> FRACTION_BITS);
+    ofsdl = (int32)(rec->data_length >> FRACTION_BITS);
+    order = newt_n;
+    if (order < 1) order = 1;
+    else if (order > 57) order = 57;
+    half = order >> 1;
+
+    if (cur_resample_mode == RS_MODE_PLAIN) {
+        int32 right = ofsdl - left - 1;
+        int32 temp_n;
+        if (left < 0 || right <= 0 || ofsdl <= 1) {
+            return (resample_t)fetch_sample_at(src, left, left, rec);
+        }
+        temp_n = (right << 1) - 1;
+        if (temp_n > (left << 1) + 1)
+            temp_n = (left << 1) + 1;
+        if (temp_n < order) {
+            order = (temp_n <= 0) ? 1 : temp_n;
+            half = order >> 1;
+        }
+    }
+
+    for (k = 0; k <= order; k++) {
+        d[k] = (double)fetch_sample_at(src, left, left - half + k, rec);
+    }
+    for (k = 1; k <= order; k++) {
+        for (j = order; j >= k; j--) {
+            d[j] = (d[j] - d[j - 1]) * newt_recip[k];
+        }
+    }
+
+    xd = (double)(ofs & FRACTION_MASK) / (double)(1L << FRACTION_BITS) + (double)half;
+    y = d[order];
+    for (k = order - 1; k >= 0; k--) {
+        y = y * (xd - (double)k) + d[k];
     }
     return ((y > sample_bounds_max) ? sample_bounds_max :
-    	    ((y < sample_bounds_min) ? sample_bounds_min : y));
+            ((y < sample_bounds_min) ? sample_bounds_min : y));
 }
 
 
@@ -328,11 +473,17 @@ static resample_t resample_newton(sample_t *src, splen_t ofs, resample_rec_t *re
 
 static resample_t resample_linear(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
-    int32 v1, v2, ofsi;
+    int32 v1, v2, ofsi, ofsdl;
 
-    ofsi = ofs >> FRACTION_BITS;
-    v1 = src[ofsi];
-    v2 = src[ofsi + 1];
+    ofsi = (int32)(ofs >> FRACTION_BITS);
+    ofsdl = (int32)(rec->data_length >> FRACTION_BITS);
+    if (cur_resample_mode == RS_MODE_PLAIN && ofsi >= 0 && ofsi + 1 < ofsdl) {
+        v1 = src[ofsi];
+        v2 = src[ofsi + 1];
+    } else {
+        v1 = fetch_sample_at(src, ofsi, ofsi, rec);
+        v2 = fetch_sample_at(src, ofsi, ofsi + 1, rec);
+    }
 #if defined(LOOKUP_HACK) && defined(LOOKUP_INTERPOLATION)
     return (sample_t)(v1 + (iplookup[(((v2 - v1) << 5) & 0x03FE0) |
 				     ((ofs & FRACTION_MASK) >> (FRACTION_BITS-5))]));
@@ -346,7 +497,8 @@ static resample_t resample_linear(sample_t *src, splen_t ofs, resample_rec_t *re
 
 static resample_t resample_none(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
-    return src[ofs >> FRACTION_BITS];
+    int32 ofsi = (int32)(ofs >> FRACTION_BITS);
+    return fetch_sample_at(src, ofsi, ofsi, rec);
 }
 
 
@@ -378,6 +530,8 @@ static resampler_t cur_resample = DEFAULT_RESAMPLATION;
 /* exported for recache.c */
 resample_t do_resamplation(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
+    cur_resample_mode = RS_MODE_PLAIN;
+    cur_resample_incr = 1;
     return cur_resample(src, ofs, rec);
 }
 
@@ -557,8 +711,14 @@ static resample_t *rs_plain_c(int v, int32 *countptr)
 	sample_t *src = vp->sample->data;
     int32 ofs, count = *countptr, i, le;
 
-    le = (int32)(vp->sample->loop_end >> FRACTION_BITS);
+    le = (int32)(vp->sample->data_length >> FRACTION_BITS);
     ofs = (int32)(vp->sample_offset >> FRACTION_BITS);
+
+    if (ofs >= le) {
+        vp->timeout = 1;
+        *countptr = 0;
+        return resample_buffer + resample_buffer_offset;
+    }
 
     i = ofs + count;
     if(i > le)
@@ -570,7 +730,7 @@ static resample_t *rs_plain_c(int v, int32 *countptr)
 	}
 
     ofs += count;
-    if(ofs == le)
+    if(ofs >= le)
     {
 	vp->timeout = 1;
 	*countptr = count;
@@ -602,7 +762,18 @@ static resample_t *rs_plain(int v, int32 *countptr)
   resrc.loop_end = le;
   resrc.data_length = vp->sample->data_length;
 #ifdef PRECALC_LOOPS
-  if (incr < 0) incr = -incr; /* In case we're coming out of a bidir loop */
+  if (incr < 0) { incr = -incr; vp->sample_increment = incr; } /* In case we're coming out of a bidir loop */
+  if (incr == 0) { incr = 1; vp->sample_increment = incr; }
+  cur_resample_mode = RS_MODE_PLAIN;
+  cur_resample_incr = incr;
+
+  if (ofs >= le) {
+      FINALINTERP;
+      vp->timeout = 1;
+      *countptr = 0;
+      vp->sample_offset = ofs;
+      return resample_buffer + resample_buffer_offset;
+  }
 
   /* Precalc how many times we should go through the loop.
      NOTE: Assumes that incr > 0 and that ofs <= le */
@@ -694,8 +865,19 @@ static resample_t *rs_loop(Voice *vp, int32 count)
 
   resrc.loop_start = ls = vp->sample->loop_start;
   resrc.loop_end = le = vp->sample->loop_end;
-  ll = le - ls;
+  ll = (le > ls) ? (le - ls) : 0;
   resrc.data_length = vp->sample->data_length;
+  if (incr <= 0) { incr = 1; vp->sample_increment = incr; }
+  if (ll == 0) {
+      sample_t s = (resrc.data_length > 0 && ls < resrc.data_length)
+                   ? src[ls >> FRACTION_BITS] : 0;
+      int32 k;
+      for (k = 0; k < count; k++)
+          *dest++ = s;
+      return resample_buffer + resample_buffer_offset;
+  }
+  cur_resample_mode = RS_MODE_LOOP;
+  cur_resample_incr = incr;
 
 #ifdef PRECALC_LOOPS
   while (count)
@@ -728,33 +910,35 @@ static resample_t *rs_loop(Voice *vp, int32 count)
 
 static resample_t *rs_bidir(Voice *vp, int32 count)
 {
-#if SAMPLE_LENGTH_BITS == 32
-  int32
-#else
-  splen_t
-#endif
-    ofs = vp->sample_offset,
-    le = vp->sample->loop_end,
-    ls = vp->sample->loop_start;
+  int64
+    ofs = (int64)vp->sample_offset,
+    le = (int64)vp->sample->loop_end,
+    ls = (int64)vp->sample->loop_start;
   resample_t *dest = resample_buffer + resample_buffer_offset;
   sample_t *src = vp->sample->data;
   int32 incr = vp->sample_increment;
   resample_rec_t resrc;
 
 #ifdef PRECALC_LOOPS
-#if SAMPLE_LENGTH_BITS == 32
-  int32
-#else
-  splen_t
-#endif
+  int64
     le2 = le << 1,
     ls2 = ls << 1;
   int32 i, j;
   /* Play normally until inside the loop region */
 
-  resrc.loop_start = ls;
-  resrc.loop_end = le;
+  resrc.loop_start = (splen_t)ls;
+  resrc.loop_end = (splen_t)le;
   resrc.data_length = vp->sample->data_length;
+  if (incr == 0) { incr = 1; }
+  if (le <= ls) {
+      sample_t s = (resrc.data_length > 0 && ls >= 0 && (splen_t)ls < resrc.data_length)
+                   ? src[ls >> FRACTION_BITS] : 0;
+      for (j = 0; j < count; j++)
+          *dest++ = s;
+      return resample_buffer + resample_buffer_offset;
+  }
+  cur_resample_mode = RS_MODE_BIDIR_LOOP;
+  cur_resample_incr = incr;
 
   if (incr > 0 && ofs < ls)
     {
@@ -779,30 +963,49 @@ static resample_t *rs_bidir(Voice *vp, int32 count)
 
   while(count)
     {
+      while ((incr > 0 && ofs >= le) || (incr < 0 && ofs <= ls))
+	{
+	  if (ofs >= le)
+	    {
+	      ofs = le2 - ofs;
+	      incr *= -1;
+	    }
+	  else
+	    {
+	      ofs = ls2 - ofs;
+	      incr *= -1;
+	    }
+	}
       /* Precalc how many times we should go through the loop */
       i = PRECALC_LOOP_COUNT(ofs, incr > 0 ? le : ls, incr);
+      if (i < 1) i = 1;
       if (i > count)
 	{
 	  i = count;
 	  count = 0;
 	}
       else count -= i;
+      cur_resample_incr = incr;
       for(j = 0; j < i; j++)
 	{
 	  RESAMPLATION;
 	  ofs += incr;
 	}
-      if(ofs >= 0 && ofs >= le)
+      while ((incr > 0 && ofs >= le) || (incr < 0 && ofs <= ls))
 	{
-	  /* fold the overshoot back in */
-	  ofs = le2 - ofs;
-	  incr *= -1;
+	  if (ofs >= le)
+	    {
+	      /* fold the overshoot back in */
+	      ofs = le2 - ofs;
+	      incr *= -1;
+	    }
+	  else
+	    {
+	      ofs = ls2 - ofs;
+	      incr *= -1;
+	    }
 	}
-      else if (ofs <= 0 || ofs <= ls)
-	{
-	  ofs = ls2 - ofs;
-	  incr *= -1;
-	}
+      cur_resample_incr = incr;
     }
 
 #else /* PRECALC_LOOPS */
@@ -826,21 +1029,23 @@ static resample_t *rs_bidir(Voice *vp, int32 count)
       {
 	RESAMPLATION;
 	ofs += incr;
-	if (ofs >= le)
+	while ((incr > 0 && ofs >= le) || (incr < 0 && ofs <= ls))
 	  {
-	    /* fold the overshoot back in */
-	    ofs = le - (ofs - le);
-	    incr = -incr;
-	  }
-	else if (ofs <= ls)
-	  {
-	    ofs = ls + (ls - ofs);
-	    incr = -incr;
+	    if (ofs >= le)
+	      {
+		ofs = le - (ofs - le);
+		incr = -incr;
+	      }
+	    else
+	      {
+		ofs = ls + (ls - ofs);
+		incr = -incr;
+	      }
 	  }
       }
 #endif /* PRECALC_LOOPS */
   vp->sample_increment = incr;
-  vp->sample_offset = ofs; /* Update offset */
+  vp->sample_offset = (splen_t)ofs; /* Update offset */
   return resample_buffer + resample_buffer_offset;
 }
 
@@ -957,7 +1162,18 @@ static resample_t *rs_vib_plain(int v, int32 *countptr)
   resrc.data_length = vp->sample->data_length;
   /* This has never been tested */
 
-  if (incr < 0) incr = -incr; /* In case we're coming out of a bidir loop */
+  if (incr < 0) { incr = -incr; vp->sample_increment = incr; } /* In case we're coming out of a bidir loop */
+  if (incr == 0) { incr = 1; vp->sample_increment = incr; }
+  cur_resample_mode = RS_MODE_PLAIN;
+  cur_resample_incr = incr;
+
+  if (ofs >= le) {
+      FINALINTERP;
+      vp->timeout = 1;
+      *countptr = 0;
+      vp->sample_offset = ofs;
+      return resample_buffer + resample_buffer_offset;
+  }
 
   while (count--)
     {
@@ -965,6 +1181,8 @@ static resample_t *rs_vib_plain(int v, int32 *countptr)
 	{
 	  cc = vp->vibrato_control_ratio;
 	  incr = update_vibrato(vp, 0);
+	  if (incr <= 0) incr = 1;
+	  cur_resample_incr = incr;
 	}
       RESAMPLATION;
       ofs += incr;
@@ -998,18 +1216,35 @@ static resample_t *rs_vib_loop(Voice *vp, int32 count)
   resample_rec_t resrc;
 #ifdef PRECALC_LOOPS
   int32 i, j;
-  int vibflag=0;
 #endif
 
   resrc.loop_start = ls;
   resrc.loop_end = le;
   resrc.data_length =vp->sample->data_length;
+  ll = (le > ls) ? (le - ls) : 0;
+  if (incr <= 0) { incr = 1; vp->sample_increment = incr; }
+  if (ll == 0) {
+      sample_t s = (resrc.data_length > 0 && ls < resrc.data_length)
+                   ? src[ls >> FRACTION_BITS] : 0;
+      int32 k;
+      for (k = 0; k < count; k++)
+          *dest++ = s;
+      return resample_buffer + resample_buffer_offset;
+  }
+  cur_resample_mode = RS_MODE_LOOP;
+  cur_resample_incr = incr;
 
 #ifdef PRECALC_LOOPS
   while (count)
     {
       /* Hopefully the loop is longer than an increment */
       while(ofs >= le) {ofs -= ll;}
+      if(cc <= 0) {
+		  cc = vp->vibrato_control_ratio;
+		  incr = update_vibrato(vp, 0);
+		  if (incr <= 0) incr = 1;
+		  cur_resample_incr = incr;
+	  }
       /* Precalc how many times to go through the loop, taking
 	 the vibrato control ratio into account this time. */
       i = PRECALC_LOOP_COUNT(ofs, le, incr);
@@ -1018,14 +1253,10 @@ static resample_t *rs_vib_loop(Voice *vp, int32 count)
 	  }
       if(i > cc) {
 		  i = cc;
-		  vibflag = 1;
-	  } else {cc -= i;}
-      count -= i;
-      if(vibflag) {
-		  cc = vp->vibrato_control_ratio;
-		  incr = update_vibrato(vp, 0);
-		  vibflag = 0;
 	  }
+      if(i <= 0) i = 1;
+      cc -= i;
+      count -= i;
       for(j = 0; j < i; j++) {
 		  RESAMPLATION;
 		  ofs += incr;
@@ -1054,14 +1285,10 @@ static resample_t *rs_vib_loop(Voice *vp, int32 count)
 
 static resample_t *rs_vib_bidir(Voice *vp, int32 count)
 {
-#if SAMPLE_LENGTH_BITS == 32
-  int32
-#else
-  splen_t
-#endif
-    ofs = vp->sample_offset,
-    le = vp->sample->loop_end,
-    ls = vp->sample->loop_start;
+  int64
+    ofs = (int64)vp->sample_offset,
+    le = (int64)vp->sample->loop_end,
+    ls = (int64)vp->sample->loop_start;
   resample_t *dest = resample_buffer + resample_buffer_offset;
   sample_t *src = vp->sample->data;
   int cc=vp->vibrato_control_counter;
@@ -1147,9 +1374,20 @@ static resample_t *rs_vib_bidir(Voice *vp, int32 count)
 
 #else /* PRECALC_LOOPS */
 
-  resrc.loop_start = ls;
-  resrc.loop_end = le;
+  resrc.loop_start = (splen_t)ls;
+  resrc.loop_end = (splen_t)le;
   resrc.data_length = vp->sample->data_length;
+  if (incr == 0) { incr = 1; }
+  if (le <= ls) {
+      sample_t s = (resrc.data_length > 0 && ls >= 0 && (splen_t)ls < resrc.data_length)
+                   ? src[ls >> FRACTION_BITS] : 0;
+      int32 k;
+      for (k = 0; k < count; k++)
+          *dest++ = s;
+      return resample_buffer + resample_buffer_offset;
+  }
+  cur_resample_mode = RS_MODE_BIDIR_LOOP;
+  cur_resample_incr = incr;
   /* Play normally until inside the loop region */
 
   if (ofs < ls)
@@ -1160,6 +1398,8 @@ static resample_t *rs_vib_bidir(Voice *vp, int32 count)
 	    {
 	      cc = vp->vibrato_control_ratio;
 	      incr = update_vibrato(vp, 0);
+	      if (incr == 0) incr = 1;
+	      cur_resample_incr = incr;
 	    }
 	  RESAMPLATION;
 	  ofs += incr;
@@ -1177,19 +1417,26 @@ static resample_t *rs_vib_bidir(Voice *vp, int32 count)
 	  {
 	    cc=vp->vibrato_control_ratio;
 	    incr=update_vibrato(vp, (incr < 0));
+	    if (incr == 0) incr = 1;
+	    cur_resample_incr = incr;
 	  }
 	RESAMPLATION;
 	ofs += incr;
-	if (ofs >= le)
+	while ((incr > 0 && ofs >= le) || (incr < 0 && ofs <= ls))
 	  {
-	    /* fold the overshoot back in */
-	    ofs = le - (ofs - le);
-	    incr = -incr;
-	  }
-	else if (ofs <= ls)
-	  {
-	    ofs = ls + (ls - ofs);
-	    incr = -incr;
+	    if (ofs >= le)
+	      {
+		/* fold the overshoot back in */
+		ofs = le - (ofs - le);
+		incr = -incr;
+		cur_resample_incr = incr;
+	      }
+	    else
+	      {
+		ofs = ls + (ls - ofs);
+		incr = -incr;
+		cur_resample_incr = incr;
+	      }
 	  }
       }
 #endif /* PRECALC_LOOPS */
@@ -1197,7 +1444,7 @@ static resample_t *rs_vib_bidir(Voice *vp, int32 count)
   /* Update changed values */
   vp->vibrato_control_counter = cc;
   vp->sample_increment = incr;
-  vp->sample_offset = ofs;
+  vp->sample_offset = (splen_t)ofs;
   return resample_buffer + resample_buffer_offset;
 }
 
@@ -1270,7 +1517,7 @@ static resample_t *porta_resample_voice(int v, int32 *countptr, int mode)
 	resampler(v, &i, mode);
 	resample_buffer_offset += i;
 
-	if(!loop && (i == 0 || vp->status == VOICE_FREE))
+	if(!loop && (i == 0 || vp->status == VOICE_FREE || vp->timeout == 1))
 	    break;
 	cc -= i;
     }
@@ -1313,23 +1560,33 @@ resample_t *resample_voice(int v, int32 *countptr)
     resampler_t saved_resample;
 	int32 i;
 
-    if(vp->sample->sample_rate == play_mode->rate &&
+    if(!(vp->sample->modes & (MODES_LOOPING | MODES_PINGPONG)) &&
+       !vp->vibrato_control_ratio &&
+       !vp->porta_control_ratio &&
+       vp->sample->sample_rate == play_mode->rate &&
        vp->sample->root_freq == get_note_freq(vp->sample, vp->sample->note_to_use) &&
        vp->frequency == vp->orig_frequency)
     {
 	int32 ofs;
+	int32 dl = (int32)(vp->sample->data_length >> FRACTION_BITS);
 
 	/* Pre-resampled data -- just update the offset and check if
 	   we're out of data. */
 	ofs = (int32)(vp->sample_offset >> FRACTION_BITS); /* Kind of silly to use
 						   FRACTION_BITS here... */
-	if(*countptr >= (vp->sample->data_length >> FRACTION_BITS) - ofs)
+	if(ofs >= dl)
+	{
+	    vp->timeout = 1;
+	    *countptr = 0;
+	    return resample_buffer;
+	}
+	if(*countptr >= dl - ofs)
 	{
 	    /* Note finished. Free the voice. */
 	    vp->timeout = 1;
 
 	    /* Let the caller know how much data we had left */
-	    *countptr = (int32)(vp->sample->data_length >> FRACTION_BITS) - ofs;
+	    *countptr = dl - ofs;
 	}
 	else
 	    vp->sample_offset += *countptr << FRACTION_BITS;
@@ -1343,7 +1600,8 @@ resample_t *resample_voice(int v, int32 *countptr)
     mode = vp->sample->modes;
     if((mode & MODES_LOOPING) &&
        ((mode & MODES_ENVELOPE) ||
-	(vp->status & (VOICE_ON | VOICE_SUSTAINED))))
+	(vp->status & (VOICE_ON | VOICE_SUSTAINED))) &&
+       !((mode & MODES_RELEASE) && (vp->status & (VOICE_OFF | VOICE_DIE))))
     {
 	if(mode & MODES_PINGPONG)
 	{
@@ -1354,7 +1612,11 @@ resample_t *resample_voice(int v, int32 *countptr)
 	    mode = 0;	/* loop */
     }
     else
+    {
+	if ((mode & MODES_RELEASE) && (vp->status & (VOICE_OFF | VOICE_DIE)))
+	    vp->cache = NULL;
 	mode = 1;	/* no loop */
+    }
 
     saved_resample = cur_resample;
 #ifndef FIXED_RESAMPLATION
@@ -1398,6 +1660,9 @@ void pre_resample(Sample * sp)
   }
   newlen = (splen_t)(sp->data_length * a);
   count = (newlen >> FRACTION_BITS);
+  if (count <= 1) {
+      return;
+  }
   ofs = incr = (sp->data_length - 1) / (count - 1);
 
   if((double)newlen + incr >= 0x7fffffffL)
@@ -1416,6 +1681,8 @@ void pre_resample(Sample * sp)
   resrc.loop_start = 0;
   resrc.loop_end = sp->data_length;
   resrc.data_length = sp->data_length;
+  cur_resample_mode = RS_MODE_PLAIN;
+  cur_resample_incr = 1;
 
   /* Since we're pre-processing and this doesn't have to be done in
      real-time, we go ahead and do the higher order interpolation. */

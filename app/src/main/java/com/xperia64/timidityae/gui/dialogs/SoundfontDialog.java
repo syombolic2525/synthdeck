@@ -80,6 +80,14 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		LinearLayout mLayout = (LinearLayout) f.inflate(R.layout.sf_list, null);
 		mList = (RecyclerView) mLayout.findViewById(R.id.sfRecycler);
 		mList.setLayoutManager(new LinearLayoutManager(context));
+		final boolean isLand = context.getResources().getConfiguration().orientation
+				== android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+		if (isLand && mList.getLayoutParams() != null) {
+			android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+			int h = Math.max(Math.round(140 * dm.density),
+					Math.min(Math.round(220 * dm.density), Math.round(dm.heightPixels * 0.45f)));
+			mList.getLayoutParams().height = h;
+		}
 		sfAdapter = new SoundfontAdapter(context, sfList, this);
 		mList.setAdapter(sfAdapter);
 		dragHelper = new ItemTouchHelper(new DragCallback());
@@ -106,6 +114,11 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		});
 		dialog = b.create();
 		dialog.show();
+		if (isLand && dialog.getWindow() != null) {
+			android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+			int targetW = Math.min(Math.round(dm.widthPixels * 0.88f), Math.round(600 * dm.density));
+			dialog.getWindow().setLayout(targetW, android.view.WindowManager.LayoutParams.WRAP_CONTENT);
+		}
 		Button theButton = dialog.getButton(DialogInterface.BUTTON_NEUTRAL);
 		theButton.setOnClickListener(new View.OnClickListener() {
 			@Override
@@ -122,7 +135,8 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 	private void showAddChooser() {
 		final String[] items = new String[]{
 				context.getString(R.string.sf_library),
-				context.getString(R.string.sf_browse_files)
+				context.getString(R.string.sf_browse_files),
+				context.getString(R.string.sf_factory_choice)
 		};
 		new AlertDialog.Builder(context)
 				.setTitle(context.getString(R.string.addcon))
@@ -131,13 +145,39 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 					public void onClick(DialogInterface d, int which) {
 						if (which == 0) {
 							pickFromLibrary();
-						} else {
+						} else if (which == 1) {
 							browseFiles();
+						} else {
+							addBuiltIn();
 						}
 					}
 				})
 				.setNegativeButton(android.R.string.cancel, null)
 				.show();
+	}
+
+	private void addBuiltIn() {
+		String path = Globals.getDefaultSoundfontFile(context).getAbsolutePath();
+		if (findEntryIndex(path) >= 0) return;
+		new Thread(() -> {
+			boolean ok = Globals.installDefaultSoundfont(context).isSuccess();
+			activity.runOnUiThread(() -> {
+				if (activity.isFinishing() || activity.isDestroyed() || dialog == null || !dialog.isShowing()) return;
+				if (ok && findEntryIndex(path) < 0) {
+					sfList.add(path);
+					refreshList();
+				} else if (!ok) {
+					Toast.makeText(context, R.string.sett_resf_err, Toast.LENGTH_LONG).show();
+				}
+			});
+		}, "add-built-in-soundfont").start();
+	}
+
+	private void addExternal(String path) {
+		if (sfList.size() == 1 && Globals.getDefaultSoundfontFile(context).getAbsolutePath().equals(sfList.get(0))) {
+			sfList.clear();
+		}
+		sfList.add(path);
 	}
 
 	private void browseFiles() {
@@ -163,26 +203,29 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 	}
 
 	private void showLibraryContents() {
+		final boolean[] scanCancelled = { false };
 		final ProgressDialog pd = new ProgressDialog(context);
 		pd.setTitle(context.getString(R.string.sf_library));
 		pd.setMessage(context.getString(R.string.sf_scanning));
 		pd.setCancelable(true);
 		pd.setIndeterminate(true);
+		pd.setOnCancelListener(d -> scanCancelled[0] = true);
 		pd.show();
 		final Context appContext = context.getApplicationContext();
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
 				final List<SoundfontVault.Entry> entries = SoundfontVault.listLibrary(appContext);
-				if (activity.isFinishing() || activity.isDestroyed()) return;
+				if (scanCancelled[0] || activity.isFinishing() || activity.isDestroyed()) return;
 				activity.runOnUiThread(new Runnable() {
 					@Override
 					public void run() {
-						if (activity.isFinishing() || activity.isDestroyed()) return;
+						if (scanCancelled[0] || activity.isFinishing() || activity.isDestroyed()) return;
 						try {
 							pd.dismiss();
 						} catch (Exception ignored) {
 						}
+						if (dialog != null && !dialog.isShowing()) return;
 						if (entries.isEmpty()) {
 							Toast.makeText(context, context.getString(R.string.sf_library_empty),
 									Toast.LENGTH_LONG).show();
@@ -251,12 +294,17 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 							int idx = findEntryIndex(uri);
 							if (checked[i]) {
 								String lower = entry.name.toLowerCase(Locale.US);
+								if (lower.endsWith(".sfz") || lower.endsWith(".dls")) {
+									Toast.makeText(context, context.getString(R.string.sf_unsupported_format),
+											Toast.LENGTH_LONG).show();
+									continue;
+								}
 								if (lower.endsWith(".sf3") && !isFluid) {
 									warnedSf3 = true;
 									continue;
 								}
 								if (idx < 0) {
-									sfList.add(uri);
+									addExternal(uri);
 								}
 							} else if (idx >= 0) {
 								sfList.remove(idx);
@@ -280,9 +328,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 			return;
 		}
 		String lower = path.toLowerCase(Locale.US);
-		if (lower.endsWith(".sfark") || lower.endsWith(".sfark.exe")) {
-			extractSfArk(path);
-		} else if (lower.endsWith(".sf3")
+		if (lower.endsWith(".sf3")
 				&& !EngineManager.ID_FLUIDSYNTH.equals(EngineManager.active(context).id())) {
 			// SF3 is an SF2 container with Ogg Vorbis samples. Only the
 			// FluidSynth backend decodes it, so refuse it while TiMidity++ is
@@ -302,107 +348,13 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		}
 	}
 
-	private void extractSfArk(final String path) {
-		int dot = path.lastIndexOf('.');
-		final String target = (dot > 0 ? path.substring(0, dot) : path) + ".sf2";
-		String name = path.substring(path.lastIndexOf('/') + 1);
-		AlertDialog.Builder be = new AlertDialog.Builder(context);
-		be.setCancelable(false);
-		be.setTitle(context.getString(R.string.sf_extract_title));
-		be.setMessage(context.getString(R.string.sf_extract_msg, name,
-				target.substring(target.lastIndexOf('/') + 1)));
-		be.setNegativeButton(context.getResources().getString(android.R.string.cancel),
-				new DialogInterface.OnClickListener() {
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-						ignore();
-					}
-				});
-		be.setPositiveButton(context.getResources().getString(android.R.string.ok),
-				new DialogInterface.OnClickListener() {
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-						runSfArkTask(path, target);
-					}
-				});
-		be.show();
-	}
-
-	private void runSfArkTask(final String path, final String target) {
-		AsyncTask<Void, Void, Boolean> task = new AsyncTask<Void, Void, Boolean>() {
-			ProgressDialog pd;
-
-			@Override
-			protected void onPreExecute() {
-				pd = new ProgressDialog(context);
-				pd.setTitle(context.getResources().getString(R.string.extract));
-				pd.setMessage(context.getString(R.string.extract));
-				pd.setCancelable(false);
-				pd.setIndeterminate(true);
-				pd.show();
-			}
-
-			@Override
-			protected Boolean doInBackground(Void... arg0) {
-				try {
-					// Absolute destination: the old code passed a bare file
-					// name, which the native decoder resolved against the
-					// process working directory ("/") and silently failed.
-					return JNIHandler.decompressSFArk(path, target) == 0
-							&& new File(target).exists();
-				} catch (Throwable t) {
-					return false;
-				}
-			}
-
-			@Override
-			protected void onPostExecute(Boolean ok) {
-				if (pd != null && pd.isShowing()) {
-					try {
-						pd.dismiss();
-					} catch (Exception ignored) {
-					}
-				}
-				if (ok != null && ok) {
-					if (tmpList == null) tmpList = new ArrayList<>();
-					tmpList.add(target);
-					askDeleteArchive(path);
-				} else {
-					Toast.makeText(context, context.getString(R.string.sf_extract_error), Toast.LENGTH_SHORT).show();
-					ignore();
-				}
-			}
-		};
-		task.execute((Void[]) null);
-	}
-
-	private void askDeleteArchive(final String path) {
-		AlertDialog.Builder bee = new AlertDialog.Builder(context);
-		bee.setCancelable(false);
-		bee.setTitle(context.getString(R.string.sf_delete_archive_title));
-		bee.setMessage(context.getString(R.string.sf_delete_archive_msg, path.substring(path.lastIndexOf('/') + 1)));
-		bee.setNegativeButton(context.getResources().getString(android.R.string.cancel), null);
-		bee.setPositiveButton(context.getResources().getString(android.R.string.ok),
-				new DialogInterface.OnClickListener() {
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-						try {
-							new File(path).delete();
-						} catch (Exception ignored) {
-						}
-					}
-				});
-		// The 3.0.5 code built this dialog and never showed it (audit G6).
-		bee.show();
-	}
-
 	@Override
 	public void write() {
 		if (tmpList == null) tmpList = new ArrayList<>();
 		ArrayList<String> added = tmpList;
 		tmpList = new ArrayList<>();
 		for (String s : added) {
-			if (s != null && findEntryIndex(s) < 0) sfList.add(s);
+			if (s != null && findEntryIndex(s) < 0) addExternal(s);
 		}
 		refreshList();
 	}
@@ -415,40 +367,18 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 	@Override
 	public void onRowLongPress(final int position) {
 		if (position < 0 || position >= sfList.size()) return;
-		final String[] options = new String[]{
-				context.getString(R.string.sf_rem2),
-				context.getString(R.string.sf_move_up),
-				context.getString(R.string.sf_move_down),
-				context.getString(R.string.sf_toggle)
-		};
+		final String name = SoundfontVault.prettyName(context, sfList.get(position));
 		new AlertDialog.Builder(context)
 				.setIcon(R.drawable.ic_launcher)
-				.setTitle(SoundfontVault.prettyName(context, sfList.get(position)))
-				.setItems(options, new DialogInterface.OnClickListener() {
+				.setTitle(R.string.sf_rem)
+				.setMessage(context.getString(R.string.sf_com, name))
+				.setPositiveButton(R.string.sf_rem2, new DialogInterface.OnClickListener() {
 					@Override
 					public void onClick(DialogInterface d, int which) {
-						switch (which) {
-							case 0:
-								sfList.remove(position);
-								break;
-							case 1:
-								if (position > 0) {
-									String item = sfList.remove(position);
-									sfList.add(position - 1, item);
-								}
-								break;
-							case 2:
-								if (position < sfList.size() - 1) {
-									String item = sfList.remove(position);
-									sfList.add(position + 1, item);
-								}
-								break;
-							case 3:
-								String cur = sfList.get(position);
-								sfList.set(position, cur.startsWith("#") ? cur.substring(1) : "#" + cur);
-								break;
+						if (position >= 0 && position < sfList.size()) {
+							sfList.remove(position);
+							refreshList();
 						}
-						refreshList();
 					}
 				})
 				.setNegativeButton(android.R.string.cancel, null)
@@ -461,7 +391,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 	}
 
 	@Override
-	public void onGripLongPress(SoundfontAdapter.VH holder) {
+	public void onGripTouch(SoundfontAdapter.VH holder) {
 		if (dragHelper != null) dragHelper.startDrag(holder);
 	}
 
@@ -472,8 +402,8 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 
 		@Override
 		public boolean isLongPressDragEnabled() {
-			// Only the grip starts a drag; a long press on the row must still
-			// open the entry menu.
+			// Only the right-side grip starts a drag; long pressing the row opens the
+			// Delete / Enable-Disable menu.
 			return false;
 		}
 
@@ -500,14 +430,20 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		@Override
 		public void onSelectedChanged(RecyclerView.ViewHolder viewHolder, int actionState) {
 			super.onSelectedChanged(viewHolder, actionState);
-			if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null)
-				viewHolder.itemView.setAlpha(0.85f);
+			if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null) {
+				viewHolder.itemView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+				viewHolder.itemView.setAlpha(0.88f);
+				viewHolder.itemView.setScaleX(1.02f);
+				viewHolder.itemView.setScaleY(1.02f);
+			}
 		}
 
 		@Override
 		public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder viewHolder) {
 			super.clearView(rv, viewHolder);
 			viewHolder.itemView.setAlpha(1f);
+			viewHolder.itemView.setScaleX(1f);
+			viewHolder.itemView.setScaleY(1f);
 		}
 	}
 

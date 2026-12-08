@@ -76,6 +76,7 @@ typedef struct {
 	int32 icycle;	/* proportional to (SINE_CYCLE_LENGTH / cycle) */
 	int type;	/* current content of its buffer */
 	double freq;	/* in Hz */
+	double last_phase;
 } lfo;
 
 enum {
@@ -108,7 +109,7 @@ typedef struct {
 
 /*! Moog VCF (resonant IIR state variable filter with distortion) */
 typedef struct {
-	int16 freq, last_freq;	/* in Hz */
+	int32 freq, last_freq;	/* in Hz */
 	double res_dB, last_res_dB; /* in dB */
 	double dist, last_dist, f, q, p, d, b0, b1, b2, b3, b4;
 } filter_moog_dist;
@@ -384,6 +385,7 @@ typedef struct {
 	comb combL[numcombs], combR[numcombs];
 	allpass allpassL[numallpasses], allpassR[numallpasses];
 	int32 wet1i, wet2i;
+	int32 return_gain_q16;
 	int8 alloc_flag;
 } InfoFreeverb;
 
