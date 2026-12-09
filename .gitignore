@@ -18,9 +18,6 @@ libs/*/*.so
 keystore.properties
 Thumbs.db
 local.properties
-gradlew
-gradlew.bat
-gradle/
 captures/
 release/
 .cxx/

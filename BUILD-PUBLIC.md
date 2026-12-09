@@ -5,10 +5,10 @@
 ## ビルド
 
 - JDK 17以上（検証環境はJDK 21）、Gradle 8.14.3、Android SDK Platform 36、Build Tools 36.0.0、NDK 29.0.14033849を用意する。ANDROID_HOMEとJAVA_HOMEを設定する。初回のGradle/Maven依存取得にはネット接続が必要。
-- 展開したディレクトリをカレントにして次を実行する（公開版は `-PpublicRelease=true` を付与）。
+- 展開したディレクトリをカレントにして次を実行する（公開版は `-PpublicRelease=true` を付与。APK の生成のみなら `:app:assembleRelease` 単体で実行でき、ユニットテスト確認を含める場合のみ `:app:testReleaseUnitTest` を追加する）。
 
 ```sh
-gradle -PpublicRelease=true "-Pabis=arm64-v8a,x86_64" :app:assembleRelease :app:testReleaseUnitTest
+./gradlew -PpublicRelease=true -Pabis=arm64-v8a :app:assembleRelease
 ```
 
 署名前の成果物は `app/build/outputs/apk/release/app-release-unsigned.apk`。正式鍵は含まない。ローカルのAndroidテストには `-PrcInstrumented=true :app:assembleReleaseAndroidTest` を使用し、その場合に限り検証用の開発鍵を使う。配布する2つのAPKは、同じunsigned成果物を保存し、そのコピーに開発用の署名を加えたもの。
