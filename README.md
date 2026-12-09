@@ -43,7 +43,7 @@ An unofficial fork based on [TiMidity AE](https://github.com/xperia64/timidity-a
 
 ## Download & Install / 入手方法
 
-- **GitHub Releases / Obtainium / IzzyOnDroid:** Download the latest signed APK from [GitHub Releases](https://github.com/syombolic2525/synthdeck/releases) (`arm64-v8a` for modern 64-bit devices, `armeabi-v7a` for 32-bit devices).
+- **GitHub Releases / Obtainium:** Download the latest signed APK from [GitHub Releases](https://github.com/syombolic2525/synthdeck/releases) (`arm64-v8a` for modern 64-bit devices, `armeabi-v7a` for 32-bit devices), or track updates directly in Obtainium using this repository URL.
 - **Default Built-in SoundFont:** Bundles unmodified `TimGM6mb.sf2` (GPLv2) so you can play immediately, then point SynthDeck to any `.sf2`, `.sf3`, or TiMidity `.cfg` folder on your device.
 
 ---
