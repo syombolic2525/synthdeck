@@ -59,7 +59,7 @@ public final class TextDecoder {
 
 	public static String decode(byte[] data, int offset, int length) {
 		if (data == null || length <= 0) return "";
-		if (offset < 0 || offset + length > data.length) return "";
+		if (offset < 0 || offset > data.length - length) return "";
 		String mode = overrideMode;
 		if (mode != null && !"AUTO".equals(mode)) {
 			try {
@@ -81,7 +81,7 @@ public final class TextDecoder {
 	 */
 	public static String decodeAuto(byte[] data, int offset, int length) {
 		if (data == null || length <= 0) return "";
-		if (offset < 0 || offset + length > data.length) return "";
+		if (offset < 0 || offset > data.length - length) return "";
 		return detectAndDecode(data, offset, length).text;
 	}
 

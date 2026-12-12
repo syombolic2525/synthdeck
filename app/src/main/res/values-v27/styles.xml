@@ -1,0 +1,5 @@
+<resources>
+    <style name="ThemeOverlay.TimidityAE.LightNavigationBar" parent="">
+        <item name="android:windowLightNavigationBar">@bool/window_light_bars</item>
+    </style>
+</resources>

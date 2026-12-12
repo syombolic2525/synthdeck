@@ -1120,6 +1120,7 @@ static int read_rcp_track(struct timidity_file *tf, int trackno, int gfmt)
 		    goto break_same_measure;
 		}
 
+		int hop = 0;
 		nextflag = 0;
 
 	      next_same_measure:
@@ -1186,7 +1187,14 @@ static int read_rcp_track(struct timidity_file *tf, int trackno, int gfmt)
 			tf_getc(tf); /* st1 */
 			tf_getc(tf); /* st2 */
 			a = gt1 = tf_getc(tf);
+			gt2 = tf_getc(tf);
 			gate = gt1 + (gt2 << 8);
+		    }
+		    if(++hop > 64)
+		    {
+			ctl->cmsg(CMSG_WARNING, VERB_NOISY,
+				  "RCP Too many same measure jumps (ch=%d)", ch);
+			break;
 		    }
 		    goto next_same_measure;
 		}

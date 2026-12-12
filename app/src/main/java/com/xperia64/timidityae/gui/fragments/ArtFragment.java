@@ -49,8 +49,8 @@ public class ArtFragment extends Fragment {
 			a.runOnUiThread(new Runnable() {
 				@Override
 				public void run() {
-					if (mImg == null) return;
-					if (art != null) {
+					if (!isAdded() || mImg == null) return;
+					if (art != null && !art.isRecycled()) {
 						mImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
 						mImg.setImageBitmap(art);
 					} else {
@@ -70,7 +70,7 @@ public class ArtFragment extends Fragment {
 		int rate = JNIHandler.getRate();
 		if (rate <= 0) rate = SettingsStorage.audioRate;
 		String khz = (rate % 1000 == 0) ? (rate / 1000) + "kHz" : String.format(java.util.Locale.US, "%.1fkHz", rate / 1000.0);
-		badge.setText(engineName + "  ·  " + khz);
+		badge.setText(getString(R.string.info_separator_format, engineName, khz));
 		badge.setVisibility(View.VISIBLE);
 	}
 

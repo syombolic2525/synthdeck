@@ -52,8 +52,9 @@ final class AudioClockSmoother {
         if (sampleRate <= 0) {
             return initialized ? smoothFrame : rawAudibleFrame;
         }
-        // Hold cleanly during startup pre-roll (e.g. Bluetooth latency lead-in before frame 0 is audible).
-        if (rawAudibleFrame <= 0L) {
+        double hardSnapFrames = sampleRate * HARD_SNAP_SEC;
+        // Hold cleanly during startup pre-roll, without snapping backward on transient 0 mid-playback.
+        if (rawAudibleFrame <= 0L && (!initialized || lastRawFrame <= 0L)) {
             smoothFrame = rawAudibleFrame;
             lastRawFrame = rawAudibleFrame;
             lastNs = nowNs;
@@ -69,12 +70,10 @@ final class AudioClockSmoother {
             initialized = true;
             return smoothFrame;
         }
-
-        double hardSnapFrames = sampleRate * HARD_SNAP_SEC;
         if (!playing) {
             lastNs = nowNs;
             filteredError = 0.0;
-            if (Math.abs(rawAudibleFrame - smoothFrame) > hardSnapFrames) {
+            if (rawAudibleFrame > 0L && Math.abs(rawAudibleFrame - smoothFrame) > hardSnapFrames) {
                 smoothFrame = rawAudibleFrame;
                 lastRawFrame = rawAudibleFrame;
             } else if (rawAudibleFrame > lastRawFrame) {
@@ -86,8 +85,8 @@ final class AudioClockSmoother {
         long dtNs = Math.max(0L, nowNs - lastNs);
         lastNs = nowNs;
 
-        // Genuine backward seek (> 500 ms).
-        if (rawAudibleFrame < lastRawFrame - hardSnapFrames) {
+        // Genuine backward seek (> 500 ms), ignoring transient 0 mid-playback.
+        if (rawAudibleFrame > 0L && rawAudibleFrame < lastRawFrame - hardSnapFrames) {
             smoothFrame = rawAudibleFrame;
             lastRawFrame = rawAudibleFrame;
             filteredError = 0.0;
@@ -135,6 +134,7 @@ final class AudioClockSmoother {
         double cap = Math.min(maxExtrapolate, maxAvailable);
         if (next > cap) {
             next = Math.max(smoothFrame, cap);
+            filteredError = 0.0;
         }
 
         smoothFrame = Math.max(smoothFrame, next);

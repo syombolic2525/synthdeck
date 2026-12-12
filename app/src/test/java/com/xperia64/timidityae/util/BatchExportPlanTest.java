@@ -14,6 +14,15 @@ import java.util.List;
  * both rules are visible to the user, so they are pinned here.
  */
 public class BatchExportPlanTest {
+	@Test
+	public void longUnicodeNamesRemainValidAfterDeduplication() {
+		String name = new String(new char[119]).replace('\0', 'a') + "🎵.mid";
+		String wide = new String(new char[119]).replace('\0', '夜') + ".mid";
+		for (String wav : BatchExportPlan.wavNamesFor(java.util.Arrays.asList(name, wide, wide))) {
+			assertTrue(java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(wav));
+			assertTrue(wav.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 255);
+		}
+	}
 
 	@Test
 	public void acceptsEverythingTimidityCanRender() {

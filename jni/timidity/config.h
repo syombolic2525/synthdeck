@@ -56,7 +56,9 @@
 #define HAVE_FLOOR 1
 
 /* Define to 1 if you have the `fork' function. */
+#ifndef __ANDROID_API__
 #define HAVE_FORK 1
+#endif
 
 /* Define to 1 if you have the `getcwd' function. */
 #define HAVE_GETCWD 1
@@ -182,7 +184,9 @@
 #define HAVE_OPEN_MEMSTREAM 1
 
 /* Define to 1 if you have the `popen' function. */
+#ifndef __ANDROID_API__
 #define HAVE_POPEN 1
+#endif
 
 /* Define to 1 if you have the `pow' function. */
 #define HAVE_POW 1
@@ -258,7 +262,9 @@
 #define HAVE_STRNCASECMP 1
 
 /* Define to 1 if you have the <stropts.h> header file. */
+#ifndef __ANDROID_API__
 #define HAVE_STROPTS_H 1
+#endif
 
 /* Define to 1 if you have the `strrchr' function. */
 #define HAVE_STRRCHR 1
@@ -332,22 +338,30 @@
 #define HAVE_USLEEP 1
 
 /* Define to 1 if you have the `vfork' function. */
+#ifndef __ANDROID_API__
 #define HAVE_VFORK 1
+#endif
 
 /* Define to 1 if you have the <vfork.h> header file. */
+#ifndef __ANDROID_API__
 #define HAVE_VFORK_H 1
+#endif
 
 /* Define to 1 if you have the `vprintf' function. */
-//#undef HAVE_VPRINTF
+#define HAVE_VPRINTF 1
 
 /* Define to 1 if you have the `vsnprintf' function. */
-//#undef HAVE_VSNPRINTF
+#define HAVE_VSNPRINTF 1
 
 /* Define to 1 if `fork' works. */
+#ifndef __ANDROID_API__
 #define HAVE_WORKING_FORK 1
+#endif
 
 /* Define to 1 if `vfork' works. */
+#ifndef __ANDROID_API__
 #define HAVE_WORKING_VFORK 1
+#endif
 
 /* Define to 1 if you have the <X11/extensions/XShm.h> header file. */
 //#undef HAVE_X11_EXTENSIONS_XSHM_H

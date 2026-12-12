@@ -262,7 +262,8 @@ void wrd_midi_event(int cmd, int arg)
 	return;
     }
 
-    wrd_args[wrd_argc++] = arg;
+    if(wrd_argc < WRD_MAXPARAM)
+	wrd_args[wrd_argc++] = arg;
     if(cmd != WRD_ARG)
     {
 	wrdt->apply(cmd, wrd_argc, wrd_args);

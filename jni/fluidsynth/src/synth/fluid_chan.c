@@ -264,7 +264,15 @@ fluid_channel_set_preset(fluid_channel_t *chan, fluid_preset_t *preset)
         sfont->refcount++;
     }
 
-    fluid_preset_notify(preset, FLUID_PRESET_SELECTED, chan->channum);
+    if(fluid_preset_notify(preset, FLUID_PRESET_SELECTED, chan->channum) != FLUID_OK)
+    {
+        chan->preset = NULL;
+        if(preset && preset->sfont)
+        {
+            preset->sfont->refcount--;
+        }
+        return FLUID_FAILED;
+    }
 
     return FLUID_OK;
 }
@@ -351,10 +359,16 @@ fluid_channel_set_bank_msb(fluid_channel_t *chan, int bankmsb)
         /* XG bank, do drum-channel auto-switch */
         /* The number "120" was based on several keyboards having drums at 120 - 127,
            reference: https://lists.nongnu.org/archive/html/fluid-dev/2011-02/msg00003.html */
+        int was_drum = (chan->channel_type == CHANNEL_TYPE_DRUM);
         chan->channel_type = (120 == bankmsb || 126 == bankmsb || 127 == bankmsb) ? CHANNEL_TYPE_DRUM : CHANNEL_TYPE_MELODIC;
         if(chan->channel_type == CHANNEL_TYPE_MELODIC)
         {
-            // bankMSB is ignored for meldodic channels
+            if(was_drum)
+            {
+                // Clear drum bank 128 when switching back to melodic channel
+                chan->sfont_bank_prog = (oldval & ~BANK_MASKVAL);
+            }
+            // bankMSB is ignored for melodic channels
             return;
         }
 
@@ -585,6 +599,7 @@ fluid_channel_remove_monolist(fluid_channel_t *chan, int i, int *i_prev)
     if(i < 0 || i >= FLUID_CHANNEL_SIZE_MONOLIST || !chan->n_notes)
     {
         * i_prev =  FLUID_FAILED;
+        return;
     }
 
     /* The element is about to be removed and inserted between i_last and next */

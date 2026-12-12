@@ -325,6 +325,7 @@ static void set_rx(int, int32, int);
 static void init_rx_drum(struct DrumParts *);
 static void set_rx_drum(struct DrumParts *, int32, int);
 static int32 get_rx_drum(struct DrumParts *, int32);
+static void reset_gs_xg_effects_on_seek(void);
 
 #define IS_SYSEX_EVENT_TYPE(event) ((event)->type == ME_NONE || (event)->type >= ME_RANDOM_PAN || (event)->b == SYSEX_TAG)
 
@@ -473,6 +474,12 @@ static void reset_voices(void)
     int i;
     for(i = 0; i < max_voices; i++)
     {
+#ifdef ENABLE_PAN_DELAY
+	if (voice[i].pan_delay_buf != NULL) {
+	    free(voice[i].pan_delay_buf);
+	    voice[i].pan_delay_buf = NULL;
+	}
+#endif
 	voice[i].status = VOICE_FREE;
 	voice[i].temper_instant = 0;
 	voice[i].chorus_link = i;
@@ -727,11 +734,8 @@ void reset_midi(int playing)
 			if (channel[i].forced_instrument) {
 				int kit = channel[i].program & 0x7f;
 				channel[i].bank = kit;
-				channel[i].altassign = (drumset[kit] != NULL && drumset[kit]->alt != NULL)
-						? drumset[kit]->alt : drumset[0]->alt;
 			} else {
 				channel[i].bank = 0;
-				channel[i].altassign = drumset[0]->alt;
 			}
 		} else {
 			int defBank = (special_tonebank >= 0) ? special_tonebank : default_tonebank;
@@ -869,16 +873,17 @@ void recompute_freq(int v)
 			+ get_midi_controller_pitch(&(channel[ch].cc1))
 			+ get_midi_controller_pitch(&(channel[ch].cc2));
 	}
+	int32 voice_pitch_mod = 0;
 	if (opt_modulation_envelope) {
 		if (voice[v].sample->tremolo_to_pitch) {
-			tuning += lookup_triangular(voice[v].tremolo_phase >> RATE_SHIFT)
-					* (voice[v].sample->tremolo_to_pitch << 13) / 100.0 + 0.5;
-			channel[ch].pitchfactor = 0;
+			double delta = lookup_triangular(voice[v].tremolo_phase >> RATE_SHIFT)
+					* (voice[v].sample->tremolo_to_pitch << 13) / 100.0;
+			voice_pitch_mod += (int32)(delta >= 0.0 ? delta + 0.5 : delta - 0.5);
 		}
 		if (voice[v].sample->modenv_to_pitch) {
-			tuning += voice[v].last_modenv_volume
-					* (voice[v].sample->modenv_to_pitch << 13) / 100.0 + 0.5;
-			channel[ch].pitchfactor = 0;
+			double delta = voice[v].last_modenv_volume
+					* (voice[v].sample->modenv_to_pitch << 13) / 100.0;
+			voice_pitch_mod += (int32)(delta >= 0.0 ? delta + 0.5 : delta - 0.5);
 		}
 	}
 	/* GS/XG - Scale Tuning */
@@ -932,30 +937,43 @@ void recompute_freq(int v)
 		voice[v].orig_frequency = f;
 	}
 	if (! voice[v].porta_control_ratio) {
-		if (tuning == 0 && pb == 0x2000)
+		if (tuning == 0 && voice_pitch_mod == 0 && pb == 0x2000)
 			voice[v].frequency = voice[v].orig_frequency;
 		else {
+			double pf;
 			pb -= 0x2000;
-			if (! channel[ch].pitchfactor) {
-				/* Damn.  Somebody bent the pitch. */
-				tmp = pb * channel[ch].rpnmap[RPN_ADDR_0000] + tuning;
+			if (voice_pitch_mod != 0) {
+				tmp = pb * channel[ch].rpnmap[RPN_ADDR_0000] + tuning + voice_pitch_mod;
 				if (tmp >= 0)
-					channel[ch].pitchfactor = bend_fine[tmp >> 5 & 0xff]
+					pf = bend_fine[tmp >> 5 & 0xff]
 							* bend_coarse[tmp >> 13 & 0x7f];
 				else
-					channel[ch].pitchfactor = 1.0 /
+					pf = 1.0 /
 							(bend_fine[-tmp >> 5 & 0xff]
 							* bend_coarse[-tmp >> 13 & 0x7f]);
+			} else {
+				if (! channel[ch].pitchfactor) {
+					/* Damn.  Somebody bent the pitch. */
+					tmp = pb * channel[ch].rpnmap[RPN_ADDR_0000] + tuning;
+					if (tmp >= 0)
+						channel[ch].pitchfactor = bend_fine[tmp >> 5 & 0xff]
+								* bend_coarse[tmp >> 13 & 0x7f];
+					else
+						channel[ch].pitchfactor = 1.0 /
+								(bend_fine[-tmp >> 5 & 0xff]
+								* bend_coarse[-tmp >> 13 & 0x7f]);
+				}
+				pf = channel[ch].pitchfactor;
 			}
 			voice[v].frequency =
-					voice[v].orig_frequency * channel[ch].pitchfactor;
+					voice[v].orig_frequency * pf;
 			if (voice[v].frequency != voice[v].orig_frequency)
 				voice[v].cache = NULL;
 		}
 	} else {	/* Portamento */
 		pb -= 0x2000;
 		tmp = pb * channel[ch].rpnmap[RPN_ADDR_0000]
-				+ (voice[v].porta_pb << 5) + tuning;
+				+ (voice[v].porta_pb << 5) + tuning + voice_pitch_mod;
 		if (tmp >= 0)
 			pf = bend_fine[tmp >> 5 & 0xff]
 					* bend_coarse[tmp >> 13 & 0x7f];
@@ -987,6 +1005,7 @@ static int32 calc_velocity(int32 ch,int32 vel)
 {
 	int32 velocity;
 	velocity = channel[ch].velocity_sense_depth * vel / 64 + (channel[ch].velocity_sense_offset - 64) * 2;
+	if(velocity < 0) {velocity = 0;}
 	if(velocity > 127) {velocity = 127;}
 	return velocity;
 }
@@ -1295,6 +1314,7 @@ void recompute_voice_filter(int v)
 
 	if(fc->type == 1) {	/* Chamberlin filter (2x/3x oversampled in filter.c above sr/6) */
 		if(fc->reso_dB > CHAMBERLIN_RESONANCE_MAX) {fc->reso_dB = CHAMBERLIN_RESONANCE_MAX;}
+		fc->gain = pow(10.0, -fc->reso_dB / 2.0 / 20.0);
 	} else if(fc->type == 2) {	/* Moog VCF */
 		if(fc->reso_dB > fc->orig_reso_dB / 2) {
 			fc->gain = pow(10.0, (fc->reso_dB - fc->orig_reso_dB / 2) / 20.0);
@@ -1393,12 +1413,15 @@ void recompute_bank_parameter(int ch, int note)
 		drum = channel[ch].drums[note];
 		if (drum->reverb_level == -1 && bank->tone[nprog].reverb_send != -1) {
 			drum->reverb_level = bank->tone[nprog].reverb_send;
+			channel[ch].drum_effect_flag = 0;
 		}
 		if (drum->chorus_level == -1 && bank->tone[nprog].chorus_send != -1) {
 			drum->chorus_level = bank->tone[nprog].chorus_send;
+			channel[ch].drum_effect_flag = 0;
 		}
 		if (drum->delay_level == -1 && bank->tone[nprog].delay_send != -1) {
 			drum->delay_level = bank->tone[nprog].delay_send;
+			channel[ch].drum_effect_flag = 0;
 		}
 	} else {
 		nprog = channel[ch].program;
@@ -1717,7 +1740,7 @@ static int reduce_voice(void)
     for(j = 0; j < i; j++)
     {
 	if(voice[j].status & VOICE_FREE ||
-	   (voice[j].sample->note_to_use && ISDRUMCHANNEL(voice[j].channel)))
+	   (voice[j].sample && voice[j].sample->note_to_use && ISDRUMCHANNEL(voice[j].channel)))
 	    continue;
 	
 	if(voice[j].status & ~(VOICE_ON | VOICE_DIE | VOICE_SUSTAINED))
@@ -2112,7 +2135,7 @@ void midi_ext_inst_override(int ch, int kind, const char *path, int is_drum,
 				kill_note(v);
 		}
 	}
-	if (kind <= 0 || path == NULL || path[0] == '\0') return;
+	if (kind <= 0 || path == NULL || path[0] == '\0') { channel[ch].forced_instrument = 0; return; }
 	ov = &ch_override[ch];
 	ov->single.kind = kind;
 	strncpy(ov->single.path, path, sizeof(ov->single.path) - 1);
@@ -2126,6 +2149,7 @@ void midi_ext_inst_override(int ch, int kind, const char *path, int is_drum,
 	ov->is_drum = is_drum ? 1 : 0;
 	if (!ov->is_drum) {
 		Instrument *ip = load_ext_slot_inst(&ov->single, 0, -1);
+		if (ip == NULL) channel[ch].forced_instrument = 0;
 		if (ip == NULL) {
 			memset(ov, 0, sizeof(*ov));
 			return;
@@ -2145,7 +2169,16 @@ void midi_ext_drum_override(int ch, int count, const int *keys, const int *kinds
 	int i;
 	if (ch < 0 || ch >= MAX_CHANNELS) return;
 	clear_channel_ext_override(ch);
-	if (count <= 0 || keys == NULL || kinds == NULL || paths == NULL) return;
+	if (count <= 0 || keys == NULL || kinds == NULL || paths == NULL) {
+		if (voice != NULL) {
+			for (i = 0; i < upper_voices; i++) {
+				if (voice[i].status != VOICE_FREE && voice[i].channel == ch)
+					kill_note(i);
+			}
+		}
+		channel[ch].forced_instrument = 0;
+		return;
+	}
 	ov = &ch_override[ch];
 	ov->drum_slots = (ChannelExtSlot *)safe_malloc(128 * sizeof(ChannelExtSlot));
 	memset(ov->drum_slots, 0, 128 * sizeof(ChannelExtSlot));
@@ -2188,6 +2221,33 @@ static int find_samples(MidiEvent *e, int *vlist)
 		return select_play_sample(s->sample, s->samples, &note, vlist, e);
 	}
 	bank = channel[ch].bank;
+	if (!prescanning_flag && ch_override[ch].active) {
+		ChannelInstOverride *ov = &ch_override[ch];
+		if (ov->is_drum) {
+			note = e->a & 0x7f;
+			if (!ov->drum_tried[note]) {
+				ov->drum_tried[note] = 1;
+				if (ov->active == 3 && ov->drum_slots != NULL) {
+					ov->drum_inst[note] = load_ext_slot_inst(&ov->drum_slots[note], 1, note);
+				} else {
+					ov->drum_inst[note] = load_ext_slot_inst(&ov->single, 1, note);
+				}
+			}
+			if (ov->drum_inst[note] != NULL) {
+				ip = ov->drum_inst[note];
+				used_ext_override = 1;
+				if (ip->sample->note_to_use)
+					note = ip->sample->note_to_use;
+			}
+		} else if (ov->mel_inst != NULL) {
+			ip = ov->mel_inst;
+			used_ext_override = 1;
+			note = ((ip->sample->note_to_use) ? ip->sample->note_to_use : e->a)
+					+ channel[ch].key_shift + note_key_offset;
+			note = (note < 0) ? 0 : ((note > 127) ? 127 : note);
+		}
+	}
+	if (!used_ext_override) {
 	if (ISDRUMCHANNEL(ch)) {
 		note = e->a & 0x7f;
 		if (!prescanning_flag && ch_override[ch].active && ch_override[ch].is_drum) {
@@ -2227,6 +2287,7 @@ static int find_samples(MidiEvent *e, int *vlist)
 		note = ((ip->sample->note_to_use) ? ip->sample->note_to_use : e->a)
 				+ channel[ch].key_shift + note_key_offset;
 		note = (note < 0) ? 0 : ((note > 127) ? 127 : note);
+	}
 	}
 	nv = select_play_sample(ip->sample, ip->samples, &note, vlist, e);
 	/* Replace the sample if the sample is cached. */
@@ -2467,13 +2528,22 @@ static int find_voice(MidiEvent *e)
 	int ch = e->channel;
 	int note = MIDI_EVENT_NOTE(e);
 	int status_check, mono_check;
-	AlternateAssign *altassign;
+	AlternateAssign *altassign = NULL;
 	int i, lowest = -1;
 	
 	status_check = (opt_overlap_voice_allow)
 			? (VOICE_OFF | VOICE_SUSTAINED) : 0xff;
 	mono_check = channel[ch].mono;
-	altassign = find_altassign(channel[ch].altassign, note);
+	/* GS user drum groups can be rebuilt between songs. Borrow from the
+	 * current kit only while processing a drum note. */
+	if (ISDRUMCHANNEL(ch)) {
+		int kit = channel[ch].bank;
+		ToneBank *bank = (unsigned)kit < 128 ? drumset[kit] : NULL;
+		if (bank == NULL || bank->alt == NULL)
+			bank = drumset[0];
+		if (bank != NULL)
+			altassign = find_altassign(bank->alt, note);
+	}
 	for (i = 0; i < upper_voices; i++)
 		if (voice[i].status == VOICE_FREE) {
 			lowest = i;	/* lower volume */
@@ -2719,8 +2789,13 @@ static void start_note(MidiEvent *e, int i, int vid, int cnt)
     {
 	  voice[i].modenv_stage = EG_GUS_ATTACK;
       voice[i].modenv_volume = 0;
-      recompute_modulation_envelope(i);
-	  apply_modulation_envelope(i);
+      if (voice[i].modenv_delay > 0) {
+        voice[i].modenv_increment = 0;
+        voice[i].last_modenv_volume = 0.0;
+      } else {
+        recompute_modulation_envelope(i);
+	    apply_modulation_envelope(i);
+      }
     }
   else
     {
@@ -3326,6 +3401,8 @@ static void note_off(MidiEvent *e)
 	  if(sustain)
 	  {
 	      voice[i].status = VOICE_SUSTAINED;
+	      if (voice[i].modenv_stage == EG_GUS_RELEASE1)
+		  recompute_modulation_envelope(i);
 	      ctl_note_event(i);
 	  }
 	  else
@@ -3348,6 +3425,8 @@ static void all_notes_off(int c)
 	if (channel[c].sustain)
 	  {
 	    voice[i].status=VOICE_SUSTAINED;
+	    if (voice[i].modenv_stage == EG_GUS_RELEASE1)
+		recompute_modulation_envelope(i);
 	    ctl_note_event(i);
 	  }
 	else
@@ -3657,15 +3736,21 @@ static void make_drum_effect(int ch)
 			}
 		}
 
+		if (num == 0) {
+			channel[ch].drum_effect = NULL;
+			channel[ch].drum_effect_num = 0;
+			channel[ch].drum_effect_flag = 1;
+			return;
+		}
 		channel[ch].drum_effect = (struct DrumPartEffect *)safe_malloc(sizeof(struct DrumPartEffect) * num);
 
 		for(i = 0; i < num; i++) {
 			de = &(channel[ch].drum_effect[i]);
 			de->note = note = note_table[i];
 			drum = channel[ch].drums[note];
-			de->reverb_send = (int32)drum->reverb_level * (int32)get_reverb_level(ch) / 127;
-			de->chorus_send = (int32)drum->chorus_level * (int32)channel[ch].chorus_level / 127;
-			de->delay_send = (int32)drum->delay_level * (int32)channel[ch].delay_level / 127;
+			de->reverb_send = (int32)(drum->reverb_level >= 0 ? drum->reverb_level : 127) * (int32)get_reverb_level(ch) / 127;
+			de->chorus_send = (int32)(drum->chorus_level >= 0 ? drum->chorus_level : 127) * (int32)channel[ch].chorus_level / 127;
+			de->delay_send = (int32)(drum->delay_level >= 0 ? drum->delay_level : 127) * (int32)channel[ch].delay_level / 127;
 			de->buf = (int32 *)safe_malloc(AUDIO_BUFFER_SIZE * 8);
 			memset(de->buf, 0, AUDIO_BUFFER_SIZE * 8);
 		}
@@ -3719,14 +3804,11 @@ void midi_program_change(int ch, int prog)
 		if (dr) {
 			channel[raw_ch].bank = restore_prog;
 			channel[raw_ch].program = restore_prog;
-			channel[raw_ch].altassign = (drumset[restore_prog] != NULL && drumset[restore_prog]->alt != NULL)
-					? drumset[restore_prog]->alt : drumset[0]->alt;
 			ctl_mode_event(CTLE_DRUMPART, 1, raw_ch, 1);
 		} else {
 			channel[raw_ch].bank = channel[raw_ch].orig_bank;
 			channel[raw_ch].program = (default_program[raw_ch] == SPECIAL_PROGRAM)
 					? SPECIAL_PROGRAM : restore_prog;
-			channel[raw_ch].altassign = NULL;
 			ctl_mode_event(CTLE_DRUMPART, 1, raw_ch, 0);
 		}
 		ctl_prog_event(raw_ch);
@@ -3745,13 +3827,10 @@ void midi_program_change(int ch, int prog)
 		if (dr) {
 			channel[raw_ch].bank = prog;
 			channel[raw_ch].program = prog;
-			channel[raw_ch].altassign = (drumset[prog] != NULL && drumset[prog]->alt != NULL)
-					? drumset[prog]->alt : drumset[0]->alt;
 			ctl_mode_event(CTLE_DRUMPART, 1, raw_ch, 1);
 		} else {
 			channel[raw_ch].bank = (special_tonebank >= 0) ? special_tonebank : 0;
 			channel[raw_ch].program = prog;
-			channel[raw_ch].altassign = NULL;
 			ctl_mode_event(CTLE_DRUMPART, 1, raw_ch, 0);
 		}
 		ctl_prog_event(raw_ch);
@@ -3880,17 +3959,12 @@ void midi_program_change(int ch, int prog)
 	if (dr) {
 		channel[ch].bank = prog;	/* newbank is ignored */
 		channel[ch].program = prog;
-		if (drumset[prog] == NULL || drumset[prog]->alt == NULL)
-			channel[ch].altassign = drumset[0]->alt;
-		else
-			channel[ch].altassign = drumset[prog]->alt;
 		ctl_mode_event(CTLE_DRUMPART, 1, ch, 1);
 	} else {
 		channel[ch].bank = (special_tonebank >= 0)
 				? special_tonebank : newbank;
 		channel[ch].program = (default_program[ch] == SPECIAL_PROGRAM)
 				? SPECIAL_PROGRAM : prog;
-		channel[ch].altassign = NULL;
 		ctl_mode_event(CTLE_DRUMPART, 1, ch, 0);
 		if (opt_realtime_playing && (play_mode->flag & PF_PCM_STREAM)) {
 			b = channel[ch].bank, p = prog;
@@ -5467,20 +5541,24 @@ static void process_sysex_event(int ev, int ch, int val, int b)
 		switch(b)
 		{
 		case 0x0E:	/* EG Decay1 */
-			if (channel[ch].drums[note] == NULL)
-				play_midi_setup_drums(ch, note);
-			ctl->cmsg(CMSG_INFO, VERB_NOISY,
-				"Drum Instrument EG Decay1 (CH:%d NOTE:%d VAL:%d)",
-				ch, note, val);
-			channel[ch].drums[note]->drum_envelope_rate[EG_DECAY1] = val;
+			if (opt_tva_decay) {
+				if (channel[ch].drums[note] == NULL)
+					play_midi_setup_drums(ch, note);
+				ctl->cmsg(CMSG_INFO, VERB_NOISY,
+					"Drum Instrument EG Decay1 (CH:%d NOTE:%d VAL:%d)",
+					ch, note, val);
+				channel[ch].drums[note]->drum_envelope_rate[EG_DECAY1] = val;
+			}
 			break;
 		case 0x0F:	/* EG Decay2 */
-			if (channel[ch].drums[note] == NULL)
-				play_midi_setup_drums(ch, note);
-			ctl->cmsg(CMSG_INFO, VERB_NOISY,
-				"Drum Instrument EG Decay2 (CH:%d NOTE:%d VAL:%d)",
-				ch, note, val);
-			channel[ch].drums[note]->drum_envelope_rate[EG_DECAY2] = val;
+			if (opt_tva_decay) {
+				if (channel[ch].drums[note] == NULL)
+					play_midi_setup_drums(ch, note);
+				ctl->cmsg(CMSG_INFO, VERB_NOISY,
+					"Drum Instrument EG Decay2 (CH:%d NOTE:%d VAL:%d)",
+					ch, note, val);
+				channel[ch].drums[note]->drum_envelope_rate[EG_DECAY2] = val;
+			}
 			break;
 		default:
 			break;
@@ -5545,6 +5623,7 @@ static void play_midi_prescan(MidiEvent *ev)
 
 	  case ME_PORTAMENTO:
 	    channel[ch].portamento = (ev->a >= 64);
+	    break;
 
 	  case ME_RESET_CONTROLLERS:
 	    reset_controllers(ch);
@@ -5590,7 +5669,8 @@ static void play_midi_prescan(MidiEvent *ev)
 
 	  case ME_SCALE_TUNING:
 		resamp_cache_refer_alloff(ch, ev->time);
-		channel[ch].scale_tuning[ev->a] = ev->b;
+		if (ev->a >= 0 && ev->a < 12)
+			channel[ch].scale_tuning[ev->a] = ev->b;
 		break;
 
 	  case ME_MAINVOLUME:
@@ -5845,7 +5925,6 @@ static void update_rpn_map(int ch, int addr, int update_now)
 			note = channel[ch].lastlrpn;
 			if (channel[ch].drums[note] == NULL)
 				play_midi_setup_drums(ch, note);
-			val	-= 64;
 			ctl->cmsg(CMSG_INFO, VERB_NOISY,
 					"Drum Instrument Attack Time (CH:%d NOTE:%d VAL:%d)",
 					ch, note, val);
@@ -5859,7 +5938,6 @@ static void update_rpn_map(int ch, int addr, int update_now)
 			note = channel[ch].lastlrpn;
 			if (channel[ch].drums[note] == NULL)
 				play_midi_setup_drums(ch, note);
-			val	-= 64;
 			ctl->cmsg(CMSG_INFO, VERB_NOISY,
 					"Drum Instrument Decay Time (CH:%d NOTE:%d VAL:%d)",
 					ch, note, val);
@@ -6089,6 +6167,7 @@ static void seek_forward(int32 until_time)
 	  case ME_MASTER_VOLUME:
 	    master_volume_ratio =
 		(int32)current_event->a + 256 * (int32)current_event->b;
+	    adjust_amplification();
 	    break;
 
 	  case ME_PAN:
@@ -6317,6 +6396,7 @@ static void seek_forward(int32 until_time)
 	    change_system_mode(current_event->a);
 		//__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "me_reset2");
 	    reset_midi(0);
+	    reset_gs_xg_effects_on_seek();
 	    break;
 
 	  case ME_PATCH_OFFS:
@@ -6356,7 +6436,8 @@ static void seek_forward(int32 until_time)
 		break;
 
 	case ME_SCALE_TUNING:
-		channel[ch].scale_tuning[current_event->a] = current_event->b;
+		if (current_event->a >= 0 && current_event->a < 12)
+			channel[ch].scale_tuning[current_event->a] = current_event->b;
 		break;
 
 	case ME_BULK_TUNING_DUMP:
@@ -6564,6 +6645,7 @@ static int playmidi_change_rate(int32 rate, int restart)
     aq_flush(1);
     aq_setup();
     aq_set_soft_queue(-1.0, -1.0);
+    reset_voices();
     free_instruments(1);
     init_effect();
     recompute_reverb_status_gs();
@@ -6715,7 +6797,20 @@ static void voice_decrement(int n)
 		break;
 	if(j != voices)
 	{
+	    int cl = voice[voices].chorus_link;
 	    voice[j] = voice[voices];
+#ifdef ENABLE_PAN_DELAY
+	    voice[voices].pan_delay_buf = NULL;
+#endif
+	    voice[voices].status = VOICE_FREE;
+	    voice[voices].chorus_link = voices;
+	    if (cl == voices) {
+		voice[j].chorus_link = j;
+	    } else if (cl >= 0 && cl < voices) {
+		voice[cl].chorus_link = j;
+	    } else {
+		voice[j].chorus_link = j;
+	    }
 	    continue;	/* found */
 	}
 
@@ -6740,13 +6835,32 @@ static void voice_decrement(int n)
 
 	if(lowest != -1)
 	{
+	    int cl;
 	    cut_notes++;
 	    free_voice(lowest);
 	    ctl_note_event(lowest);
-	    voice[lowest] = voice[voices];
+	    if (lowest != voices) {
+		cl = voice[voices].chorus_link;
+		voice[lowest] = voice[voices];
+#ifdef ENABLE_PAN_DELAY
+		voice[voices].pan_delay_buf = NULL;
+#endif
+		voice[voices].status = VOICE_FREE;
+		voice[voices].chorus_link = voices;
+		if (cl == voices) {
+		    voice[lowest].chorus_link = lowest;
+		} else if (cl >= 0 && cl < voices) {
+		    voice[cl].chorus_link = lowest;
+		} else {
+		    voice[lowest].chorus_link = lowest;
+		}
+	    }
 	}
-	else
+	else {
+	    free_voice(voices);
+	    ctl_note_event(voices);
 	    lost_notes++;
+	}
     }
     if(upper_voices > voices)
 	upper_voices = voices;
@@ -6774,7 +6888,21 @@ static void voice_decrement_conservative(int n)
 		break;
 	if(j != finalnv)
 	{
-	    voice[j] = voice[voices-1];
+	    int src = voices - 1;
+	    int cl = voice[src].chorus_link;
+	    voice[j] = voice[src];
+#ifdef ENABLE_PAN_DELAY
+	    voice[src].pan_delay_buf = NULL;
+#endif
+	    voice[src].status = VOICE_FREE;
+	    voice[src].chorus_link = src;
+	    if (cl == src) {
+		voice[j].chorus_link = j;
+	    } else if (cl >= 0 && cl < src) {
+		voice[cl].chorus_link = j;
+	    } else {
+		voice[j].chorus_link = j;
+	    }
 	    voices--;
 	    continue;	/* found */
 	}
@@ -6785,7 +6913,7 @@ static void voice_decrement_conservative(int n)
 	for(j = 0; j < voices; j++)
 	{
 	    if(voice[j].status & ~(VOICE_ON | VOICE_DIE) &&
-	       !(voice[j].sample->note_to_use &&
+	       !(voice[j].sample && voice[j].sample->note_to_use &&
 	         ISDRUMCHANNEL(voice[j].channel)))
 	    {
 		v = voice[j].left_mix;
@@ -6802,11 +6930,27 @@ static void voice_decrement_conservative(int n)
 
 	if(lowest != -1)
 	{
+	    int cl;
 	    voices--;
 	    cut_notes++;
 	    free_voice(lowest);
 	    ctl_note_event(lowest);
-	    voice[lowest] = voice[voices];
+	    if (lowest != voices) {
+		cl = voice[voices].chorus_link;
+		voice[lowest] = voice[voices];
+#ifdef ENABLE_PAN_DELAY
+		voice[voices].pan_delay_buf = NULL;
+#endif
+		voice[voices].status = VOICE_FREE;
+		voice[voices].chorus_link = voices;
+		if (cl == voices) {
+		    voice[lowest].chorus_link = lowest;
+		} else if (cl >= 0 && cl < voices) {
+		    voice[cl].chorus_link = lowest;
+		} else {
+		    voice[lowest].chorus_link = lowest;
+		}
+	    }
 	}
 	else break;
     }
@@ -6918,6 +7062,7 @@ static int apply_controls(void)
 	    continue;
 
 	  case RC_JUMP:
+		if (val < 0) val = 0;
 		jumping=1;
 		realjumping=1;
 	    if(play_pause_flag)
@@ -6932,11 +7077,18 @@ static int apply_controls(void)
 		return RC_TUNE_END;
 	    skip_to(val);
 	    ctl_updatetime(val);
+	    if (val == 0)
+		midi_restart_time = 0;
 	    return rc;
 
 	  case RC_FORWARD:	/* >> */
 	    if(play_pause_flag)
 	    {
+		if (!paused_seek_pending) {
+		    midi_restart_time = current_trace_samples();
+		    if (midi_restart_time == -1)
+			midi_restart_time = current_sample;
+		}
 		midi_restart_time += val;
 		if(midi_restart_time > sample_count)
 		    midi_restart_time = sample_count;
@@ -6957,6 +7109,11 @@ static int apply_controls(void)
 	  case RC_BACK:		/* << */
 	    if(play_pause_flag)
 	    {
+		if (!paused_seek_pending) {
+		    midi_restart_time = current_trace_samples();
+		    if (midi_restart_time == -1)
+			midi_restart_time = current_sample;
+		}
 		midi_restart_time -= val;
 		if(midi_restart_time < 0)
 		    midi_restart_time = 0;
@@ -7362,18 +7519,31 @@ static void do_compute_data_midi(int32 count)
 			p = vpblist[i];
 			if(p != buffer_pointer) {
 				if (opt_drum_effect && ISDRUMCHANNEL(i)) {
+					if(channel_chorus && channel[i].chorus_level > 0) {
+						set_ch_chorus(p, cnt, channel[i].chorus_level);
+					}
+					if(channel_delay && channel[i].delay_level > 0) {
+						set_ch_delay(p, cnt, channel[i].delay_level);
+					}
+					if(channel_reverb && channel[i].reverb_level > 0
+						&& current_sample - channel[i].lasttime < rev_max_delay_out) {
+						set_ch_reverb(p, cnt, channel[i].reverb_level);
+					}
 					for (j = 0; j < channel[i].drum_effect_num; j++) {
 						de = &(channel[i].drum_effect[j]);
-						if (de->reverb_send > 0) {
+						if (channel_reverb && de->reverb_send > 0) {
 							set_ch_reverb(de->buf, cnt, de->reverb_send);
 						}
-						if (de->chorus_send > 0) {
+						if (channel_chorus && de->chorus_send > 0) {
 							set_ch_chorus(de->buf, cnt, de->chorus_send);
 						}
-						if (de->delay_send > 0) {
+						if (channel_delay && de->delay_send > 0) {
 							set_ch_delay(de->buf, cnt, de->delay_send);
 						}
 						mix_signal(p, de->buf, cnt);
+					}
+					if(channel_eq && channel[i].eq_xg.valid) {
+						do_ch_eq_xg(p, cnt, &(channel[i].eq_xg));
 					}
 				} else {
 					if(channel_eq && channel[i].eq_xg.valid) {
@@ -7411,12 +7581,34 @@ static void do_compute_data_midi(int32 count)
 		if(multi_eq_xg.valid) {do_multi_eq_xg(buffer_pointer, cnt);}
 	} else if(channel_effect) {	/* GM & GS */
 		if(opt_insertion_effect) { 	/* insertion effect */
+			if (opt_drum_effect) {
+				for (i = 0; i < MAX_CHANNELS; i++) {
+					if (vpblist[i] == insertion_effect_buffer && ISDRUMCHANNEL(i)) {
+						for (j = 0; j < channel[i].drum_effect_num; j++) {
+							de = &(channel[i].drum_effect[j]);
+							if (channel_reverb && de->reverb_send > 0) {
+								set_ch_reverb(de->buf, cnt, de->reverb_send);
+							}
+							if (channel_chorus && de->chorus_send > 0) {
+								set_ch_chorus(de->buf, cnt, de->chorus_send);
+							}
+							if (channel_delay && de->delay_send > 0) {
+								set_ch_delay(de->buf, cnt, de->delay_send);
+							}
+							mix_signal(insertion_effect_buffer, de->buf, cnt);
+						}
+					}
+				}
+			}
 			/* applying insertion effect */
 			do_insertion_effect_gs(insertion_effect_buffer, cnt);
 			/* sending insertion effect voice to channel effect */
-			set_ch_chorus(insertion_effect_buffer, cnt, insertion_effect_gs.send_chorus);
-			set_ch_delay(insertion_effect_buffer, cnt, insertion_effect_gs.send_delay);
-			set_ch_reverb(insertion_effect_buffer, cnt,	insertion_effect_gs.send_reverb);
+			if (channel_chorus && insertion_effect_gs.send_chorus > 0)
+				set_ch_chorus(insertion_effect_buffer, cnt, insertion_effect_gs.send_chorus);
+			if (channel_delay && insertion_effect_gs.send_delay > 0)
+				set_ch_delay(insertion_effect_buffer, cnt, insertion_effect_gs.send_delay);
+			if (channel_reverb && insertion_effect_gs.send_reverb > 0)
+				set_ch_reverb(insertion_effect_buffer, cnt,	insertion_effect_gs.send_reverb);
 			if(insertion_effect_gs.send_eq_switch && channel_eq) {
 				set_ch_eq_gs(insertion_effect_buffer, cnt);
 			} else {
@@ -7429,15 +7621,25 @@ static void do_compute_data_midi(int32 count)
 			p = vpblist[i];
 			if(p != buffer_pointer && p != insertion_effect_buffer) {
 				if (opt_drum_effect && ISDRUMCHANNEL(i)) {
+					if(channel_chorus && channel[i].chorus_level > 0) {
+						set_ch_chorus(p, cnt, channel[i].chorus_level);
+					}
+					if(channel_delay && channel[i].delay_level > 0) {
+						set_ch_delay(p, cnt, channel[i].delay_level);
+					}
+					if(channel_reverb && channel[i].reverb_level > 0
+						&& current_sample - channel[i].lasttime < rev_max_delay_out) {
+						set_ch_reverb(p, cnt, channel[i].reverb_level);
+					}
 					for (j = 0; j < channel[i].drum_effect_num; j++) {
 						de = &(channel[i].drum_effect[j]);
-						if (de->reverb_send > 0) {
+						if (channel_reverb && de->reverb_send > 0) {
 							set_ch_reverb(de->buf, cnt, de->reverb_send);
 						}
-						if (de->chorus_send > 0) {
+						if (channel_chorus && de->chorus_send > 0) {
 							set_ch_chorus(de->buf, cnt, de->chorus_send);
 						}
-						if (de->delay_send > 0) {
+						if (channel_delay && de->delay_send > 0) {
 							set_ch_delay(de->buf, cnt, de->delay_send);
 						}
 						mix_signal(p, de->buf, cnt);
@@ -8516,6 +8718,7 @@ int play_event(MidiEvent *ev)
 	change_system_mode(ev->a);
 	//__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "me_reset3: %x",ev->type);
 	reset_midi(1);
+	reset_gs_xg_effects_on_seek();
 	break;
 
       case ME_PATCH_OFFS:
@@ -8585,7 +8788,8 @@ int play_event(MidiEvent *ev)
 
 	case ME_SCALE_TUNING:
 		resamp_cache_refer_alloff(ch, current_event->time);
-		channel[ch].scale_tuning[current_event->a] = current_event->b;
+		if (current_event->a >= 0 && current_event->a < 12)
+			channel[ch].scale_tuning[current_event->a] = current_event->b;
 		adjust_pitch(ch);
 		break;
 
@@ -8738,6 +8942,8 @@ static void set_single_note_tuning(int part, int a, int b, int rt)
 	case 2:
 		if (st == 0x7f && a == 0x7f && b == 0x7f)	/* no change */
 			break;
+		if (tp < 0 || tp >= 4 || kn < 0 || kn >= 128)
+			break;
 		f = 440 * pow(2.0, (st - 69) / 12.0);
 		fst = pow(2.0, (a << 7 | b) / 196608.0);
 		freq_table_tuning[tp][kn] = f * fst * 1000 + 0.5;
@@ -8787,6 +8993,8 @@ static void set_user_temper_entry(int part, int a, int b)
 		break;
 	case 5:
 		ee = a, ff = b;
+		if (bb == 0 || dd == 0 || ff == 0 || tp < 0 || tp >= 4)
+			break;
 		for (i = 0; i < 11; i++) {
 			if (((fh & 0xf) << 7 | fl) & 1 << i) {
 				rf[i] *= (double) aa / bb
@@ -8803,19 +9011,24 @@ static void set_user_temper_entry(int part, int a, int b)
 		}
 		if (++count < ll)
 			break;
-		ratio[0] = 1;
+		for (i = 0; i < 12; i++)
+			ratio[i] = 1.0;
 		for (i = n = m = 0; i < ifmax; i++, m = n) {
 			n += (n > 4) ? -5 : 7;
+			if (!isfinite(rf[i]) || rf[i] <= 0.0) { ratio[9] = 0.0; break; }
 			ratio[n] = ratio[m] * rf[i];
 			if (ratio[n] > 2)
 				ratio[n] /= 2;
 		}
 		for (i = n = m = 0; i < ibmax; i++, m = n) {
 			n += (n > 6) ? -7 : 5;
+			if (!isfinite(rb[i]) || rb[i] <= 0.0) { ratio[9] = 0.0; break; }
 			ratio[n] = ratio[m] / rb[i];
 			if (ratio[n] < 1)
 				ratio[n] *= 2;
 		}
+		if (!isfinite(ratio[9]) || ratio[9] <= 0.0)
+			break;
 		sc = 27 / ratio[9] / 16;	/* syntonic comma */
 		for (i = 0; i < 12; i++)
 			for (j = -1; j < 11; j++) {
@@ -9604,7 +9817,7 @@ static void init_rx(int ch)
 
 static void set_rx(int ch, int32 rx, int flag)
 {
-	if(ch > MAX_CHANNELS) {return;}
+	if(ch < 0 || ch >= MAX_CHANNELS) {return;}
 	if(flag) {channel[ch].rx |= rx;}
 	else {channel[ch].rx &= ~rx;}
 }

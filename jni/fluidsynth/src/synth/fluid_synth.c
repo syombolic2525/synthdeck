@@ -709,6 +709,19 @@ static FLUID_INLINE int fluid_synth_reinitialize_tuning(fluid_synth_t *synth)
  * multiple synth instances with a single @p settings object causes undefined behavior. Once the
  * "single synth" has been deleted, you may use the @p settings object again for another synth.
  */
+static void
+fluid_synth_update_bank_select(void *data, const char *name, const char *value)
+{
+    fluid_synth_t *synth = (fluid_synth_t *)data;
+    (void)name;
+    if (synth == NULL || value == NULL) return;
+    if (FLUID_STRCMP(value, "gm") == 0) synth->bank_select = FLUID_BANK_STYLE_GM;
+    else if (FLUID_STRCMP(value, "gm2") == 0) synth->bank_select = FLUID_BANK_STYLE_GM2;
+    else if (FLUID_STRCMP(value, "gs") == 0) synth->bank_select = FLUID_BANK_STYLE_GS;
+    else if (FLUID_STRCMP(value, "xg") == 0) synth->bank_select = FLUID_BANK_STYLE_XG;
+    else if (FLUID_STRCMP(value, "mma") == 0) synth->bank_select = FLUID_BANK_STYLE_MMA;
+}
+
 fluid_synth_t *
 new_fluid_synth(fluid_settings_t *settings)
 {
@@ -1184,6 +1197,8 @@ new_fluid_synth(fluid_settings_t *settings)
     {
         synth->bank_select = FLUID_BANK_STYLE_MMA;
     }
+    fluid_settings_callback_str(settings, "synth.midi-bank-select",
+                                fluid_synth_update_bank_select, synth);
 
     if(fluid_synth_reinitialize_tuning(synth) != FLUID_OK)
     {
@@ -1266,6 +1281,10 @@ delete_fluid_synth(fluid_synth_t *synth)
     fluid_settings_callback_num(synth->settings, "synth.chorus.depth",
                                 NULL, NULL);
     fluid_settings_callback_num(synth->settings, "synth.chorus.speed",
+                                NULL, NULL);
+    fluid_settings_callback_str(synth->settings, "synth.portamento-time",
+                                NULL, NULL);
+    fluid_settings_callback_str(synth->settings, "synth.midi-bank-select",
                                 NULL, NULL);
 
     /* turn off all voices, needed to unload SoundFont data */
@@ -2360,7 +2379,7 @@ fluid_synth_sysex(fluid_synth_t *synth, const char *data, int len,
 
     /* GS DT1 message */
     if(data[0] == MIDI_SYSEX_MANUF_ROLAND
-            && (data[1] == synth->device_id || data[1] == MIDI_SYSEX_DEVICE_ID_ALL || synth->device_id == MIDI_SYSEX_DEVICE_ID_ALL)
+            && (((unsigned char)data[1] & 0xF0) == 0x10 || data[1] == synth->device_id || data[1] == MIDI_SYSEX_DEVICE_ID_ALL || synth->device_id == MIDI_SYSEX_DEVICE_ID_ALL)
             && data[2] == MIDI_SYSEX_GS_ID
             && data[3] == MIDI_SYSEX_GS_DT1)
     {
@@ -2374,7 +2393,7 @@ fluid_synth_sysex(fluid_synth_t *synth, const char *data, int len,
 
     /* XG message */
     if(data[0] == MIDI_SYSEX_MANUF_YAMAHA
-            && (data[1] == synth->device_id || data[1] == MIDI_SYSEX_DEVICE_ID_ALL || synth->device_id == MIDI_SYSEX_DEVICE_ID_ALL)
+            && (((unsigned char)data[1] & 0xF0) == 0x10 || data[1] == synth->device_id || data[1] == MIDI_SYSEX_DEVICE_ID_ALL || synth->device_id == MIDI_SYSEX_DEVICE_ID_ALL)
             && data[2] == MIDI_SYSEX_XG_ID)
     {
         int result;
@@ -2690,6 +2709,7 @@ fluid_synth_sysex_gs_dt1(fluid_synth_t *synth, const char *data, int len,
                               char *response, int *response_len, int avail_response,
                               int *handled, int dryrun)
 {
+    const unsigned char *udata = (const unsigned char *)data;
     int addr;
     int len_data;
     int checksum = 0, i;
@@ -2700,23 +2720,26 @@ fluid_synth_sysex_gs_dt1(fluid_synth_t *synth, const char *data, int len,
         return FLUID_FAILED;
     }
     len_data = len - 8;
-    addr = (data[4] << 16) | (data[5] << 8) | data[6];
+    addr = (udata[4] << 16) | (udata[5] << 8) | udata[6];
 
     for (i = 4; i < len - 1; ++i)
     {
-        checksum += data[i];
+        checksum += udata[i];
     }
     checksum = 0x80 - (checksum & 0x7F);
     // An intermediate checksum of 0x80 must be treated as zero! #1578
-    if ((checksum & 0x7F) != data[len - 1])
+    if ((checksum & 0x7F) != udata[len - 1])
     {
-        FLUID_LOG(FLUID_INFO, "SysEx GS DT1: dropping message on addr 0x%x due to incorrect checksum 0x%x. Correct checksum: 0x%x", addr, (int)data[len - 1], checksum);
+        FLUID_LOG(FLUID_INFO, "SysEx GS DT1: dropping message on addr 0x%x due to incorrect checksum 0x%x. Correct checksum: 0x%x", addr, (int)udata[len - 1], checksum);
         return FLUID_FAILED;
     }
 
-    if (addr == 0x40007F) // Mode set
+    if (addr == 0x40007F || addr == 0x00007F) // GS Reset or SC-88 Mode Set
     {
-        if (len_data > 1 || (data[7] != 0 && data[7] != 0x7f))
+        int valid_mode = (addr == 0x00007F)
+                         ? (udata[7] == 0x00 || udata[7] == 0x01)
+                         : (udata[7] == 0x00 || udata[7] == 0x7f);
+        if (len_data > 1 || !valid_mode)
         {
             FLUID_LOG(FLUID_INFO, "SysEx GS DT1: dropping invalid mode set message");
             return FLUID_FAILED;
@@ -2726,7 +2749,7 @@ fluid_synth_sysex_gs_dt1(fluid_synth_t *synth, const char *data, int len,
             *handled = TRUE;
         }
 
-        i = data[7];
+        i = (addr == 0x00007F) ? 0 : udata[7];
         if (!dryrun)
         {
             if (i == 0)
@@ -2755,7 +2778,7 @@ fluid_synth_sysex_gs_dt1(fluid_synth_t *synth, const char *data, int len,
 
     if ((addr & 0xFFF0FF) == 0x401015) // Use for rhythm part
     {
-        if (len_data > 1 || data[7] > 0x02)
+        if (len_data > 1 || udata[7] > 0x02)
         {
             FLUID_LOG(FLUID_INFO, "SysEx GS DT1: dropping invalid rhythm part message");
             return FLUID_FAILED;
@@ -2769,17 +2792,14 @@ fluid_synth_sysex_gs_dt1(fluid_synth_t *synth, const char *data, int len,
             int chan = (addr >> 8) & 0x0F, type;
             //See the Patch Part parameters section in SC-88Pro/8850 owner's manual
             chan = chan >= 0x0a ? chan : (chan == 0 ? 9 : chan - 1);
-            type = data[7] == 0x00 ? CHANNEL_TYPE_MELODIC : CHANNEL_TYPE_DRUM;
+            if (chan < 0 || chan >= synth->midi_channels)
+            {
+                return FLUID_OK;
+            }
+            type = udata[7] == 0x00 ? CHANNEL_TYPE_MELODIC : CHANNEL_TYPE_DRUM;
             synth->channel[chan]->channel_type = type;
 
             FLUID_LOG(FLUID_DBG, "SysEx GS DT1: setting MIDI channel %d to type %d", chan, (int)synth->channel[chan]->channel_type);
-            // Roland synths seem to "remember" the last instrument a channel
-            // used in the selected mode. This behavior is not replicated here.
-            // Issue 1579: The preset selected for the channel needs to be forcibly changed. Therefore it is not sufficient
-            // to send a prog change, as the old bank is still active in the channel.
-            // MSGS selects the standard drum kit right after this message (which is equivalent to sending a prog change 0).
-            // However, this behavior is insonsistent with the note on site 60:
-            // "To select a drum set after setting the part mode, transmit a program change [...]"
             fluid_synth_cc_LOCAL(synth, chan, ALL_CTRL_OFF, 0);
             fluid_channel_set_sfont_bank_prog(synth->channel[chan],
                                               -1,
@@ -2788,6 +2808,33 @@ fluid_synth_sysex_gs_dt1(fluid_synth_t *synth, const char *data, int len,
             fluid_synth_program_change(synth, chan, 0);
         }
         return FLUID_OK;
+    }
+
+    if ((addr & 0xFFF000) == 0x401000 && len_data >= 1) // GS Patch Part parameters
+    {
+        int chan = (addr >> 8) & 0x0F;
+        int param = addr & 0xFF;
+        int val = udata[7] & 0x7F;
+        chan = chan >= 0x0a ? chan : (chan == 0 ? 9 : chan - 1);
+        if (chan >= 0 && chan < synth->midi_channels)
+        {
+            int cc = -1;
+            if (param == 0x19) cc = VOLUME_MSB;          /* Part Level */
+            else if (param == 0x1C && val > 0) cc = PAN_MSB; /* Part Pan (0 = random) */
+            else if (param == 0x22) cc = EFFECTS_DEPTH1; /* Reverb Send Level */
+            else if (param == 0x21) cc = EFFECTS_DEPTH3; /* Chorus Send Level */
+            if (cc >= 0)
+            {
+                if (handled) *handled = TRUE;
+                if (!dryrun)
+                {
+                    int old_val = fluid_channel_get_cc(synth->channel[chan], cc);
+                    fluid_channel_set_cc(synth->channel[chan], cc, val);
+                    fluid_synth_cc_LOCAL(synth, chan, cc, old_val);
+                }
+                return FLUID_OK;
+            }
+        }
     }
 
     //silently ignore
@@ -2800,6 +2847,7 @@ fluid_synth_sysex_xg(fluid_synth_t *synth, const char *data, int len,
                               char *response, int *response_len, int avail_response,
                               int *handled, int dryrun)
 {
+    const unsigned char *udata = (const unsigned char *)data;
     int addr;
     int len_data;
 
@@ -2808,12 +2856,12 @@ fluid_synth_sysex_xg(fluid_synth_t *synth, const char *data, int len,
         return FLUID_FAILED;
     }
     len_data = len - 6;
-    addr = (data[3] << 16) | (data[4] << 8) | data[5];
+    addr = (udata[3] << 16) | (udata[4] << 8) | udata[5];
 
     if (addr == 0x00007E // Reset
             || addr == 0x00007F) // Reset to factory
     {
-        if (len_data > 1 || data[6] != 0)
+        if (len_data > 1 || udata[6] != 0)
         {
             return FLUID_FAILED;
         }
@@ -2829,11 +2877,46 @@ fluid_synth_sysex_xg(fluid_synth_t *synth, const char *data, int len,
         return FLUID_OK;
     }
 
-    /* No other messages handled yet
-    if (synth->bank_select != FLUID_BANK_STYLE_XG)
+    if ((addr & 0xFF0000) == 0x080000 && len_data >= 1) // XG Multi Part parameters
     {
-        return FLUID_OK; // Silently ignore all other messages
-    }*/
+        int chan = (addr >> 8) & 0x7F;
+        int param = addr & 0xFF;
+        int val = udata[6] & 0x7F;
+        if (chan >= 0 && chan < synth->midi_channels)
+        {
+            if (param == 0x07) // Part Mode (0=Normal, 1..4=Drum)
+            {
+                if (handled) *handled = TRUE;
+                if (!dryrun)
+                {
+                    int type = (val == 0) ? CHANNEL_TYPE_MELODIC : CHANNEL_TYPE_DRUM;
+                    synth->channel[chan]->channel_type = type;
+                    fluid_channel_set_sfont_bank_prog(synth->channel[chan],
+                                                      -1,
+                                                      type == CHANNEL_TYPE_DRUM ? DRUM_INST_BANK : 0,
+                                                      -1);
+                    fluid_synth_program_change(synth, chan, 0);
+                }
+                return FLUID_OK;
+            }
+            int cc = -1;
+            if (param == 0x0B) cc = VOLUME_MSB;          /* Part Volume */
+            else if (param == 0x0E && val > 0) cc = PAN_MSB; /* Part Pan (0 = random) */
+            else if (param == 0x13) cc = EFFECTS_DEPTH1; /* Reverb Send */
+            else if (param == 0x12) cc = EFFECTS_DEPTH3; /* Chorus Send */
+            if (cc >= 0)
+            {
+                if (handled) *handled = TRUE;
+                if (!dryrun)
+                {
+                    int old_val = fluid_channel_get_cc(synth->channel[chan], cc);
+                    fluid_channel_set_cc(synth->channel[chan], cc, val);
+                    fluid_synth_cc_LOCAL(synth, chan, cc, old_val);
+                }
+                return FLUID_OK;
+            }
+        }
+    }
 
     //silently ignore
     return FLUID_OK;
@@ -3819,6 +3902,7 @@ fluid_synth_set_sample_rate_LOCAL(fluid_synth_t *synth, float sample_rate)
     int i;
     fluid_clip(sample_rate, 8000.0f, 96000.0f);
     synth->sample_rate = sample_rate;
+    fluid_iir_filter_init_table(synth->iir_sincos_table, synth->sample_rate);
 
     synth->min_note_length_ticks = fluid_synth_get_min_note_length_LOCAL(synth);
 
@@ -3999,6 +4083,7 @@ fluid_synth_update_polyphony_LOCAL(fluid_synth_t *synth, int new_polyphony)
 
             if(synth->voice[i] == NULL)
             {
+                synth->nvoice = i;
                 return FLUID_FAILED;
             }
 
@@ -6817,7 +6902,7 @@ fluid_synth_chorus_set_param(fluid_synth_t *synth, int fx_group, int param,
         double min;
         double max;
         fluid_settings_getnum_range(synth->settings, name[param], &min, &max);
-        if(value  < min || value > max)
+        if(!isfinite(value) || value < min || value > max)
         {
             FLUID_API_RETURN(FLUID_FAILED);
         }
@@ -7752,15 +7837,17 @@ fluid_synth_tuning_dump(fluid_synth_t *synth, int bank, int prog,
     fluid_tuning_t *tuning;
 
     fluid_return_val_if_fail(synth != NULL, FLUID_FAILED);
+    fluid_return_val_if_fail(bank >= 0 && bank < 128, FLUID_FAILED);
+    fluid_return_val_if_fail(prog >= 0 && prog < 128, FLUID_FAILED);
     fluid_synth_api_enter(synth);
 
     tuning = fluid_synth_get_tuning(synth, bank, prog);
 
     if(tuning)
     {
-        if(name)
+        if(name && len > 0)
         {
-            FLUID_SNPRINTF(name, len - 1, "%s", fluid_tuning_get_name(tuning));
+            FLUID_SNPRINTF(name, len, "%s", fluid_tuning_get_name(tuning));
             name[len - 1] = 0;  /* make sure the string is null terminated */
         }
 
@@ -7896,7 +7983,9 @@ static void fluid_synth_process_awe32_nrpn_LOCAL(fluid_synth_t *synth, int chan,
         case GEN_MODLFOFREQ:
         case GEN_VIBLFOFREQ:
             fluid_clip(data_lsb, 0, 127);
-            converted_sf2_generator_value = fluid_hz2ct(data_lsb * (fluid_real_t)0.084 /* Hz */);
+            converted_sf2_generator_value = (data_lsb <= 0)
+                    ? (fluid_real_t)-16000.0f
+                    : fluid_hz2ct(data_lsb * (fluid_real_t)0.084 /* Hz */);
             is_realtime = TRUE;
             break;
 

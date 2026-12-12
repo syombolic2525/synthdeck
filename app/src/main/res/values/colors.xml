@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-	<color name="background_holo_dark">#ff000000</color>
-	<color name="listSelection">#FF9C9C9C</color>
 
 	<!-- Material 3 brand palette: the blue of the TiMidity artwork, carried
 	     through every surface so light and dark stay recognisably the same app. -->

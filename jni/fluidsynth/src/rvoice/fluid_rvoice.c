@@ -651,21 +651,29 @@ static FLUID_INLINE void fluid_rvoice_local_retrigger_attack(fluid_rvoice_t *voi
         fluid_env_data_t *env_data;
         fluid_real_t peak = fluid_cb2amp(voice->dsp.attenuation);
         fluid_real_t prev_peak = fluid_cb2amp(voice->dsp.prev_attenuation);
-        voice->envlfo.volenv.val = (voice->envlfo.volenv.val  * prev_peak) / peak;
+        if(peak > 0.0f)
+        {
+            voice->envlfo.volenv.val = (voice->envlfo.volenv.val  * prev_peak) / peak;
+        }
+        else
+        {
+            voice->envlfo.volenv.val = 1.0f;
+        }
         /* Correction on slope direction for Attack section */
         env_data = &voice->envlfo.volenv.data[FLUID_VOICE_ENVATTACK];
+        unsigned int env_count = (env_data->count > 0) ? env_data->count : 1;
 
         if(voice->envlfo.volenv.val <= 1.0f)
         {
             /* slope attack for legato note needs to be positive from val  up to 1 */
-            env_data->increment = 1.0f / env_data->count;
+            env_data->increment = 1.0f / env_count;
             env_data->min = -1.0f;
             env_data->max =  1.0f;
         }
         else
         {
             /* slope attack for legato note needs to be negative: from val  down to 1 */
-            env_data->increment = -voice->envlfo.volenv.val / env_data->count;
+            env_data->increment = -voice->envlfo.volenv.val / env_count;
             env_data->min = 1.0f;
             env_data->max = voice->envlfo.volenv.val;
         }

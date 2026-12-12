@@ -11,7 +11,7 @@ LOCAL_C_INCLUDES += $(LOCAL_PATH)/../libarc
 LOCAL_C_INCLUDES += $(LOCAL_PATH)/../libunimod
 LOCAL_C_INCLUDES += $(LOCAL_PATH)/../helper
 
-LOCAL_CFLAGS = -DHAVE_CONFIG_H -O3 -fno-math-errno -fno-trapping-math -fomit-frame-pointer
+LOCAL_CFLAGS = -DHAVE_CONFIG_H -O3 -fno-strict-aliasing -fno-math-errno -fno-trapping-math
 LOCAL_CPP_EXTENSION := .cpp
 
 LOCAL_SRC_FILES:= aiff_a.c
@@ -62,6 +62,7 @@ LOCAL_SRC_FILES+= wrdt.c
 #LOCAL_LDLIBS = -llog
 #LOCAL_LDLIBS+= libOpenSLES
 
-LOCAL_STATIC_LIBRARIES := arc unimod utils interface timidityhelperstatic
+LOCAL_STATIC_LIBRARIES := arc unimod utils interface
+LOCAL_WHOLE_STATIC_LIBRARIES := timidityhelperstatic
 LOCAL_LDLIBS := -llog -lz
 include $(BUILD_SHARED_LIBRARY)

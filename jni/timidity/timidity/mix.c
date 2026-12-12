@@ -88,6 +88,8 @@ static inline int32 mix_sat_add(int32 cur, int64 add)
 static inline int32 mix_scale_amp(FLOAT_T amp)
 {
 	double scaled = TIM_FSCALE(amp, AMP_BITS);
+	if (!(scaled > 0.0))
+		return 0;
 	if (scaled > (double)MIX_AMP_MAX)
 		return MIX_AMP_MAX;
 	return (int32)scaled;
@@ -175,33 +177,37 @@ void mix_voice(int32 *buf, int v, int32 c)
 		sp = resample_voice(v, &c);
 		if (do_voice_filter(v, sp, filter_buffer, c)) {sp = filter_buffer;}
 
-		if (play_mode->encoding & PE_MONO) {
-			/* Mono output. */
-			if (vp->envelope_increment || vp->tremolo_phase_increment)
-				mix_mono_signal(sp, buf, v, c);
-			else
-				mix_mono(sp, buf, v, c);
-		} else {
-			if (vp->panned == PANNED_MYSTERY) {
-				if (vp->envelope_increment || vp->tremolo_phase_increment)
-					mix_mystery_signal(sp, buf, v, c);
+		{
+			int need_signal = vp->envelope_increment || vp->tremolo_phase_increment
+				|| (opt_modulation_envelope && (vp->modenv_increment || vp->modenv_delay > 0));
+			if (play_mode->encoding & PE_MONO) {
+				/* Mono output. */
+				if (need_signal)
+					mix_mono_signal(sp, buf, v, c);
 				else
-					mix_mystery(sp, buf, v, c);
-			} else if (vp->panned == PANNED_CENTER) {
-				if (vp->envelope_increment || vp->tremolo_phase_increment)
-					mix_center_signal(sp, buf, v, c);
-				else
-					mix_center(sp, buf, v, c);
+					mix_mono(sp, buf, v, c);
 			} else {
-				/* It's either full left or full right. In either case,
-				 * every other sample is 0. Just get the offset right:
-				 */
-				if (vp->panned == PANNED_RIGHT)
-					buf++;
-				if (vp->envelope_increment || vp->tremolo_phase_increment)
-					mix_single_signal(sp, buf, v, c);
-				else
-					mix_single(sp, buf, v, c);
+				if (vp->panned == PANNED_MYSTERY) {
+					if (need_signal)
+						mix_mystery_signal(sp, buf, v, c);
+					else
+						mix_mystery(sp, buf, v, c);
+				} else if (vp->panned == PANNED_CENTER) {
+					if (need_signal)
+						mix_center_signal(sp, buf, v, c);
+					else
+						mix_center(sp, buf, v, c);
+				} else {
+					/* It's either full left or full right. In either case,
+					 * every other sample is 0. Just get the offset right:
+					 */
+					if (vp->panned == PANNED_RIGHT)
+						buf++;
+					if (need_signal)
+						mix_single_signal(sp, buf, v, c);
+					else
+						mix_single(sp, buf, v, c);
+				}
 			}
 		}
 	}
@@ -246,6 +252,8 @@ static inline void ramp_out(mix_t *sp, int32 *lp, int v, int32 c)
 #ifdef ENABLE_PAN_DELAY
 			right = voice[v].right_mix;
 			ri = -(right / c);
+			if (! ri)
+				ri = -1;
 			if(vp->pan_delay_rpt == 0) {
 				for (i = 0; i < c; i++) {
 					left += li;
@@ -288,6 +296,8 @@ static inline void ramp_out(mix_t *sp, int32 *lp, int v, int32 c)
 #else
 			right = voice[v].right_mix;
 			ri = -(right / c);
+			if (! ri)
+				ri = -1;
 			for (i = 0; i < c; i++) {
 				left += li;
 				if (left < 0)
@@ -1254,6 +1264,7 @@ static inline void mix_center(mix_t *sp, int32 *lp, int v, int count)
 	for (i = 0; vp->left_mix_offset && i < count; i++) {
 		s = *sp++;
 		MIXATION(left);
+		MIXATION(left);
 		vp->left_mix_offset += vp->left_mix_inc;
 		linear_left += vp->left_mix_inc;
 		if (linear_left > MIX_AMP_MAX) {
@@ -1435,7 +1446,8 @@ static inline int update_signal(int v)
 		return 1;
 	if (vp->tremolo_phase_increment)
 		update_tremolo(v);
-	if (opt_modulation_envelope && vp->sample->modes & MODES_ENVELOPE)
+	if (opt_modulation_envelope && (vp->sample->modes & MODES_ENVELOPE)
+			&& (vp->modenv_increment || vp->modenv_delay > 0))
 		update_modulation_envelope(v);
 	return apply_envelope_to_amp(v);
 }
@@ -1540,6 +1552,7 @@ int recompute_envelope(int v)
 			/* Calculate the width of the envelope */
 			envelope_width = sustain_time * play_mode->rate
 					 / (1000.0f * (double)control_ratio);
+			if (envelope_width < 1) envelope_width = 1;
 
 			if (vp->sample->inst_type == INST_SF2) {
 				/* If the instrument is SoundFont, it sustains at the sustain stage. */
@@ -1637,16 +1650,22 @@ static inline int next_stage(int v)
 	/* just before release-phase, some modifications are necessary */
 	if (stage > EG_GUS_SUSTAIN) {
 		/* adjusting release-rate for consistent release-time */
-		rate *= (double) vp->envelope_volume
-				/ vp->sample->envelope_offset[EG_GUS_ATTACK];
+		if (vp->sample->envelope_offset[EG_GUS_ATTACK] > 0)
+			rate *= (double) vp->envelope_volume
+					/ vp->sample->envelope_offset[EG_GUS_ATTACK];
 		/* calculating current envelope scale and a inverted value for optimization */
 		vp->envelope_scale = vp->last_envelope_volume;
-		vp->inv_envelope_scale = TIM_FSCALE(OFFSET_MAX / (double)vp->envelope_volume, 16);
+		if (vp->envelope_volume > 0) {
+			double inv = TIM_FSCALE(OFFSET_MAX / (double)vp->envelope_volume, 16);
+			vp->inv_envelope_scale = (inv >= 2147483647.0) ? 2147483647 : (int32)inv;
+		} else {
+			vp->inv_envelope_scale = 2147483647;
+		}
 	}
 
 	/* regularizing envelope */
 	if (offset < vp->envelope_volume) {	/* decaying phase */
-		if (val != -1) {
+		if (val != -1 && !(vp->sample->inst_type == INST_SF2 && stage == EG_SF_HOLD)) {
 			if(eg_stage > EG_DECAY) {
 				rate *= sc_eg_release_table[val & 0x7f];
 			} else {
@@ -1720,7 +1739,7 @@ static inline void update_tremolo(int v)
 
 	if(vp->tremolo_delay > 0)
 	{
-		vp->tremolo_delay -= vp->delay_counter;
+		vp->tremolo_delay -= control_ratio;
 		if(vp->tremolo_delay > 0) {
 			vp->tremolo_volume = 1.0;
 			return;
@@ -1739,7 +1758,7 @@ static inline void update_tremolo(int v)
 			depth >>= SWEEP_SHIFT;
 		}
 	}
-	vp->tremolo_phase += vp->tremolo_phase_increment;
+	vp->tremolo_phase = (int32)((uint32)vp->tremolo_phase + (uint32)vp->tremolo_phase_increment);
 #if 0
 	if (vp->tremolo_phase >= SINE_CYCLE_LENGTH << RATE_SHIFT)
 		vp->tremolo_phase -= SINE_CYCLE_LENGTH << RATE_SHIFT;
@@ -1773,17 +1792,23 @@ int apply_envelope_to_amp(int v)
 			ramp *= vp->tremolo_volume;
 		}
 		if (vp->sample->modes & MODES_ENVELOPE) {
-			if (vp->envelope_stage > 3)
-				vp->last_envelope_volume = v_table[
-						imuldiv16(vp->envelope_volume,
-						vp->inv_envelope_scale) >> 20]
-						* vp->envelope_scale;
-			else if (vp->envelope_stage > 1)
-				vp->last_envelope_volume = v_table[
-						vp->envelope_volume >> 20];
-			else
-				vp->last_envelope_volume = attack_vol_table[
-				vp->envelope_volume >> 20];
+			int32 vidx;
+			if (vp->envelope_stage > 3) {
+				vidx = imuldiv16(vp->envelope_volume, vp->inv_envelope_scale) >> 20;
+				if (vidx < 0) vidx = 0;
+				else if (vidx > 1023) vidx = 1023;
+				vp->last_envelope_volume = v_table[vidx] * vp->envelope_scale;
+			} else if (vp->envelope_stage > 1) {
+				vidx = vp->envelope_volume >> 20;
+				if (vidx < 0) vidx = 0;
+				else if (vidx > 1023) vidx = 1023;
+				vp->last_envelope_volume = v_table[vidx];
+			} else {
+				vidx = vp->envelope_volume >> 20;
+				if (vidx < 0) vidx = 0;
+				else if (vidx > 1023) vidx = 1023;
+				vp->last_envelope_volume = attack_vol_table[vidx];
+			}
 			lamp *= vp->last_envelope_volume;
 			ramp *= vp->last_envelope_volume;
 		}
@@ -1801,17 +1826,23 @@ int apply_envelope_to_amp(int v)
 		if (vp->tremolo_phase_increment)
 			lamp *= vp->tremolo_volume;
 		if (vp->sample->modes & MODES_ENVELOPE) {
-			if (vp->envelope_stage > 3)
-				vp->last_envelope_volume = v_table[
-						imuldiv16(vp->envelope_volume,
-						vp->inv_envelope_scale) >> 20]
-						* vp->envelope_scale;
-			else if (vp->envelope_stage > 1)
-				vp->last_envelope_volume = v_table[
-						vp->envelope_volume >> 20];
-			else
-				vp->last_envelope_volume = attack_vol_table[
-				vp->envelope_volume >> 20];
+			int32 vidx;
+			if (vp->envelope_stage > 3) {
+				vidx = imuldiv16(vp->envelope_volume, vp->inv_envelope_scale) >> 20;
+				if (vidx < 0) vidx = 0;
+				else if (vidx > 1023) vidx = 1023;
+				vp->last_envelope_volume = v_table[vidx] * vp->envelope_scale;
+			} else if (vp->envelope_stage > 1) {
+				vidx = vp->envelope_volume >> 20;
+				if (vidx < 0) vidx = 0;
+				else if (vidx > 1023) vidx = 1023;
+				vp->last_envelope_volume = v_table[vidx];
+			} else {
+				vidx = vp->envelope_volume >> 20;
+				if (vidx < 0) vidx = 0;
+				else if (vidx > 1023) vidx = 1023;
+				vp->last_envelope_volume = attack_vol_table[vidx];
+			}
 			lamp *= vp->last_envelope_volume;
 		}
 		la = mix_scale_amp(lamp);
@@ -1836,7 +1867,8 @@ static inline void compute_mix_smoothing(Voice *vp)
 	int32 max_win, delta;
 
 	/* reduce popping -- ramp the amp over a 20 msec window */
-	max_win = (play_mode->rate * 0.02) / control_ratio;
+	max_win = (control_ratio > 0) ? (int32)((play_mode->rate * 0.02) / control_ratio) : 1;
+	if (max_win < 1) max_win = 1;
 	delta = FROM_FINAL_VOLUME(vp->left_mix) - vp->old_left_mix;
 	if (labs(delta) > max_win) {
 		vp->left_mix_inc = delta / max_win;
@@ -1846,6 +1878,9 @@ static inline void compute_mix_smoothing(Voice *vp)
 		if (delta > 0)
 			vp->left_mix_inc = 1;
 		vp->left_mix_offset = vp->left_mix_inc - delta;
+	} else {
+		vp->left_mix_inc = 0;
+		vp->left_mix_offset = 0;
 	}
 	delta = FROM_FINAL_VOLUME(vp->right_mix) - vp->old_right_mix;
 	if (labs(delta) > max_win) {
@@ -1856,6 +1891,9 @@ static inline void compute_mix_smoothing(Voice *vp)
 		if (delta > 0)
 			vp->right_mix_inc = 1;
 		vp->right_mix_offset = vp->right_mix_inc - delta;
+	} else {
+		vp->right_mix_inc = 0;
+		vp->right_mix_offset = 0;
 	}
 }
 #endif
@@ -1869,9 +1907,12 @@ static inline int update_modulation_envelope(int v)
 	Voice *vp = &voice[v];
 
 	if(vp->modenv_delay > 0) {
-		vp->modenv_delay -= vp->delay_counter;
+		vp->modenv_delay -= control_ratio;
 		if(vp->modenv_delay > 0) {return 1;}
 		vp->modenv_delay = 0;
+		if ((vp->sample->modes & MODES_ENVELOPE) && vp->modenv_increment == 0 && vp->modenv_volume == 0) {
+			recompute_modulation_envelope(v);
+		}
 	}
 	vp->modenv_volume += vp->modenv_increment;
 	if ((vp->modenv_increment < 0)
@@ -1895,7 +1936,12 @@ int apply_modulation_envelope(int v)
 	if(!opt_modulation_envelope) {return 0;}
 
 	if (vp->sample->modes & MODES_ENVELOPE) {
-		vp->last_modenv_volume = modenv_vol_table[vp->modenv_volume >> 20];
+		int32 idx = vp->modenv_volume >> 20;
+		if (idx < 0)
+			idx = 0;
+		else if (idx > 1023)
+			idx = 1023;
+		vp->last_modenv_volume = modenv_vol_table[idx];
 	}
 
 	recompute_voice_filter(v);
@@ -1926,17 +1972,11 @@ static inline int modenv_next_stage(int v)
 	/* there is some difference between GUS patch and Soundfont at envelope. */
 	eg_stage = get_eg_stage(v, stage);
 
-	/* envelope generator (see also playmidi.[ch]) */
-	if (ISDRUMCHANNEL(ch))
-		val = (channel[ch].drums[vp->note] != NULL)
-				? channel[ch].drums[vp->note]->drum_envelope_rate[eg_stage]
-				: -1;
-	else {
-		if (vp->sample->modenv_keyf[stage])	/* envelope key-follow */
-			rate *= pow(2.0, (double) (voice[v].note - 60)
-					* (double)vp->sample->modenv_keyf[stage] / 1200.0f);
-		val = channel[ch].envelope_rate[eg_stage];
-	}
+	/* Keep SF2 modulation envelope independent of TVA amplitude CC/NRPN rates. */
+	if (!ISDRUMCHANNEL(ch) && vp->sample->modenv_keyf[stage])	/* envelope key-follow */
+		rate *= pow(2.0, (double) (voice[v].note - 60)
+				* (double)vp->sample->modenv_keyf[stage] / 1200.0f);
+	val = -1;
 	if (vp->sample->modenv_velf[stage])
 		rate *= pow(2.0, (double) (voice[v].velocity - vp->sample->modenv_velf_bpo)
 				* (double)vp->sample->modenv_velf[stage] / 1200.0f);
@@ -1944,7 +1984,8 @@ static inline int modenv_next_stage(int v)
 	/* just before release-phase, some modifications are necessary */
 	if (stage > EG_GUS_SUSTAIN) {
 		/* adjusting release-rate for consistent release-time */
-		rate *= (double) vp->modenv_volume
+		if (vp->sample->modenv_offset[EG_GUS_ATTACK] > 0)
+			rate *= (double) vp->modenv_volume
 				/ vp->sample->modenv_offset[EG_GUS_ATTACK];
 	}
 
@@ -1988,8 +2029,11 @@ int recompute_modulation_envelope(int v)
 	if(!opt_modulation_envelope) {return 0;}
 
 	stage = vp->modenv_stage;
-	if (stage > EG_GUS_RELEASE3) {return 1;}
-	else if (stage > EG_GUS_SUSTAIN && vp->modenv_volume <= 0) {
+	if (stage > EG_GUS_RELEASE3) {
+		vp->modenv_increment = 0;
+		return 1;
+	} else if (stage > EG_GUS_SUSTAIN && vp->modenv_volume <= 0) {
+		vp->modenv_increment = 0;
 		return 1;
 	}
 
@@ -2005,8 +2049,10 @@ int recompute_modulation_envelope(int v)
 		ch = vp->channel;
 
 		/* Don't adjust the current rate if VOICE_ON */
-		if (vp->status & VOICE_ON)
+		if (vp->status & VOICE_ON) {
+			vp->modenv_increment = 0;
 			return 0;
+		}
 		
 		if (min_sustain_time > 0 || channel[ch].loop_timeout > 0) {
 			if (min_sustain_time == 1)

@@ -7,14 +7,14 @@ android {
     compileSdk 36
     ndkVersion '29.0.14033849'
 
-    def publicRelease = project.hasProperty('publicRelease')
+    def publicRelease = project.hasProperty('publicRelease') && project.property('publicRelease').toString().toLowerCase() != 'false'
 
     defaultConfig {
         applicationId publicRelease ? 'app.synthdeck.player' : 'com.xperia64.timidityae.reborn'
         minSdk 24
         targetSdk 36
-        versionCode 104
-        versionName publicRelease ? '4.0.0' : '4.0.0'
+        versionCode 115
+        versionName publicRelease ? '4.2.8' : '4.2.8'
         buildConfigField 'boolean', 'PUBLIC_RELEASE', publicRelease ? 'true' : 'false'
 
         ndk {
@@ -46,23 +46,6 @@ android {
         buildConfig true
     }
 
-    def keystorePropertiesFile = rootProject.file('keystore.properties')
-    def keystoreProperties = new Properties()
-    if (keystorePropertiesFile.exists()) {
-        keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
-    }
-
-    signingConfigs {
-        if (keystorePropertiesFile.exists()) {
-            release {
-                storeFile rootProject.file(keystoreProperties.getProperty('storeFile'))
-                storePassword keystoreProperties.getProperty('storePassword')
-                keyAlias keystoreProperties.getProperty('keyAlias')
-                keyPassword keystoreProperties.getProperty('keyPassword')
-            }
-        }
-    }
-
     buildTypes {
         debug {
             applicationIdSuffix '.debug'
@@ -71,9 +54,6 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if (keystorePropertiesFile.exists()) {
-                signingConfig signingConfigs.release
-            }
         }
     }
 

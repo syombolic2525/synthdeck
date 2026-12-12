@@ -45,9 +45,27 @@ public class JNIHandler {
 	private static native int prepareTimidity(String config, String config2, int jmono, int jcustResamp, int jPresSil, int jreloading, int jfreeInsts, int jverbosity, int jvolume);
 	private static native int loadSongTimidity(String filename);
 	private static native void setFreeverbReturnNative(int percent);
+	private static native void setExtendedDspNative(int enabled);
+
+	public static boolean extendedDspEnabled(Context context) {
+		return context != null && SettingsStorage.prefs(context).getBoolean(Constants.sett_dsp_extended, false);
+	}
+
+	public static synchronized void setExtendedDsp(Context context, boolean enabled) {
+		try {
+			setExtendedDspNative(enabled ? 1 : 0);
+		} catch (UnsatisfiedLinkError ignored) {}
+		if (context != null) SettingsStorage.prefs(context).edit().putBoolean(Constants.sett_dsp_extended, enabled).apply();
+	}
+
+	private static synchronized void restoreExtendedDsp(Context context) {
+		try {
+			setExtendedDspNative(extendedDspEnabled(context) ? 1 : 0);
+		} catch (UnsatisfiedLinkError ignored) {}
+	}
 
 	public static int freeverbReturn(Context context) {
-		int value = SettingsStorage.prefs(context).getInt(Constants.sett_freeverb_return, 100);
+		int value = context == null ? 100 : SettingsStorage.prefs(context).getInt(Constants.sett_freeverb_return, 100);
 		return Math.min(100, Math.max(0, value));
 	}
 
@@ -56,7 +74,11 @@ public class JNIHandler {
 		try {
 			setFreeverbReturnNative(value);
 		} catch (UnsatisfiedLinkError ignored) {}
-		SettingsStorage.prefs(context).edit().putInt(Constants.sett_freeverb_return, value).apply();
+		SynthesisEngine engine = fluidEngine;
+		if (engine != null) {
+			engine.setReverbReturn(value);
+		}
+		if (context != null) SettingsStorage.prefs(context).edit().putInt(Constants.sett_freeverb_return, value).apply();
 	}
 
 	private static synchronized void restoreFreeverbReturn(Context context) {
@@ -66,6 +88,7 @@ public class JNIHandler {
 	}
 
 	public static native void controlTimidityNative(int jcmd, int jcmdArg);
+	private static native void timidityClearQueue();
 
 	/**
 	 * Engine-neutral command entry point.
@@ -91,6 +114,7 @@ public class JNIHandler {
 					break;
 			}
 		}
+		if (engine != null) return;
 		controlTimidityNative(jcmd, jcmdArg);
 	}
 
@@ -179,8 +203,17 @@ public class JNIHandler {
 
 	private static volatile long trackFramesPrior = 0L;
 	private static volatile long flushResidualHeadFrames = 0L;
-	private static volatile int trackClockEpoch = 0;
+	private static final java.util.concurrent.atomic.AtomicInteger trackClockEpoch = new java.util.concurrent.atomic.AtomicInteger(0);
 	private static volatile long pausedSeekTargetMs = -1L;
+	private static volatile int fadeInFramesTotal = 0;
+	private static volatile int fadeInFramesRemaining = 0;
+
+	private static void armFadeIn() {
+		int r = rate > 0 ? rate : 44100;
+		int n = Math.max(128, r / 80); // ~12.5 ms raised-cosine anti-click fade-in
+		fadeInFramesTotal = n;
+		fadeInFramesRemaining = n;
+	}
 
 	private static AudioTrack headTrack;
 	private static final PlaybackHeadCounter headCounter = new PlaybackHeadCounter();
@@ -207,7 +240,8 @@ public class JNIHandler {
 		trackFramesPrior = 0L;
 		flushResidualHeadFrames = 0L;
 		pausedSeekTargetMs = -1L;
-		trackClockEpoch++;
+		trackClockEpoch.incrementAndGet();
+		armFadeIn();
 	}
 
 	/** Monotonic count of audio frames consumed out of AudioTrack since the last anchor/flush. */
@@ -224,7 +258,7 @@ public class JNIHandler {
 
 	/** Monotonic epoch incremented on song start, seek, flush, or native anchor change. */
 	public static int getPlaybackClockEpoch() {
-		return trackClockEpoch + ((mediaBackendFormat == MediaFormat.FMT_TIMIDITY && fluidEngine == null) ? safeTimidityEpoch() : 0);
+		return trackClockEpoch.get() + ((mediaBackendFormat == MediaFormat.FMT_TIMIDITY && fluidEngine == null) ? safeTimidityEpoch() : 0);
 	}
 
 	/** Samples the active output route and smoothed downstream latency. */
@@ -317,6 +351,7 @@ public class JNIHandler {
 	public static native int soxPlay(String jfileName, String[][] jeffects, int jignoreSafety);
 	public static native void soxSeek(int jtime);
 	public static native void soxStop();
+	private static native void soxClearStop();
 	public static native int soxChannels(String jfileName);
 
 	public static volatile AudioTrack mAudioTrack;
@@ -380,7 +415,7 @@ public class JNIHandler {
 	public static volatile boolean readyForSeek = false;
 	static volatile boolean startupPresetsPending = false;
 
-	private static String findStartupPreset(String song) {
+	private static String findStartupPreset(String song) { if (song == null || song.isEmpty()) return null;
 		boolean compressed = SettingsStorage.compressCfg;
 		String preferred = compressed ? ".def.tzf" : ".def.tcf";
 		String alternative = compressed ? ".def.tcf" : ".def.tzf";
@@ -453,6 +488,15 @@ public class JNIHandler {
 		}
 	}
 
+	public static void cancelPauseAfterSeek() {
+		synchronized (seekLock) {
+			pauseAfterSeek = false;
+			if (state == STATE_PAUSED) {
+				pause();
+			}
+		}
+	}
+
 	public static boolean isReadyToRenderSong() {
 		if (!shouldPlayNow) {
 			startupPresetReady = true;
@@ -493,11 +537,11 @@ public class JNIHandler {
 					case FMT_TIMIDITY:
 						boolean waitSeekFlush = (fluidEngine == null && timidityPausedSeekPending);
 						timidityPausedSeekPending = false;
-						int preEpoch = trackClockEpoch;
+						int preEpoch = trackClockEpoch.get();
 						if (fluidEngine == null) controlTimidity(Constants.jni_tim_continue, 0);
 						if (waitSeekFlush && !isWritingWav()) {
 							long deadline = SystemClock.uptimeMillis() + 100L;
-							while (trackClockEpoch == preEpoch && SystemClock.uptimeMillis() < deadline) {
+							while (trackClockEpoch.get() == preEpoch && SystemClock.uptimeMillis() < deadline) {
 								try {
 									Thread.sleep(5);
 								} catch (InterruptedException e) {
@@ -598,19 +642,32 @@ public class JNIHandler {
 	}
 
 	public static void stop() {
-		PlaybackState cur = state;
-		if (cur == STATE_UNINIT || cur == STATE_IDLE) return;
-		if (cur == STATE_ERROR && (mediaBackendFormat == MediaFormat.FMT_MEDIAPLAYER || !playbackWorkerAlive())) {
-			return;
+		MediaFormat stopFmt;
+		synchronized (JNIHandler.class) {
+			PlaybackState cur = state;
+			if (cur == STATE_UNINIT || cur == STATE_IDLE) return;
+			if (cur == STATE_ERROR && (mediaBackendFormat == MediaFormat.FMT_MEDIAPLAYER || !playbackWorkerAlive())) {
+				return;
+			}
+			playbackSerial.incrementAndGet();
+			timidityPausedSeekPending = false;
+			startupPresetsPending = false;
+			readyForSeek = false;
+			shouldPlayNow = true;
+			state = STATE_REQSTOP;
+			stopFmt = mediaBackendFormat;
+			if (stopFmt == MediaFormat.FMT_SOX) {
+				soxStop();
+			} else if (stopFmt == MediaFormat.FMT_TIMIDITY) {
+				if (fluidEngine != null) {
+					fluidEngine.stop();
+				} else {
+					controlTimidity(Constants.jni_tim_stop, 0);
+				}
+			}
 		}
-		playbackSerial.incrementAndGet();
-		timidityPausedSeekPending = false;
-		startupPresetsPending = false;
-		readyForSeek = false;
-		shouldPlayNow = true;
-		state = STATE_REQSTOP;
 		notifyStateSignal();
-		switch (mediaBackendFormat) {
+		switch (stopFmt) {
 			case FMT_MEDIAPLAYER:
 				MediaPlayer mp = mMediaPlayer;
 				if (mp != null) {
@@ -623,15 +680,7 @@ public class JNIHandler {
 				notifyStateSignal();
 				break;
 			case FMT_SOX:
-				soxStop();
-				pauseAndFlushTrack();
-				break;
 			case FMT_TIMIDITY:
-				if (fluidEngine != null) {
-					fluidEngine.stop();
-				} else {
-					controlTimidity(Constants.jni_tim_stop, 0);
-				}
 				pauseAndFlushTrack();
 				break;
 		}
@@ -690,7 +739,7 @@ public class JNIHandler {
 					break;
 				case FMT_SOX:
 					state = STATE_SEEKING;
-					trackClockEpoch++;
+					trackClockEpoch.incrementAndGet();
 					pausedSeekTargetMs = (oldstate == STATE_PAUSED) ? Math.max(0L, (long) time * 1000L) : -1L;
 					soxSeek(time);
 					if (oldstate == STATE_PAUSED) {
@@ -704,7 +753,7 @@ public class JNIHandler {
 					break;
 				case FMT_TIMIDITY:
 					state = STATE_SEEKING;
-					trackClockEpoch++;
+					trackClockEpoch.incrementAndGet();
 					pausedSeekTargetMs = (oldstate == STATE_PAUSED) ? Math.max(0L, (long) time * 1000L) : -1L;
 					if (fluidEngine != null) {
 						fluidEngine.seekTo(time);
@@ -872,14 +921,15 @@ public class JNIHandler {
 
 	private static volatile android.os.ParcelFileDescriptor outputPfd = null;
 
-	static void closeOutputPfd() {
+	static boolean closeOutputPfd() {
 		android.os.ParcelFileDescriptor p = outputPfd;
 		outputPfd = null;
 		if (p != null) {
 			try {
 				p.close();
-			} catch (IOException ignored) {}
+			} catch (IOException e) { return false; }
 		}
+		return true;
 	}
 
 	static void abortOutputFile() {
@@ -906,9 +956,10 @@ public class JNIHandler {
 
 	private static AudioTrack buildAudioTrack(int outRate, int outChannels, int requestedBuf) {
 		int chMask = outChannels == 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
-		int minBuf = AudioTrack.getMinBufferSize(outRate, chMask, AudioFormat.ENCODING_PCM_16BIT);
-		int frame = outChannels * 2;
-		int buf = Math.max(requestedBuf, minBuf > 0 ? minBuf : 8192);
+		int minBuf = AudioTrack.getMinBufferSize(outRate, chMask, AudioFormat.ENCODING_PCM_FLOAT);
+		int frame = outChannels * 4;
+		int floatRequested = requestedBuf > 0 ? Math.min(requestedBuf * 2, 1 << 20) : 0;
+		int buf = Math.max(floatRequested, minBuf > 0 ? minBuf : 16384);
 		buf = ((buf + frame - 1) / frame) * frame;
 		AudioAttributes attrs = mAudioAttributes;
 		if (attrs == null) {
@@ -922,7 +973,7 @@ public class JNIHandler {
 				.setAudioAttributes(attrs)
 				.setAudioFormat(new AudioFormat.Builder()
 						.setChannelMask(chMask)
-						.setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+						.setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
 						.setSampleRate(outRate)
 						.build())
 				.setBufferSizeInBytes(buf)
@@ -962,8 +1013,9 @@ public class JNIHandler {
 		synchronized (audioTrackLock) {
 			if (state != STATE_PLAYING || lastOutRate <= 0 || lastOutChannels <= 0) return false;
 			AudioTrack old = mAudioTrack;
+			AudioTrack fresh = null;
 			try {
-				AudioTrack fresh = buildAudioTrack(lastOutRate, lastOutChannels, lastOutBuffer);
+				fresh = buildAudioTrack(lastOutRate, lastOutChannels, lastOutBuffer);
 				if (fresh.getState() != AudioTrack.STATE_INITIALIZED) {
 					fresh.release();
 					return false;
@@ -973,7 +1025,9 @@ public class JNIHandler {
 				}
 				fresh.play();
 				if (old != null) {
+					long prevLast = (headTrack == old) ? headCounter.last() : 0L;
 					long oldHead = safePlaybackHeadFrames(old);
+					if (oldHead == 0L && prevLast > 0L) oldHead = prevLast;
 					if (oldHead < flushResidualHeadFrames) {
 						flushResidualHeadFrames = 0L;
 					}
@@ -981,8 +1035,14 @@ public class JNIHandler {
 					flushResidualHeadFrames = 0L;
 				}
 				mAudioTrack = fresh;
+				headTrack = fresh;
+				headCounter.reset();
 				AudioTap.reset(trackFramesPrior);
-			} catch (Exception e) {
+				armFadeIn();
+			} catch (Throwable e) {
+				if (fresh != null && mAudioTrack != fresh) {
+					try { fresh.release(); } catch (Exception ignored) {}
+				}
 				Log.w(TAG, "recreateOutput failed", e);
 				return false;
 			}
@@ -997,8 +1057,11 @@ public class JNIHandler {
 		}
 	}
 
-	/** Complete-write loop with dead-object recovery and transient-zero retry (never drops short writes). */
-	private static void writeOutput(byte[] data, int off, int len) {
+	private static final ThreadLocal<float[]> fadeScratch = new ThreadLocal<>();
+	private static final ThreadLocal<float[]> pcmFloatScratch = new ThreadLocal<>();
+
+	/** Complete-write loop for native 32-bit float PCM with 4 ms anti-click fade-in and dead-object recovery. */
+	private static void writeOutput(float[] data, int off, int len) {
 		int pos = off;
 		int rem = len;
 		int zeroRetries = 0;
@@ -1007,15 +1070,44 @@ public class JNIHandler {
 			AudioTrack t = mAudioTrack;
 			if (t == null) return;
 			try {
-				int channels = lastOutChannels;
+				int channels = Math.max(1, lastOutChannels);
 				int generation = AudioTap.generation();
 				int maxChunkFrames = AudioTap.hasConsumers() ? 1024 : 4096;
-				int written = t.write(data, pos, Math.min(rem, maxChunkFrames * channels * 2));
+				int chunk = Math.min(rem, maxChunkFrames * channels);
+				int fadeRem = fadeInFramesRemaining;
+				float[] writeBuf = data;
+				int writeOff = pos;
+				if (fadeRem > 0 && chunk >= channels) {
+					int chunkFrames = chunk / channels;
+					int applyFrames = Math.min(chunkFrames, fadeRem);
+					int total = Math.max(1, fadeInFramesTotal);
+					int startDone = total - fadeRem;
+					float[] scratch = fadeScratch.get();
+					if (scratch == null || scratch.length < chunk) {
+						scratch = new float[chunk];
+						fadeScratch.set(scratch);
+					}
+					System.arraycopy(data, pos, scratch, 0, chunk);
+					for (int f = 0; f < applyFrames; f++) {
+						float frac = (float) (startDone + f + 1) / (float) total;
+						float g = 0.5f - 0.5f * (float) Math.cos(Math.PI * frac);
+						int base = f * channels;
+						for (int c = 0; c < channels; c++) {
+							scratch[base + c] *= g;
+						}
+					}
+					writeBuf = scratch;
+					writeOff = 0;
+				}
+				int written = t.write(writeBuf, writeOff, chunk, AudioTrack.WRITE_BLOCKING);
 				if (written > 0) {
 					zeroRetries = 0;
+					if (fadeRem > 0) {
+						fadeInFramesRemaining = Math.max(0, fadeRem - (written / channels));
+					}
 					synchronized (audioTrackLock) {
 						if (mAudioTrack == t && generation == AudioTap.generation())
-							AudioTap.appendIfObserved(data, pos, written, channels);
+							AudioTap.appendIfObserved(writeBuf, writeOff, written, channels);
 					}
 					pos += written;
 					rem -= written;
@@ -1042,48 +1134,32 @@ public class JNIHandler {
 		}
 	}
 
-	private static void writeOutput(short[] data, int off, int len) {
-		int pos = off;
-		int rem = len;
-		int zeroRetries = 0;
-		while (rem > 0 && state != STATE_REQSTOP && state != STATE_STOPPING
-				&& state != STATE_IDLE && state != STATE_SEEKING) {
-			AudioTrack t = mAudioTrack;
-			if (t == null) return;
-			try {
-				int channels = lastOutChannels;
-				int generation = AudioTap.generation();
-				int maxChunkFrames = AudioTap.hasConsumers() ? 1024 : 4096;
-				int written = t.write(data, pos, Math.min(rem, maxChunkFrames * channels));
-				if (written > 0) {
-					zeroRetries = 0;
-					synchronized (audioTrackLock) {
-						if (mAudioTrack == t && generation == AudioTap.generation())
-							AudioTap.appendIfObserved(data, pos, written, channels);
-					}
-					pos += written;
-					rem -= written;
-				} else if (written == AudioTrack.ERROR_DEAD_OBJECT) {
-					zeroRetries = 0;
-					if (!recreateOutput()) return;
-				} else if (state == STATE_PAUSED) {
-					zeroRetries = 0;
-					if (!awaitStateSignal(250L)) return;
-				} else if (written == 0 && zeroRetries < 8) {
-					zeroRetries++;
-					try {
-						Thread.sleep(5);
-					} catch (InterruptedException e) {
-						Thread.currentThread().interrupt();
-						return;
-					}
-				} else {
-					return;
-				}
-			} catch (IllegalStateException ignored) {
-				return;
-			}
+	private static void writeOutput(byte[] data, int off, int len) {
+		int samples = len / 2;
+		if (samples <= 0) return;
+		float[] f = pcmFloatScratch.get();
+		if (f == null || f.length < samples) {
+			f = new float[samples];
+			pcmFloatScratch.set(f);
 		}
+		for (int i = 0, p = off; i < samples; i++, p += 2) {
+			short s = (short) ((data[p] & 0xff) | (data[p + 1] << 8));
+			f[i] = s * (1.0f / 32768.0f);
+		}
+		writeOutput(f, 0, samples);
+	}
+
+	private static void writeOutput(short[] data, int off, int len) {
+		if (len <= 0) return;
+		float[] f = pcmFloatScratch.get();
+		if (f == null || f.length < len) {
+			f = new float[len];
+			pcmFloatScratch.set(f);
+		}
+		for (int i = 0; i < len; i++) {
+			f[i] = data[off + i] * (1.0f / 32768.0f);
+		}
+		writeOutput(f, 0, len);
 	}
 
 	private static final ThreadLocal<byte[]> monoScratch = new ThreadLocal<>();
@@ -1100,7 +1176,7 @@ public class JNIHandler {
 
 	@SuppressWarnings("unused")
 	public static void buffit(byte[] data, int length) {
-		if (data == null || length <= 0) return;
+		if (data == null || length <= 0) return; length = Math.min(length, data.length);
 		dataWritten = true;
 		boolean writingWav = isWritingWav();
 		if (shouldPlayNow) {
@@ -1140,20 +1216,90 @@ public class JNIHandler {
 						Log.e(TAG, "WavWriter write failed", e);
 					}
 				} else {
-					writeOutput(data, 0, length);
+					if (data == null || length <= 0) return; writeOutput(data, 0, Math.min(length, data.length));
 				}
 			}
 		}
 	}
 
 	private static final ThreadLocal<byte[]> s16Scratch = new ThreadLocal<>();
+	private static final ThreadLocal<float[]> monoFloatScratch = new ThreadLocal<>();
+	private static final ThreadLocal<int[]> ditherRng = new ThreadLocal<int[]>() {
+		@Override protected int[] initialValue() { return new int[]{ 0x2468ACE1 }; }
+	};
+
+	/**
+	 * Native 32-bit float output path shared by TiMidity++ (PE_FLOAT) and FluidSynth.
+	 * Writes float32 directly to ENCODING_PCM_FLOAT AudioTrack, or applies TPDF dither
+	 * when exporting 16-bit WAV.
+	 */
+	@androidx.annotation.Keep
+	@SuppressWarnings("unused")
+	public static void outputFloat(float[] data, int frames, int channels) {
+		if (data == null || frames <= 0) return;
+		int ch = (channels == 1) ? 1 : 2;
+		frames = Math.min(frames, data.length / ch);
+		if (frames <= 0) return;
+		dataWritten = true;
+		if (!shouldPlayNow) return;
+		boolean writingWav = isWritingWav();
+		if (!writingWav) captureVisualVoices();
+		float[] src = data;
+		int srcCh = ch;
+		if (channelMode == 0 && ch == 2) {
+			float[] mono = monoFloatScratch.get();
+			if (mono == null || mono.length < frames) {
+				mono = new float[frames];
+				monoFloatScratch.set(mono);
+			}
+			for (int i = 0, s = 0; i < frames; i++, s += 2) {
+				mono[i] = 0.5f * (data[s] + data[s + 1]);
+			}
+			src = mono;
+			srcCh = 1;
+		}
+		int totalSamples = frames * srcCh;
+		if (writingWav) {
+			int bytes = totalSamples * 2;
+			byte[] wavBuf = s16Scratch.get();
+			if (wavBuf == null || wavBuf.length < bytes) {
+				wavBuf = new byte[bytes];
+				s16Scratch.set(wavBuf);
+			}
+			int[] rngBox = ditherRng.get();
+			int rng = rngBox[0];
+			for (int i = 0, o = 0; i < totalSamples; i++) {
+				rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5;
+				float r1 = (rng >>> 8) * (1.0f / 16777216.0f);
+				rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5;
+				float r2 = (rng >>> 8) * (1.0f / 16777216.0f);
+				float x = src[i];
+				if (x > 1.0f) x = 1.0f;
+				else if (x < -1.0f) x = -1.0f;
+				int v = Math.round(x * 32767.0f + (r1 - r2));
+				if (v > 32767) v = 32767;
+				else if (v < -32768) v = -32768;
+				wavBuf[o++] = (byte) (v & 0xff);
+				wavBuf[o++] = (byte) ((v >> 8) & 0xff);
+			}
+			rngBox[0] = rng;
+			try {
+				WavWriter w = currentWavWriter;
+				if (w != null) w.write(wavBuf, 0, bytes);
+			} catch (IOException e) {
+				Log.e(TAG, "WavWriter float write failed", e);
+			}
+		} else {
+			writeOutput(src, 0, totalSamples);
+		}
+	}
 
 	/**
 	 * Direct short[] stereo path for FluidSynth live playback (avoids byte[] repack),
 	 * falling back to buffit() for mono downmix or WAV export.
 	 */
 	public static void outputS16(short[] data, int frames) {
-		if (data == null || frames <= 0) return;
+		if (data == null || frames <= 0) return; frames = Math.min(frames, data.length / 2); if (frames <= 0) return;
 		dataWritten = true;
 		boolean writingWav = isWritingWav();
 		if (channelMode == 2 && !writingWav) {
@@ -1184,16 +1330,19 @@ public class JNIHandler {
 
 	@SuppressWarnings("unused")
 	private static void buffsox(short[] data, int length) {
-		writeOutput(data, 0, length);
+		if (data == null || length <= 0) return; writeOutput(data, 0, Math.min(length, data.length));
 		while (state == STATE_PAUSED) {
 			if (!awaitStateSignal(250L)) break;
 		}
 	}
 
 	private static AudioAttributes mAudioAttributes;
+	private static final Object initLock = new Object();
+	public static Object getInitLock() { return initLock; }
 
 	public static int init(String path, String file, int mono, int resamp, int b, int r, boolean preserveSilence, boolean reloading, boolean freeInsts, int verbosity, int v) {
-		if (state == STATE_UNINIT) {
+		synchronized (initLock) {
+		if (state == STATE_UNINIT) { if (path == null) path = ""; if (file == null) file = "";
 			mAudioAttributes = new AudioAttributes.Builder()
 					.setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
 					.setUsage(AudioAttributes.USAGE_MEDIA)
@@ -1222,12 +1371,15 @@ public class JNIHandler {
 			}
 			int code;
 			if (fluidEngine != null) {
+				fluidEngine.setReverbReturn(freeverbReturn(appContext));
 				code = fluidEngine.init(path, file, channelMode, safeResamp, buffer, rate, preserveSilence,
 						reloading, freeInsts, verbosity, v);
 				soxInit(reloading ? 1 : 0, rate);
+				if (code != 0) fluidEngine = null;
 				Log.i(TAG, "FluidSynth init returned " + code + " for " + path + file);
 			} else {
 				restoreFreeverbReturn(appContext);
+				restoreExtendedDsp(appContext);
 				int timCode = prepareTimidity(path, path + file, (channelMode == 1) ? 1 : 0, safeResamp,
 						preserveSilence ? 1 : 0, reloading ? 1 : 0, freeInsts ? 1 : 0, verbosity, v);
 				soxInit(reloading ? 1 : 0, rate);
@@ -1239,6 +1391,7 @@ public class JNIHandler {
 			return code;
 		} else {
 			return -99;
+		}
 		}
 	}
 
@@ -1314,14 +1467,14 @@ public class JNIHandler {
 	private static volatile Thread playThread;
 
 	public static int play(final String songTitle) {
-		return play(songTitle, new File(songTitle).exists());
+		return (songTitle == null || songTitle.isEmpty()) ? -1 : play(songTitle, new File(songTitle).exists());
 	}
 
 	public static int play(final String songTitle, boolean exists) {
 		return play(songTitle, exists, false);
 	}
 
-	static int play(final String songTitle, boolean exists, boolean autoLoadPreset) {
+	static int play(final String songTitle, boolean exists, boolean autoLoadPreset) { if (songTitle == null || songTitle.isEmpty()) return -1;
 		final boolean exportingWav = isWritingWav();
 		final MediaFormat targetFmt = exportingWav ? MediaFormat.FMT_TIMIDITY : Globals.determineFormat(songTitle);
 		Log.i(TAG, "play(" + songTitle + ") state=" + state + " exists=" + exists + " fmt=" + targetFmt + " export=" + exportingWav);
@@ -1396,7 +1549,7 @@ public class JNIHandler {
 							errorReason = e.getMessage() != null ? e.getMessage() : "MediaPlayer error";
 							state = STATE_ERROR;
 							notifyStateSignal();
-							return -1;
+							return -2;
 						}
 						break;
 
@@ -1415,7 +1568,16 @@ public class JNIHandler {
 										return;
 									}
 									soxChan = (ch >= 2) ? 2 : 1;
-									AudioTrack track = buildAudioTrack(rate, soxChan, buffer);
+									AudioTrack track;
+									try {
+										track = buildAudioTrack(rate, soxChan, buffer);
+									} catch (Throwable t) {
+										Log.e(TAG, "SoX buildAudioTrack failed", t);
+										exceptional |= 1;
+										errorReason = "AudioTrack init failed";
+										state = STATE_ERROR;
+										return;
+									}
 									if (track.getState() != AudioTrack.STATE_INITIALIZED) {
 										track.release();
 										exceptional |= 1;
@@ -1438,9 +1600,6 @@ public class JNIHandler {
 										state = STATE_ERROR;
 										return;
 									}
-									if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
-									state = STATE_PLAYING;
-
 									String[][] soxEffects = {};
 									if (SettingsStorage.soxEffStr != null && !SettingsStorage.soxEffStr.trim().isEmpty()) {
 										String[] firstLayer = SettingsStorage.soxEffStr.trim()
@@ -1456,6 +1615,12 @@ public class JNIHandler {
 											}
 										}
 										soxEffects = parsed.toArray(new String[0][]);
+									}
+									synchronized (JNIHandler.class) {
+										if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
+										soxClearStop();
+										readyForSeek = true;
+										state = STATE_PLAYING;
 									}
 									int soxRes = soxPlay(songTitle, soxEffects, SettingsStorage.unsafeSoxSwitch ? 1 : 0);
 									if (soxRes < 1) {
@@ -1504,7 +1669,16 @@ public class JNIHandler {
 									}
 									if (!exportingWav) {
 										int outCh = (channelMode == 2) ? 2 : 1;
-										AudioTrack track = buildAudioTrack(rate, outCh, buffer);
+										AudioTrack track;
+										try {
+											track = buildAudioTrack(rate, outCh, buffer);
+										} catch (Throwable t) {
+											Log.e(TAG, "buildAudioTrack failed", t);
+											exceptional |= 1;
+											errorReason = "AudioTrack init failed";
+											state = STATE_ERROR;
+											return;
+										}
 										if (track.getState() != AudioTrack.STATE_INITIALIZED) {
 											track.release();
 											exceptional |= 1;
@@ -1529,8 +1703,13 @@ public class JNIHandler {
 											return;
 										}
 									}
-									if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
-									state = STATE_PLAYING;
+									synchronized (JNIHandler.class) {
+										if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
+										if (fluidEngine == null) {
+											timidityClearQueue();
+										}
+										state = STATE_PLAYING;
+									}
 									SynthesisEngine eng = fluidEngine;
 									int loadResult = (eng != null)
 											? eng.play(songTitle)
@@ -1548,7 +1727,11 @@ public class JNIHandler {
 										w.finishOutput();
 									}
 									currentWavWriter = null;
-									closeOutputPfd();
+									boolean closed = closeOutputPfd();
+									if (!closed || (w != null && w.hasFailed())) {
+										errorReason = "WAV output failed";
+										state = STATE_ERROR;
+									}
 
 									boolean drain = !exportingWav && !switchedToWav && (state == STATE_PLAYING || state == STATE_STOPPING);
 									releaseAudioTrack(drain);
@@ -1624,36 +1807,64 @@ public class JNIHandler {
 
 	@SuppressWarnings("unused")
 	public static void flushTrack() {
+		AudioTrack mutedTrack = null;
 		synchronized (audioTrackLock) {
-			AudioTap.reset(0);
+			armFadeIn();
 			AudioTrack t = mAudioTrack;
 			if (t == null) {
+				AudioTap.reset(0);
 				flushResidualHeadFrames = 0L;
 				trackFramesPrior = 0L;
-				trackClockEpoch++;
+				trackClockEpoch.incrementAndGet();
 				return;
 			}
 			try {
-				boolean wasPlaying = (t.getPlayState() == AudioTrack.PLAYSTATE_PLAYING);
-				if (wasPlaying) {
-					t.pause();
+				if (t.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+					t.setVolume(0.0f);
+					mutedTrack = t;
 				}
+			} catch (Exception ignored) {}
+		}
+		if (mutedTrack != null) {
+			try { Thread.sleep(18); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+		}
+		synchronized (audioTrackLock) {
+			armFadeIn();
+			AudioTrack t = mAudioTrack;
+			if (t == null) {
+				AudioTap.reset(0);
+				flushResidualHeadFrames = 0L;
+				trackFramesPrior = 0L;
+				trackClockEpoch.incrementAndGet();
+				return;
+			}
+			boolean wasPlaying = (mutedTrack == t);
+			try {
+				if (!wasPlaying) wasPlaying = (t.getPlayState() == AudioTrack.PLAYSTATE_PLAYING);
+				if (wasPlaying) t.pause();
 				t.flush();
+				AudioTap.reset(0);
 				headCounter.reset();
 				flushResidualHeadFrames = safePlaybackHeadFrames(t);
 				trackFramesPrior = 0L;
-				trackClockEpoch++;
+				trackClockEpoch.incrementAndGet();
 				if (wasPlaying && state != STATE_PAUSED && state != STATE_REQSTOP) {
 					t.play();
 				}
-			} catch (IllegalStateException ignored) {}
+			} catch (IllegalStateException ignored) {
+				AudioTap.reset(0);
+			} finally {
+				if (mutedTrack == t || wasPlaying) {
+					try { t.setVolume(audioDucked ? 0.2f : 1.0f); } catch (Exception ignored) {}
+				}
+			}
 		}
 	}
 
 	static volatile Runnable onDurationChanged;
 
 	@SuppressWarnings({"unused", "WeakerAccess"})
-	public static void initSeekBar(int seeker) {
+	public static void initSeekBar(int seeker) { int safe = Math.max(0, seeker); if (maxTime == safe) return; maxTime = safe; Runnable listener = onDurationChanged; if (listener != null) listener.run(); } private static void _unusedInitSeekBar(int seeker) {
 		if (maxTime == seeker) return;
 		maxTime = seeker;
 		Runnable listener = onDurationChanged;
@@ -1662,7 +1873,7 @@ public class JNIHandler {
 
 	@SuppressWarnings("unused")
 	public static void updateSeekBar(int seekIt, int voices) {
-		currTime = seekIt;
+		currTime = Math.max(0, seekIt);
 		if (voices >= 0) {
 			voice = voices;
 		}
@@ -1773,7 +1984,7 @@ public class JNIHandler {
 
 	public static void updateCmsg(byte[] b) {
 		if (b == null) return;
-		StringBuilder stb = new StringBuilder(engineLog);
+		String curLog = engineLog; StringBuilder stb = new StringBuilder(curLog != null ? curLog : "");
 		if (stb.length() > 16000) {
 			stb.delete(0, stb.length() - 8000);
 		}
@@ -1857,6 +2068,11 @@ public class JNIHandler {
 	}
 
 	private static void syncEffectiveMutesToEngine() {
+		if (isUsingFluidSynth()) {
+			for (int i = 16; i < com.xperia64.timidityae.synth.ChannelMixerState.MAX_SUPPORTED_CHANNELS; i++) {
+				mixerState.setSoloed(i, false);
+			}
+		}
 		int count = isUsingFluidSynth() ? 16 : Math.min(64, MAX_CHANNELS);
 		synchronized (channelStateLock) {
 			ensureChannelState();
@@ -1868,21 +2084,21 @@ public class JNIHandler {
 		}
 	}
 
-	public static void setChannelMuted(int ch, boolean mute) {
-		if (ch < 0 || ch >= MAX_CHANNELS) return;
+	public static void setChannelMuted(int ch, boolean mute) { int limit = isUsingFluidSynth() ? 16 : MAX_CHANNELS;
+		if (ch < 0 || ch >= limit) return;
 		mixerState.setUserMuted(ch, mute);
 		syncEffectiveMutesToEngine();
 	}
 
-	public static boolean toggleChannelMute(int ch) {
-		if (ch < 0 || ch >= MAX_CHANNELS) return false;
+	public static boolean toggleChannelMute(int ch) { int limit = isUsingFluidSynth() ? 16 : MAX_CHANNELS;
+		if (ch < 0 || ch >= limit) return false;
 		boolean nowMuted = mixerState.toggleUserMute(ch);
 		syncEffectiveMutesToEngine();
 		return nowMuted;
 	}
 
-	public static boolean toggleChannelSolo(int ch) {
-		if (ch < 0 || ch >= MAX_CHANNELS) return false;
+	public static boolean toggleChannelSolo(int ch) { int limit = isUsingFluidSynth() ? 16 : MAX_CHANNELS;
+		if (ch < 0 || ch >= limit) return false;
 		boolean nowSolo = mixerState.toggleSolo(ch);
 		syncEffectiveMutesToEngine();
 		return nowSolo;
@@ -1918,8 +2134,8 @@ public class JNIHandler {
 		clearChannelMutesTimidity();
 	}
 
-	public static void setChannelProgramOverride(int ch, int prog) {
-		if (ch < 0 || ch >= MAX_CHANNELS) return;
+	public static void setChannelProgramOverride(int ch, int prog) { int limit = isUsingFluidSynth() ? 16 : MAX_CHANNELS;
+		if (ch < 0 || ch >= limit) return;
 		int p = Math.max(0, Math.min(127, prog));
 		synchronized (channelStateLock) {
 			ensureChannelState();
@@ -1947,7 +2163,7 @@ public class JNIHandler {
 	                                                           int amp, int pan, int note,
 	                                                           String displayLabel, String candidateKey,
 	                                                           com.xperia64.timidityae.util.SongMixPresetStore.ExternalInstrumentSpec spec) {
-		if (ch < 0 || ch >= MAX_CHANNELS || enginePath == null || enginePath.isEmpty() || kind <= 0) return false;
+		int limit = isUsingFluidSynth() ? 16 : MAX_CHANNELS; if (ch < 0 || ch >= limit || enginePath == null || enginePath.isEmpty() || kind <= 0) return false;
 		SynthesisEngine engine = fluidEngine;
 		boolean ok;
 		if (engine != null) {
@@ -1984,7 +2200,7 @@ public class JNIHandler {
 	                                                        int[] amps, int[] pans, int[] notes,
 	                                                        String displayLabel, String candidateKey,
 	                                                        com.xperia64.timidityae.util.SongMixPresetStore.ExternalInstrumentSpec spec) {
-		if (ch < 0 || ch >= MAX_CHANNELS || keys == null || keys.length == 0) return false;
+		int limit = isUsingFluidSynth() ? 16 : MAX_CHANNELS; if (ch < 0 || ch >= limit || keys == null || keys.length == 0 || kinds == null || paths == null || sfBanks == null || sfPresets == null || sfKeys == null || amps == null || pans == null || notes == null || kinds.length < keys.length || paths.length < keys.length || sfBanks.length < keys.length || sfPresets.length < keys.length || sfKeys.length < keys.length || amps.length < keys.length || pans.length < keys.length || notes.length < keys.length) return false;
 		SynthesisEngine engine = fluidEngine;
 		boolean ok;
 		if (engine != null) {
@@ -2031,8 +2247,8 @@ public class JNIHandler {
 		}
 	}
 
-	public static void clearChannelProgramOverride(int ch) {
-		if (ch < 0 || ch >= MAX_CHANNELS) return;
+	public static void clearChannelProgramOverride(int ch) { int limit = isUsingFluidSynth() ? 16 : MAX_CHANNELS;
+		if (ch < 0 || ch >= limit) return;
 		synchronized (channelStateLock) {
 			ensureChannelState();
 			custInst.set(ch, false);
@@ -2046,8 +2262,8 @@ public class JNIHandler {
 		com.xperia64.timidityae.util.SongMixPresetStore.markChannelInstUserCleared(ch);
 	}
 
-	public static void setChannelVolumeOverride(int ch, int vol) {
-		if (ch < 0 || ch >= MAX_CHANNELS) return;
+	public static void setChannelVolumeOverride(int ch, int vol) { int limit = isUsingFluidSynth() ? 16 : MAX_CHANNELS;
+		if (ch < 0 || ch >= limit) return;
 		int v = Math.max(0, Math.min(127, vol));
 		synchronized (channelStateLock) {
 			ensureChannelState();
@@ -2057,8 +2273,8 @@ public class JNIHandler {
 		setChannelVolumeTimidity(ch | Constants.jni_tim_holdmask, v);
 	}
 
-	public static void clearChannelVolumeOverride(int ch) {
-		if (ch < 0 || ch >= MAX_CHANNELS) return;
+	public static void clearChannelVolumeOverride(int ch) { int limit = isUsingFluidSynth() ? 16 : MAX_CHANNELS;
+		if (ch < 0 || ch >= limit) return;
 		synchronized (channelStateLock) {
 			ensureChannelState();
 			custVol.set(ch, false);

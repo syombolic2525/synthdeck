@@ -52,7 +52,11 @@ final class MidiPartLanes {
     private final String[] gm, kits, drums, keys = new String[128], velocities = new String[128],
                                       channels = new String[32];
     private final String[] counts = new String[129];
+    private final String[] volLabels = new String[128];
     private final String[] programLabels, kitLabels, drumLabels;
+    private final String[] cachedSwapRaw = new String[32];
+    private final String[] cachedSwapFitted = new String[32];
+    private float cachedSwapWidth = -1f;
     private float labelWidth = -1;
     private final String scoreTitle, liveTitle, muteLetter, soloLetter;
     private final int[] colors = {0xff64d9bd, 0xff79afeb, 0xffbba4e5, 0xffe9a485};
@@ -69,6 +73,8 @@ final class MidiPartLanes {
     private final float[] peakHold = new float[32];
     private final long[] peakHoldUntil = new long[32];
     private long lastDrawUptime;
+    private boolean layoutPending;
+    private final Runnable requestLayoutRunnable;
 
     // Geometry cached from the last draw() pass for exact touch hit-testing
     private final int[] drawnChannels = new int[32];
@@ -78,6 +84,10 @@ final class MidiPartLanes {
 
     MidiPartLanes(LevelMeterView v) {
         view = v;
+        requestLayoutRunnable = () -> {
+            layoutPending = false;
+            view.requestLayout();
+        };
         d = v.dp;
         gm = labels(R.array.midi_instruments);
         kits = labels(R.array.midi_drum_kits);
@@ -96,6 +106,7 @@ final class MidiPartLanes {
         }
         for (int i = 0; i < 32; i++) channels[i] = i < 9 ? "0" + (i + 1) : Integer.toString(i + 1);
         for (int i = 0; i < counts.length; i++) counts[i] = "×" + i;
+        for (int i = 0; i < volLabels.length; i++) volLabels[i] = "V" + i;
     }
 
     private String[] labels(int resource) {
@@ -126,6 +137,13 @@ final class MidiPartLanes {
         score = null;
     }
 
+    private void postRequestLayout() {
+        if (!layoutPending) {
+            layoutPending = true;
+            view.post(requestLayoutRunnable);
+        }
+    }
+
     void reset() {
         clock.reset();
         ms = -1;
@@ -137,7 +155,7 @@ final class MidiPartLanes {
         lastDrawUptime = 0;
         if (seen != 0) {
             seen = 0;
-            view.requestLayout();
+            postRequestLayout();
         }
     }
 
@@ -156,7 +174,7 @@ final class MidiPartLanes {
         trim = cut;
         score = null;
         reset();
-        view.requestLayout();
+        postRequestLayout();
         if (pending != null)
             pending.cancel(false);
         int token = ++version;
@@ -221,7 +239,7 @@ final class MidiPartLanes {
                     * (1 - (float) Math.exp(-dt / (target > fallbackLevel[ch] ? 22.0 : 155.0)));
         }
         if (before != mask())
-            view.requestLayout();
+            postRequestLayout();
     }
 
     int scoreProgramForChannel(int ch) {
@@ -339,6 +357,7 @@ final class MidiPartLanes {
         if (labelWidth == cellWidth)
             return;
         labelWidth = cellWidth;
+        cachedSwapWidth = -1f;
         // Reserve space for channel badge (22.5dp) on left + M & S pills + comfortable breathing room on right
         float nameMaxW = Math.max(24 * d, cellWidth - 82 * d);
         view.ink.setTextSize(10.5f * d);
@@ -480,10 +499,18 @@ final class MidiPartLanes {
             String instBase = drum ? kitLabels[safeProg] : programLabels[safeProg];
             String instText;
             if (swappedInst) {
-                view.ink.setTextSize(10.5f * d);
                 String extLabel = JNIHandler.getChannelExternalLabel(ch);
                 String swapName = (extLabel != null && !extLabel.isEmpty()) ? extLabel : (drum ? kits[safeProg] : gm[safeProg]);
-                instText = fitLabel("⇄ " + swapName, Math.max(24 * d, cellW - 82 * d));
+                if (cachedSwapWidth != cellW) {
+                    java.util.Arrays.fill(cachedSwapRaw, null);
+                    cachedSwapWidth = cellW;
+                }
+                if (!swapName.equals(cachedSwapRaw[ch])) {
+                    view.ink.setTextSize(10.5f * d);
+                    cachedSwapRaw[ch] = swapName;
+                    cachedSwapFitted[ch] = fitLabel("⇄ " + swapName, Math.max(24 * d, cellW - 82 * d));
+                }
+                instText = cachedSwapFitted[ch];
             } else {
                 instText = instBase;
             }
@@ -524,7 +551,8 @@ final class MidiPartLanes {
                 view.text(c, counts[Math.min(128, voices[ch] & 255)], x + 6 * d, y + midTextY, 9.5f, noteCol, Paint.Align.LEFT);
             }
             if (swappedVol) {
-                view.text(c, "V" + JNIHandler.getChannelVolume(ch), middle - 4 * d, y + midTextY, 8.8f,
+                int v = Math.max(0, Math.min(127, JNIHandler.getChannelVolume(ch)));
+                view.text(c, volLabels[v], middle - 4 * d, y + midTextY, 8.8f,
                     effMuted ? 0xff5a6a76 : 0xff6ef0e0, Paint.Align.RIGHT);
             } else {
                 int poly = part == null ? 0 : part.countAt(step);

@@ -115,19 +115,22 @@ static void designfir(FLOAT_T *g , FLOAT_T fc)
  */
 static void filter(int16 *result,int16 *data, int32 length,FLOAT_T coef[])
 {
-    int32 sample,i,sample_window;
+    int32 sample,i,sample_window,lead_end;
     int16 peak = 0;
     FLOAT_T sum;
 
+    if (length <= 0) return;
+    lead_end = (length < ORDER2) ? length : ORDER2;
+
     /* Simulate leading 0 at the begining of the buffer */
-     for (sample = 0; sample < ORDER2 ; sample++ )
+     for (sample = 0; sample < lead_end ; sample++ )
 	{
 	    sum = 0.0;
 	    sample_window= sample - ORDER2;
 
-	    for (i = 0; i < ORDER ;i++)
+	    for (i = 0; i < ORDER ;i++, sample_window++)
 		sum += coef[i] *
-		    ((sample_window<0)? 0.0 : data[sample_window++]) ;
+		    ((sample_window < 0 || sample_window >= length)? 0.0 : data[sample_window]) ;
 
 	    /* Saturation ??? */
 	    if (sum> 32767.) { sum=32767.; peak++; }
@@ -151,14 +154,14 @@ static void filter(int16 *result,int16 *data, int32 length,FLOAT_T coef[])
 	}
 
     /* Simulate 0 at the end of the buffer */
-    for (sample = length - ORDER + ORDER2; sample < length ; sample++ )
+    for (sample = (length - ORDER + ORDER2 > lead_end ? length - ORDER + ORDER2 : lead_end); sample < length ; sample++ )
 	{
 	    sum = 0.0;
 	    sample_window= sample - ORDER2;
 
-	    for (i = 0; i < ORDER ;i++)
+	    for (i = 0; i < ORDER ;i++, sample_window++)
 		sum += coef[i] *
-		    ((sample_window>=length)? 0.0 : data[sample_window++]) ;
+		    ((sample_window < 0 || sample_window >= length)? 0.0 : data[sample_window]) ;
 
 	    /* Saturation ??? */
 	    if (sum> 32767.) { sum=32767.; peak++; }
@@ -218,7 +221,7 @@ void antialiasing(int16 *data, int32 data_length,
 /***********************************************************************/
 #define MOOG_RESONANCE_MAX 0.88f
 #define VOICE_LPF_BYPASS_HZ 19900
-#define VOICE_LPF_MAX_OUT 262143.0 /* 262143 * MAX_AMP_VALUE (8191) < INT32_MAX */
+#define VOICE_LPF_MAX_OUT 65535.0 /* Keep headroom below INT32_MAX when scaled by MAX_AMP_VALUE */
 #define VOICE_LPF_BYPASS_RAMP 64
 
 static inline int32 clamp_voice_lpf_out(double v)
@@ -456,6 +459,10 @@ int do_voice_filter_dsp(int v, int32 *sp, int32 *lp, int32 count)
                 }
             }
         }
+        if (!isfinite(b0) || !isfinite(b1) || !isfinite(b2)) { b0 = b1 = b2 = 0.0; }
+        if (fabs(b0) < 1e-20) b0 = 0.0;
+        if (fabs(b1) < 1e-20) b1 = 0.0;
+        if (fabs(b2) < 1e-20) b2 = 0.0;
         fc->b0 = b0;
         fc->b1 = b1;
         fc->b2 = b2;
@@ -477,6 +484,7 @@ int do_voice_filter_dsp(int v, int32 *sp, int32 *lp, int32 count)
         t2 = b2; b2 = (b1 + t1) * p - b2 * f;
         t1 = b3; b3 = (b2 + t2) * p - b3 * f;
         b4 = (b3 + t1) * p - b4 * f;
+        if (b4 > 65535.0) b4 = 65535.0; else if (b4 < -65535.0) b4 = -65535.0;
         b0 = x;
         if (fc->bypass_ramp > 0) {
             double alpha = (double)fc->bypass_ramp / (double)VOICE_LPF_BYPASS_RAMP;
@@ -486,6 +494,12 @@ int do_voice_filter_dsp(int v, int32 *sp, int32 *lp, int32 count)
             lp[i] = clamp_voice_lpf_out(b4);
         }
     }
+    if (!isfinite(b0) || !isfinite(b1) || !isfinite(b2) || !isfinite(b3) || !isfinite(b4)) { b0 = b1 = b2 = b3 = b4 = 0.0; }
+    if (fabs(b0) < 1e-20) b0 = 0.0;
+    if (fabs(b1) < 1e-20) b1 = 0.0;
+    if (fabs(b2) < 1e-20) b2 = 0.0;
+    if (fabs(b3) < 1e-20) b3 = 0.0;
+    if (fabs(b4) < 1e-20) b4 = 0.0;
     fc->b0 = b0;
     fc->b1 = b1;
     fc->b2 = b2;

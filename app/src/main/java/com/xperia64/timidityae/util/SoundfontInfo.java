@@ -56,6 +56,7 @@ public final class SoundfontInfo {
 				long size = le32(chunk, 4);
 				if (size < 0) return Collections.emptyList();
 				if (tag(chunk, 0, "LIST")) {
+					if (size < 4) return Collections.emptyList();
 					byte[] type = new byte[4];
 					if (!readFully(in, type, 0, 4)) return Collections.emptyList();
 					if (tag(type, 0, "pdta")) return readPhdrPresets(in, size - 4);
@@ -105,6 +106,7 @@ public final class SoundfontInfo {
 
 	/** Preset count of an SF2 or SF3 file, or {@link #UNKNOWN}. */
 	public static int countSf2Presets(InputStream in) {
+		if (in == null) return UNKNOWN;
 		try {
 			byte[] hdr = new byte[12];
 			if (!readFully(in, hdr, 0, 12)) return UNKNOWN;
@@ -118,6 +120,7 @@ public final class SoundfontInfo {
 				// list usually sits in front of pdta. Skip, never read it.
 				if (size < 0) return UNKNOWN;
 				if (tag(chunk, 0, "LIST")) {
+					if (size < 4) return UNKNOWN;
 					byte[] type = new byte[4];
 					if (!readFully(in, type, 0, 4)) return UNKNOWN;
 					if (tag(type, 0, "pdta")) return scanPdta(in, size - 4);

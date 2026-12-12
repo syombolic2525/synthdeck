@@ -161,7 +161,7 @@ void fluid_defpreset_preset_delete(fluid_preset_t *preset)
 
     if(defsfont)
     {
-        defsfont->preset = fluid_list_remove(defsfont->preset, defpreset);
+        defsfont->preset = fluid_list_remove(defsfont->preset, preset);
     }
 
     delete_fluid_defpreset(defpreset);
@@ -282,13 +282,11 @@ int delete_fluid_defsfont(fluid_defsfont_t *defsfont)
         fluid_samplecache_unload(defsfont->sampledata);
     }
 
-    for(list = defsfont->preset; list; list = fluid_list_next(list))
+    while(defsfont->preset != NULL)
     {
-        preset = (fluid_preset_t *)fluid_list_get(list);
+        preset = (fluid_preset_t *)fluid_list_get(defsfont->preset);
         fluid_defpreset_preset_delete(preset);
     }
-
-    delete_fluid_list(defsfont->preset);
 
     for(list = defsfont->inst; list; list = fluid_list_next(list))
     {
@@ -366,14 +364,17 @@ int fluid_defsfont_load_all_sampledata(fluid_defsfont_t *defsfont, SFData *sfdat
         int read_samples;
         int num_samples = sfdata->samplesize / sizeof(short);
 
-        read_samples = fluid_samplecache_load(sfdata, 0, num_samples - 1, 0, defsfont->mlock,
-                                              &defsfont->sampledata, &defsfont->sample24data);
-
-        if(read_samples != num_samples)
+        if(num_samples > 0)
         {
-            FLUID_LOG(FLUID_ERR, "Attempted to read %d words of sample data, but got %d instead",
-                      num_samples, read_samples);
-            return FLUID_FAILED;
+            read_samples = fluid_samplecache_load(sfdata, 0, num_samples - 1, 0, defsfont->mlock,
+                                                  &defsfont->sampledata, &defsfont->sample24data);
+
+            if(read_samples != num_samples)
+            {
+                FLUID_LOG(FLUID_ERR, "Attempted to read %d words of sample data, but got %d instead",
+                          num_samples, read_samples);
+                return FLUID_FAILED;
+            }
         }
     }
 
@@ -2263,6 +2264,25 @@ static int load_preset_samples(fluid_defsfont_t *defsfont, fluid_preset_t *prese
 
                         if(sffile == NULL)
                         {
+                            fluid_preset_zone_t *rb_pzone = fluid_defpreset_get_zone(defpreset);
+                            while(rb_pzone != NULL)
+                            {
+                                fluid_inst_t *rb_inst = fluid_preset_zone_get_inst(rb_pzone);
+                                fluid_inst_zone_t *rb_izone = fluid_inst_get_zone(rb_inst);
+                                while(rb_izone != NULL)
+                                {
+                                    fluid_sample_t *rb_sample = fluid_inst_zone_get_sample(rb_izone);
+                                    if((rb_sample != NULL) && (rb_sample->start != rb_sample->end))
+                                    {
+                                        if(rb_sample->preset_count > 0)
+                                            rb_sample->preset_count--;
+                                    }
+                                    if(rb_izone == inst_zone) break;
+                                    rb_izone = fluid_inst_zone_next(rb_izone);
+                                }
+                                if(rb_pzone == preset_zone) break;
+                                rb_pzone = fluid_preset_zone_next(rb_pzone);
+                            }
                             FLUID_LOG(FLUID_ERR, "Unable to open Soundfont file");
                             return FLUID_FAILED;
                         }

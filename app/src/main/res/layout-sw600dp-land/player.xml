@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Next-Gen Studio MIDI Deck: 4-View Direct Switcher + Quick SoundFont Switch + Rounded Stage + Precision Transport -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:tools="http://schemas.android.com/tools"
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -119,7 +120,8 @@
         android:layout_marginTop="6dp"
         android:layout_weight="1"
         android:background="@drawable/bg_studio_card"
-        android:clipToOutline="true" />
+        android:clipToOutline="true" 
+        tools:targetApi="31" />
 
     <!-- Track Title & Subtitle -->
     <LinearLayout
@@ -175,7 +177,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
             android:minWidth="36dp"
-            android:text="0:00"
+            android:text="@string/player_zero_time"
             android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="12sp" />
 
@@ -193,7 +195,7 @@
             android:fontFamily="monospace"
             android:gravity="end"
             android:minWidth="36dp"
-            android:text="0:00"
+            android:text="@string/player_zero_time"
             android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="12sp" />
     </LinearLayout>

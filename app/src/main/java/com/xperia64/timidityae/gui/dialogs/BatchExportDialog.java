@@ -50,10 +50,10 @@ import java.util.Locale;
  * written through its descriptor by WavWriter. Rendering runs through the
  * normal MusicService write path, which renders in engine time.
  */
-public class BatchExportDialog {
-	public interface Host {
-		/** Starts ACTION_OPEN_DOCUMENT_TREE for the given request code. */
-		void pickFolder(int requestCode);
+public class BatchExportDialog extends androidx.lifecycle.ViewModel {
+	private void pickFolder(int requestCode) {
+		Activity activity = owner.get();
+		if (activity != null) activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), requestCode);
 	}
 
 	public static final int REQUEST_INPUT = 4301;
@@ -73,8 +73,14 @@ public class BatchExportDialog {
 		}
 	}
 
-	private final Activity activity;
-	private final Host host;
+	private java.lang.ref.WeakReference<Activity> owner = new java.lang.ref.WeakReference<>(null);
+	private android.app.Application app;
+	private ProgressDialog scan;
+	private AlertDialog selection;
+	private boolean[] choices;
+	private boolean scanning;
+	private int lastProgress;
+	private String lastMessage;
 	private final Handler ui = new Handler(Looper.getMainLooper());
 	private final List<Entry> scanned = new ArrayList<>();
 	private final List<Entry> selected = new ArrayList<>();
@@ -89,13 +95,25 @@ public class BatchExportDialog {
 		return running;
 	}
 
-	public BatchExportDialog(Activity activity, Host host) {
-		this.activity = activity;
-		this.host = host;
+	public void attach(Activity activity) {
+		owner = new java.lang.ref.WeakReference<>(activity);
+		app = activity.getApplication();
+		if (running && !cancelled) showProgress();
+		else if (scanning) showScan();
+		else if (choices != null) showSelection();
+	}
+
+	public void detach() {
+		if (progress != null) dismissQuietly(progress);
+		if (scan != null) dismissQuietly(scan);
+		if (selection != null) selection.dismiss();
+		progress = scan = null;
+		selection = null;
+		owner.clear();
 	}
 
 	public void start() {
-		host.pickFolder(REQUEST_INPUT);
+		pickFolder(REQUEST_INPUT);
 	}
 
 	public boolean onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -103,7 +121,7 @@ public class BatchExportDialog {
 			if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
 				Uri tree = data.getData();
 				try {
-					activity.getContentResolver().takePersistableUriPermission(tree,
+					app.getContentResolver().takePersistableUriPermission(tree,
 							Intent.FLAG_GRANT_READ_URI_PERMISSION);
 				} catch (Exception e) {
 					Log.w(TAG, "read grant not persisted for " + tree, e);
@@ -113,18 +131,24 @@ public class BatchExportDialog {
 			return true;
 		}
 		if (requestCode == REQUEST_OUTPUT) {
+			if (running) return true;
 			if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
 				outputTree = data.getData();
 				try {
-					activity.getContentResolver().takePersistableUriPermission(outputTree,
+					app.getContentResolver().takePersistableUriPermission(outputTree,
 							Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
 				} catch (Exception e) {
 					Log.w(TAG, "write grant not persisted for " + outputTree, e);
 				}
 				// createDocument() wants the document inside the tree, not the
 				// tree URI itself; the provider rejects the latter as invalid.
-				outputParent = DocumentsContract.buildDocumentUriUsingTree(outputTree,
-						DocumentsContract.getTreeDocumentId(outputTree));
+				try {
+					outputParent = DocumentsContract.buildDocumentUriUsingTree(outputTree,
+							DocumentsContract.getTreeDocumentId(outputTree));
+				} catch (Exception e) {
+					Log.w(TAG, "Invalid output tree URI: " + outputTree, e);
+					return true;
+				}
 				startQueue();
 			}
 			return true;
@@ -133,16 +157,16 @@ public class BatchExportDialog {
 	}
 
 	private void scanTree(final Uri tree) {
-		final ProgressDialog scan = new ProgressDialog(activity);
-		scan.setMessage(activity.getString(R.string.batch_export_scanning));
-		scan.setCancelable(false);
-		scan.show();
+		Activity activity = owner.get();
+		if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+		scanning = true;
+		showScan();
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
 				final List<Entry> found = new ArrayList<>();
 				try {
-					collect(activity.getContentResolver(), tree,
+					collect(app.getContentResolver(), tree,
 							DocumentsContract.getTreeDocumentId(tree), 0, found);
 				} catch (Exception e) {
 					Log.w(TAG, "Scan failed", e);
@@ -156,13 +180,16 @@ public class BatchExportDialog {
 				ui.post(new Runnable() {
 					@Override
 					public void run() {
-						if (activity.isFinishing() || activity.isDestroyed()) return;
-						dismissQuietly(scan);
+						scanning = false;
+						if (scan != null) dismissQuietly(scan);
+						scan = null;
 						scanned.clear();
 						scanned.addAll(found);
 						if (found.isEmpty()) {
-							toast(activity.getString(R.string.batch_export_empty));
+							toast(app.getString(R.string.batch_export_empty));
 						} else {
+							choices = new boolean[found.size()];
+							java.util.Arrays.fill(choices, true);
 							showSelection();
 						}
 					}
@@ -200,12 +227,21 @@ public class BatchExportDialog {
 		}
 	}
 
+	private void showScan() {
+		Activity activity = owner.get();
+		if (activity == null || activity.isFinishing()) return;
+		scan = new ProgressDialog(activity);
+		scan.setMessage(activity.getString(R.string.batch_export_scanning));
+		scan.setCancelable(false);
+		scan.show();
+	}
+
 	private void showSelection() {
-		final boolean[] state = new boolean[scanned.size()];
+		Activity activity = owner.get();
+		if (activity == null || activity.isFinishing()) return;
+		final boolean[] state = choices;
 		String[] names = new String[scanned.size()];
 		for (int i = 0; i < scanned.size(); i++) {
-			state[i] = true;
-			names[i] = scanned.get(i).name;
 		}
 		final AlertDialog dialog = new AlertDialog.Builder(activity)
 				.setTitle(activity.getString(R.string.batch_export_select_title))
@@ -219,6 +255,7 @@ public class BatchExportDialog {
 						new DialogInterface.OnClickListener() {
 							@Override
 							public void onClick(DialogInterface d, int which) {
+								choices = null;
 								selected.clear();
 								for (int i = 0; i < state.length; i++) {
 									if (state[i]) selected.add(scanned.get(i));
@@ -227,25 +264,42 @@ public class BatchExportDialog {
 									toast(activity.getString(R.string.batch_export_none_selected));
 									return;
 								}
-								host.pickFolder(REQUEST_OUTPUT);
+								pickFolder(REQUEST_OUTPUT);
 							}
 						})
-				.setNegativeButton(android.R.string.cancel, null)
+				.setNegativeButton(android.R.string.cancel, (d, which) -> choices = null)
+				.setOnCancelListener(d -> choices = null)
 				.create();
+		selection = dialog;
 		dialog.show();
 	}
 
 	private void startQueue() {
-		if (running) return;
+		if (running || selected.isEmpty()) return;
 		running = true;
 		cancelled = false;
-		if (activity.isFinishing() || activity.isDestroyed()) {
+		Activity activity = owner.get();
+		if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
 			running = false;
 			return;
 		}
+		lastProgress = 0;
+		lastMessage = app.getString(R.string.batch_export_preparing);
+		showProgress();
+		final List<Entry> queueSnapshot = new ArrayList<>(selected);
+		new Thread(new Runnable() {
+			@Override
+			public void run() {
+				runQueue(queueSnapshot);
+			}
+		}, "batch-export").start();
+	}
+	private void showProgress() {
+		Activity activity = owner.get();
+		if (activity == null || activity.isFinishing()) return;
 		progress = new ProgressDialog(activity);
 		progress.setTitle(activity.getString(R.string.batch_export_title));
-		progress.setMessage(activity.getString(R.string.batch_export_preparing));
+		progress.setMessage(lastMessage);
 		progress.setMax(selected.size() * 100);
 		progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
 		progress.setCancelable(false);
@@ -258,33 +312,29 @@ public class BatchExportDialog {
 					}
 				});
 		progress.show();
-		new Thread(new Runnable() {
-			@Override
-			public void run() {
-				runQueue();
-			}
-		}, "batch-export").start();
+		progress.setProgress(lastProgress);
 	}
 
-	private void runQueue() {
-		final List<String> names = new ArrayList<>(selected.size());
-		for (Entry e : selected) names.add(e.name);
+	private void runQueue(final List<Entry> queue) {
+		final List<String> names = new ArrayList<>(queue.size());
+		for (Entry e : queue) names.add(e.name);
 		final List<String> wavNames = BatchExportPlan.wavNamesFor(names);
 		int ok = 0;
-		for (int i = 0; i < selected.size(); i++) {
+		for (int i = 0; i < queue.size(); i++) {
 			if (cancelled) break;
-			final Entry e = selected.get(i);
+			final Entry e = queue.get(i);
 			final int index = i;
 			ui.post(new Runnable() {
 				@Override
 				public void run() {
+					lastProgress = index * 100;
+					lastMessage = app.getString(R.string.batch_export_rendering, index + 1, queue.size(), e.name);
 					if (progress == null) return;
-					progress.setProgress(index * 100);
-					progress.setMessage(activity.getString(R.string.batch_export_rendering,
-							index + 1, selected.size(), e.name));
+					progress.setProgress(lastProgress);
+					progress.setMessage(lastMessage);
 				}
 			});
-			String staged = DocStage.stage(activity, e.uri);
+			String staged = DocStage.stage(app, e.uri);
 			if (staged == null) {
 				Log.w(TAG, "Could not stage " + e.uri);
 				continue;
@@ -293,7 +343,7 @@ public class BatchExportDialog {
 				// A token that vanished between staging and use would make the
 				// engine play nothing; stage the document once more.
 				DocStage.release(e.uri);
-				staged = DocStage.stage(activity, e.uri);
+				staged = DocStage.stage(app, e.uri);
 				if (staged == null || !new File(staged).exists()) {
 					Log.w(TAG, "Staged token missing for " + e.name);
 					if (staged != null) DocStage.release(e.uri);
@@ -304,7 +354,7 @@ public class BatchExportDialog {
 					+ " (exists=" + new File(staged).exists() + ")");
 			Uri doc = null;
 			try {
-				doc = DocumentsContract.createDocument(activity.getContentResolver(),
+				doc = DocumentsContract.createDocument(app.getContentResolver(),
 						outputParent, "audio/wav", wavNames.get(index));
 			} catch (Exception ex) {
 				Log.w(TAG, "Could not create " + wavNames.get(index), ex);
@@ -331,24 +381,27 @@ public class BatchExportDialog {
 					JNIHandler.stop();
 					JNIHandler.waitForStop();
 				}
-				try {
-					DocumentsContract.deleteDocument(activity.getContentResolver(), doc);
-				} catch (Exception ignored) {
+				if (!cancelled || !com.xperia64.timidityae.util.SettingsStorage.keepPartialWav || !hasContent(doc)) {
+					try {
+						DocumentsContract.deleteDocument(app.getContentResolver(), doc);
+					} catch (Exception ignored) {}
 				}
 			}
 			DocStage.release(e.uri);
 		}
 		DocStage.releaseAll();
-		running = false;
+
 		final int exported = ok;
 		final boolean wasCancelled = cancelled;
 		ui.post(new Runnable() {
 			@Override
 			public void run() {
-				dismissQuietly(progress);
+				running = false;
+				if (progress != null) dismissQuietly(progress);
+				progress = null;
 				String msg = wasCancelled
-						? activity.getString(R.string.batch_export_cancelled)
-						: activity.getString(R.string.batch_export_done, exported, selected.size());
+						? app.getString(R.string.batch_export_cancelled)
+						: app.getString(R.string.batch_export_done, exported, queue.size());
 				toast(msg);
 			}
 		});
@@ -360,7 +413,15 @@ public class BatchExportDialog {
 		intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_write_new);
 		intent.putExtra(Constants.msrv_infile, staged);
 		intent.putExtra(Constants.msrv_outuri, doc.toString());
-		AppBroadcast.send(activity, intent);
+		ui.post(() -> {
+			if (cancelled) return;
+			Activity activity = owner.get();
+			if (activity instanceof com.xperia64.timidityae.TimidityActivity) {
+				((com.xperia64.timidityae.TimidityActivity) activity).sendServiceCommand(intent);
+			} else {
+				AppBroadcast.send(app, intent);
+			}
+		});
 	}
 
 	private void sendCancelWrite(Uri doc) {
@@ -370,7 +431,7 @@ public class BatchExportDialog {
 		if (doc != null) {
 			intent.putExtra(Constants.msrv_outuri, doc.toString());
 		}
-		AppBroadcast.send(activity, intent);
+		AppBroadcast.send(app, intent);
 	}
 
 	private boolean renderOne(String staged, Uri doc, int index) {
@@ -393,12 +454,12 @@ public class BatchExportDialog {
 				finishedLatch.countDown();
 			}
 		};
-		Context appCtx = activity.getApplicationContext();
+		Context appCtx = app;
 		ContextCompat.registerReceiver(appCtx, doneReceiver, new IntentFilter(Constants.ta_rec), ContextCompat.RECEIVER_NOT_EXPORTED);
 		try {
 			Log.i(TAG, "render request for " + staged + " (exists=" + new File(staged).exists() + ")");
 			sendWrite(staged, doc);
-			long deadline = System.currentTimeMillis() + 600000L;
+			long deadline = android.os.SystemClock.elapsedRealtime() + 600000L;
 			while (true) {
 				if (cancelled) {
 					sendCancelWrite(doc);
@@ -417,7 +478,7 @@ public class BatchExportDialog {
 					JNIHandler.waitForStop();
 					return false;
 				}
-				if (System.currentTimeMillis() > deadline) {
+				if (android.os.SystemClock.elapsedRealtime() > deadline) {
 					Log.w(TAG, "Render timed out for " + staged);
 					sendCancelWrite(doc);
 					JNIHandler.stop();
@@ -430,9 +491,8 @@ public class BatchExportDialog {
 				ui.post(new Runnable() {
 					@Override
 					public void run() {
-						if (progress != null && !activity.isFinishing() && !activity.isDestroyed()) {
-							progress.setProgress(index * 100 + sub);
-						}
+						lastProgress = index * 100 + sub;
+						if (progress != null) progress.setProgress(lastProgress);
 					}
 				});
 			}
@@ -451,7 +511,7 @@ public class BatchExportDialog {
 	private boolean hasContent(Uri doc) {
 		Cursor c = null;
 		try {
-			c = activity.getContentResolver().query(doc,
+			c = app.getContentResolver().query(doc,
 					new String[]{OpenableColumns.SIZE}, null, null, null);
 			if (c != null && c.moveToFirst() && !c.isNull(0) && c.getLong(0) > 44L) {
 				return true;
@@ -460,7 +520,7 @@ public class BatchExportDialog {
 		} finally {
 			if (c != null) c.close();
 		}
-		try (java.io.InputStream in = activity.getContentResolver().openInputStream(doc)) {
+		try (java.io.InputStream in = app.getContentResolver().openInputStream(doc)) {
 			if (in == null) return false;
 			byte[] hdr = new byte[48];
 			int total = 0;
@@ -474,16 +534,16 @@ public class BatchExportDialog {
 			boolean wave = hdr[8] == 'W' && hdr[9] == 'A' && hdr[10] == 'V' && hdr[11] == 'E';
 			return riff && wave && total > 44;
 		} catch (Exception e) {
-			// Providers that cannot reopen immediately get the benefit of the doubt.
-			return true;
+			return false;
 		}
 	}
 
 	private void toast(final String msg) {
+		final Context appCtx = app;
 		ui.post(new Runnable() {
 			@Override
 			public void run() {
-				Toast.makeText(activity, msg, Toast.LENGTH_LONG).show();
+				Toast.makeText(appCtx, msg, Toast.LENGTH_LONG).show();
 			}
 		});
 	}

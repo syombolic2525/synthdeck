@@ -59,7 +59,15 @@ fluid_lfo_calc(fluid_lfo_t *lfo, unsigned int cur_delay)
         return;
     }
 
-    lfo->val += lfo->increment;
+    fluid_real_t inc = lfo->increment;
+    if(!(inc >= (fluid_real_t) -2.0 && inc <= (fluid_real_t) 2.0))
+    {
+        inc = (inc > (fluid_real_t) 2.0) ? (fluid_real_t) 2.0
+            : ((inc < (fluid_real_t) -2.0) ? (fluid_real_t) -2.0 : (fluid_real_t) 0.0);
+        lfo->increment = inc;
+    }
+
+    lfo->val += inc;
 
     if(lfo->val > (fluid_real_t) 1.0)
     {

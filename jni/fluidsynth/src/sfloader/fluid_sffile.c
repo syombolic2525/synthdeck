@@ -660,6 +660,12 @@ static int read_listchunk(SFData *sf, SFChunk *chunk)
         return FALSE;
     }
 
+    if(chunk->size < 4)
+    {
+        FLUID_LOG(FLUID_ERR, "LIST chunk size too small (%u bytes)", chunk->size);
+        return FALSE;
+    }
+
     READID(sf, &chunk->id); /* read id string */
     chunk->size -= 4;
     return TRUE;
@@ -766,12 +772,12 @@ static int process_info(SFData *sf, int size)
                     return FALSE;
                 }
 
+                sf->default_mod_list = fluid_list_prepend(sf->default_mod_list, dmod);
                 READW(sf, dmod->src);
                 READW(sf, dmod->dest);
                 READW(sf, dmod->amount);
                 READW(sf, dmod->amtsrc);
                 READW(sf, dmod->trans);
-                sf->default_mod_list = fluid_list_prepend(sf->default_mod_list, dmod);
             }
 
             // terminal record
@@ -885,6 +891,10 @@ static int process_sdta(SFData *sf, unsigned int size)
     {
         return TRUE;    /* no sample data? */
     }
+    if(size < 8)
+    {
+        return FALSE;
+    }
 
     /* read sub chunk */
     READCHUNK(sf, &chunk);
@@ -963,6 +973,11 @@ ret:
 
 static int pdtahelper(SFData *sf, unsigned int expid, unsigned int reclen, SFChunk *chunk, int *size)
 {
+    if(*size < 8)
+    {
+        FLUID_LOG(FLUID_ERR, "'%.4s' header exceeds remaining PDTA chunk size", (char *)&expid);
+        return FALSE;
+    }
     READCHUNK(sf, chunk);
     *size -= 8;
 
@@ -978,11 +993,12 @@ static int pdtahelper(SFData *sf, unsigned int expid, unsigned int reclen, SFChu
         return FALSE;
     }
 
-    if((*size -= chunk->size) < 0)
+    if(chunk->size > (unsigned int)*size)
     {
         FLUID_LOG(FLUID_ERR, "'%.4s' chunk size exceeds remaining PDTA chunk size", (char *)&expid);
         return FALSE;
     }
+    *size -= (int)chunk->size;
 
     return TRUE;
 }
@@ -2566,7 +2582,7 @@ static sf_count_t sfvio_seek(sf_count_t offset, int whence, void *user_data)
     new_offset += data->start;
     fluid_rec_mutex_lock(sf->mtx);
 
-    if(data->start <= new_offset && new_offset <= data->end &&
+    if(data->start <= new_offset && new_offset <= data->end + 1 &&
             sf->fcbs->fseek(sf->sffd, new_offset, SEEK_SET) != FLUID_FAILED)
     {
         data->offset = new_offset - data->start;
@@ -2591,9 +2607,9 @@ static sf_count_t sfvio_read(void *ptr, sf_count_t count, void *user_data)
         count = remain;
     }
 
-    if(count == 0)
+    if(count <= 0)
     {
-        return count;
+        return 0;
     }
 
     fluid_rec_mutex_lock(sf->mtx);

@@ -33,6 +33,7 @@ import com.xperia64.timidityae.util.SongMixPresetStore;
  */
 public class MeterFragment extends AudioAnalysisFragment implements LevelMeterView.OnMixerInteractionListener {
     private LevelMeterView meterView;
+    private View meterScroll;
     private TextView filterBtn;
     private TextView hintText;
     private View badgesScroll;
@@ -46,6 +47,7 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
     private String loadedPresetSongPath;
     private SongMixPresetStore.SongMixPreset cachedSavedPreset;
     private int presetLoadSeq = 0;
+    private boolean checkingPresetReset = false;
 
     public MeterFragment() {
         super(R.layout.meter_fragment, R.id.meterView);
@@ -55,6 +57,12 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
     public void onViewCreated(View view, Bundle state) {
         super.onViewCreated(view, state);
         meterView = view.findViewById(R.id.meterView);
+        meterScroll = view.findViewById(R.id.meterScroll);
+        if (meterScroll != null) {
+            meterScroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+                if (meterView != null) meterView.invalidate();
+            });
+        }
         filterBtn = view.findViewById(R.id.meterFilterBtn);
         hintText = view.findViewById(R.id.meterHintText);
         badgesScroll = view.findViewById(R.id.meterBadgesScroll);
@@ -115,7 +123,7 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
             ViewCompat.setBackgroundTintList(resetSwapBtn, ColorStateList.valueOf(0xff5ce6d6));
             resetSwapBtn.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                if (!isAdded() || getContext() == null) return;
+                if (!isAdded() || getContext() == null || checkingPresetReset) return;
                 final int count = countOverriddenChannels();
                 final String targetSongPath = JNIHandler.currentSongPath;
                 final boolean hasCachedSaved = targetSongPath != null
@@ -125,12 +133,14 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
                     refreshMixerSummary();
                     return;
                 }
+                checkingPresetReset = true;
                 final android.content.Context appCtx = requireContext().getApplicationContext();
                 new Thread(() -> {
                     final boolean hasSaved = targetSongPath != null
                             && !targetSongPath.isEmpty()
                             && SongMixPresetStore.hasPreset(appCtx, targetSongPath);
                     v.post(() -> {
+                        checkingPresetReset = false;
                         if (!isAdded() || getContext() == null) return;
                         if (targetSongPath == null || !targetSongPath.equals(JNIHandler.currentSongPath)) {
                             refreshMixerSummary();
@@ -148,25 +158,25 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
                         if (clearConfirmDialog != null && clearConfirmDialog.isShowing()) {
                             try { clearConfirmDialog.dismiss(); } catch (Exception ignored) {}
                         }
+                        androidx.fragment.app.FragmentActivity act = getActivity();
+                        if (act == null || act.isFinishing() || act.isDestroyed()) return;
                         int msgCount = count > 0 ? count : (cachedSavedPreset != null ? cachedSavedPreset.channels.size() : 1);
-                        clearConfirmDialog = new MaterialAlertDialogBuilder(requireContext())
+                        clearConfirmDialog = new MaterialAlertDialogBuilder(act)
                                 .setTitle(R.string.mixer_clear_saved_title)
                                 .setMessage(getString(R.string.mixer_clear_saved_message, msgCount))
                                 .setPositiveButton(R.string.mixer_clear_saved_confirm, (d, which) -> {
                                     if (targetSongPath.equals(JNIHandler.currentSongPath)) {
                                         JNIHandler.resetAllChannelOverrides();
                                     }
-                                    if (getContext() != null) {
-                                        SongMixPresetStore.deleteAsync(requireContext(), targetSongPath, (SongMixPresetStore.DeleteCallback) ok -> v.post(() -> {
-                                            if (!isAdded() || getContext() == null) return;
-                                            if (ok && targetSongPath.equals(JNIHandler.currentSongPath)) {
-                                                loadedPresetSongPath = targetSongPath;
-                                                cachedSavedPreset = null;
-                                            }
-                                            refreshMixerSummary();
-                                            Toast.makeText(getContext(), ok ? R.string.mixer_clear_saved_done : R.string.mixer_clear_saved_failed, Toast.LENGTH_SHORT).show();
-                                        }));
-                                    }
+                                    SongMixPresetStore.deleteAsync(appCtx, targetSongPath, (SongMixPresetStore.DeleteCallback) ok -> v.post(() -> {
+                                        if (!isAdded() || getContext() == null) return;
+                                        if (ok && targetSongPath.equals(JNIHandler.currentSongPath)) {
+                                            loadedPresetSongPath = targetSongPath;
+                                            cachedSavedPreset = null;
+                                        }
+                                        refreshMixerSummary();
+                                        Toast.makeText(getContext(), ok ? R.string.mixer_clear_saved_done : R.string.mixer_clear_saved_failed, Toast.LENGTH_SHORT).show();
+                                    }));
                                     refreshMixerSummary();
                                 })
                                 .setNegativeButton(android.R.string.cancel, null)
@@ -198,6 +208,8 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
 
     @Override
     public void onDestroyView() {
+        presetLoadSeq++;
+        checkingPresetReset = false;
         if (swapDialog != null && swapDialog.isShowing()) {
             try { swapDialog.dismiss(); } catch (Exception ignored) {}
         }
@@ -209,6 +221,10 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
         if (meterView != null) {
             meterView.setOnMixerInteractionListener(null);
         }
+        if (meterScroll != null) {
+            meterScroll.setOnScrollChangeListener(null);
+        }
+        meterScroll = null;
         meterView = null;
         filterBtn = null;
         hintText = null;
@@ -222,6 +238,10 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
 
     @Override
     public void onMixerStateChanged() {
+        if (meterView != null) {
+            meterView.invalidate();
+            meterView.requestLayout();
+        }
         refreshMixerSummary();
     }
 

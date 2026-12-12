@@ -39,6 +39,7 @@
 		android:layout_marginStart="8dp"
 		android:clickable="true"
 		android:contentDescription="@string/plist_drag_handle"
+		android:focusable="true"
 		android:padding="8dp"
 		android:src="@android:drawable/ic_menu_sort_by_size"
 		app:tint="?attr/colorOnSurface"/>

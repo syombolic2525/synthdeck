@@ -24,8 +24,17 @@ import java.util.Collections;
 public final class ReleaseInfoDialogs {
     private ReleaseInfoDialogs() {}
 
+    private static boolean canShowDialog(Context context) {
+        if (context == null) return false;
+        if (context instanceof android.app.Activity) {
+            android.app.Activity a = (android.app.Activity) context;
+            return !a.isFinishing() && !a.isDestroyed();
+        }
+        return true;
+    }
+
     public static void showAbout(Context context) {
-        if (context == null) return;
+        if (!canShowDialog(context)) return;
         View root = LayoutInflater.from(context).inflate(R.layout.about_dialog, null);
         final String tipUrl = safeHttpsUrl(context.getString(R.string.about_tip_url));
         TextView tipBtn = root.findViewById(R.id.aboutTipButton);
@@ -62,12 +71,14 @@ public final class ReleaseInfoDialogs {
     }
 
     public static void showNotices(Context context) {
+        if (!canShowDialog(context)) return;
         try {
             ArrayList<String> names = new ArrayList<>();
             collect(context, "licenses", names);
+            if (names.isEmpty()) return;
             Collections.sort(names);
             String[] labels = new String[names.size()];
-            for (int i = 0; i < labels.length; i++) labels[i] = names.get(i).substring("licenses/".length());
+            for (int i = 0; i < labels.length; i++) labels[i] = noticeLabel(names.get(i));
             new AlertDialog.Builder(context)
                     .setTitle("SynthDeck " + BuildConfig.VERSION_NAME)
                     .setItems(labels, (d, index) -> showFile(context, names.get(index), labels[index]))
@@ -75,6 +86,11 @@ public final class ReleaseInfoDialogs {
         } catch (IOException ex) {
             Log.e("ReleaseInfo", "Cannot list packaged notices", ex);
         }
+    }
+
+    static String noticeLabel(String assetPath) {
+        if (assetPath == null) return "";
+        return assetPath.startsWith("licenses/") ? assetPath.substring("licenses/".length()) : assetPath;
     }
 
     public static String safeHttpsUrl(String raw) {
@@ -92,27 +108,34 @@ public final class ReleaseInfoDialogs {
     }
 
     private static void openExternalUrl(Context context, String url) {
+        if (context == null) return;
         String safe = safeHttpsUrl(url);
         if (safe == null) return;
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(safe));
         intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        if (!(context instanceof android.app.Activity)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
         try {
             context.startActivity(intent);
-        } catch (ActivityNotFoundException ignored) {
-            // No browser available on device.
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+            // No browser available on device or launch blocked.
         }
     }
 
     private static void collect(Context c, String path, ArrayList<String> out) throws IOException {
         String[] children = c.getAssets().list(path);
         if (children == null || children.length == 0) {
-            out.add(path);
+            if (path.startsWith("licenses/")) {
+                out.add(path);
+            }
             return;
         }
         for (String child : children) collect(c, path + "/" + child, out);
     }
 
     private static void showFile(Context c, String path, String label) {
+        if (!canShowDialog(c)) return;
         try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getAssets().open(path), StandardCharsets.UTF_8))) {
             StringBuilder text = new StringBuilder();
             for (String line; (line = r.readLine()) != null;) text.append(line).append('\n');

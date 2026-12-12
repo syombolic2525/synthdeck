@@ -10,6 +10,7 @@ package com.xperia64.timidityae.gui;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -20,8 +21,8 @@ import java.util.Arrays;
 public class LevelMeterView extends PlaybackAnalysisView {
     private static final float[] MASTER_TICKS_DB = {-36f, -18f, -6f};
     private final StereoLevels signal = new StereoLevels();
-    private final float[] rms = new float[2], peak = new float[2], hold = new float[2];
-    private final long[] holdUntil = new long[2];
+    private final float[] rms = new float[2], peak = new float[2], hold = new float[2], displayHold = new float[2];
+    private final long[] holdUntil = new long[2], displayHoldUpdatedMs = new long[2];
     private final String[] dbLabels = new String[73];
     public interface OnMixerInteractionListener {
         void onMixerStateChanged();
@@ -66,7 +67,9 @@ public class LevelMeterView extends PlaybackAnalysisView {
         Arrays.fill(rms, StereoLevels.FLOOR);
         Arrays.fill(peak, StereoLevels.FLOOR);
         Arrays.fill(hold, StereoLevels.FLOOR);
+        Arrays.fill(displayHold, StereoLevels.FLOOR);
         Arrays.fill(holdUntil, 0);
+        Arrays.fill(displayHoldUpdatedMs, 0);
         lanes.reset();
         if (!JNIHandler.isActive()) {
             lanes.clearScore();
@@ -74,20 +77,47 @@ public class LevelMeterView extends PlaybackAnalysisView {
     }
     @Override
     protected void analyze() {
-        signal.measure(left, right, rate / 30);
+        long nowMs = SystemClock.uptimeMillis();
+        signal.measure(left, right, Math.max(1, rate / 30));
         for (int i = 0; i < 2; i++) {
             rms[i] = Math.max(signal.rms[i], rms[i] - elapsed * 35);
             peak[i] = signal.peak[i];
             if (peak[i] >= hold[i]) {
                 hold[i] = peak[i];
-                holdUntil[i] = frame + rate * 3 / 4;
+                holdUntil[i] = frame + rate * 6L / 5L;
+            } else if (frame < holdUntil[i] - rate * 2L) {
+                holdUntil[i] = frame + rate * 6L / 5L;
             } else if (frame > holdUntil[i]) {
-                hold[i] = Math.max(peak[i], hold[i] - elapsed * 24);
+                hold[i] = Math.max(peak[i], hold[i] - elapsed * 12f);
+            }
+            if (hold[i] > displayHold[i] || nowMs - displayHoldUpdatedMs[i] >= 150L) {
+                displayHold[i] = hold[i];
+                displayHoldUpdatedMs[i] = nowMs;
             }
         }
     }
 
     @Override protected boolean followDisplayRefresh() { return true; }
+    @Override protected boolean decayWhilePaused() { return true; }
+    @Override protected boolean usesStickyHeader() { return true; }
+    @Override protected boolean decayStep(float dt) {
+        boolean any = false;
+        long nowMs = SystemClock.uptimeMillis();
+        for (int i = 0; i < 2; i++) {
+            holdUntil[i] = 0;
+            rms[i] = Math.max(StereoLevels.FLOOR, rms[i] - dt * 35f);
+            peak[i] = Math.max(StereoLevels.FLOOR, peak[i] - dt * 50f);
+            hold[i] = Math.max(StereoLevels.FLOOR, hold[i] - dt * 18f);
+            if (hold[i] <= StereoLevels.FLOOR + 0.1f || nowMs - displayHoldUpdatedMs[i] >= 150L) {
+                displayHold[i] = hold[i];
+                displayHoldUpdatedMs[i] = nowMs;
+            }
+            if (rms[i] > StereoLevels.FLOOR + 0.1f || peak[i] > StereoLevels.FLOOR + 0.1f || hold[i] > StereoLevels.FLOOR + 0.1f) {
+                any = true;
+            }
+        }
+        return any;
+    }
     @Override protected void updatePresentation(int latencyMs) { lanes.update(latencyMs, frame); }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -126,6 +156,11 @@ public class LevelMeterView extends PlaybackAnalysisView {
             case MotionEvent.ACTION_UP:
                 if (tapCandidate) {
                     tapCandidate = false;
+                    float stickyBottom = parentScrollY() + (27f + 31f) * dp;
+                    if (event.getY() < stickyBottom) {
+                        return true;
+                    }
+                    performClick();
                     int hit = lanes.hitTest(event.getX(), event.getY());
                     int kind = hit & 3;
                     int ch = hit >>> 2;
@@ -157,6 +192,11 @@ public class LevelMeterView extends PlaybackAnalysisView {
                 return super.onTouchEvent(event);
         }
     }
+
+    @Override
+    public boolean performClick() {
+        return super.performClick();
+    }
     @Override protected void onDetachedFromWindow() {
         lanes.detach(); super.onDetachedFromWindow();
     }
@@ -167,6 +207,13 @@ public class LevelMeterView extends PlaybackAnalysisView {
     protected void plot(Canvas c, float w, float top, float bottom) {
         if (bottom <= top + 40 * dp)
             return;
+        float cardH = 27 * dp;
+        lanes.draw(c, w, top + cardH + 4 * dp, bottom);
+    }
+
+    @Override
+    protected void drawStickyOverlay(Canvas c, float w, float top) {
+        box(c, 0, top, w, top + 31 * dp, 0xff101820);
         // Compact Stereo Master L/R card (27dp tall + 4dp gap = 31dp total)
         float cardL = 5 * dp, cardR = w - 5 * dp;
         float cardH = 27 * dp;
@@ -198,7 +245,7 @@ public class LevelMeterView extends PlaybackAnalysisView {
             float peakF = fraction(peak[ch]);
             if (peakF > 0.005f) {
                 ink.setColor(0xff365e63);
-                c.drawRoundRect(barL, y, barL + Math.max(barH, barSpan * peakF), b, barRad, barRad, ink);
+                c.drawRoundRect(barL, y, Math.min(barR, barL + Math.max(barH, barSpan * peakF)), b, barRad, barRad, ink);
             }
             // RMS bar with green/amber/red zones
             float rmsF = fraction(rms[ch]);
@@ -216,17 +263,20 @@ public class LevelMeterView extends PlaybackAnalysisView {
                 }
             }
             // Peak hold tick
-            if (hold[ch] > StereoLevels.FLOOR) {
+            int value = Math.max(0, Math.min(72, Math.round(-hold[ch])));
+            if (hold[ch] > StereoLevels.FLOOR && value < 72) {
                 float px = Math.min(barR, barL + barSpan * fraction(hold[ch]));
                 int holdCol = hold[ch] > -3f ? 0xffff7566 : (hold[ch] > -12f ? 0xffffcd79 : 0xffeef6fa);
                 box(c, Math.max(barL, px - 1.8f * dp), y - 0.5f * dp, px, b + 0.5f * dp, holdCol);
             }
             text(c, ch == 0 ? "L" : "R", cardL + 5 * dp, b - 0.5f * dp, 9.5f, 0xffb8ccd6, Paint.Align.LEFT);
-            int value = Math.max(0, Math.min(72, Math.round(-hold[ch])));
-            int dbCol = hold[ch] > -3f ? 0xffff7566 : (hold[ch] > -12f ? 0xffffcd79 : 0xffcfdce3);
-            text(c, dbLabels[value], cardR - 5 * dp, b - 0.5f * dp, 9.5f, dbCol, Paint.Align.RIGHT);
+
+            int dbCol = displayHold[ch] > -3f ? 0xffff7566 : (displayHold[ch] > -12f ? 0xffffcd79 : 0xffcfdce3);
+            int dispVal = Math.max(0, Math.min(72, Math.round(-displayHold[ch])));
+            text(c, dbLabels[dispVal], cardR - 5 * dp, b - 0.5f * dp, 9.5f, dbCol, Paint.Align.RIGHT);
+            // dB label drawn above using displayHold
         }
 
-        lanes.draw(c, w, top + cardH + 4 * dp, bottom);
+        // End sticky Master L/R card
     }
 }

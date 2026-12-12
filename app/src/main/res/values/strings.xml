@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-	<string name="app_name">SynthDeck</string>
+	<string name="app_name" translatable="false">SynthDeck</string>
 	<string name="widget_label">SynthDeck Widget</string>
 	<string name="help_midi_general">MIDI/General</string>
 	<string name="help_sox">SoX</string>
@@ -17,12 +17,6 @@
 	<string name="action_quit">Quit</string>
 	<string name="soundfont">Choose Soundfonts</string>
 	<string name="soundfont2">Manage soundfonts</string>
-	<string name="dynex_alert1">Convert to WAV File</string>
-	<string name="dynex_alert1_msg">Exports the MIDI/MOD file to WAV.\nNative Midi must be disabled in settings.\nWarning: WAV files are large.</string>
-	<string name="warning">Warning</string>
-	<string name="dynex_alert2_msg">Overwrite WAV file?</string>
-	<string name="cancel">Cancel</string>
-	<string name="sett_file">File Browser Options</string>
 	<string name="sett_shf">Show Hidden Files</string>
 	<string name="sett_shf_sum">Show files and folders beginning with a .</string>
 	<string name="sett_shv">Show Video Files</string>
@@ -44,13 +38,11 @@
 	<string name="sett_theme">Theme</string>
 	<string name="sett_theme_sum">App theme</string>
 	<string name="sett_default_view">Default player view</string>
-	<string name="sett_default_view_sum">Initial screen shown in the player</string>
 	<string name="sett_dyn">Wallpaper colours</string>
 	<string name="sett_dyn_sum">Use Material You colours on Android 12 and newer</string>
 	<string name="sett_amoled">Pure black</string>
 	<string name="sett_amoled_sum">In the dark theme, draw surfaces in true black (AMOLED)</string>
 	<string name="plist_drag_handle">Reorder</string>
-	<string name="meter_poly">Voices: %1$d / %2$d</string>
 
 	<string name="meter_view_desc">Channel activity meters</string>
 	<string name="piano_roll_view_desc">Live piano roll of playing notes</string>
@@ -76,8 +68,6 @@
 	<string name="sett_unload_sum">Unload instruments between songs (recommended)</string>
 	<string name="sett_res">Default Resampling Mode</string>
 	<string name="sett_res_sum">Algorithm to convert sample rate</string>
-	<string name="sett_bits">Audio Bit Depth</string>
-	<string name="sett_bits_sum">Bits per sample</string>
 	<string name="sett_ddir">Browse For Data Folder</string>
 	<string name="sett_ddir_sum">Browse for SynthDeck\'s system folder</string>
 	<string name="sett_mandir">Manually Enter Data Folder</string>
@@ -89,14 +79,8 @@
 	<string name="sett_defback_sum">Use Android\'s default behavior when the back button is pressed</string>
 	<string name="sett_compcfg">Compress Configuration Files</string>
 	<string name="sett_compcfg_sum">Compresses custom midi configuration files</string>
-	<string name="sett_lolrw">Request Lollipop Write Access</string>
-	<string name="sett_lolrw_sum">Change the directory that Timidity has access to\nThe ROOT of the SD card must be chosen</string>
-	<string name="sett_lolnag">Ask for external sdcard access on startup</string>
-	<string name="sett_lolnag_sum">Ask for write access to the external sdcard if not found on startup</string>
 	<string name="sett_reshuff">Reshuffle playlist</string>
 	<string name="sett_reshuff_sum">Reshuffle the current playlist when switching shuffle modes</string>
-	<string name="sett_fancy_plist">Drag and Drop Playlist Reordering</string>
-	<string name="sett_fancy_plist_sum">Enable reordering of playlist items via drag and drop</string>
 	<string name="intErr1">File not found/unsupported format</string>
 	<string name="err_file_scope">Can\'t open %1$s: the file is outside this app\'s storage access. Pick the folder in the app, or share the file to SynthDeck.</string>
 	<string name="intErr2">Unsupported protocol; SynthDeck does not support streaming</string>
@@ -113,12 +97,6 @@
 	<string name="addcon">Add</string>
 	<string name="tcfg_error">Could not load config. Some file types will be unavailable (%d)</string>
 	<string name="mop">TiMidity++ Controls</string>
-	<string name="mop_up">Key Up</string>
-	<string name="mop_down">Key Down</string>
-	<string name="mop_fast">Faster</string>
-	<string name="mop_slow">Slower</string>
-	<string name="mop_vplus">Voices+</string>
-	<string name="mop_vminus">Voices-</string>
 	<string name="mop_resamp">Resampling Algorithm</string>
 	<string name="mop_tempo">Tempo: %2$d BPM (%1$d%%)</string>
 	<string name="mop_pitch">Pitch: %s</string>
@@ -128,9 +106,6 @@
 	<string name="trk_dvol">Default Volume</string>
 	<string name="trk_inst">Instrument</string>
 	<string name="trk_vol">Volume</string>
-	<string name="trk_form">%1$s Track %2$d. Prog: %3$d Vol: %4$d</string>
-	<string name="trk_drum">Drum</string>
-	<string name="trk_inst2">Inst</string>
 	<string name="trk_form2">Track %d Settings</string>
 	<string name="trk_header">MIDI channels</string>
 	<string name="trk_unmute_all">Unmute all</string>
@@ -192,7 +167,6 @@
 	<string name="extract_def">To use TimGM6mb.sf2, add Built-in · TimGM6mb via Manage Soundfonts above</string>
 	<string name="invalidbuff">Invalid buffer size, reverting to minimum</string>
 	<string name="invalidfold">Invalid folder</string>
-	<string name="restart">Restart app to apply changes</string>
 	<string name="sf_man">Manage Soundfonts</string>
     <string name="sf_not_in_place">Could not read %1$d SoundFont(s) in place (%2$s). Grant \"All files access\" so your SoundFont folder can be used without copying anything.</string>
 	<string name="sf_library">SoundFont library</string>
@@ -212,9 +186,6 @@
 	<string name="sf_entry_details">%1$s (%2$s)</string>
 	<string name="sf_unsupported_format">SFZ and DLS are not supported. Use SF2, SF3 or .cfg.</string>
 	<string name="sf_sf3_needs_fluidsynth">SF3 files need the FluidSynth engine. Switch to it in Settings → TiMidity++ Settings → Synthesis engine.</string>
-	<string name="sf_move_up">Move up</string>
-	<string name="sf_move_down">Move down</string>
-	<string name="sf_toggle">Enable / disable</string>
 	<string name="sf_library_sum">Your own SoundFont folder (SF2, SF3, cfg). Files stay where they are and are read in place.</string>
 	<string name="sf_allfiles">All-files access (optional)</string>
 	<string name="sf_allfiles_sum">Lets the engine open SoundFonts by plain path. The app works without it; pick a library folder instead.</string>
@@ -227,7 +198,6 @@
 	<string name="synth_engine_unavailable">That engine is not built into this APK yet.</string>
 	<string name="live_midi">Live MIDI input</string>
 	<string name="live_midi_sum">Play a USB or Bluetooth MIDI keyboard through the FluidSynth engine</string>
-	<string name="live_midi_off">Off</string>
 	<string name="live_midi_listening">Listening to %s</string>
 	<string name="live_midi_stop">Stop listening</string>
 	<string name="live_midi_none">No MIDI devices are connected.</string>
@@ -237,11 +207,6 @@
 	<string name="sf_rem">Remove Soundfont</string>
 	<string name="sf_rem2">Remove</string>
 	<string name="sf_com">Really remove %s from cfg?</string>
-	<string name="sf_extract_title">Extract sfArk?</string>
-	<string name="sf_extract_msg">%1$s must be extracted. Extract to %2$s?</string>
-	<string name="sf_delete_archive_title">Delete sfArk?</string>
-	<string name="sf_delete_archive_msg">Delete %1$s?</string>
-	<string name="sf_extract_error">Could not extract the sfArk archive</string>
 	<string name="err_audiotrack">Could not start audio output. Try a smaller buffer size in Settings.</string>
 	<string name="err_load_file">Could not load file: %1$s</string>
 	<string name="err_share_unreadable">Could not read the shared file: %1$s (access denied)</string>
@@ -252,8 +217,6 @@
 	<string name="err_download">Download failed: %1$s</string>
 	<string name="cfg_path_null">The configuration folder is not set</string>
 	<string name="cfg_sf_null">The SoundFont list is empty</string>
-	<string name="yes">Yes</string>
-	<string name="no">No</string>
 	<string name="helpt">SynthDeck Help</string>
 	<string name="helps">SoX Help</string>
     <string name="thelper">Frequently Asked Questions\n\n
@@ -328,7 +291,7 @@
 	<string name="sop_add_title">Additional SoX Effects:</string>
 	<string name="plist_search">Search for Song</string>
 	<string name="help_root">Select the topic you need help with:</string>
-	<string name="sett_def_dir">/sdcard/TimidityAE/</string>
+	<string name="sett_def_dir" translatable="false">/sdcard/TimidityAE/</string>
 	<string name="sett_vol_sum">Master TiMidity++ amplification</string>
 	<string name="sett_vol">Amplification</string>
 
@@ -406,14 +369,6 @@
 		<item>2</item>
 		<item>3</item>
 		<item>4</item>
-	</string-array>
-	<string-array name="select_bit_items">
-		<item>8-Bit</item>
-		<item>16-Bit</item>
-	</string-array>
-	<string-array name="background_bit_items">
-		<item>8</item>
-		<item>16</item>
 	</string-array>
 	<string-array name="midi_instruments">
 		<item>1. Acoustic Grand Piano</item>
@@ -608,7 +563,6 @@
 
 	<!-- TiMidity++ DSP settings -->
 	<string name="sett_dsp">TiMidity++ DSP</string>
-	<string name="sett_dsp_sum">Applied when the engine reloads</string>
 	<string name="dsp_preset">Preset</string>
 	<string name="dsp_preset_sum">Quick starting points; moving a slider switches to Custom</string>
 	<string name="dsp_reverb">Reverb</string>
@@ -639,7 +593,6 @@
 	<string name="dsp_reverb_level_fixed">Fixed %1$d/127 — Overrides song CC91 on all channels (0 restores Auto)</string>
 	<string name="dsp_freeverb_return_active">%1$d%% — Live output trim synced with Player Freeverb; keeps song balance intact</string>
 	<string name="dsp_freeverb_return_need_freeverb">Disabled (select FreeVerb or Global FreeVerb above to use)</string>
-	<string name="dsp_freeverb_return_timidity_only">TiMidity++ engine only</string>
 	<string name="dsp_chorus_desc_off">Off — No chorus</string>
 	<string name="dsp_chorus_desc_normal">Normal — Standard MIDI chorus</string>
 	<string name="dsp_chorus_desc_surround">Surround — Wide stereo chorus</string>
@@ -650,6 +603,9 @@
 	<string name="dsp_delay_ms_active">%1$d ms delay</string>
 	<string name="dsp_polyphony_auto">Engine default (Auto) — Lower values reduce CPU load</string>
 	<string name="dsp_polyphony_fixed">Max %1$d voices (0 restores engine default)</string>
+	<string name="dsp_extended">GS/XG extended DSP &amp; TVA envelopes</string>
+	<string name="dsp_extended_sum">Enable TiMidity++ delay, EQ, insertion/drum effects, and TVA attack/decay/release envelopes</string>
+	<string name="dsp_extended_timidity_only">TiMidity++ engine only</string>
 
 	<string-array name="dsp_preset_items">
 		<item>Engine default</item>
@@ -717,9 +673,7 @@
 
 	<!-- Studio MIDI Deck & Playlist Import -->
 
-	<string name="stage_art">Art</string>
 	<string name="stage_piano">Piano</string>
-	<string name="stage_mixer">Mixer</string>
 	<string name="stage_spectrum">FFT</string>
 	<string name="stage_meters">Meters</string>
 	<string name="stage_lyrics">Lyrics</string>
@@ -733,10 +687,7 @@
 	<string name="sett_verb">Verbosity</string>
 	<string name="sett_verb_sum">TiMidity++ engine log output level</string>
 	<string name="sett_vol_invalid">Invalid volume. Must be between 0 and 800</string>
-	<string name="wav_canceled">Conversion canceled</string>
-	<string name="wav_copying">Copying… Please wait…</string>
 	<string name="wav_error">Error</string>
-	<string name="wav_wrote">Wrote %1$s</string>
 	<string name="cfg_loaded">Loaded</string>
 	<string name="piano_roll_poly">Voices %1$s</string>
 	<string name="piano_orient_horiz">← Scroll</string>
@@ -786,8 +737,6 @@
 	<string name="freeverb_manual_cfg_note">Manual timidity.cfg is active (applies only when your cfg enables FreeVerb).</string>
 	<string name="freeverb_dsp_override_note">DSP Reverb: %1$s (MIDI send fixed at %2$d/127)</string>
 	<string name="analyzer_fft">Spectrum · dBFS / Hz</string>
-	<string name="analyzer_levels">Stereo · RMS / Peak dBFS</string>
-	<string name="analyzer_parts">MIDI channel activity</string>
     <string name="meter_score_parts">MIDI · Note velocity 1–127</string>
     <string name="meter_live_parts">MIDI · Active voices</string>
     <string name="export_wav_title">Export WAV</string>
@@ -899,7 +848,6 @@
 	<string name="mixer_sheet_search_kit_hint">Search drum kits…</string>
 	<string name="mixer_cat_all">All</string>
 	<string name="mixer_cat_kits_named">Standard Kits</string>
-	<string name="mixer_cat_kits_all">All 128</string>
 	<string name="mixer_btn_mute">Mute</string>
 	<string name="mixer_btn_solo">Solo</string>
 	<string name="mixer_tab_sf2_cfg">SF2 / CFG</string>
@@ -925,13 +873,10 @@
 	<string name="about_licenses_button">Licenses</string>
 	<!-- Maintainer: fill in HTTPS URLs when your tip page (e.g. Ko-fi / GitHub Sponsors) & repo are live. -->
 	<string name="about_tip_url" translatable="false"></string>
-	<string name="about_homepage_url" translatable="false">https://github.com/syombolic2525/synthdeck</string>
+	<string name="about_homepage_url" translatable="false"></string>
 	<string name="release_notices">Copyright &amp; Licenses</string>
 	<string name="release_notices_sum">SynthDeck %1$s · GNU GPLv2 · Unofficial fork of TiMidity AE (TiMidity++ / FluidSynth / SoX / TimGM6mb)</string>
 	<string name="sf_factory_choice">Built-in · TimGM6mb</string>
-	<string name="fb_choose_folder">Choose MIDI folder</string>
-	<string name="fb_folder_hint">Choose the folder that contains your songs and allow access to see them here.</string>
-	<string name="fb_grant_failed">Cannot read this folder. Choose the MIDI folder again to grant access.</string>
 	<string name="fb_song_unavailable">Cannot open this song. Check the file and its folder permission.</string>
 	<string name="sett_language">Language</string>
 	<string-array name="app_language_items">
@@ -944,4 +889,19 @@
 		<item>en</item>
 		<item>ja</item>
 	</string-array>
+	<!-- Symbols, defaults and numeric formats that must stay locale-neutral. -->
+	<string name="symbol_minus" translatable="false">-</string>
+	<string name="symbol_plus" translatable="false">+</string>
+	<string name="player_zero_time" translatable="false">0:00</string>
+	<string name="sox_default_half" translatable="false">0.5</string>
+	<string name="sox_default_one" translatable="false">1.0</string>
+	<string name="sox_default_hundred" translatable="false">100</string>
+	<string name="sox_default_zero" translatable="false">0</string>
+	<string name="sox_default_remix_cmd" translatable="false">remix 1,2i 1,2i; delay 0.5</string>
+	<string name="midi_default_volume" translatable="false">127</string>
+	<string name="fb_clear_symbol" translatable="false">✕</string>
+	<string name="info_separator_format" translatable="false">%1$s · %2$s</string>
+	<string name="sf_quick_active_format" translatable="false">✓ %1$s</string>
+	<string name="channel_swap_exact_badge" translatable="false">EXACT</string>
+	<string name="number_format" translatable="false">%d</string>
 </resources>

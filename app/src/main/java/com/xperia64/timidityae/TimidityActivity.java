@@ -11,7 +11,6 @@ package com.xperia64.timidityae;
 import com.xperia64.timidityae.util.AppBroadcast;
 import android.Manifest;
 import android.annotation.SuppressLint;
-import android.annotation.TargetApi;
 import android.app.ActivityManager;
 import android.app.ActivityManager.RunningServiceInfo;
 import android.app.AlarmManager;
@@ -45,6 +44,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.OnApplyWindowInsetsListener;
 import androidx.core.graphics.Insets;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.media3.common.util.UnstableApi;
 import android.text.SpannableString;
 import android.text.method.LinkMovementMethod;
 import android.text.util.Linkify;
@@ -81,6 +81,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+@UnstableApi
 public class TimidityActivity extends AppCompatActivity implements FileBrowserFragment.ActionFileBackListener, PlaylistFragment.ActionPlaylistBackListener, FileBrowserDialog.FileBrowserDialogListener {
 	private MenuItem menuButtonR;
 	private MenuItem menuButtonL;
@@ -158,7 +159,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					if (playFrag != null) {
 						playFrag.play(intent.getIntExtra(Constants.ta_startt, 0), intent.getStringExtra(Constants.ta_songttl));
 					}
-					updateMiniPlayer(intent.getStringExtra(Constants.ta_songttl), JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED);
+					updateMiniPlayer(intent.getStringExtra(Constants.ta_songttl), JNIHandler.isActive() && JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED);
 					if (plistFrag != null) {
 						Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
 						try {
@@ -186,7 +187,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					if (playFrag != null) {
 						playFrag.play(intent.getIntExtra(Constants.ta_startt, 0), intent.getStringExtra(Constants.ta_songttl), intent.getIntExtra(Constants.ta_shufmode, 0), intent.getIntExtra(Constants.ta_loopmode, 1));
 					}
-					updateMiniPlayer(intent.getStringExtra(Constants.ta_songttl), JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED);
+					updateMiniPlayer(intent.getStringExtra(Constants.ta_songttl), JNIHandler.isActive() && JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED);
 					break;
 				case Constants.ta_cmd_copy_plist:
 					if (plistFrag != null) {
@@ -362,7 +363,6 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}, "settings-init").start();
 	}
 
-	@TargetApi(23)
 	@Override
 	public void onRequestPermissionsResult(int requestCode, @NonNull String permissions[], @NonNull int[] grantResults) {
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -438,15 +438,11 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		ThemeController.applyActivityTheme(this);
 		fromOnCreate = true;
 		super.onCreate(savedInstanceState);
+		batchExport = new androidx.lifecycle.ViewModelProvider(this).get(BatchExportDialog.class);
+		batchExport.attach(this);
 		if (savedInstanceState == null) {
 			Log.i("Timidity", "Initializing");
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-				// Uggh.
-				requestPermissions();
-			} else {
-				yetAnotherInit();
-			}
-
+			requestPermissions();
 		} else {
 			Log.i("Timidity", "Resuming...");
 			currSongName = savedInstanceState.getString("currSongName");
@@ -687,44 +683,51 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	@SuppressLint("NewApi")
 	public void initCallback() {
-		if (Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
-			List<UriPermission> permissions = getContentResolver().getPersistedUriPermissions();
-			// getExternalFilesDirs() stats every mounted volume; the startup
-			// worker already probed them (TimidityApplication.prewarm()).
-			int trueExt = SettingsStorage.getExternalVolumeCount(this);
-			if (permissions.isEmpty() && SettingsStorage.shouldExtStorageNag && trueExt > 1) {
-				new AlertDialog.Builder(this).setTitle("SD Card Access").setCancelable(false).setMessage("Would you like to give SynthDeck write access to your external sd card? This is recommended if you're converting files or would like to place SynthDeck's data directory there. Problems may occur if a directory other than the root of your SD card is selected.").setPositiveButton("Yes", new OnClickListener() {
+		List<UriPermission> permissions = getContentResolver().getPersistedUriPermissions();
+		// getExternalFilesDirs() stats every mounted volume; the startup
+		// worker already probed them (TimidityApplication.prewarm()).
+		int trueExt = SettingsStorage.getExternalVolumeCount(this);
+		if (permissions.isEmpty() && SettingsStorage.shouldExtStorageNag && trueExt > 1) {
+			new AlertDialog.Builder(this).setTitle("SD Card Access").setCancelable(false).setMessage("Would you like to give SynthDeck write access to your external sd card? This is recommended if you're converting files or would like to place SynthDeck's data directory there. Problems may occur if a directory other than the root of your SD card is selected.").setPositiveButton("Yes", new OnClickListener() {
 
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-						Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-						startActivityForResult(intent, 42);
-					}
+				@Override
+				public void onClick(DialogInterface dialog, int which) {
+					Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+					startActivityForResult(intent, 42);
+				}
 
-				}).setNegativeButton("No, do not ask again", new OnClickListener() {
+			}).setNegativeButton("No, do not ask again", new OnClickListener() {
 
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-						SettingsStorage.disableLollipopStorageNag();
-						initCallback2();
-					}
+				@Override
+				public void onClick(DialogInterface dialog, int which) {
+					SettingsStorage.disableLollipopStorageNag();
+					initCallback2();
+				}
 
-				}).setNeutralButton("No", new OnClickListener() {
+			}).setNeutralButton("No", new OnClickListener() {
 
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-						initCallback2();
-					}
-				}).show();
-			} else {
-				for (UriPermission permission : permissions) {
-					if (permission.isReadPermission() && permission.isWritePermission()) {
+				@Override
+				public void onClick(DialogInterface dialog, int which) {
+					initCallback2();
+				}
+			}).show();
+		} else {
+			String savedDocUri = SettingsStorage.prefs(this).getString("doc_file_device_uri", null);
+			Uri fallbackUri = null;
+			for (UriPermission permission : permissions) {
+				if (permission.isReadPermission() && permission.isWritePermission()) {
+					if (savedDocUri != null && savedDocUri.equals(permission.getUri().toString())) {
 						DocumentFileUtils.docFileDevice = permission.getUri();
+						break;
+					}
+					if (fallbackUri == null) {
+						fallbackUri = permission.getUri();
 					}
 				}
-				initCallback2();
 			}
-		} else {
+			if (DocumentFileUtils.docFileDevice == null && savedDocUri == null && fallbackUri != null) {
+				DocumentFileUtils.docFileDevice = fallbackUri;
+			}
 			initCallback2();
 		}
 	}
@@ -834,6 +837,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	/** True for paths under shared/external storage that scoped storage can hide. */
+	@SuppressLint("SdCardPath") // /sdcard is an alias we compare against, not a path we build.
 	private static boolean isSharedStoragePath(String path) {
 		if (path == null || path.isEmpty()) return false;
 		if (path.equals("/sdcard") || path.startsWith("/sdcard/")) return true;
@@ -921,7 +925,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 		if (name == null || name.isEmpty()) name = "shared.mid";
 		final String filename = name;
-		final String cacheDir = Globals.getExternalCacheDir(this).getAbsolutePath();
+		File cacheDirFile = Globals.getExternalCacheDir(this);
+		if (cacheDirFile == null) cacheDirFile = getCacheDir();
+		final String cacheDir = cacheDirFile.getAbsolutePath();
 		try {
 			InputStream input = getContentResolver().openInputStream(uri);
 			if (input == null) {
@@ -972,7 +978,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				if (in.getData().getScheme().equals("file")) {
 					scanFileIntent(data);
 					in.setData(null);
-				} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.FROYO && in.getData().getScheme().equals("http") || in.getData().getScheme().equals("https")) {
+				} else if (in.getData().getScheme().equals("http") || in.getData().getScheme().equals("https")) {
 					if (!data.endsWith("/")) {
 						File extCache = Globals.getExternalCacheDir(this);
 						if (extCache != null && !extCache.exists()) {
@@ -1008,7 +1014,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	public void downloadFinished(String data, String theFilename) {
 		ArrayList<String> files = new ArrayList<>();
-		String name = Globals.getExternalCacheDir(this).getAbsolutePath() + '/' + theFilename;
+		File cacheDirFile = Globals.getExternalCacheDir(this);
+		if (cacheDirFile == null) cacheDirFile = getCacheDir();
+		String name = cacheDirFile.getAbsolutePath() + '/' + new File(theFilename).getName();
 		if (Globals.hasSupportedExtension(name)) {
 			files.add(name);
 			stop();
@@ -1055,6 +1063,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	@Override
 	public void onDestroy() {
+		if (batchExport != null) batchExport.detach();
 		if (quickSfDialog != null && quickSfDialog.isShowing()) {
 			try { quickSfDialog.dismiss(); } catch (Exception ignored) {}
 		}
@@ -1162,12 +1171,6 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				Toast.makeText(this, R.string.batch_export_busy, Toast.LENGTH_SHORT).show();
 				return true;
 			}
-			batchExport = new BatchExportDialog(this, new BatchExportDialog.Host() {
-				@Override
-				public void pickFolder(int requestCode) {
-					startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), requestCode);
-				}
-			});
 			batchExport.start();
 			return true;
 		}
@@ -1427,7 +1430,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 							prefs.edit()
 									.putString(Constants.sett_soundfonts, serialized)
 									.putBoolean(Constants.sett_man_config, false)
-									.commit();
+									.apply();
 							SettingsStorage.manualConfig = false;
 							Intent reload = new Intent(Constants.msrv_rec);
 							reload.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_reload_libs);
@@ -1609,7 +1612,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 	}
 
-	private void sendServiceCommand(Intent intent) {
+	public void sendServiceCommand(Intent intent) {
 		if (intent == null) return;
 		if (MusicService.isRunning()) {
 			AppBroadcast.send(TimidityActivity.this, intent);
@@ -1648,6 +1651,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public void stop() {
+		pendingServiceCommands.clear();
 		if (!MusicService.isRunning()) return;
 		Intent stopIntent = new Intent();
 		stopIntent.setAction(Constants.msrv_rec);
@@ -1703,7 +1707,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					Intent save = new Intent(Constants.msrv_rec);
 					save.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_save_cfg);
 					save.putExtra(Constants.msrv_outfile, data.getData().toString());
-					AppBroadcast.send(this, save);
+					sendServiceCommand(save);
 				}
 			}
 			exportSong = null;
@@ -1748,8 +1752,17 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		} else if (requestCode == 42) {
 			if (resultCode == RESULT_OK && data != null && data.getData() != null) {
 				Uri treeUri = data.getData();
-				getContentResolver().takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+				int takeFlags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+				if (takeFlags == 0) {
+					takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+				}
+				try {
+					getContentResolver().takePersistableUriPermission(treeUri, takeFlags);
+				} catch (SecurityException e) {
+					Log.w("Timidity", "Failed to persist tree permission: " + treeUri, e);
+				}
 				DocumentFileUtils.docFileDevice = treeUri;
+				SettingsStorage.prefs(this).edit().putString("doc_file_device_uri", treeUri.toString()).apply();
 			}
 			initCallback2();
 		}

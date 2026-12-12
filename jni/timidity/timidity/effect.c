@@ -125,7 +125,7 @@ static void effect_left_right_delay(int32 *buff, int32 count)
 		return;
 	count *= 2;
 	backoff = 2 * (int) (play_mode->rate * effect_lr_delay_msec / 1000.0);
-	if (backoff == 0)
+	if (backoff <= 0)
 		return;
 	if (backoff > count)
 		backoff = count;
@@ -298,7 +298,7 @@ void do_effect(int32 *buf, int32 count)
 	/* 8ms Lookahead Stereo Peak Limiter */
 	do_limiter(buf, count);
 	/* Noise shaping filter must apply at last */
-	if (play_mode->encoding & PE_24BIT) {}
+	if (play_mode->encoding & (PE_24BIT | PE_FLOAT)) {}
 	else if (! (play_mode->encoding & (PE_16BIT | PE_ULAW | PE_ALAW)))
 		ns_shaping8(buf, count);
 	else if (play_mode->encoding & PE_16BIT)
@@ -608,8 +608,9 @@ void init_limiter(void)
 
 static inline int32 limiter_clamp_int32(double v)
 {
-	if (v >= (double)LIMITER_MAX) { return LIMITER_MAX; }
-	if (v <= -(double)LIMITER_MAX) { return -LIMITER_MAX; }
+	int32 ceil_val = (play_mode && (play_mode->encoding & PE_FLOAT)) ? (LIMITER_MAX * 2) : LIMITER_MAX;
+	if (v >= (double)ceil_val) { return ceil_val; }
+	if (v <= -(double)ceil_val) { return -ceil_val; }
 	return (int32)v;
 }
 

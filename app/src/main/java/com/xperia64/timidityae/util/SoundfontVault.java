@@ -410,6 +410,7 @@ public final class SoundfontVault {
 		}
 		if (children == null) return;
 		for (DocumentFile f : children) {
+			if (f == null) continue;
 			if (out.size() >= maxEntries) return;
 			String name = f.getName();
 			if (name == null) continue;
@@ -626,6 +627,7 @@ public final class SoundfontVault {
 	}
 
 	public static synchronized String materialize(Context c, Uri doc) {
+		if (c == null || doc == null) return null;
 		String key = doc.toString();
 		long[] meta = queryDocMeta(c, doc);
 		MaterializedEntry existing = materialized.get(key);
@@ -942,7 +944,8 @@ public final class SoundfontVault {
 			} catch (IOException ignored) {
 			}
 		}
-		return "_ext/" + sha1(canon).substring(0, 12) + "_" + sanitizeFileName(file.getName());
+		String h = sha1(canon);
+		return "_ext/" + h.substring(0, Math.min(12, h.length())) + "_" + sanitizeFileName(file.getName());
 	}
 
 	interface CfgStagingBackend {
@@ -1403,6 +1406,7 @@ public final class SoundfontVault {
 
 	static String computeRelativePath(String fromDir, String toFile) {
 		String[] fromParts = (fromDir == null || fromDir.isEmpty()) ? new String[0] : fromDir.split("/");
+		if (toFile == null) return "";
 		String[] toParts = toFile.split("/");
 		int common = 0;
 		while (common < fromParts.length && common < toParts.length - 1
@@ -1543,7 +1547,8 @@ public final class SoundfontVault {
 			// Check the existing ancestor even when some subdirectories need creation.
 			// The leaf itself can be a link to a font outside the staging tree.
 			File ancestor = destination.getParentFile();
-			while (!ancestor.equals(dir) && !ancestor.exists()) ancestor = ancestor.getParentFile();
+			while (ancestor != null && !ancestor.equals(dir) && !ancestor.exists()) ancestor = ancestor.getParentFile();
+			if (ancestor == null) return null;
 			String parent = ancestor.getCanonicalPath();
 			if (!parent.equals(root) && !parent.startsWith(prefix)) {
 				Log.w(TAG, "Refusing path-traversal reference in cfg: " + ref);

@@ -50,7 +50,7 @@
 			android:title="@string/sett_unload"/>
 
 		<ListPreference
-			android:defaultValue="0"
+			android:defaultValue="2"
 			android:entries="@array/resamp_items"
 			android:entryValues="@array/background_resamp_items"
 			android:key="tplusResamp"
@@ -181,5 +181,10 @@
 			android:max="1024"
 			app:min="0"
 			app:showSeekBarValue="true"/>
+		<CheckBoxPreference
+			android:defaultValue="false"
+			android:key="dspExtended"
+			android:summary="@string/dsp_extended_sum"
+			android:title="@string/dsp_extended"/>
 	</PreferenceCategory>
 </PreferenceScreen>

@@ -61,7 +61,7 @@ public class FileBrowserFragment extends ListFragment {
 			if (path == null || isDir == null || position < 0
 					|| position >= path.size() || position >= isDir.size()) return false;
 			String pressed = path.get(position);
-			if (!isDir.get(position) && Globals.isMidi(pressed)) {
+			if (!isDir.get(position) && Globals.isMidi(pressed) && mActivity instanceof TimidityActivity) {
 				((TimidityActivity) mActivity).dynExport(pressed, false);
 				return true;
 			}
@@ -348,7 +348,7 @@ public class FileBrowserFragment extends ListFragment {
 				// Thank you Marshmallow.
 				// Disallowing access to /storage/emulated has now
 				// prevent billions of hacking attempts daily.
-				if (new File(f.getParent()).canRead()) {
+				if (f.getParent() != null && new File(f.getParent()).canRead()) {
 					out.paths.add(f.getParent() + File.separator);
 				} else if (new File(File.separator).canRead()) {
 					out.paths.add(File.separator);
@@ -388,7 +388,7 @@ public class FileBrowserFragment extends ListFragment {
 			out.dirs.add(true);
 			// Thank you Marshmallow.
 			// Disallowing access to /storage/emulated has now prevent billions of hacking attempts daily.
-			if (new File(f.getParent()).canRead()) {
+			if (f.getParent() != null && new File(f.getParent()).canRead()) {
 				out.paths.add(f.getParent() + File.separator);
 			} else if (new File(File.separator).canRead()) { // N seems to block reading /
 				out.paths.add(File.separator);
@@ -434,7 +434,7 @@ public class FileBrowserFragment extends ListFragment {
 					}
 				}
 			}
-			((TimidityActivity) mActivity).selectedSong(files, position - firstFile, true, false, true);
+			if (firstFile >= 0 && position >= firstFile && mActivity instanceof TimidityActivity) ((TimidityActivity) mActivity).selectedSong(files, position - firstFile, true, false, true);
 		}
 		fixLongClick();
 	}

@@ -1765,7 +1765,7 @@ static int read_config_file_inner(char *name, int self, int allow_missing_file)
 	    if(strchr(w[1], '@') == NULL) {
 		ctl->cmsg(CMSG_WARNING, VERB_NOISY,
 			  "%s: line %d: Warning: Mail address %s is not valid",
-			  name, line);
+			  name, line, w[1]);
 	    }
 
 	    /* If network is not supported, this extension is ignored. */
@@ -3288,12 +3288,14 @@ static inline int parse_opt_E(char *arg)
 		case 'm':
 			if (parse_opt_default_mid(arg + 1))
 				err++;
-			arg += 2;
+			if (arg[1] != '\0') arg++;
+			if (arg[1] != '\0') arg++;
 			break;
 		case 'M':
 			if (parse_opt_system_mid(arg + 1))
 				err++;
-			arg += 2;
+			if (arg[1] != '\0') arg++;
+			if (arg[1] != '\0') arg++;
 			break;
 		case 'b':
 			if (parse_opt_default_bank(arg + 1))
@@ -4915,8 +4917,10 @@ static inline int parse_opt_R(const char *arg)
 
 static inline int parse_opt_S(const char *arg)
 {
-	int suffix = arg[strlen(arg) - 1];
+	size_t len = arg ? strlen(arg) : 0;
+	int suffix = (len > 0) ? (unsigned char)arg[len - 1] : 0;
 	int32 figure;
+	if (len == 0) return 0;
 	
 	switch (suffix) {
 	case 'M':
@@ -5142,7 +5146,7 @@ static inline int parse_opt_Z1(const char *arg)
 	int keysig;
 	
 	opt_pure_intonation = 1;
-	if (*arg) {
+	if (arg && *arg) {
 		if (set_value(&keysig, atoi(arg), -7, 7,
 				"Initial keysig (number of #(+)/b(-)[m(minor)])"))
 			return 1;
@@ -5185,7 +5189,7 @@ static inline int set_val_i32(int32 *param,
 {
 	if (i < low || i > high) {
 		ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
-				"%s must be between %ld and %ld", name, low, high);
+				"%s must be between %d and %d", name, (int)low, (int)high);
 		return 1;
 	}
 	*param = i;
@@ -5551,6 +5555,7 @@ MAIN_INTERFACE void timidity_start_initialize(void)
 
     for(i = 0; i < MAX_CHANNELS; i++)
     {
+	free_drum_effect(i);
 	memset(&(channel[i]), 0, sizeof(Channel));
     }
 
@@ -5639,6 +5644,8 @@ MAIN_INTERFACE void timidity_start_initialize(void)
 	control_ratio = opt_control_ratio = 0;
 	CLEAR_CHANNELMASK(default_drumchannel_mask);
 	delete_string_table(&opt_config_string);
+	delete_string_table(&wrd_read_opts);
+	init_freq_table();
 	free_special_patch(-1);
 	clear_all_channel_ext_overrides();
 	free_instruments(0);
@@ -5650,8 +5657,10 @@ MAIN_INTERFACE void timidity_start_initialize(void)
 	    memset(tonebank[0], 0, sizeof(ToneBank));
 	if(drumset[0] != NULL)
 	    memset(drumset[0], 0, sizeof(ToneBank));
-	if(allocate_cache_size > 0)
-	    resamp_cache_reset();
+	free_cache_data();
+	intr = 0;
+	null_play_mode.encoding = 0;
+	null_play_mode.rate = 0;
 	timidity_reset_options();
 	got_a_configuration = 0;
     }
@@ -5723,6 +5732,9 @@ MAIN_INTERFACE int timidity_pre_load_configuration(void)
 
 #else
     /* UNIX */
+#ifdef __ANDROID_API__
+    free_instruments_afterwards = getFreeInsts();
+#endif
 
     if(!read_config_file(
 #ifdef __ANDROID_API__
@@ -5735,9 +5747,7 @@ MAIN_INTERFACE int timidity_pre_load_configuration(void)
 
 #endif
 
-#ifdef __ANDROID_API__
-	 free_instruments_afterwards = getFreeInsts();
-#endif	
+#ifndef __ANDROID_API__
     /* Try read configuration file which is in the
      * $HOME (or %HOME% for DOS) directory.
      * Please setup each user preference in $HOME/.timidity.cfg
@@ -5748,6 +5758,7 @@ MAIN_INTERFACE int timidity_pre_load_configuration(void)
 		  "Error: Syntax error in ~/.timidity.cfg");
 	return 1;
     }
+#endif
 
     return 0;
 }
@@ -6024,13 +6035,13 @@ MAIN_INTERFACE int timidity_play_main(int nfiles, char **files)
 
 #else
 	/* UNIX */
-#ifdef HAVE_SIGNAL
+#if defined(HAVE_SIGNAL) && !defined(__ANDROID_API__)
 	signal(SIGINT, sigterm_exit);
 	signal(SIGTERM, sigterm_exit);
 #ifdef SIGPIPE
 	signal(SIGPIPE, sigterm_exit);    /* Handle broken pipe */
 #endif /* SIGPIPE */
-#endif /* HAVE_SIGNAL */
+#endif /* HAVE_SIGNAL && !__ANDROID_API__ */
 
 #endif
 

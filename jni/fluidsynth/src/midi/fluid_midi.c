@@ -171,7 +171,13 @@ fluid_file_read_full(fluid_file fp, size_t *length)
         return NULL;
     }
 
-    buflen = ftell(fp);
+    long pos = ftell(fp);
+    if(pos <= 0)
+    {
+        FLUID_LOG(FLUID_ERR, "File load: Could not determine valid file length");
+        return NULL;
+    }
+    buflen = (size_t)pos;
 
     if(fluid_file_seek(fp, 0, SEEK_SET) != 0)
     {
@@ -340,14 +346,14 @@ int fluid_midi_file_eof(fluid_midi_file *mf)
 int
 fluid_midi_file_read_mthd(fluid_midi_file *mf)
 {
-    char mthd[14];
+    unsigned char mthd[14];
 
     if(fluid_midi_file_read(mf, mthd, sizeof(mthd)) != FLUID_OK)
     {
         return FLUID_FAILED;
     }
 
-    if((FLUID_STRNCMP(mthd, "MThd", 4) != 0) || (mthd[7] != 6)
+    if((FLUID_STRNCMP((const char *)mthd, "MThd", 4) != 0) || (mthd[7] != 6)
             || (mthd[9] > 2))
     {
         FLUID_LOG(FLUID_ERR,
@@ -555,12 +561,23 @@ fluid_midi_file_read_track(fluid_midi_file *mf, fluid_player_t *player, int num)
             }
 
             skip = fluid_getlength(length);
+            if(skip < 0)
+            {
+                FLUID_LOG(FLUID_ERR, "Invalid negative chunk length in MIDI file");
+                return FLUID_FAILED;
+            }
 
             /* fseek(mf->fp, skip, SEEK_CUR); */
             if(fluid_midi_file_skip(mf, skip) != FLUID_OK)
             {
                 return FLUID_FAILED;
             }
+
+            if(fluid_midi_file_read(mf, id, 4) != FLUID_OK)
+            {
+                return FLUID_FAILED;
+            }
+            id[4] = '\0';
         }
     }
 
@@ -601,6 +618,11 @@ fluid_midi_file_read_varlen(fluid_midi_file *mf)
 
         if(c & 0x80)
         {
+            if(i == 3)
+            {
+                FLUID_LOG(FLUID_ERR, "Invalid variable length number");
+                return FLUID_FAILED;
+            }
             mf->varlen |= (int)(c & 0x7F);
             mf->varlen <<= 7;
         }
@@ -665,8 +687,10 @@ fluid_midi_file_read_event(fluid_midi_file *mf, fluid_track_t *track)
     }
 
     /* check what message we have */
-    if(status == MIDI_SYSEX)    /* system exclusive */
+    if(status == MIDI_SYSEX || status == MIDI_EOX)    /* system exclusive / divided sysex */
     {
+        mf->running_status = 0;
+
         /* read the length of the message */
         if(fluid_midi_file_read_varlen(mf) != FLUID_OK)
         {
@@ -674,8 +698,25 @@ fluid_midi_file_read_event(fluid_midi_file *mf, fluid_track_t *track)
             return FLUID_FAILED;
         }
 
+        if(mf->varlen < 0 || mf->varlen > (mf->tracklen - mf->trackpos))
+        {
+            FLUID_LOG(FLUID_ERR, "Invalid SYSEX length %d exceeds remaining track bytes (track=%d)",
+                      mf->varlen, track->num);
+            return FLUID_FAILED;
+        }
+
         if(mf->varlen)
         {
+            if(status == MIDI_EOX)
+            {
+                if(fluid_midi_file_skip(mf, mf->varlen) != FLUID_OK)
+                {
+                    return FLUID_FAILED;
+                }
+                mf->trackpos += mf->varlen;
+                return FLUID_OK;
+            }
+
             FLUID_LOG(FLUID_DBG, "%s: %d: alloc metadata, len = %d", __FILE__,
                       __LINE__, mf->varlen);
             metadata = FLUID_MALLOC(mf->varlen + 1);
@@ -724,6 +765,7 @@ fluid_midi_file_read_event(fluid_midi_file *mf, fluid_track_t *track)
     {
 
         int result = FLUID_OK;
+        mf->running_status = 0;
 
         /* get the type of the meta message */
         type = fluid_midi_file_getc(mf);
@@ -738,6 +780,13 @@ fluid_midi_file_read_event(fluid_midi_file *mf, fluid_track_t *track)
         if(fluid_midi_file_read_varlen(mf) != FLUID_OK)
         {
             FLUID_LOG(FLUID_DBG, "Failed to read length of META msg (track=%d)", track->num);
+            return FLUID_FAILED;
+        }
+
+        if(mf->varlen < 0 || mf->varlen > (mf->tracklen - mf->trackpos))
+        {
+            FLUID_LOG(FLUID_ERR, "Invalid META length %d exceeds remaining track bytes (track=%d)",
+                      mf->varlen, track->num);
             return FLUID_FAILED;
         }
 
@@ -1325,6 +1374,25 @@ int
 fluid_midi_event_set_sysex(fluid_midi_event_t *evt, void *data, int size, int dynamic)
 {
     fluid_midi_event_set_sysex_LOCAL(evt, MIDI_SYSEX, data, size, dynamic);
+    return FLUID_OK;
+}
+
+int
+fluid_midi_event_get_sysex(const fluid_midi_event_t *evt, void **data, int *size)
+{
+    fluid_return_val_if_fail(evt != NULL, FLUID_FAILED);
+    fluid_return_val_if_fail(evt->type == MIDI_SYSEX, FLUID_FAILED);
+
+    if(data)
+    {
+        *data = evt->paramptr;
+    }
+
+    if(size)
+    {
+        *size = evt->param1;
+    }
+
     return FLUID_OK;
 }
 
@@ -2089,9 +2157,26 @@ fluid_player_playlist_load(fluid_player_t *player, unsigned int msec)
 {
     fluid_playlist_item *current_playitem;
     int i;
+    int max_attempts = fluid_list_size(player->playlist);
+    int attempts = 0;
+
+    if(max_attempts <= 0)
+    {
+        player->currentfile = NULL;
+        fluid_atomic_int_set(&player->status, FLUID_PLAYER_DONE);
+        return;
+    }
 
     do
     {
+        if(attempts >= max_attempts)
+        {
+            player->currentfile = NULL;
+            fluid_atomic_int_set(&player->status, FLUID_PLAYER_DONE);
+            return;
+        }
+        attempts++;
+
         fluid_player_advancefile(player);
 
         if(player->currentfile == NULL)
@@ -2151,8 +2236,11 @@ fluid_player_callback(void *data, unsigned int msec)
             {
                 if(player->channel_isplaying[i])
                 {
-                    fluid_midi_event_set_channel(&mute_event, i);
-                    player->playback_callback(player->playback_userdata, &mute_event);
+                    if(player->playback_callback != NULL)
+                    {
+                        fluid_midi_event_set_channel(&mute_event, i);
+                        player->playback_callback(player->playback_userdata, &mute_event);
+                    }
                     player->channel_isplaying[i] = FALSE;
                 }
             }
@@ -2186,6 +2274,7 @@ fluid_player_callback(void *data, unsigned int msec)
             return 0;
         }
 
+        int prev_ticks = player->cur_ticks;
         player->cur_msec = msec;
         deltatime = fluid_atomic_float_get(&player->deltatime);
         player->cur_ticks = (player->start_ticks
@@ -2195,12 +2284,35 @@ fluid_player_callback(void *data, unsigned int msec)
         seek_ticks = fluid_atomic_int_get(&player->seek_ticks);
         if(seek_ticks >= 0)
         {
+            int need_reset = (seek_ticks <= player->cur_ticks || seek_ticks <= prev_ticks);
+            for(i = 0; !need_reset && i < player->ntracks; i++)
+            {
+                if(player->track[i] != NULL && player->track[i]->ticks >= seek_ticks)
+                {
+                    need_reset = 1;
+                }
+            }
+            if(need_reset)
+            {
+                fluid_atomic_int_set(&player->miditempo, 500000);
+                fluid_player_update_tempo(player);
+                for(i = 0; i < player->ntracks; i++)
+                {
+                    if(player->track[i] != NULL)
+                    {
+                        fluid_track_reset(player->track[i]);
+                    }
+                }
+            }
             for(i = 0; i < MAX_NUMBER_OF_CHANNELS; i++)
             {
                 if(player->channel_isplaying[i])
                 {
-                    fluid_midi_event_set_channel(&mute_event, i);
-                    player->playback_callback(player->playback_userdata, &mute_event);
+                    if(player->playback_callback != NULL)
+                    {
+                        fluid_midi_event_set_channel(&mute_event, i);
+                        player->playback_callback(player->playback_userdata, &mute_event);
+                    }
                     player->channel_isplaying[i] = FALSE;
                 }
             }
@@ -2221,6 +2333,8 @@ fluid_player_callback(void *data, unsigned int msec)
             player->cur_ticks = seek_ticks;
             player->begin_msec = msec;      /* only used to calculate the duration of playing */
             player->start_msec = msec;      /* should be the (synth)-time of the last tempo change */
+            player->end_msec = -1;
+            player->end_pedals_disabled = 0;
             fluid_atomic_int_set(&player->seek_ticks, -1); /* clear seek_ticks */
         }
         
@@ -2270,7 +2384,17 @@ fluid_player_callback(void *data, unsigned int msec)
 
             if(player->reset_synth_between_songs)
             {
-                fluid_synth_system_reset(player->synth);
+                if(player->playback_callback != NULL)
+                {
+                    fluid_midi_event_t reset_event;
+                    FLUID_MEMSET(&reset_event, 0, sizeof(reset_event));
+                    fluid_midi_event_set_type(&reset_event, MIDI_SYSTEM_RESET);
+                    player->playback_callback(player->playback_userdata, &reset_event);
+                }
+                else
+                {
+                    fluid_synth_system_reset(player->synth);
+                }
             }
 
             loadnextfile = 1;
@@ -2310,6 +2434,7 @@ fluid_player_play(fluid_player_t *player)
     {
         fluid_sample_timer_reset(player->synth, player->sample_timer);
         player->cur_msec = 0;
+        player->start_msec = 0;
     }
 
     /* If we're at the end of the playlist and there are no loops left, loop once */

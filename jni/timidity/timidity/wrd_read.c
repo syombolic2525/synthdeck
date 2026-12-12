@@ -497,9 +497,11 @@ int import_wrd_file(char *fn)
 		break;
 	      case WRD_MIDI:
 		argc = wrd_split(arg0, args, WRD_MAXPARAM);
-		for(i = 0; i < argc; i++)
+		if(argc <= 0)
+		    break;
+		for(i = 0; i < argc - 1; i++)
 		    WRD_ADDEVENT(step_at, WRD_ARG, wrd_hexval(args[i]));
-		WRD_ADDEVENT(step_at, WRD_MIDI, atoi(args[i]));
+		WRD_ADDEVENT(step_at, WRD_MIDI, wrd_hexval(args[i]));
 		break;
 	      case WRD_OFFSET:
 		wrdstep.offset = atoi(arg0);
@@ -1328,11 +1330,20 @@ static int wrd_nexttok(struct timidity_file *tf)
 	    return 0;
 	}
 
-	len = strlen((char *)linebuf); /* 0 < len < MAXTOKLEN */
-	if(linebuf[len - 1] != '\n') /* linebuf must be terminated '\n' */
+	len = strlen((char *)linebuf); /* 0 <= len < MAXTOKLEN */
+	if(len == 0 || linebuf[len - 1] != '\n') /* linebuf must be terminated '\n' */
 	{
-	    linebuf[len] = '\n';
-	    linebuf[len++] = '\0';
+	    if(len < MAXTOKLEN - 1)
+	    {
+		linebuf[len++] = '\n';
+		linebuf[len] = '\0';
+	    }
+	    else
+	    {
+		linebuf[MAXTOKLEN - 2] = '\n';
+		linebuf[MAXTOKLEN - 1] = '\0';
+		len = MAXTOKLEN - 1;
+	    }
 	}
 	else if(len > 1 &&
 		linebuf[len - 2] == '\r' && linebuf[len - 1] == '\n')

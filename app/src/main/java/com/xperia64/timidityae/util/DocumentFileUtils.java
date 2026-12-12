@@ -8,10 +8,8 @@
  ******************************************************************************/
 package com.xperia64.timidityae.util;
 
-import android.annotation.TargetApi;
 import android.content.Context;
 import android.net.Uri;
-import android.os.Build;
 import androidx.documentfile.provider.DocumentFile;
 import android.util.Log;
 
@@ -32,14 +30,14 @@ public class DocumentFileUtils {
 
 
 	private static String fixRepeatedSeparator(String filename) {
-		return filename.replaceAll(Globals.repeatedSeparatorString, File.separator);
+		return filename == null ? "" : filename.replaceAll(Globals.repeatedSeparatorString, File.separator);
 	}
 
-	public static boolean tryToDeleteFile(Context c, String filename) {
+	public static boolean tryToDeleteFile(Context c, String filename) { if (c == null || filename == null) return false;
 		filename = fixRepeatedSeparator(filename);
 		if (new File(filename).exists()) {
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && docFileDevice != null) {
-				DocumentFile df = DocumentFile.fromTreeUri(c, docFileDevice);
+			if (docFileDevice != null) {
+				DocumentFile df = DocumentFile.fromTreeUri(c, docFileDevice); if (df == null) return false;
 				String split[] = filename.split("/");
 				int i;
 				for (i = 0; i < split.length; i++) {
@@ -73,11 +71,11 @@ public class DocumentFileUtils {
 		return false;
 	}
 
-	public static boolean tryToCreateFile(Context context, String filename, String mimetype) {
+	public static boolean tryToCreateFile(Context context, String filename, String mimetype) { if (context == null || filename == null) return false;
 		filename = fixRepeatedSeparator(filename);
 		if (!(new File(filename).exists())) {
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && docFileDevice != null) {
-				DocumentFile df = DocumentFile.fromTreeUri(context, docFileDevice);
+			if (docFileDevice != null) {
+				DocumentFile df = DocumentFile.fromTreeUri(context, docFileDevice); if (df == null) return false;
 				String split[] = filename.split("/");
 				int i;
 				for (i = 0; i < split.length; i++) {
@@ -111,56 +109,12 @@ public class DocumentFileUtils {
 	}
 
 
-	/**
-	 * Renames/moves a file using the DocumentFile class.
-	 * This is intended for use with API21+ external storage access.
-	 * The existing file must be on the same filesystem as the existing file.
-	 *
-	 * @param context the android context
-	 * @param from    the full path to the original file
-	 * @param subTo   the path to the new file without the mount point prefix
-	 * @return whether the operation was successful
-	 */
-	private static boolean renameDocumentFile21(Context context, String from, String subTo) {
-		// From is the full path
-		// subTo is the path without the device prefix.
-		// So /storage/sdcard1/folder/file.mid should be folder/file.mid
+	private static boolean renameDocumentFile23(Context context, String from, String subTo) { if (context == null || from == null || subTo == null) return false;
 		if (docFileDevice == null)
 			return false;
 		from = fixRepeatedSeparator(from);
 		subTo = fixRepeatedSeparator(subTo);
-		DocumentFile df = DocumentFile.fromTreeUri(context, docFileDevice);
-		String split[] = from.split(File.separator);
-		int i;
-
-		// Locate the filesystem-relative path by comparing it to the
-		// DocumentFile root directory.
-		for (i = 0; i < split.length; i++) {
-			if (split[i].equals(df.getName())) {
-				i++;
-				break;
-			}
-		}
-		StringBuilder upper = new StringBuilder();
-		while (i < split.length) {
-			df = df.findFile(split[i++]);
-			upper.append(Globals.parentString); // Usually "../"
-			if (df == null) {
-				Log.e("TimidityAE Globals", "Rename file error.");
-				return false;
-			}
-		}
-		// DocumentFile's rename renames in the context of the current working directory.
-		// The relative root directory must be specified in terms of many "../"
-		return df != null && upper.length() > 3 && df.renameTo(upper.substring(0, upper.length() - 3) + subTo);
-	}
-
-	private static boolean renameDocumentFile23(Context context, String from, String subTo) {
-		if (docFileDevice == null)
-			return false;
-		from = fixRepeatedSeparator(from);
-		subTo = fixRepeatedSeparator(subTo);
-		DocumentFile in = DocumentFile.fromTreeUri(context, docFileDevice);
+		DocumentFile in = DocumentFile.fromTreeUri(context, docFileDevice); if (in == null) return false;
 		String insplit[] = from.split(File.separator);
 		int i;
 		for (i = 0; i < insplit.length; i++) {
@@ -178,22 +132,22 @@ public class DocumentFileUtils {
 			}
 		}
 		String outsplit[] = subTo.split(File.separator);
-		DocumentFile out = DocumentFile.fromTreeUri(context, docFileDevice);
+		DocumentFile out = DocumentFile.fromTreeUri(context, docFileDevice); if (out == null) return false;
 		for (i = 0; i < outsplit.length - 1; i++) {
 			if (out.findFile(outsplit[i]) != null) {
 				out = out.findFile(outsplit[i]);
 			} else {
-				out = out.createDirectory(outsplit[i]);
+				out = out.createDirectory(outsplit[i]); if (out == null) return false;
 			}
 		}
-		out = out.createFile("application/octet-stream", outsplit[outsplit.length - 1]);
+		out = out.createFile("application/octet-stream", outsplit[outsplit.length - 1]); if (out == null) return false;
 
-		try (DataInputStream is = new DataInputStream(new BufferedInputStream(context.getContentResolver().openInputStream(in.getUri())));
-		     DataOutputStream os = new DataOutputStream(new BufferedOutputStream(context.getContentResolver().openOutputStream(out.getUri())))) {
+		try (java.io.InputStream rawIn = context.getContentResolver().openInputStream(in.getUri()); java.io.OutputStream rawOut = context.getContentResolver().openOutputStream(out.getUri())) { if (rawIn == null || rawOut == null) return false; DataInputStream is = new DataInputStream(new BufferedInputStream(rawIn));
+		     DataOutputStream os = new DataOutputStream(new BufferedOutputStream(rawOut));
 			while ((i = is.read()) > -1) {
 				os.write(i);
 			}
-			in.delete();
+			os.flush(); in.delete();
 		} catch (IOException e) {
 			// TODO Auto-generated catch block
 			e.printStackTrace();
@@ -204,11 +158,7 @@ public class DocumentFileUtils {
 	}
 
 	public static boolean renameDocumentFile(final Context context, final String from, final String subTo) {
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-			return renameDocumentFile23(context, from, subTo);
-		} else {
-			return renameDocumentFile21(context, from, subTo);
-		}
+		return renameDocumentFile23(context, from, subTo);
 	}
 
 	/**
@@ -218,10 +168,7 @@ public class DocumentFileUtils {
 	 * @param parent  the file/folder we want to find the storage device of
 	 * @return String array in the form {Package-writable 'files' folder, Best guess at the path to the root of the storage device}
 	 */
-	@TargetApi(Build.VERSION_CODES.LOLLIPOP)
-	public static String[] getExternalFilePaths(Context context, String parent) {
-		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP)
-			return null; // Error.
+	public static String[] getExternalFilePaths(Context context, String parent) { if (context == null || parent == null) return null;
 
 		parent = fixRepeatedSeparator(parent);
 		String probablyTheDirectory = "";
@@ -234,14 +181,14 @@ public class DocumentFileUtils {
 		if (!absoluteParent.endsWith(File.separator)) {
 			absoluteParent = absoluteParent + File.separator;
 		}
-		File[] exf = context.getExternalFilesDirs(null);
+		File[] exf = context.getExternalFilesDirs(null); if (exf == null) return new String[]{probablyTheDirectory, probablyTheRoot};
 		for (File f : exf) {
 			if (f != null) {
 				String ex = f.getAbsolutePath();
 				if (!ex.contains("Android")) {
 					break;
 				}
-				ex = ex.substring(0, ex.indexOf("/Android/") + 1);
+				int androidIdx = ex.indexOf("/Android/"); if (androidIdx < 0) continue; ex = ex.substring(0, androidIdx + 1);
 				String ss1;
 				String ss2;
 				int lastmatch = 1;

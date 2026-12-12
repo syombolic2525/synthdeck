@@ -71,6 +71,7 @@ public class SwipeStageLayout extends FrameLayout {
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         if (swipeListener == null) return super.onTouchEvent(ev);
+        if (ev.getPointerCount() > 1) { swiping = false; return true; }
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = ev.getX();
@@ -94,6 +95,9 @@ public class SwipeStageLayout extends FrameLayout {
                     swipeListener.onStageSwipe(dx < 0 ? 1 : -1);
                     return true;
                 }
+                if (!wasSwiping) {
+                    performClick();
+                }
                 return wasSwiping || super.onTouchEvent(ev);
             }
             case MotionEvent.ACTION_CANCEL:
@@ -102,5 +106,10 @@ public class SwipeStageLayout extends FrameLayout {
             default:
                 return super.onTouchEvent(ev);
         }
+    }
+
+    @Override
+    public boolean performClick() {
+        return super.performClick();
     }
 }

@@ -59,7 +59,7 @@ FLOAT_T reverb_predelay_factor = 1.0;
 
 static double REV_INP_LEV = 1.0;
 #define MASTER_CHORUS_LEVEL 1.7
-#define MASTER_DELAY_LEVEL 3.25
+#define MASTER_DELAY_LEVEL 1.0
 
 static inline double calc_gs_level(int val)
 {
@@ -378,6 +378,7 @@ static void free_allpass(allpass *allpass)
 
 static void set_allpass(allpass *allpass, int32 size, double feedback)
 {
+	if(size < 1) {size = 1;}
 	if(allpass->buf != NULL) {
 		free(allpass->buf);
 		allpass->buf = NULL;
@@ -511,6 +512,12 @@ static inline void do_filter_moog_dist_band(double *stream, double f, double p, 
 	tb4 = (tb3 + t1) * p - tb4 * f;
 	tb4 = tanh(tb4 * d);
 	tb0 = in;
+	if (!isfinite(tb0) || !isfinite(tb1) || !isfinite(tb2) || !isfinite(tb3) || !isfinite(tb4)) { tb0 = tb1 = tb2 = tb3 = tb4 = 0.0; }
+	if (fabs(tb0) < 1e-20) tb0 = 0.0;
+	if (fabs(tb1) < 1e-20) tb1 = 0.0;
+	if (fabs(tb2) < 1e-20) tb2 = 0.0;
+	if (fabs(tb3) < 1e-20) tb3 = 0.0;
+	if (fabs(tb4) < 1e-20) tb4 = 0.0;
 	*stream = 3.0 * (tb3 - tb4);
 	*b0 = tb0, *b1 = tb1, *b2 = tb2, *b3 = tb3, *b4 = tb4;
 }
@@ -593,6 +600,7 @@ static void do_soft_clipping2(int32 *stream, int32 d)
 void init_filter_lowpass1(filter_lowpass1 *p)
 {
 	if (p->a > 1.0) {p->a = 1.0;}
+	else if (p->a < 0.0) {p->a = 0.0;}
 	p->x1l = p->x1r = 0;
 	p->ai = TIM_FSCALE(p->a, 24);
 	p->iai = TIM_FSCALE(1.0 - p->a, 24);
@@ -1052,6 +1060,10 @@ static void init_standard_reverb(InfoStandardReverb *info)
 	info->rpt1 = REV_VAL1 * play_mode->rate / 1000.0 * time;
 	info->rpt2 = REV_VAL2 * play_mode->rate / 1000.0 * time;
 	info->rpt3 = REV_VAL3 * play_mode->rate / 1000.0 * time;
+	if (info->rpt0 < 2) {info->rpt0 = 2;}
+	if (info->rpt1 < 2) {info->rpt1 = 2;}
+	if (info->rpt2 < 2) {info->rpt2 = 2;}
+	if (info->rpt3 < 2) {info->rpt3 = 2;}
 	while (!isprime(info->rpt0)) {info->rpt0++;}
 	while (!isprime(info->rpt1)) {info->rpt1++;}
 	while (!isprime(info->rpt2)) {info->rpt2++;}
@@ -1101,6 +1113,8 @@ static void free_standard_reverb(InfoStandardReverb *info)
 }
 
 /*! Standard Reverberator; this implementation is specialized for system effect. */
+static int freeverb_return_percent = 100;
+
 #if OPT_MODE != 0 /* fixed-point implementation */
 static void do_ch_standard_reverb(int32 *buf, int32 count, InfoStandardReverb *info)
 {
@@ -1116,14 +1130,25 @@ static void do_ch_standard_reverb(int32 *buf, int32 count, InfoStandardReverb *i
 		hpflevi = info->hpflevi, lpflevi = info->lpflevi, lpfinpi = info->lpfinpi,
 		epflevi = info->epflevi, epfinpi = info->epfinpi, widthi = info->widthi,
 		rpt0 = info->rpt0, rpt1 = info->rpt1, rpt2 = info->rpt2, rpt3 = info->rpt3, weti = info->weti;
+	const int32 unity = 1 << 16;
+	const int32 target = __atomic_load_n(&freeverb_return_percent, __ATOMIC_RELAXED) * unity / 100;
 
 	if(count == MAGIC_INIT_EFFECT_INFO) {
 		init_standard_reverb(info);
+		info->return_gain_q16 = target;
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_standard_reverb(info);
 		return;
 	}
+	if (buf0_L == NULL || buf0_R == NULL || buf1_L == NULL || buf1_R == NULL
+			|| buf2_L == NULL || buf2_R == NULL || buf3_L == NULL || buf3_R == NULL) {
+		if (count > 0) memset(reverb_effect_buffer, 0, sizeof(int32) * count);
+		return;
+	}
+	const int32 sr = play_mode->rate > 0 ? play_mode->rate : 44100;
+	const int32 step = (unity * 200 + sr - 1) / sr;
+	int32 gain = info->return_gain_q16;
 
 	for (i = 0; i < count; i++)
 	{
@@ -1143,7 +1168,9 @@ static void do_ch_standard_reverb(int32 *buf, int32 count, InfoStandardReverb *i
         buf1_L[spt1] = t;
 
         EPFL = imuldiv24(EPFL, epflevi) + imuldiv24(ta, epfinpi);
-        buf[i] += imuldiv24(ta + EPFL, weti);
+        if (gain < target) gain += (target - gain < step ? target - gain : step);
+        else if (gain > target) gain -= (gain - target < step ? gain - target : step);
+        { int32 w = imuldiv24(ta + EPFL, weti); buf[i] += gain == unity ? w : imuldiv16(w, gain); }
 
         /* R */
         fixp = reverb_effect_buffer[++i];
@@ -1161,7 +1188,7 @@ static void do_ch_standard_reverb(int32 *buf, int32 count, InfoStandardReverb *i
         buf1_R[spt1] = t;
 
         EPFR = imuldiv24(EPFR, epflevi) + imuldiv24(ta, epfinpi);
-        buf[i] += imuldiv24(ta + EPFR, weti);
+        { int32 w = imuldiv24(ta + EPFR, weti); buf[i] += gain == unity ? w : imuldiv16(w, gain); }
 
 		if (++spt0 == rpt0) {spt0 = 0;}
 		if (++spt1 == rpt1) {spt1 = 0;}
@@ -1172,6 +1199,7 @@ static void do_ch_standard_reverb(int32 *buf, int32 count, InfoStandardReverb *i
 	info->spt0 = spt0, info->spt1 = spt1, info->spt2 = spt2, info->spt3 = spt3,
 	info->ta = ta, info->tb = tb, info->HPFL = HPFL, info->HPFR = HPFR,
 	info->LPFL = LPFL, info->LPFR = LPFR, info->EPFL = EPFL, info->EPFR = EPFR;
+	info->return_gain_q16 = gain;
 }
 #else /* floating-point implementation */
 static void do_ch_standard_reverb(int32 *buf, int32 count, InfoStandardReverb *info)
@@ -1188,17 +1216,35 @@ static void do_ch_standard_reverb(int32 *buf, int32 count, InfoStandardReverb *i
 		hpflev = info->hpflev, lpflev = info->lpflev, lpfinp = info->lpfinp,
 		epflev = info->epflev, epfinp = info->epfinp, width = info->width,
 		rpt0 = info->rpt0, rpt1 = info->rpt1, rpt2 = info->rpt2, rpt3 = info->rpt3, wet = info->wet;
+	const int32 unity = 1 << 16;
+	const int32 target = __atomic_load_n(&freeverb_return_percent, __ATOMIC_RELAXED) * unity / 100;
+	int32 gain, step;
 
 	if(count == MAGIC_INIT_EFFECT_INFO) {
 		init_standard_reverb(info);
+		info->return_gain_q16 = target;
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_standard_reverb(info);
 		return;
 	}
+	if (buf0_L == NULL || buf0_R == NULL || buf1_L == NULL || buf1_R == NULL
+			|| buf2_L == NULL || buf2_R == NULL || buf3_L == NULL || buf3_R == NULL) {
+		if (count > 0) memset(reverb_effect_buffer, 0, sizeof(int32) * count);
+		return;
+	}
 
+	gain = info->return_gain_q16;
+	step = (target - gain) >> 6;
+	if (step == 0 && gain != target) step = (target > gain) ? 1 : -1;
 	for (i = 0; i < count; i++)
 	{
+        FLOAT_T rg;
+        if (gain != target) {
+            gain += step;
+            if ((step > 0 && gain > target) || (step < 0 && gain < target)) gain = target;
+        }
+        rg = (FLOAT_T)gain / (FLOAT_T)unity;
         /* L */
         fixp = reverb_effect_buffer[i];
 
@@ -1215,7 +1261,7 @@ static void do_ch_standard_reverb(int32 *buf, int32 count, InfoStandardReverb *i
         buf1_L[spt1] = t;
 
         EPFL = EPFL * epflev + ta * epfinp;
-        buf[i] += (ta + EPFL) * wet;
+        buf[i] += (ta + EPFL) * wet * rg;
 
         /* R */
         fixp = reverb_effect_buffer[++i];
@@ -1233,7 +1279,7 @@ static void do_ch_standard_reverb(int32 *buf, int32 count, InfoStandardReverb *i
         buf1_R[spt1] = t;
 
         EPFR = EPFR * epflev + ta * epfinp;
-        buf[i] += (ta + EPFR) * wet;
+        buf[i] += (ta + EPFR) * wet * rg;
 
 		if (++spt0 == rpt0) {spt0 = 0;}
 		if (++spt1 == rpt1) {spt1 = 0;}
@@ -1244,6 +1290,7 @@ static void do_ch_standard_reverb(int32 *buf, int32 count, InfoStandardReverb *i
 	info->spt0 = spt0, info->spt1 = spt1, info->spt2 = spt2, info->spt3 = spt3,
 	info->ta = ta, info->tb = tb, info->HPFL = HPFL, info->HPFR = HPFR,
 	info->LPFL = LPFL, info->LPFR = LPFR, info->EPFL = EPFL, info->EPFR = EPFR;
+	info->return_gain_q16 = gain;
 }
 #endif /* OPT_MODE != 0 */
 
@@ -1262,17 +1309,32 @@ static void do_ch_standard_reverb_mono(int32 *buf, int32 count, InfoStandardReve
 		hpflev = info->hpflev, lpflev = info->lpflev, lpfinp = info->lpfinp,
 		epflev = info->epflev, epfinp = info->epfinp, width = info->width,
 		rpt0 = info->rpt0, rpt1 = info->rpt1, rpt2 = info->rpt2, rpt3 = info->rpt3, wet = info->wet;
+	const int32 unity = 65536;
+	const int32 target = __atomic_load_n(&freeverb_return_percent, __ATOMIC_RELAXED) * unity / 100;
+	int32 gain, step;
 
 	if(count == MAGIC_INIT_EFFECT_INFO) {
 		init_standard_reverb(info);
+		info->return_gain_q16 = target;
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_standard_reverb(info);
 		return;
 	}
+	if (buf0_L == NULL || buf0_R == NULL || buf1_L == NULL || buf1_R == NULL
+			|| buf2_L == NULL || buf2_R == NULL || buf3_L == NULL || buf3_R == NULL) {
+		if (count > 0) memset(reverb_effect_buffer, 0, sizeof(int32) * count);
+		return;
+	}
 
+	gain = info->return_gain_q16;
+	step = (gain != target && count > 0) ? (target - gain) / count : 0;
 	for (i = 0; i < count; i++)
 	{
+		if (gain != target) {
+			gain += step;
+			if ((step > 0 && gain > target) || (step < 0 && gain < target) || step == 0) gain = target;
+		}
         /* L */
         fixp = buf[i] * monolev;
 
@@ -1302,7 +1364,7 @@ static void do_ch_standard_reverb_mono(int32 *buf, int32 count, InfoStandardReve
         buf1_R[spt1] = t;
 
         EPFR = EPFR * epflev + ta * epfinp;
-        buf[i] = (ta + EPFR) * wet + fixp;
+        buf[i] = (int32)((FLOAT_T)((ta + EPFR) * wet) * ((FLOAT_T)gain * (1.0 / 65536.0))) + fixp;
 
 		if (++spt0 == rpt0) {spt0 = 0;}
 		if (++spt1 == rpt1) {spt1 = 0;}
@@ -1313,6 +1375,7 @@ static void do_ch_standard_reverb_mono(int32 *buf, int32 count, InfoStandardReve
 	info->spt0 = spt0, info->spt1 = spt1, info->spt2 = spt2, info->spt3 = spt3,
 	info->ta = ta, info->tb = tb, info->HPFL = HPFL, info->HPFR = HPFR,
 	info->LPFL = LPFL, info->LPFR = LPFR, info->EPFL = EPFL, info->EPFR = EPFR;
+	info->return_gain_q16 = target;
 }
 
 /* dummy */
@@ -1332,12 +1395,14 @@ void reverb_rc_event(int rc, int32 val)
 /*             */
 static void set_freeverb_allpass(allpass *allpass, int32 size)
 {
+	if(size < 1) {size = 1;}
 	if(allpass->buf != NULL) {
 		free(allpass->buf);
 		allpass->buf = NULL;
 	}
 	allpass->buf = (int32 *)safe_malloc(sizeof(int32) * size);
 	if(allpass->buf == NULL) {return;}
+	memset(allpass->buf, 0, sizeof(int32) * size);
 	allpass->index = 0;
 	allpass->size = size;
 }
@@ -1349,12 +1414,14 @@ static void init_freeverb_allpass(allpass *allpass)
 
 static void set_freeverb_comb(comb *comb, int32 size)
 {
+	if(size < 1) {size = 1;}
 	if(comb->buf != NULL) {
 		free(comb->buf);
 		comb->buf = NULL;
 	}
 	comb->buf = (int32 *)safe_malloc(sizeof(int32) * size);
 	if(comb->buf == NULL) {return;}
+	memset(comb->buf, 0, sizeof(int32) * size);
 	comb->index = 0;
 	comb->size = size;
 	comb->filterstore = 0;
@@ -1561,7 +1628,7 @@ static inline void do_freeverb_comb(int32 input, int32 *stream, int32 *buf, int3
 }
 
 /* A user trim after the reverb network preserves MIDI sends, dry sound and tails. */
-static int freeverb_return_percent = 100;
+/* freeverb_return_percent defined above */
 
 void set_freeverb_return_percent(int percent)
 {
@@ -1595,7 +1662,8 @@ static void do_ch_freeverb(int32 *buf, int32 count, InfoFreeverb *rev)
 	}
 
 	/* Slew a live change over at most 5 ms to avoid clicks. */
-	const int32 step = (unity * 200 + play_mode->rate - 1) / play_mode->rate;
+	const int32 sr = play_mode->rate > 0 ? play_mode->rate : 44100;
+	const int32 step = (unity * 200 + sr - 1) / sr;
 	int32 gain = rev->return_gain_q16;
 	for (k = 0; k < count; k++)
 	{
@@ -1656,6 +1724,8 @@ static void free_ch_reverb_delay(InfoDelay3 *info)
 static void do_ch_reverb_panning_delay(int32 *buf, int32 count, InfoDelay3 *info)
 {
 	int32 i, l, r;
+	const int32 unity = 1 << 16;
+	const int32 target = __atomic_load_n(&freeverb_return_percent, __ATOMIC_RELAXED) * unity / 100;
 	simple_delay *delayL = &(info->delayL), *delayR = &(info->delayR);
 	int32 *bufL = delayL->buf, *bufR = delayR->buf;
 	int32 buf_index = delayL->index, buf_size = delayL->size;
@@ -1664,6 +1734,7 @@ static void do_ch_reverb_panning_delay(int32 *buf, int32 count, InfoDelay3 *info
 
 	if(count == MAGIC_INIT_EFFECT_INFO) {
 		init_ch_reverb_delay(info);
+		info->return_gain_q16 = target;
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_ch_reverb_delay(info);
@@ -1673,6 +1744,9 @@ static void do_ch_reverb_panning_delay(int32 *buf, int32 count, InfoDelay3 *info
 		return;
 	}
 
+	const int32 sr = play_mode->rate > 0 ? play_mode->rate : 44100;
+	const int32 step = (unity * 200 + sr - 1) / sr;
+	int32 gain = info->return_gain_q16;
 	for (i = 0; i < count; i++)
 	{
 		bufL[buf_index] = reverb_effect_buffer[i] + imuldiv24(bufR[index0], feedbacki);
@@ -1680,8 +1754,10 @@ static void do_ch_reverb_panning_delay(int32 *buf, int32 count, InfoDelay3 *info
 		bufR[buf_index] = reverb_effect_buffer[i + 1] + imuldiv24(bufL[index0], feedbacki);
 		r = imuldiv24(bufR[index0], level0i);
 
-		buf[i] += r;
-		buf[++i] += l;
+		if (gain < target) gain += (target - gain < step ? target - gain : step);
+		else if (gain > target) gain -= (gain - target < step ? gain - target : step);
+		buf[i] += gain == unity ? r : imuldiv16(r, gain);
+		buf[++i] += gain == unity ? l : imuldiv16(l, gain);
 
 		if (++index0 == buf_size) {index0 = 0;}
 		if (++buf_index == buf_size) {buf_index = 0;}
@@ -1689,12 +1765,15 @@ static void do_ch_reverb_panning_delay(int32 *buf, int32 count, InfoDelay3 *info
 	memset(reverb_effect_buffer, 0, sizeof(int32) * count);
 	info->index[0] = index0;
 	delayL->index = delayR->index = buf_index;
+	info->return_gain_q16 = gain;
 }
 
 /*! Reverb: Normal Delay Effect; this implementation is specialized for system effect. */
 static void do_ch_reverb_normal_delay(int32 *buf, int32 count, InfoDelay3 *info)
 {
-	int32 i;
+	int32 i, l, r;
+	const int32 unity = 1 << 16;
+	const int32 target = __atomic_load_n(&freeverb_return_percent, __ATOMIC_RELAXED) * unity / 100;
 	simple_delay *delayL = &(info->delayL), *delayR = &(info->delayR);
 	int32 *bufL = delayL->buf, *bufR = delayR->buf;
 	int32 buf_index = delayL->index, buf_size = delayL->size;
@@ -1703,6 +1782,7 @@ static void do_ch_reverb_normal_delay(int32 *buf, int32 count, InfoDelay3 *info)
 
 	if(count == MAGIC_INIT_EFFECT_INFO) {
 		init_ch_reverb_delay(info);
+		info->return_gain_q16 = target;
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_ch_reverb_delay(info);
@@ -1712,13 +1792,21 @@ static void do_ch_reverb_normal_delay(int32 *buf, int32 count, InfoDelay3 *info)
 		return;
 	}
 
+	const int32 sr = play_mode->rate > 0 ? play_mode->rate : 44100;
+	const int32 step = (unity * 200 + sr - 1) / sr;
+	int32 gain = info->return_gain_q16;
 	for (i = 0; i < count; i++)
 	{
 		bufL[buf_index] = reverb_effect_buffer[i] + imuldiv24(bufL[index0], feedbacki);
-		buf[i] += imuldiv24(bufL[index0], level0i);
+		l = imuldiv24(bufL[index0], level0i);
 
-		bufR[buf_index] = reverb_effect_buffer[++i] + imuldiv24(bufR[index0], feedbacki);
-		buf[i] += imuldiv24(bufR[index0], level0i);
+		bufR[buf_index] = reverb_effect_buffer[i + 1] + imuldiv24(bufR[index0], feedbacki);
+		r = imuldiv24(bufR[index0], level0i);
+
+		if (gain < target) gain += (target - gain < step ? target - gain : step);
+		else if (gain > target) gain -= (gain - target < step ? gain - target : step);
+		buf[i] += gain == unity ? l : imuldiv16(l, gain);
+		buf[++i] += gain == unity ? r : imuldiv16(r, gain);
 
 		if (++index0 == buf_size) {index0 = 0;}
 		if (++buf_index == buf_size) {buf_index = 0;}
@@ -1726,6 +1814,7 @@ static void do_ch_reverb_normal_delay(int32 *buf, int32 count, InfoDelay3 *info)
 	memset(reverb_effect_buffer, 0, sizeof(int32) * count);
 	info->index[0] = index0;
 	delayL->index = delayR->index = buf_index;
+	info->return_gain_q16 = gain;
 }
 
 /*                      */
@@ -1766,6 +1855,8 @@ static void do_ch_plate_reverb(int32 *buf, int32 count, InfoPlateReverb *info)
 	int32 t1 = info->t1, t1d = info->t1d;
 	int32 decayi = info->decayi, ddif1i = info->ddif1i, ddif2i = info->ddif2i,
 		idif1i = info->idif1i, idif2i = info->idif2i;
+	const int32 unity = 1 << 16;
+	const int32 target = __atomic_load_n(&freeverb_return_percent, __ATOMIC_RELAXED) * unity / 100;
 	double t;
 
 	if(count == MAGIC_INIT_EFFECT_INFO) {
@@ -1815,6 +1906,7 @@ static void do_ch_plate_reverb(int32 *buf, int32 count, InfoPlateReverb *info)
 		info->idif2 = PLATE_INPUT_DIFFUSION2;
 		info->idif2i = TIM_FSCALE(info->idif2, 24);
 		info->wet = PLATE_WET * calc_gs_level(reverb_status_gs.level & 0x7F);
+		info->return_gain_q16 = target;
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		free_delay(pd);	free_delay(td1); free_delay(td1d); free_delay(td2);
@@ -1830,6 +1922,9 @@ static void do_ch_plate_reverb(int32 *buf, int32 count, InfoPlateReverb *info)
 		return;
 	}
 
+	const int32 sr = play_mode->rate > 0 ? play_mode->rate : 44100;
+	const int32 step = (unity * 200 + sr - 1) / sr;
+	int32 gain = info->return_gain_q16;
 	for (i = 0; i < count; i++)
 	{
 		outr = outl = 0;
@@ -1901,12 +1996,15 @@ static void do_ch_plate_reverb(int32 *buf, int32 count, InfoPlateReverb *info)
 		do_delay(&xd, td2d->buf, td2d->size, &td2d->index);
 		t1d = xd;
 
-		buf[i] += outl;
-		buf[i + 1] += outr;
+		if (gain < target) gain += (target - gain < step ? target - gain : step);
+		else if (gain > target) gain -= (gain - target < step ? gain - target : step);
+		buf[i] += gain == unity ? outl : imuldiv16(outl, gain);
+		buf[i + 1] += gain == unity ? outr : imuldiv16(outr, gain);
 
 		++i;
 	}
 	info->t1 = t1, info->t1d = t1d;
+	info->return_gain_q16 = gain;
 }
 
 /*! initialize Reverb Effect */
@@ -2630,7 +2728,7 @@ void do_effect_list(int32 *buf, int32 count, EffectList *ef)
 {
 	EffectList *efc = ef;
 	if(ef == NULL) {return;}
-	while(efc != NULL && efc->engine->do_effect != NULL)
+	while(efc != NULL && efc->engine != NULL && efc->engine->do_effect != NULL)
 	{
 		(*efc->engine->do_effect)(buf, count, efc);
 		efc = efc->next_ef;
@@ -2646,7 +2744,8 @@ void free_effect_list(EffectList *ef)
 	do {
 		efn = efc->next_ef;
 		if(efc->info != NULL) {
-			(*efc->engine->do_effect)(NULL, MAGIC_FREE_EFFECT_INFO, efc);
+			if (efc->engine != NULL && efc->engine->do_effect != NULL)
+				(*efc->engine->do_effect)(NULL, MAGIC_FREE_EFFECT_INFO, efc);
 			free(efc->info);
 			efc->info = NULL;
 		}
@@ -2820,7 +2919,7 @@ void do_dual_od(int32 *buf, int32 count, EffectList *ef)
 	InfoOD1OD2 *info = (InfoOD1OD2 *)ef->info;
 	filter_moog *svfl = &(info->svfl), *svfr = &(info->svfr);
 	filter_biquad *lpf1 = &(info->lpf1);
-	void (*do_amp_siml)(int32 *, int32) = info->amp_siml,
+	void (*do_amp_siml)(int32 *, int32) = info->amp_siml, (*do_amp_simr)(int32 *, int32) = info->amp_simr,
 		(*do_odl)(int32 *, int32) = info->odl,
 		(*do_odr)(int32 *, int32) = info->odr;
 	int32 i, inputl, inputr, high, levelli = info->levelli, levelri = info->levelri,
@@ -2884,7 +2983,7 @@ void do_dual_od(int32 *buf, int32 count, EffectList *ef)
 		/* right */
 		inputr = buf[++i];
 		/* amp simulation */
-		do_amp_siml(&inputr, asdi);
+		do_amp_simr(&inputr, asdi);
 		/* decomposition */
 		do_filter_moog(&inputr, &high, svfr->f, svfr->p, svfr->q,
 			&svfr->b0, &svfr->b1, &svfr->b2, &svfr->b3, &svfr->b4);
@@ -3502,7 +3601,7 @@ static void do_stereo_od(int32 *buf, int32 count, EffectList *ef)
 		calc_filter_biquad_low(lpf1);
 		info->weti = TIM_FSCALE(info->wet * info->level, 24);
 		info->dryi = TIM_FSCALE(info->dry * info->level, 24);
-		info->di = TIM_FSCALE(calc_gs_drive(info->drive), 24);
+		info->di = TIM_FSCALE(calc_gs_drive((int)(info->drive * 127.0 + 0.5)), 24);
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
 		return;
@@ -3565,7 +3664,7 @@ static void do_delay_lcr(int32 *buf, int32 count, EffectList *ef)
 		info->cleveli = TIM_FSCALE(info->clevel, 24);
 		info->dryi = TIM_FSCALE(info->dry, 24);
 		info->weti = TIM_FSCALE(info->wet, 24);
-		lpf->a = (1.0 - info->high_damp) * 44100.0 / play_mode->rate;
+		lpf->a = info->high_damp * 44100.0 / play_mode->rate;
 		init_filter_lowpass1(lpf);
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
@@ -3674,7 +3773,7 @@ static void do_delay_lr(int32 *buf, int32 count, EffectList *ef)
 		info->feedbacki = TIM_FSCALE(info->feedback, 24);
 		info->dryi = TIM_FSCALE(info->dry, 24);
 		info->weti = TIM_FSCALE(info->wet, 24);
-		lpf->a = (1.0 - info->high_damp) * 44100.0 / play_mode->rate;
+		lpf->a = info->high_damp * 44100.0 / play_mode->rate;
 		init_filter_lowpass1(lpf);
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
@@ -3760,7 +3859,7 @@ static void do_echo(int32 *buf, int32 count, EffectList *ef)
 		info->leveli = TIM_FSCALE(info->level, 24);
 		info->dryi = TIM_FSCALE(info->dry, 24);
 		info->weti = TIM_FSCALE(info->wet, 24);
-		lpf->a = (1.0 - info->high_damp) * 44100.0 / play_mode->rate;
+		lpf->a = info->high_damp * 44100.0 / play_mode->rate;
 		init_filter_lowpass1(lpf);
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
@@ -3828,7 +3927,7 @@ static void do_cross_delay(int32 *buf, int32 count, EffectList *ef)
 		info->feedbacki = TIM_FSCALE(info->feedback, 24);
 		info->dryi = TIM_FSCALE(info->dry, 24);
 		info->weti = TIM_FSCALE(info->wet, 24);
-		lpf->a = (1.0 - info->high_damp) * 44100.0 / play_mode->rate;
+		lpf->a = info->high_damp * 44100.0 / play_mode->rate;
 		init_filter_lowpass1(lpf);
 		return;
 	} else if(count == MAGIC_FREE_EFFECT_INFO) {
@@ -4126,15 +4225,23 @@ static void do_xg_auto_wah(int32 *buf, int32 count, EffectList *ef)
 		yf = (double)y * XG_AUTO_WAH_MAX_NEG;
 		do_filter_moog_dist_band(&yf, fil0->f, fil0->p, fil0->q, fil0->d,
 								   &fil0->b0, &fil0->b1, &fil0->b2, &fil0->b3, &fil0->b4);
+		if (yf > 3.5) yf = 3.5; else if (yf < -3.5) yf = -3.5;
 		y = TIM_FSCALE(yf, XG_AUTO_WAH_BITS);
-		buf[i] = imuldiv24(x, dryi) + imuldiv24(y, weti);
+		{
+			int64 s64 = (int64)imuldiv24(x, dryi) + (int64)imuldiv24(y, weti);
+			buf[i] = (s64 > INT32_MAX) ? INT32_MAX : ((s64 < INT32_MIN) ? INT32_MIN : (int32)s64);
+		}
 
 		x = y = buf[++i];
 		yf = (double)y * XG_AUTO_WAH_MAX_NEG;
 		do_filter_moog_dist_band(&yf, fil0->f, fil0->p, fil0->q, fil0->d,
 								   &fil1->b0, &fil1->b1, &fil1->b2, &fil1->b3, &fil1->b4);
+		if (yf > 3.5) yf = 3.5; else if (yf < -3.5) yf = -3.5;
 		y = TIM_FSCALE(yf, XG_AUTO_WAH_BITS);
-		buf[i] = imuldiv24(x, dryi) + imuldiv24(y, weti);
+		{
+			int64 s64 = (int64)imuldiv24(x, dryi) + (int64)imuldiv24(y, weti);
+			buf[i] = (s64 > INT32_MAX) ? INT32_MAX : ((s64 < INT32_MIN) ? INT32_MIN : (int32)s64);
+		}
 
 		val = do_lfo(lfo);
 

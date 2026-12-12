@@ -1711,7 +1711,8 @@ DoMEDSpeed (void)
 {
   UWORD speed = UniGetWord ();
 
-  mp.newbpm = speed;
+  if (speed > 0)
+    mp.newbpm = speed;
 }
 
 /*========== General player functions */
@@ -2074,13 +2075,13 @@ pt_playeffects (void)
 
 	      if ((aout = a->slave))
 		{
-		  if (aout->venv.env) {
+		  if (aout->venv.env && i->volpts > 0) {
 		    points = i->volenv[i->volpts - 1].pos;
-		    aout->venv.p = aout->venv.env[(dat > points) ? points : dat].pos;
+		    aout->venv.p = (dat > points) ? points : dat;
 		  }
-		  if (aout->penv.env) {
+		  if (aout->penv.env && i->panpts > 0) {
 		    points = i->panenv[i->panpts - 1].pos;
-		    aout->penv.p = aout->penv.env[(dat > points) ? points : dat].pos;
+		    aout->penv.p = (dat > points) ? points : dat;
 		  }
 		}
 	    }

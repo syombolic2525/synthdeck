@@ -365,6 +365,12 @@ int fluid_sfont_set_default_mod(fluid_sfont_t *sfont, const fluid_mod_t *mods, i
     for (i = nmods - 1; i >= 0; i--) // To preserve input order
     {
         fluid_mod_t *r = new_fluid_mod();
+        if (r == NULL)
+        {
+            delete_fluid_list_mod(list);
+            sfont->default_mod_list = NULL;
+            return FLUID_FAILED;
+        }
         fluid_mod_clone(r, &mods[i]);
         r->next = list;
         list = r;
@@ -676,6 +682,12 @@ fluid_sample_set_sound_data(fluid_sample_t *sample,
     {
         unsigned int storedNbFrames;
 
+        if(nbframes > UINT_MAX - 2 * SAMPLE_LOOP_MARGIN
+                || (size_t)nbframes > (SIZE_MAX / sizeof(short)) - 2 * SAMPLE_LOOP_MARGIN)
+        {
+            goto error_rec;
+        }
+
         /* nbframes should be >= 48 (SoundFont specs) */
         storedNbFrames = nbframes;
 
@@ -813,7 +825,7 @@ int fluid_sample_validate(fluid_sample_t *sample, unsigned int buffer_size)
     if((sample->sampletype & EXCLUSIVE_FLAGS) == 0)
     {
         FLUID_LOG(FLUID_INFO, "Sample '%s' has no flags set, assuming mono", sample->name);
-        sample->sampletype = FLUID_SAMPLETYPE_MONO;
+        sample->sampletype |= FLUID_SAMPLETYPE_MONO;
     }
 
     /* Ogg vorbis compressed samples in the SF3 format use byte indices for
@@ -831,7 +843,7 @@ int fluid_sample_validate(fluid_sample_t *sample, unsigned int buffer_size)
         buffer_size /= 2;
     }
 
-    if((sample->end > buffer_size) || (sample->start >= sample->end))
+    if((sample->end >= buffer_size) || (sample->start >= sample->end))
     {
         FLUID_LOG(FLUID_WARN, "Sample '%s': invalid start/end file positions", sample->name);
         return FLUID_FAILED;
@@ -851,7 +863,7 @@ int fluid_sample_sanitize_loop(fluid_sample_t *sample, unsigned int buffer_size)
     unsigned int max_end = buffer_size / 2;
     /* In fluid_sample_t the sample end pointer points to the last sample, not
      * to the data word after the last sample. FIXME: why? */
-    unsigned int sample_end = sample->end + 1;
+    unsigned int sample_end = (sample->end + 1 <= max_end) ? (sample->end + 1) : max_end;
 
     if(sample->loopstart == sample->loopend)
     {
@@ -891,7 +903,7 @@ int fluid_sample_sanitize_loop(fluid_sample_t *sample, unsigned int buffer_size)
      * best practice to mangle with loops as little as necessary by only making
      * sure the pointers are within sample->start to max_end. Incorrect
      * soundfont shall preferably fail loudly. */
-    if((sample->loopstart < sample->start) || (sample->loopstart > max_end))
+    if((sample->loopstart < sample->start) || (sample->loopstart >= max_end))
     {
         FLUID_LOG(FLUID_DBG, "Sample '%s': invalid loop start '%d', setting to sample start '%d'",
                   sample->name, sample->loopstart, sample->start);
@@ -904,6 +916,12 @@ int fluid_sample_sanitize_loop(fluid_sample_t *sample, unsigned int buffer_size)
         FLUID_LOG(FLUID_DBG, "Sample '%s': invalid loop end '%d', setting to sample end '%d'",
                   sample->name, sample->loopend, sample_end);
         sample->loopend = sample_end;
+        modified = TRUE;
+    }
+
+    if(sample->loopstart > sample->loopend)
+    {
+        sample->loopstart = sample->start;
         modified = TRUE;
     }
 

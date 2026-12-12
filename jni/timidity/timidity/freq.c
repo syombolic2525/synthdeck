@@ -35,6 +35,7 @@ float *floatdata, *magdata, *prunemagdata;
 int *ip;
 float *w;
 uint32 oldfftsize = 0;
+int32 oldrate = 0;
 float pitchmags[129];
 double pitchbins[129];
 double new_pitchbins[129];
@@ -180,7 +181,7 @@ int assign_chord(double *pitchbins, int *chord,
     for (i = min_guesspitch, n = 0; i <= max_guesspitch; i++)
     {
 	val = pitchbins[i];
-	if (val)
+	if (val && i > 0 && i < 128)
 	{
 	    if (pitchbins[i-1] < val && pitchbins[i+1] < val)
 		pitches[n++] = i;
@@ -296,7 +297,7 @@ int freq_initialize_fft_arrays(Sample *sp)
 
     /* allocate FFT arrays */
     /* calculate sin/cos and fft1_bin_to_pitch tables */
-    if (length != oldfftsize)
+    if (length != oldfftsize || rate != oldrate)
     {
         float f0;
     
@@ -320,6 +321,7 @@ int freq_initialize_fft_arrays(Sample *sp)
         }
     }
     oldfftsize = length;
+    oldrate = rate;
 
     /* zero out arrays that need it */
     memset(pitchmags, 0, 129 * sizeof(float));
@@ -347,7 +349,7 @@ float freq_fourier(Sample *sp, int *chord)
     int pitch, bestpitch, minpitch, maxpitch, maxpitch2;
     sample_t *origdata;
     float f0, mag, maxmag;
-    int16 amp, oldamp, maxamp;
+    int32 amp, oldamp, maxamp;
     int32 maxpos = 0;
     double sum, weightsum, maxsum;
     double f0_inv;
@@ -393,6 +395,7 @@ float freq_fourier(Sample *sp, int *chord)
 	    n++;
 	oldamp = amp;
     }
+    if (i < 0) i = 0;
     minoffset1 = i;
     maxamp = labs(origdata[i]);
     while (i >= 0)
@@ -485,6 +488,10 @@ float freq_fourier(Sample *sp, int *chord)
      * I don't know why this improves the pitch detection, but it does
      * The best choice of power seems to be between 1.64 - 1.68
      */
+    if (maxmag <= 0.0f) {
+	free(floatdata);
+	return 260.0f;
+    }
     for (i = 1; i < (length >> 1); i++)
 	magdata[i] = maxmag * pow(magdata[i] / maxmag, 1.66);
 
@@ -543,7 +550,7 @@ float freq_fourier(Sample *sp, int *chord)
     	    if (pitchbins[i-1] >= temp)
     	    	new_pitchbins[i-1] = pitchbins[i-1];
     	    if (pitchbins[i+1] >= temp)
-    	    	new_pitchbins[i+1] = pitchbins[i-1];
+    	    	new_pitchbins[i+1] = pitchbins[i+1];
     	}
     }
     memcpy(pitchbins, new_pitchbins, 129 * sizeof(double));
@@ -712,8 +719,10 @@ float freq_fourier(Sample *sp, int *chord)
 	}
     }
 
-    bestfreq = 13.75 * exp(((bestpitch + weightsum / sum) - 9) /
+    if (sum > 0.0) {
+    	bestfreq = 13.75 * exp(((bestpitch + weightsum / sum) - 9) /
     	       12 * log(2));
+    }
 
     /* Since we are using exactly 260 Hz as an error code, fudge the freq
      * on the extremely unlikely chance that the detected pitch is exactly

@@ -32,6 +32,8 @@ public class WavWriter {
 	 */
 	private FileDescriptor fd = null;
 	public volatile boolean finishedWriting = false;
+	private volatile boolean failed;
+	public boolean hasFailed() { return failed; }
 	//public boolean dataWritten = false;
 	private DataOutputStream outFile;
 
@@ -95,6 +97,12 @@ public class WavWriter {
 	}
 
 	public boolean setupOutputFile(String filename, boolean mono, long mySampleRate) {
+		closeExistingOutput();
+		failed = false;
+		if (filename == null || filename.isEmpty() || mySampleRate <= 0) {
+			finishedWriting = true;
+			return false;
+		}
 		//this.sampleRate = sampleRate;
 		this.mono = mono;
 		finishedWriting = false;
@@ -129,6 +137,12 @@ public class WavWriter {
 	 * {@link #finishOutput()} returns.
 	 */
 	public boolean setupOutputFile(FileDescriptor fd, boolean mono, long mySampleRate) {
+		closeExistingOutput();
+		failed = false;
+		if (fd == null || !fd.valid() || mySampleRate <= 0) {
+			finishedWriting = true;
+			return false;
+		}
 		this.mono = mono;
 		finishedWriting = false;
 		fileToWrite = "";
@@ -148,26 +162,31 @@ public class WavWriter {
 		}
 	}
 
+	private void closeExistingOutput() {
+		if (outFile != null) {
+			try {
+				outFile.flush();
+				if (this.fd == null) outFile.close();
+			} catch (IOException ignored) {}
+			outFile = null;
+		}
+	}
+
 	public void finishOutput() {
 		if (outFile == null) {
 			finishedWriting = true;
 			return;
 		}
 		try {
-			outFile.flush();
-			// A descriptor-backed stream must stay open until the header patch
-			// below runs: closing the stream closes the descriptor, and every
-			// pwrite afterwards fails with EBADF. The caller owns the
-			// descriptor (JNIHandler closes the ParcelFileDescriptor), so only
-			// a flush is needed here before patching.
-			if (fd == null)
-				outFile.close();
-		} catch (IOException e1) {
-			e1.printStackTrace();
+			if (fd == null) outFile.close();
+			else outFile.flush();
+		} catch (IOException e) {
+			failed = true;
+			e.printStackTrace();
 		}
 		outFile = null;
-		finishedWriting = true;
-		long myDataSize = filesize; // this changes
+		if (filesize > 0xFFFFFFFFL - 36L || filesize == 0) failed = true;
+		long myDataSize = Math.min(filesize, 0xFFFFFFFFL - 36L);
 		// filesize already counts every byte written (all channels, 16 bit),
 		// so multiplying by channels/bytes-per-sample again produced a header
 		// that claimed 2x (stereo) or 4x (mono) the real amount of PCM data
@@ -181,11 +200,13 @@ public class WavWriter {
 			// keeps zero sizes but the PCM is intact; log so it is diagnosable.
 			try {
 				byte[] h = wavHeader(mono, 0, (int) myDataSize);
-				Os.pwrite(fd, h, 4, 4, 4);
-				Os.pwrite(fd, h, 40, 4, 40);
+				if (Os.pwrite(fd, h, 4, 4, 4) != 4 || Os.pwrite(fd, h, 40, 4, 40) != 4)
+					throw new IOException("Short WAV header write");
 			} catch (Exception e) {
+				failed = true;
 				Log.w("WavWriter", "Could not patch the WAV header on the descriptor", e);
 			}
+			finishedWriting = true;
 			return;
 		}
 
@@ -195,14 +216,24 @@ public class WavWriter {
 			raf.seek(40);
 			raf.write(intToByteArray((int) myDataSize));
 		} catch (Exception e) {
+			failed = true;
 			e.printStackTrace();
 		}
+		finishedWriting = true;
 	}
 
 	public void write(byte[] data, int offset, int length) throws IOException {
 		if (outFile == null)
 			throw new IOException("WavWriter is not open");
-		filesize += length;
-		outFile.write(data, offset, length);
+		if (data == null || offset < 0 || length < 0 || offset > data.length - length)
+			throw new IOException("Invalid PCM buffer bounds");
+		if (length == 0 || failed) return;
+		try {
+			outFile.write(data, offset, length);
+			filesize += length;
+		} catch (IOException e) {
+			failed = true;
+			throw e;
+		}
 	}
 }

@@ -202,6 +202,11 @@ public class PianoRollView extends View {
 	}
 
 	@Override
+	public boolean performClick() {
+		return super.performClick();
+	}
+
+	@Override
 	public boolean onTouchEvent(MotionEvent event) {
 		if (scaleDetector == null || !isEnabled()) {
 			return super.onTouchEvent(event);
@@ -212,7 +217,11 @@ public class PianoRollView extends View {
 		} else if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) && getParent() != null) {
 			getParent().requestDisallowInterceptTouchEvent(false);
 		}
+		boolean wasScaling = scaleDetector.isInProgress();
 		scaleDetector.onTouchEvent(event);
+		if (action == MotionEvent.ACTION_UP && !wasScaling && !scaleDetector.isInProgress()) {
+			performClick();
+		}
 		return true;
 	}
 
@@ -262,7 +271,23 @@ public class PianoRollView extends View {
 		return timeline != null;
 	}
 
+	public void clearActiveKeys() {
+		boolean changed = false;
+		for (int i = 0; i < activeKeyChannel.length; i++) {
+			if (activeKeyChannel[i] != -1) {
+				activeKeyChannel[i] = -1;
+				changed = true;
+			}
+		}
+		java.util.Arrays.fill(history, (byte) -1);
+		if (changed) {
+			forceRedraw = true;
+			invalidate();
+		}
+	}
+
 	public void setPlayheadMsImmediate(float ms) {
+		if (!Float.isFinite(ms)) return;
 		float clamped = Math.max(0f, ms);
 		if (!forceRedraw && Math.abs(clamped - playheadMs) < 0.2f) {
 			return;
@@ -426,12 +451,12 @@ public class PianoRollView extends View {
 				int sMs = tl.startMs[i];
 				if (sMs > winEnd) break;
 				int eMs = tl.endMs[i];
-				if (eMs < now) continue;
+				if (eMs <= now) continue;
 				int ch = tl.channel[i] & 0xFF;
 				int n = (tl.note[i] & 0xFF) + (JNIHandler.isChannelDrum(ch) ? 0 : keyOff);
 				if (n < NOTE_LOW || n > NOTE_HIGH) continue;
 				boolean muted = JNIHandler.isChannelMuted(ch);
-				boolean sounding = (sMs <= now && eMs >= now);
+				boolean sounding = (sMs <= now && eMs > now);
 				if (sounding && !muted) {
 					activeKeyChannel[n] = (byte) ch;
 				}
@@ -474,7 +499,12 @@ public class PianoRollView extends View {
 			final float colW = rollW / LIVE_COLS;
 			final long now = android.os.SystemClock.uptimeMillis();
 			final int liveBase = head * 128;
-			System.arraycopy(history, liveBase, activeKeyChannel, 0, 128);
+			for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+				byte ch = history[liveBase + n];
+				if (ch >= 0 && !JNIHandler.isChannelMuted(ch & 0xFF)) {
+					activeKeyChannel[n] = ch;
+				}
+			}
 			for (int c = 0; c < LIVE_COLS; c++) {
 				int col = (head - c + LIVE_COLS) % LIVE_COLS;
 				int base = col * 128;
@@ -482,11 +512,12 @@ public class PianoRollView extends View {
 				for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
 					byte ch = history[base + n];
 					if (ch < 0) continue;
-					paint.setColor(CHANNEL_COLORS[ch & 15]);
+					boolean muted = JNIHandler.isChannelMuted(ch & 0xFF);
+					paint.setColor(channelColor(ch & 0xFF, muted));
 					float yTop = h - (n - NOTE_LOW + 1) * rowH + notePadY;
 					rect.set(x, yTop, x + colW + 0.6f, yTop + noteH);
 					canvas.drawRoundRect(rect, radius, radius, paint);
-					if (c == 0) drawAttack(canvas, false, now - liveAttackMs[n]);
+					if (c == 0 && !muted) drawAttack(canvas, false, now - liveAttackMs[n]);
 				}
 			}
 		}
@@ -598,12 +629,12 @@ public class PianoRollView extends View {
 				int sMs = tl.startMs[i];
 				if (sMs > winEnd) break;
 				int eMs = tl.endMs[i];
-				if (eMs < now) continue;
+				if (eMs <= now) continue;
 				int ch = tl.channel[i] & 0xFF;
 				int n = (tl.note[i] & 0xFF) + (JNIHandler.isChannelDrum(ch) ? 0 : keyOff);
 				if (n < NOTE_LOW || n > NOTE_HIGH) continue;
 				boolean muted = JNIHandler.isChannelMuted(ch);
-				boolean sounding = (sMs <= now && eMs >= now);
+				boolean sounding = (sMs <= now && eMs > now);
 				if (sounding && !muted) {
 					activeKeyChannel[n] = (byte) ch;
 				}
@@ -616,7 +647,7 @@ public class PianoRollView extends View {
 				}
 				yTop = Math.max(0f, yTop);
 				float rawW = KEY_WIDTH_UNIT[n] * whiteW;
-				float padX = Math.max(0.8f, rawW * 0.16f);
+				float padX = Math.min(rawW * 0.25f, Math.max(0.8f, rawW * 0.16f));
 				float x0 = KEY_LEFT_UNIT[n] * whiteW + padX;
 				float x1 = KEY_LEFT_UNIT[n] * whiteW + rawW - padX;
 				int baseColor = channelColor(ch, muted);
@@ -643,7 +674,12 @@ public class PianoRollView extends View {
 			final float rowStep = rollH / LIVE_COLS;
 			final long now = android.os.SystemClock.uptimeMillis();
 			final int liveBase = head * 128;
-			System.arraycopy(history, liveBase, activeKeyChannel, 0, 128);
+			for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+				byte ch = history[liveBase + n];
+				if (ch >= 0 && !JNIHandler.isChannelMuted(ch & 0xFF)) {
+					activeKeyChannel[n] = ch;
+				}
+			}
 			for (int c = 0; c < LIVE_COLS; c++) {
 				int col = (head - c + LIVE_COLS) % LIVE_COLS;
 				int base = col * 128;
@@ -652,14 +688,15 @@ public class PianoRollView extends View {
 				for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
 					byte ch = history[base + n];
 					if (ch < 0) continue;
-					paint.setColor(CHANNEL_COLORS[ch & 15]);
+					boolean muted = JNIHandler.isChannelMuted(ch & 0xFF);
+					paint.setColor(channelColor(ch & 0xFF, muted));
 					float rawW = KEY_WIDTH_UNIT[n] * whiteW;
-					float padX = Math.max(0.8f, rawW * 0.16f);
+					float padX = Math.min(rawW * 0.25f, Math.max(0.8f, rawW * 0.16f));
 					float x0 = KEY_LEFT_UNIT[n] * whiteW + padX;
 					float x1 = KEY_LEFT_UNIT[n] * whiteW + rawW - padX;
 					rect.set(x0, yTop, x1, Math.min(rollH, yBottom + 0.6f));
 					canvas.drawRoundRect(rect, radius, radius, paint);
-					if (c == 0) drawAttack(canvas, true, now - liveAttackMs[n]);
+					if (c == 0 && !muted) drawAttack(canvas, true, now - liveAttackMs[n]);
 				}
 			}
 		}

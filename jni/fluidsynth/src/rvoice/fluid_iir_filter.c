@@ -20,6 +20,7 @@
 #include "fluid_iir_filter.h"
 #include "fluid_sys.h"
 #include "fluid_conv.h"
+#include <math.h>
 
 
 DECLARE_FLUID_RVOICE_FUNCTION(fluid_iir_filter_init)
@@ -97,6 +98,11 @@ DECLARE_FLUID_RVOICE_FUNCTION(fluid_iir_filter_set_q)
     int flags = iir_filter->flags;
     
     LOG_FILTER("fluid_iir_filter_set_q: Q= %f [dB]",q);
+
+    if(!isfinite(q))
+    {
+        q = 0.0f;
+    }
 
     if(flags & FLUID_IIR_Q_ZERO_OFF && q <= 0.0)
     {

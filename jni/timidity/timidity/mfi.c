@@ -193,7 +193,7 @@ static int read_mfi_information(int infoLength, int *mfiVersion, int *noteType, 
 			case BE_FCC(0x7469746C /*titl*/): {	/* title */
 				char			*title;
 				
-				if (current_file_info->seq_name == NULL)
+				if (current_file_info->seq_name != NULL)
 					goto skip_info_data;
 				title = safe_malloc(length + 1);
 				if (tf_read(title, length, 1, tf) != 1)
@@ -277,7 +277,7 @@ static int read_mfi_information(int infoLength, int *mfiVersion, int *noteType, 
 					return 1;
 				if (*extStDLength != 0)
 				{
-					ctl->cmsg(CMSG_WARNING, VERB_NORMAL, "Unknown extended status information. (%d)");
+					ctl->cmsg(CMSG_WARNING, VERB_NORMAL, "Unknown extended status information. (%d)", *extStDLength);
 					return 1;
 				}
 				break;
@@ -373,6 +373,7 @@ static int read_mfi_track(int trackNo, int length, int mfiVersion, int noteType,
 	int					channelMap[4];
 	LastNoteInfo		lastNotes[MAX_CHANNELS];
 	
+	memset(instruments, 0, sizeof(instruments));
 	readmidi_set_track(trackNo, 1);
 	pos = 0;
 	velocity = 0x7F;
@@ -441,6 +442,8 @@ static int read_mfi_track(int trackNo, int length, int mfiVersion, int noteType,
 				timebase = data[2] & 0xF;
 				if ((timebase & 0x7) == 0x7)
 					ctl->cmsg(CMSG_INFO, VERB_DEBUG, "Undefined tempo timebase.");
+				else if (data[3] == 0)
+					ctl->cmsg(CMSG_INFO, VERB_DEBUG, "Invalid tempo (0).");
 				else
 				{
 					if (timebase & 0x8)
@@ -465,9 +468,9 @@ static int read_mfi_track(int trackNo, int length, int mfiVersion, int noteType,
 					{
 						/* case 0x0:	/-* modify envelope (MFi1) */
 						case 0x1:	/* vibrato (MFi1) */
-							if (mfiVersion == 1 && extData[0] == 0x01 && extData[1] & 0x01)
+							if (mfiVersion == 1 && extLength >= 3 && extData[0] == 0x01 && (extData[1] & 0x01))
 							{
-								channel = channelMap[extData[1] >> 5];
+								channel = channelMap[(extData[1] >> 5) & 0x03];
 								MIDIEVENT(pos, ME_MODULATION_WHEEL, channel, (extData[2] & 0xC0) ? 64 : 0, 0)
 							}
 							break;

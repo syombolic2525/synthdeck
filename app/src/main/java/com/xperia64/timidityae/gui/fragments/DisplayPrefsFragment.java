@@ -50,6 +50,7 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
+		if (!(getActivity() instanceof SettingsActivity)) return;
 		s = (SettingsActivity) getActivity();
 		// Load the preferences from an XML resource
 		addPreferencesFromResource(R.xml.settings_disp);
@@ -113,7 +114,6 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 		}
 		if (lolPref != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
 			lolPref.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-				@RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
 				public boolean onPreferenceClick(Preference preference) {
 					// Only release the previous external-storage tree grant; never revoke
 					// SoundFont Vault or Batch Export persisted URI grants.
@@ -126,7 +126,7 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 						}
 					}
 					Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-					s.startActivityForResult(intent, 42);
+					try { s.startActivityForResult(intent, 42); } catch (android.content.ActivityNotFoundException ignored) {}
 					return true;
 				}
 			});
@@ -135,10 +135,10 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 		themePref.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				SettingsStorage.theme = Integer.parseInt((String) newValue);
+				try { SettingsStorage.theme = Integer.parseInt(String.valueOf(newValue)); } catch (NumberFormatException ignored) {}
 				if (s.tmpSounds != null) {
 					try {
-						s.prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(s.tmpSounds)).commit();
+						s.prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(s.tmpSounds)).apply();
 					} catch (IOException e) {
 						e.printStackTrace();
 					}
@@ -187,7 +187,7 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 	}
 
 	private void restartSettingsToDisplay() {
-		if (s == null || s.isFinishing() || s.isDestroyed()) return;
+		if (!isAdded() || s == null || s.isFinishing() || s.isDestroyed()) return;
 		Intent intent = new Intent(s, SettingsActivity.class);
 		intent.putExtra("returnToDisp", true);
 		intent.putExtra("needRestart", s.needRestart);

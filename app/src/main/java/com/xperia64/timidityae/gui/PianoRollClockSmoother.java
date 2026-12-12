@@ -33,7 +33,7 @@ public final class PianoRollClockSmoother {
 	private double lastProgressTargetMs = 0.0;
 
 	public double update(long rawEngineMs, int clockEpoch, boolean playing, double speed, long dtMs, int outputLatencyMs) {
-		double clampedSpeed = Double.isNaN(speed) ? 1.0 : Math.max(MIN_SPEED, Math.min(MAX_SPEED, speed));
+		double clampedSpeed = !Double.isFinite(speed) ? 1.0 : Math.max(MIN_SPEED, Math.min(MAX_SPEED, speed));
 		long clampedDt = Math.max(0L, Math.min(MAX_DT_MS, dtMs));
 
 		if (rawEngineMs < 0L) {

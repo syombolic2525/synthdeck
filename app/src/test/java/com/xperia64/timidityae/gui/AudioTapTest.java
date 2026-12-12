@@ -48,4 +48,39 @@ public class AudioTapTest {
 		assertTrue(AudioTap.take(out));
 		assertTrue(out[0] > 0.45f && out[AudioTap.FFT_SIZE - 1] > 0.45f);
 	}
+
+	@Test
+	public void accumulatesFloat32StereoBlocksAndClampsOvers() {
+		float[] block = new float[1024 * 2];
+		for (int i = 0; i < block.length; i += 2) {
+			block[i] = 0.75f;
+			block[i + 1] = -0.25f;
+		}
+		block[0] = 1.5f;
+		block[1] = -1.5f;
+		AudioTap.append(block, 0, block.length, 2);
+		float[] out = new float[AudioTap.FFT_SIZE];
+		assertTrue(AudioTap.take(out));
+		assertTrue(out[AudioTap.FFT_SIZE - 1] > 0.2f && out[AudioTap.FFT_SIZE - 1] < 0.3f);
+	}
+
+	@Test
+	public void handlesNaNInfAndNullBuffersSafely() {
+		AudioTap.append((float[]) null, 0, 10, 2);
+		AudioTap.append((short[]) null, 0, 10, 2);
+		AudioTap.append((byte[]) null, 0, 10, 2);
+		AudioTap.recordVoices(null);
+		AudioTap.voicesAt(0L, null);
+		float[] bad = new float[1024 * 2];
+		bad[0] = Float.NaN;
+		bad[1] = Float.POSITIVE_INFINITY;
+		bad[2] = Float.NEGATIVE_INFINITY;
+		bad[3] = 0.5f;
+		AudioTap.append(bad, 0, bad.length, 0);
+		float[] out = new float[AudioTap.FFT_SIZE];
+		assertTrue(AudioTap.take(out));
+		for (float v : out) {
+			assertTrue("Expected finite output", Float.isFinite(v));
+		}
+	}
 }

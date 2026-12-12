@@ -22,6 +22,7 @@ import androidx.core.view.ViewCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
+import androidx.media3.common.util.UnstableApi;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.View.OnClickListener;
@@ -61,6 +62,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
+@UnstableApi
 @SuppressLint("Recycle")
 public class PlayerFragment extends Fragment {
 
@@ -232,7 +234,7 @@ public class PlayerFragment extends Fragment {
 		canEnablePlay = true;
 		if (playButton != null) playButton.setEnabled(true);
 		if (trackBar != null) trackBar.setProgress(0);
-		if (timeElapsed != null) timeElapsed.setText("0:00");
+		if (timeElapsed != null) timeElapsed.setText(R.string.player_zero_time);
 		wakeActiveVisualizer();
 	}
 
@@ -477,7 +479,9 @@ public class PlayerFragment extends Fragment {
 	@Override
 	public void onStart() {
 		super.onStart();
-		if ((Globals.shouldRestore || JNIHandler.isActive()) && getActivity() != null) {
+		if ((Globals.shouldRestore || JNIHandler.isActive()
+				|| (com.xperia64.timidityae.MusicService.isRunning()
+						&& com.xperia64.timidityae.MusicService.hasRestorableQueue(getContext()))) && getActivity() != null) {
 			Intent new_intent = new Intent();
 			new_intent.setAction(Constants.msrv_rec);
 			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_get_info);
@@ -609,8 +613,8 @@ public class PlayerFragment extends Fragment {
 						trackBar.setMax(0);
 						trackBar.setEnabled(false);
 					}
-					if (timeElapsed != null) timeElapsed.setText("0:00");
-					if (timeCounter != null) timeCounter.setText("0:00");
+					if (timeElapsed != null) timeElapsed.setText(R.string.player_zero_time);
+					if (timeCounter != null) timeCounter.setText(R.string.player_zero_time);
 					if (rewindButton != null) rewindButton.setEnabled(false);
 					if (fastForwardButton != null) fastForwardButton.setEnabled(false);
 					if (playButton != null) {
@@ -718,7 +722,10 @@ public class PlayerFragment extends Fragment {
 		});
 		rewindButton.setEnabled(false);
 		bindScrubButton(rewindButton, -1);
-		playButton.setEnabled(false); // >
+		boolean canResumeIdle = !JNIHandler.isActive()
+				&& ((lastKnownTitle != null && !lastKnownTitle.isEmpty())
+						|| com.xperia64.timidityae.MusicService.hasRestorableQueue(getContext()));
+		playButton.setEnabled(canResumeIdle); // >
 		playButton.setOnClickListener(new OnClickListener() {
 			@Override
 			public void onClick(View arg0) {
@@ -932,6 +939,7 @@ public class PlayerFragment extends Fragment {
 						return true;
 					case android.view.MotionEvent.ACTION_UP:
 					case android.view.MotionEvent.ACTION_CANCEL:
+						boolean isCancel = event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL;
 						boolean wasActive = touchActive[0];
 						boolean wasHolding = holding[0];
 						int finalTarget = target[0];
@@ -940,10 +948,21 @@ public class PlayerFragment extends Fragment {
 							activeScrubCleanup = null;
 						}
 						if (!wasActive) return true;
-						if (wasHolding) {
+						if (isCancel) {
+							if (wasHolding) {
+								changingTime = false;
+								int max = Math.max(0, trackBar.getMax());
+								int restored = max > 0 ? Math.max(0, Math.min(max, JNIHandler.currTime)) : Math.max(0, JNIHandler.currTime);
+								trackBar.setProgress(restored);
+								updateTimeLabels(restored, max);
+								if (isResumed() && JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING) {
+									seekUpdation();
+								}
+							}
+						} else if (wasHolding) {
 							changingTime = false;
 							commitSeek(finalTarget);
-						} else if (event.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+						} else {
 							boolean isMp = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER;
 							int next = computeStepSeekTarget(trackBar.getProgress(), trackBar.getMax(), direction, 3, isMp);
 							handledByTouch[0] = true;
@@ -977,9 +996,10 @@ public class PlayerFragment extends Fragment {
 		seekHandler.removeCallbacks(seekbarUpdater);
 		if (title != null) lastKnownTitle = title;
 		lastKnownDuration = seekBarTime;
+		final boolean active = JNIHandler.isActive();
 		enabledControls = false;
-		canEnablePlay = false;
-		if (playButton != null) playButton.setEnabled(false);
+		canEnablePlay = !active;
+		if (playButton != null) playButton.setEnabled(!active);
 		// removed expandedPlayButton
 		if (tracky != null) tracky.reset();
 		if (midiInfoDialog != null && midiInfoDialog.isShowing()) {
@@ -990,7 +1010,8 @@ public class PlayerFragment extends Fragment {
 			getActivity().runOnUiThread(new Runnable() {
 				@Override
 				public void run() {
-					boolean paused = JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED;
+					boolean isActiveNow = JNIHandler.isActive();
+					boolean paused = !isActiveNow || JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED;
 					if (playButton != null) {
 						playButton.setImageResource(paused ? R.drawable.ic_studio_play : R.drawable.ic_studio_pause);
 						if (paused) playButton.setEnabled(true);
@@ -1012,7 +1033,7 @@ public class PlayerFragment extends Fragment {
 					applyEffectiveInterface(JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY, false);
 					refreshMixerSummary();
 					wakeActiveVisualizer();
-					if (mActivity != null) mActivity.updateMiniPlayer(title, !paused);
+					if (mActivity != null) mActivity.updateMiniPlayer(title, isActiveNow && !paused);
 				}
 			});
 		} else {
@@ -1121,7 +1142,7 @@ public class PlayerFragment extends Fragment {
 	@SuppressLint("InflateParams")
 	public void showMidiDialog() {
 		if (getActivity() == null || !isAdded()) return;
-		AlertDialog.Builder midiInfoDialogBuilder = new AlertDialog.Builder(getActivity());
+		if (getActivity() == null || getActivity().isFinishing() || getActivity().isDestroyed() || !isAdded()) return; if (midiInfoDialog != null) { try { if (midiInfoDialog.isShowing()) midiInfoDialog.dismiss(); } catch (Exception ignored) {} midiInfoDialog = null; } AlertDialog.Builder midiInfoDialogBuilder = new AlertDialog.Builder(getActivity());
 		View midiDialogView = getActivity().getLayoutInflater().inflate(R.layout.midi_options, null);
 		Button speedUp = (Button) midiDialogView.findViewById(R.id.speedUp);
 		Button slowDown = (Button) midiDialogView.findViewById(R.id.slowDown);
@@ -1132,7 +1153,8 @@ public class PlayerFragment extends Fragment {
 		Button freeverbBtn = (Button) midiDialogView.findViewById(R.id.freeverbButton);
 		if (freeverbBtn != null) {
 			boolean showFreeverb = Globals.libLoaded
-					&& EngineManager.ID_TIMIDITY.equals(EngineManager.active(getContext()).id());
+					&& (EngineManager.ID_TIMIDITY.equals(EngineManager.active(getContext()).id())
+							|| EngineManager.ID_FLUIDSYNTH.equals(EngineManager.active(getContext()).id()));
 			freeverbBtn.setVisibility(showFreeverb ? View.VISIBLE : View.GONE);
 			freeverbBtn.setOnClickListener(v -> {
 				if (midiInfoDialog != null && midiInfoDialog.isShowing()) midiInfoDialog.dismiss();
@@ -1160,7 +1182,7 @@ public class PlayerFragment extends Fragment {
 		tempoSeek.setOnSeekBarChangeListener(new OnSeekBarChangeListener() {
 			@Override
 			public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-				if (!fromUser) return;
+				if (!fromUser || !isAdded()) return;
 				int target = progress + 50;
 				tempo.setText(String.format(getResources().getString(R.string.mop_tempo), target, displayBpm(target)));
 			}
@@ -1177,7 +1199,7 @@ public class PlayerFragment extends Fragment {
 		pitchSeek.setOnSeekBarChangeListener(new OnSeekBarChangeListener() {
 			@Override
 			public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-				if (!fromUser) return;
+				if (!fromUser || !isAdded()) return;
 				int semitones = progress - 12;
 				pitch.setText(String.format(getResources().getString(R.string.mop_pitch), (semitones > 0 ? "+" : "") + semitones));
 			}
@@ -1247,7 +1269,7 @@ public class PlayerFragment extends Fragment {
 
 			@Override
 			public void onClick(View arg0) {
-				mActivity.dynExport(true);
+				if (mActivity != null) mActivity.dynExport(true);
 			}
 
 		});
@@ -1255,7 +1277,7 @@ public class PlayerFragment extends Fragment {
 
 			@Override
 			public void onClick(View arg0) {
-				mActivity.saveCfg();
+				if (mActivity != null) mActivity.saveCfg();
 			}
 
 		});
@@ -1263,7 +1285,7 @@ public class PlayerFragment extends Fragment {
 
 			@Override
 			public void onClick(View arg0) {
-				mActivity.loadCfg();
+				if (mActivity != null) mActivity.loadCfg();
 			}
 
 		});
@@ -1300,7 +1322,7 @@ public class PlayerFragment extends Fragment {
 				if (canWrite && new File(mActivity.currSongName).canWrite()) {
 					value1 = mActivity.currSongName + (SettingsStorage.compressCfg ? ".def.tzf" : ".def.tcf");
 					value2 = mActivity.currSongName + (SettingsStorage.compressCfg ? ".def.tcf" : ".def.tzf");
-				} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && DocumentFileUtils.docFileDevice != null) {
+				} else if (DocumentFileUtils.docFileDevice != null) {
 					// TODO
 					// Write the file to getExternalFilesDir, then move it with the Uri
 					// We need to tell JNIHandler that movement is needed.
@@ -1318,11 +1340,7 @@ public class PlayerFragment extends Fragment {
 						return;
 					}
 				} else {
-					if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-						Toast.makeText(getActivity(), "Could not write config file. Did you give Timidity write access to the root of your external sd card?", Toast.LENGTH_SHORT).show();
-					} else {
-						Toast.makeText(getActivity(), "Could not write config file. Permission denied.", Toast.LENGTH_SHORT).show();
-					}
+					Toast.makeText(getActivity(), "Could not write config file. Did you give Timidity write access to the root of your external sd card?", Toast.LENGTH_SHORT).show();
 					return;
 				}
 				final String finalval1 = value1;
@@ -1337,7 +1355,7 @@ public class PlayerFragment extends Fragment {
 					dialog.setCancelable(false);
 					dialog.setButton(DialogInterface.BUTTON_POSITIVE, getResources().getString(android.R.string.yes), new DialogInterface.OnClickListener() {
 						public void onClick(DialogInterface dialog, int buttonId) {
-							if (!canWrite && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+							if (!canWrite) {
 								DocumentFileUtils.tryToDeleteFile(getActivity(), probRoot + needToRename1);
 								DocumentFileUtils.tryToDeleteFile(getActivity(), finalval1);
 								DocumentFileUtils.tryToDeleteFile(getActivity(), probRoot + needToRename2);
@@ -1372,7 +1390,7 @@ public class PlayerFragment extends Fragment {
 			@Override
 			public void onClick(View arg0) {
 
-				if (new File(mActivity.currSongName + ".def.tcf").exists() || new File(mActivity.currSongName + ".def.tzf").exists()) {
+				if (mActivity != null && mActivity.currSongName != null && (new File(mActivity.currSongName + ".def.tcf").exists() || new File(mActivity.currSongName + ".def.tzf").exists())) {
 					boolean aWrite = true;
 					try {
 						if (SettingsStorage.compressCfg)
@@ -1392,7 +1410,7 @@ public class PlayerFragment extends Fragment {
 					dialog.setButton(DialogInterface.BUTTON_POSITIVE, getResources().getString(android.R.string.yes), new DialogInterface.OnClickListener() {
 						public void onClick(DialogInterface dialog, int buttonId) {
 
-							if (!canWrite && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+							if (!canWrite) {
 								DocumentFileUtils.tryToDeleteFile(getActivity(), mActivity.currSongName + ".def.tzf");
 								DocumentFileUtils.tryToDeleteFile(getActivity(), mActivity.currSongName + ".def.tcf");
 							} else {
@@ -1439,10 +1457,7 @@ public class PlayerFragment extends Fragment {
 			}
 
 		});
-		x.setSelection(JNIHandler.currsamp);
-		if (Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.ICE_CREAM_SANDWICH)
-			midiDialogView.setBackgroundColor(SettingsStorage.theme == 1 ? Color.WHITE : Color.BLACK);
-
+		x.setSelection(Math.max(0, Math.min(Globals.sampls.length - 1, JNIHandler.currsamp)));
 		midiInfoDialogBuilder.setView(midiDialogView);
 		midiInfoDialogBuilder.setPositiveButton("OK", new DialogInterface.OnClickListener() {
 

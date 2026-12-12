@@ -96,6 +96,7 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		scrollContainer.setOnScrollChangeListener(new View.OnScrollChangeListener() {
 			@Override
 			public void onScrollChange(View v, int scrollX, int scrollY, int oldScrollX, int oldScrollY) {
+				if (scrollContainer == null) return;
 				View child = scrollContainer.getChildAt(0);
 				if (child == null) return;
 				int limit = Math.max(0, child.getHeight() - scrollContainer.getHeight());
@@ -131,7 +132,19 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 
 	@Override
 	public void onLyricChanged() {
-		render(false);
+		if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+			render(false);
+		} else {
+			View v = getView();
+			if (v != null) {
+				v.post(new Runnable() {
+					@Override
+					public void run() {
+						render(false);
+					}
+				});
+			}
+		}
 	}
 
 	/** Kept so the player fragment can force a redraw when it becomes visible. */

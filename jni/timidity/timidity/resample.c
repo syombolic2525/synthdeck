@@ -322,6 +322,7 @@ static resample_t resample_lagrange(sample_t *src, splen_t ofs, resample_rec_t *
 static float *gauss_table[(1<<FRACTION_BITS)] = {0};	/* don't need doubles */
 static int gauss_n = DEFAULT_GAUSS_ORDER;
 
+static resample_t resample_linear(sample_t *src, splen_t ofs, resample_rec_t *rec);
 static resample_t resample_gauss(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
     sample_t *sptr;
@@ -380,6 +381,8 @@ static resample_t resample_gauss(sample_t *src, splen_t ofs, resample_rec_t *rec
             sptr = tmp;
         }
         gptr = gauss_table[ofs & FRACTION_MASK];
+        if (gptr == NULL)
+            return resample_linear(src, ofs, rec);
         if (gauss_n == DEFAULT_GAUSS_ORDER) {
 #define do_gauss  y += *(sptr++) * *(gptr++);
             do_gauss; do_gauss; do_gauss; do_gauss; do_gauss;
@@ -395,8 +398,11 @@ static resample_t resample_gauss(sample_t *src, splen_t ofs, resample_rec_t *rec
                 y += *(sptr++) * *(gptr++);
             } while (gptr <= gend);
         }
-        return ((y > sample_bounds_max) ? sample_bounds_max :
-                ((y < sample_bounds_min) ? sample_bounds_min : y));
+        {
+            long r = lrintf(y);
+            return ((r > sample_bounds_max) ? sample_bounds_max :
+                    ((r < sample_bounds_min) ? sample_bounds_min : (resample_t)r));
+        }
     }
 }
 
@@ -464,8 +470,11 @@ static resample_t resample_newton(sample_t *src, splen_t ofs, resample_rec_t *re
     for (k = order - 1; k >= 0; k--) {
         y = y * (xd - (double)k) + d[k];
     }
-    return ((y > sample_bounds_max) ? sample_bounds_max :
-            ((y < sample_bounds_min) ? sample_bounds_min : y));
+    {
+        long r = lrint(y);
+        return ((r > sample_bounds_max) ? sample_bounds_max :
+                ((r < sample_bounds_min) ? sample_bounds_min : (resample_t)r));
+    }
 }
 
 
@@ -521,26 +530,39 @@ static resampler_t resamplers[] = {
  * hope the compiler will optimize the overhead of function calls in this case.
  */
 #define cur_resample DEFAULT_RESAMPLATION
+#define active_resample DEFAULT_RESAMPLATION
 #else
 static resampler_t cur_resample = DEFAULT_RESAMPLATION;
+static resampler_t active_resample = DEFAULT_RESAMPLATION;
 #endif
 
-#define RESAMPLATION *dest++ = cur_resample(src, ofs, &resrc);
+#define RESAMPLATION *dest++ = active_resample(src, ofs, &resrc);
 
 /* exported for recache.c */
 resample_t do_resamplation(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
+    resampler_t r;
     cur_resample_mode = RS_MODE_PLAIN;
     cur_resample_incr = 1;
-    return cur_resample(src, ofs, rec);
+#ifdef FIXED_RESAMPLATION
+    r = cur_resample;
+#else
+    r = __atomic_load_n(&cur_resample, __ATOMIC_RELAXED);
+#endif
+    return r(src, ofs, rec);
 }
 
 /* return the current resampling algorithm */
 int get_current_resampler(void)
 {
     int i;
+#ifdef FIXED_RESAMPLATION
+    resampler_t r = cur_resample;
+#else
+    resampler_t r = __atomic_load_n(&cur_resample, __ATOMIC_RELAXED);
+#endif
     for (i = 0; i < (int)(sizeof(resamplers)/sizeof(resamplers[0])); i++)
-	if (resamplers[i] == cur_resample)
+	if (resamplers[i] == r)
 	    return i;
     return 0;
 }
@@ -553,7 +575,7 @@ int set_current_resampler(int type)
 #else
     if (type < 0 || type > RESAMPLE_NONE)
 	return -1;
-    cur_resample = resamplers[type];
+    __atomic_store_n(&cur_resample, resamplers[type], __ATOMIC_RELAXED);
     return 0;
 #endif
 }
@@ -569,7 +591,7 @@ static resample_t *normal_resample_voice(int, int32 *, int);
 
 #ifdef PRECALC_LOOPS
 #if SAMPLE_LENGTH_BITS == 32 && TIMIDITY_HAVE_INT64
-#define PRECALC_LOOP_COUNT(start, end, incr) (int32)(((int64)((end) - (start) + (incr) - 1)) / (incr))
+#define PRECALC_LOOP_COUNT(start, end, incr) (((incr) > 0 && (end) > (start)) ? (int32)((((int64)(end) - (int64)(start)) + (int64)(incr) - 1) / (int64)(incr)) : (((incr) < 0 && (start) > (end)) ? (int32)((((int64)(start) - (int64)(end)) - (int64)(incr) - 1) / -(int64)(incr)) : 0))
 #else
 #define PRECALC_LOOP_COUNT(start, end, incr) (int32)(((splen_t)((end) - (start) + (incr) - 1)) / (incr))
 #endif
@@ -619,7 +641,7 @@ void free_gauss_table(void)
 {
 	if(gauss_table[0] != 0)
 	  free(gauss_table[0]);
-	gauss_table[0] = NULL;
+	memset(gauss_table, 0, sizeof(gauss_table));
 }
 
 #if 0 /* NOT USED */
@@ -827,6 +849,12 @@ static resample_t *rs_loop_c(Voice *vp, int32 count)
   sample_t *src = vp->sample->data;
   int32 i, j;
 
+  if (ll <= 0) {
+      sample_t s = (vp->sample->data_length > 0 && vp->sample->loop_start < vp->sample->data_length)
+                   ? src[vp->sample->loop_start >> FRACTION_BITS] : 0;
+      for (j = 0; j < count; j++) dest[j] = s;
+      return resample_buffer + resample_buffer_offset;
+  }
   while(count)
   {
       while(ofs >= le)
@@ -1124,11 +1152,14 @@ static int32 update_vibrato(Voice *vp, int sign)
 		 FRACTION_BITS);
 
   if(pb < 0) {
-      pb = -pb;
-      a /= bend_fine[(pb >> 5) & 0xFF] * bend_coarse[pb >> 13];
-	  pb = -pb;
+      int32 apb = -pb;
+      int32 cidx = apb >> 13;
+      if (cidx > 127) cidx = 127;
+      a /= bend_fine[(apb >> 5) & 0xFF] * bend_coarse[cidx];
   } else {
-      a *= bend_fine[(pb >> 5) & 0xFF] * bend_coarse[pb >> 13];
+      int32 cidx = pb >> 13;
+      if (cidx > 127) cidx = 127;
+      a *= bend_fine[(pb >> 5) & 0xFF] * bend_coarse[cidx];
   }
   a += 0.5;
 
@@ -1618,10 +1649,12 @@ resample_t *resample_voice(int v, int32 *countptr)
 	mode = 1;	/* no loop */
     }
 
-    saved_resample = cur_resample;
 #ifndef FIXED_RESAMPLATION
-    if (reduce_quality_flag && cur_resample != resample_none)
-	cur_resample = resample_linear;
+    saved_resample = __atomic_load_n(&cur_resample, __ATOMIC_RELAXED);
+    active_resample = (reduce_quality_flag && saved_resample != resample_none)
+		      ? resample_linear : saved_resample;
+#else
+    saved_resample = cur_resample;
 #endif
     if(vp->porta_control_ratio)
 	result = porta_resample_voice(v, countptr, mode);
@@ -1629,10 +1662,6 @@ resample_t *resample_voice(int v, int32 *countptr)
 	result = vib_resample_voice(v, countptr, mode);
     else
 	result = normal_resample_voice(v, countptr, mode);
-
-#ifndef FIXED_RESAMPLATION
-    cur_resample = saved_resample; /* get back */
-#endif
     return result;
 }
 
@@ -1686,11 +1715,18 @@ void pre_resample(Sample * sp)
 
   /* Since we're pre-processing and this doesn't have to be done in
      real-time, we go ahead and do the higher order interpolation. */
+  {
+#ifdef FIXED_RESAMPLATION
+    resampler_t pre_r = cur_resample;
+#else
+    resampler_t pre_r = __atomic_load_n(&cur_resample, __ATOMIC_RELAXED);
+#endif
   for(i = 1; i < count; i++)
   {
-	x = cur_resample(src, ofs, &resrc);
+	x = pre_r(src, ofs, &resrc);
     *dest++ = (int16)((x > 32767) ? 32767: ((x < -32768) ? -32768 : x));
     ofs += incr;
+  }
   }
 
   sp->data_length = newlen;

@@ -17,12 +17,14 @@ import android.widget.Toast;
 
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.TimidityActivity;
+import com.xperia64.timidityae.TimidityApplication;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Locale;
@@ -44,7 +46,7 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 	private static final int READ_TIMEOUT_MS = 30000;
 	private static final long WAKELOCK_TIMEOUT_MS = 10L * 60L * 1000L;
 
-	private final Context context;
+	private final WeakReference<Context> contextRef;
 	private PowerManager.WakeLock mWakeLock;
 	private ProgressDialog prog;
 	private String theUrl = "";
@@ -52,16 +54,28 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 	private File targetFile;
 
 	public DownloadTask(Context context) {
-		this.context = context;
+		this.contextRef = new WeakReference<>(context);
+	}
+
+	private Context context() {
+		Context context = contextRef.get();
+		return context != null ? context : TimidityApplication.appContext();
 	}
 
 	@Override
 	protected void onPreExecute() {
 		super.onPreExecute();
+		Context context = context();
+		if (context == null) {
+			cancel(true);
+			return;
+		}
 		PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-		mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, getClass().getName());
-		mWakeLock.setReferenceCounted(false);
-		mWakeLock.acquire(WAKELOCK_TIMEOUT_MS);
+		if (pm != null) {
+			mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, getClass().getName());
+			mWakeLock.setReferenceCounted(false);
+			mWakeLock.acquire(WAKELOCK_TIMEOUT_MS);
+		}
 
 		prog = new ProgressDialog(context);
 		prog.setButton(DialogInterface.BUTTON_NEGATIVE, "Cancel", new DialogInterface.OnClickListener() {
@@ -79,13 +93,16 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 		prog.setTitle("Downloading file...");
 		prog.setMessage("Downloading...");
 		prog.setCancelable(true);
-		prog.show();
+		if (!(context instanceof android.app.Activity)
+				|| (!((android.app.Activity) context).isFinishing() && !((android.app.Activity) context).isDestroyed())) {
+			prog.show();
+		}
 	}
 
 	@Override
 	protected void onProgressUpdate(Integer... progress) {
 		super.onProgressUpdate(progress);
-		if (prog == null || !prog.isShowing()) return;
+		if (prog == null || !prog.isShowing() || progress == null || progress.length == 0 || progress[0] == null) return;
 		prog.setIndeterminate(false);
 		prog.setMax(100);
 		prog.setProgress(progress[0]);
@@ -136,9 +153,10 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 	protected void onPostExecute(String result) {
 		releaseWakeLock();
 		dismissDialog();
+		Context context = context();
 		if (result != null) {
 			deletePartialFile();
-			Toast.makeText(context, context.getString(R.string.err_download, result), Toast.LENGTH_LONG).show();
+			if (context != null) Toast.makeText(context, context.getString(R.string.err_download, result), Toast.LENGTH_LONG).show();
 		} else if (context instanceof TimidityActivity) {
 			((TimidityActivity) context).downloadFinished(theUrl, theFilename);
 		}
@@ -146,7 +164,7 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 
 	@Override
 	protected String doInBackground(String... sUrl) {
-		if (sUrl == null || sUrl.length < 2) {
+		if (sUrl == null || sUrl.length < 2 || sUrl[0] == null) {
 			return "internal error: missing url or file name";
 		}
 		theUrl = sUrl[0];
@@ -175,6 +193,8 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 
 			int fileLength = connection.getContentLength();
 			input = connection.getInputStream();
+		Context context = context();
+		if (context == null) return "internal error: no context";
 			File cacheDir = Globals.getExternalCacheDir(context);
 			if (cacheDir == null) cacheDir = context.getCacheDir();
 			String safeName = (theFilename == null || theFilename.trim().isEmpty()) ? "download.mid" : new File(theFilename).getName();

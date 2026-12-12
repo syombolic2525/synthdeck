@@ -68,7 +68,7 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 	public PlaylistAdapter(Context context, List<String> items, boolean highlight,
 			boolean showHandle, Listener listener) {
 		this.context = context;
-		this.all = items;
+		this.all = items != null ? items : new ArrayList<>();
 		this.highlight = highlight;
 		this.showHandle = showHandle;
 		this.listener = listener;
@@ -136,7 +136,7 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 
 	/** Moves one row; the caller's list is mutated in place. */
 	public void moveItem(int from, int to) {
-		if (from == to || from < 0 || to < 0 || from >= all.size() || to >= all.size()) return;
+		if (isFiltering() || from == to || from < 0 || to < 0 || from >= all.size() || to >= all.size()) return;
 		all.add(to, all.remove(from));
 		rebuild();
 		notifyItemMoved(from, to);

@@ -91,6 +91,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 			needUpdateSf = savedInstanceState.getBoolean("needUpdateSf", false);
 			needBackendSwitch = savedInstanceState.getBoolean("needBackendSwitch", false);
 			flushedOnExit = savedInstanceState.getBoolean("flushedOnExit", false);
+			tmpSoundsDirty = savedInstanceState.getBoolean("tmpSoundsDirty", false);
 			ArrayList<String> savedSounds = savedInstanceState.getStringArrayList("tmpSounds");
 			if (savedSounds != null) {
 				tmpSounds = savedSounds;
@@ -98,6 +99,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 			loadDispSettings = false;
 		} else {
 			tmpSounds = getIntent().getStringArrayListExtra("pendingSounds");
+			tmpSoundsDirty = getIntent().getBooleanExtra("tmpSoundsDirty", false);
 			needRestart = getIntent().getBooleanExtra("needRestart", false);
 			needUpdateSf = getIntent().getBooleanExtra("needUpdateSf", false);
 			needBackendSwitch = getIntent().getBooleanExtra("needBackendSwitch", false);
@@ -154,6 +156,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		outState.putBoolean("needUpdateSf", needUpdateSf);
 		outState.putBoolean("needBackendSwitch", needBackendSwitch);
 		outState.putBoolean("flushedOnExit", flushedOnExit);
+		outState.putBoolean("tmpSoundsDirty", tmpSoundsDirty);
 		if (tmpSounds != null) {
 			outState.putStringArrayList("tmpSounds", tmpSounds);
 		}
@@ -193,6 +196,9 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 
 	public void forwardPendingSettings(Intent next) {
 		if (tmpSounds != null) next.putStringArrayListExtra("pendingSounds", new ArrayList<>(tmpSounds));
+		next.putExtra("tmpSoundsDirty", tmpSoundsDirty);
+		next.putExtra("needRestart", needRestart);
+		next.putExtra("needUpdateSf", needUpdateSf);
 		next.putExtra("needBackendSwitch", needBackendSwitch);
 		flushedOnExit = true;
 	}
@@ -200,7 +206,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	public void flushPendingChanges() {
 		if (tmpSounds != null && tmpSoundsDirty) {
 			try {
-				prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(tmpSounds)).commit();
+				prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(tmpSounds)).apply();
 				tmpSoundsDirty = false;
 			} catch (IOException e) {
 				e.printStackTrace();
@@ -251,12 +257,12 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		if (path != null && !path.isEmpty()) {
 			switch (type) {
 				case 3:
-					prefs.edit().putString("defaultPath", path).commit();
+					prefs.edit().putString("defaultPath", path).apply();
 					if (tmpItemEdit != null) tmpItemEdit.setText(path);
 					SettingsStorage.homeFolder = path;
 					break;
 				case 4:
-					prefs.edit().putString("dataDir", path).commit();
+					prefs.edit().putString("dataDir", path).apply();
 					if (tmpItemEdit != null) tmpItemEdit.setText(path);
 					needRestart = true;
 					if (!SettingsStorage.manualConfig) needUpdateSf = true;
@@ -269,7 +275,6 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		Toast.makeText(this, getResources().getString(R.string.invalidfold), Toast.LENGTH_SHORT).show();
 	}
 
-	@RequiresApi(api = Build.VERSION_CODES.KITKAT)
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
 		super.onActivityResult(requestCode, resultCode, data);
@@ -279,8 +284,11 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		if (requestCode == 42) {
 			if (resultCode == RESULT_OK && data != null && data.getData() != null) {
 				Uri treeUri = data.getData();
-				getContentResolver().takePersistableUriPermission(treeUri,
-						Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+				try {
+					getContentResolver().takePersistableUriPermission(treeUri,
+							Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+				} catch (SecurityException ignored) {
+				}
 				DocumentFileUtils.docFileDevice = treeUri;
 			} else {
 				DocumentFileUtils.docFileDevice = null;
@@ -318,7 +326,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 			tmpSounds.clear();
 			tmpSounds.addAll(l);
 			try {
-				prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(tmpSounds)).commit();
+				prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(tmpSounds)).apply();
 				tmpSoundsDirty = false;
 			} catch (IOException e) {
 				e.printStackTrace();

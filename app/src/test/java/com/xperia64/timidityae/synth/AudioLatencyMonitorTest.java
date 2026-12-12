@@ -165,4 +165,12 @@ public class AudioLatencyMonitorTest {
 		assertEquals(30, snap.autoBaseLatencyMs);
 		assertEquals(0, snap.measuredDownstreamMs);
 	}
+
+	@Test
+	public void calibratedLatencyHandlesNullSnapshotAndNullPrefs() {
+		assertEquals(0, AudioLatencyMonitor.calibratedLatency(null, (android.content.SharedPreferences) null));
+		assertEquals(0, AudioLatencyMonitor.calibratedLatency(null, 50));
+		Snapshot snap = new Snapshot(RouteKind.STANDARD, false, "", 30, 0);
+		assertEquals(30, AudioLatencyMonitor.calibratedLatency(snap, (android.content.SharedPreferences) null));
+	}
 }

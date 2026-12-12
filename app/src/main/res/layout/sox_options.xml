@@ -13,8 +13,6 @@
 		android:layout_height="wrap_content"
 		android:orientation="vertical"
 		android:paddingEnd="5dp"
-		android:paddingLeft="5dp"
-		android:paddingRight="5dp"
 		android:paddingStart="5dp">
 
 		<CheckBox
@@ -42,13 +40,14 @@
 				android:layout_height="wrap_content"
 				android:layout_weight="1"
 				android:inputType="numberDecimal"
-				android:hint="0.5"
+				android:hint="@string/sox_default_half"
 				android:gravity="center"
 				android:imeOptions="actionDone"
 				android:ems="10"
 				android:id="@+id/speedValue"
-				android:text="1.0"
-				android:maxLines="1"/>
+				android:text="@string/sox_default_one"
+				android:maxLines="1"
+				android:importantForAutofill="no" />
 		</LinearLayout>
 
 		<CheckBox
@@ -76,13 +75,14 @@
 				android:layout_height="wrap_content"
 				android:layout_weight="1"
 				android:inputType="numberDecimal"
-				android:hint="0.5"
+				android:hint="@string/sox_default_half"
 				android:gravity="center"
 				android:imeOptions="actionDone"
 				android:ems="10"
 				android:id="@+id/tempoValue"
-				android:text="1.0"
-				android:maxLines="1"/>
+				android:text="@string/sox_default_one"
+				android:maxLines="1"
+				android:importantForAutofill="no" />
 		</LinearLayout>
 
 		<CheckBox
@@ -110,13 +110,14 @@
 				android:layout_height="wrap_content"
 				android:layout_weight="1"
 				android:inputType="numberSigned"
-				android:hint="100"
+				android:hint="@string/sox_default_hundred"
 				android:gravity="center"
 				android:imeOptions="actionDone"
 				android:ems="10"
 				android:id="@+id/pitchValue"
-				android:text="0"
-				android:maxLines="1"/>
+				android:text="@string/sox_default_zero"
+				android:maxLines="1"
+				android:importantForAutofill="no" />
 		</LinearLayout>
 
 		<CheckBox
@@ -137,25 +138,27 @@
 				android:layout_height="wrap_content"
 				android:layout_weight="1"
 				android:inputType="numberDecimal"
-				android:hint="100"
+				android:hint="@string/sox_default_hundred"
 				android:gravity="center"
 				android:imeOptions="actionDone"
 				android:ems="10"
 				android:id="@+id/delayValueL"
-				android:text="0"
-				android:maxLines="1"/>
+				android:text="@string/sox_default_zero"
+				android:maxLines="1"
+				android:importantForAutofill="no" />
 			<EditText
 				android:layout_width="0dp"
 				android:layout_height="wrap_content"
 				android:layout_weight="1"
 				android:inputType="numberDecimal"
-				android:hint="100"
+				android:hint="@string/sox_default_hundred"
 				android:gravity="center"
 				android:imeOptions="actionDone"
 				android:ems="10"
 				android:id="@+id/delayValueR"
-				android:text="0"
-				android:maxLines="1"/>
+				android:text="@string/sox_default_zero"
+				android:maxLines="1"
+				android:importantForAutofill="no" />
 		</LinearLayout>
 
 		<TextView
@@ -182,12 +185,13 @@
 		<EditText
 			android:layout_width="match_parent"
 			android:layout_height="wrap_content"
-			android:hint="remix 1,2i 1,2i; delay 0.5"
+			android:hint="@string/sox_default_remix_cmd"
 			android:gravity="center"
 			android:imeOptions="actionDone"
 			android:ems="10"
 			android:id="@+id/custSoxCmd"
 			android:inputType="text"
-			android:maxLines="1"/>
+			android:maxLines="1"
+			android:importantForAutofill="no" />
 	</LinearLayout>
 </ScrollView>

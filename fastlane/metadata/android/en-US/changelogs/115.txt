@@ -1,0 +1,7 @@
+- FFT: smoother lower bands and no flicker along the bottom edge
+- Meter: one lane per note even in the low register, sticky master levels, steadier dB readout
+- Mixer: saved and unsaved states are now obvious, and Save/Revert reset when the song changes
+- Piano roll: fixed mute, seek, lifecycle and reversed-playback bugs
+- Playback: transport stays responsive after stop, the native MIDI player option is honoured, and the S23 playback crash is fixed
+- Settings: no more overlapping polyphony label, and batch export is hardened
+- Accessibility, RTL and unused-resource cleanup (Lint: 0 errors)

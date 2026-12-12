@@ -34,6 +34,7 @@ public final class OutputLatency {
 	private static volatile int configuredMs = DEFAULT_BLUETOOTH_MS;
 	private static volatile boolean forceAllOutputs = false;
 	private static volatile boolean bluetoothRouted = false;
+	private static volatile boolean routeChecked = false;
 	private static volatile long lastRouteCheckMs = 0L;
 
 	private OutputLatency() {
@@ -62,7 +63,7 @@ public final class OutputLatency {
 	public static boolean isBluetoothType(int type) {
 		return type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
 				|| type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-				|| type == AudioDeviceInfo.TYPE_HEARING_AID
+				|| type == 23 /* TYPE_HEARING_AID (API 28 constant, same value) */
 				|| type == 26 /* TYPE_BLE_HEADSET */
 				|| type == 27 /* TYPE_BLE_SPEAKER */
 				|| type == 30 /* TYPE_BLE_BROADCAST */;
@@ -98,10 +99,11 @@ public final class OutputLatency {
 	/** True when the app's own AudioTrack is routed to a Bluetooth sink. */
 	public static boolean isBluetoothRouted() {
 		long now = SystemClock.elapsedRealtime();
-		if (now - lastRouteCheckMs < ROUTE_CHECK_INTERVAL_MS) {
+		if (routeChecked && now - lastRouteCheckMs >= 0L && now - lastRouteCheckMs < ROUTE_CHECK_INTERVAL_MS) {
 			return bluetoothRouted;
 		}
 		lastRouteCheckMs = now;
+		routeChecked = true;
 		boolean bt = false;
 		try {
 			AudioTrack track = JNIHandler.mAudioTrack;
@@ -118,6 +120,7 @@ public final class OutputLatency {
 
 	/** Test/engine hook: forget the cached route so the next query re-reads it. */
 	public static void invalidateRouteCache() {
+		routeChecked = false;
 		lastRouteCheckMs = 0L;
 	}
 }

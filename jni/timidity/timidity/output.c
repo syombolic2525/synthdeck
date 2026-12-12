@@ -31,6 +31,7 @@
 #elif HAVE_STRINGS_H
 #include <strings.h>
 #endif
+#include <math.h>
 #include "timidity.h"
 #include "common.h"
 #include "output.h"
@@ -414,6 +415,68 @@ void s32toalaw(int32 *lp, int32 c)
     }
 }
 
+void s32tofloat(int32 *lp, int32 c)
+{
+    float *fp = (float *)(lp);
+    const float inv_scale = 1.0f / (float)(1u << (31 - GUARD_BITS));
+    const float knee = 0.92f;
+    const float head = 1.0f - knee;
+    int32 i;
+
+    if (play_mode->encoding & PE_MONO)
+    {
+        for (i = 0; i < c; i++)
+        {
+            float x = (float)lp[i] * inv_scale;
+            float ax = fabsf(x);
+            if (ax > knee)
+            {
+                float shaped = knee + head * tanhf((ax - knee) / head);
+                x = (x < 0.0f) ? -shaped : shaped;
+            }
+            if (x > 1.0f) x = 1.0f;
+            else if (x < -1.0f) x = -1.0f;
+            fp[i] = x;
+        }
+    }
+    else
+    {
+        for (i = 0; i + 1 < c; i += 2)
+        {
+            float fl = (float)lp[i] * inv_scale;
+            float fr = (float)lp[i + 1] * inv_scale;
+            float peak = fmaxf(fabsf(fl), fabsf(fr));
+            if (peak > knee)
+            {
+                float shaped = knee + head * tanhf((peak - knee) / head);
+                float gain = shaped / peak;
+                fl *= gain;
+                fr *= gain;
+            }
+            if (fl > 1.0f) fl = 1.0f;
+            else if (fl < -1.0f) fl = -1.0f;
+            if (fr > 1.0f) fr = 1.0f;
+            else if (fr < -1.0f) fr = -1.0f;
+            fp[i] = fl;
+            fp[i + 1] = fr;
+        }
+        if (i < c)
+        {
+            float x = (float)lp[i] * inv_scale;
+            float ax = fabsf(x);
+            if (!(ax >= 0.0f)) x = 0.0f;
+            else if (ax > knee)
+            {
+                float shaped = knee + head * tanhf((ax - knee) / head);
+                x = (x < 0.0f) ? -shaped : shaped;
+            }
+            if (x > 1.0f) x = 1.0f;
+            else if (x < -1.0f) x = -1.0f;
+            fp[i] = x;
+        }
+    }
+}
+
 /* return: number of bytes */
 int32 general_output_convert(int32 *buf, int32 count)
 {
@@ -422,7 +485,12 @@ int32 general_output_convert(int32 *buf, int32 count)
     if(!(play_mode->encoding & PE_MONO))
 	count *= 2; /* Stereo samples */
     bytes = count;
-    if(play_mode->encoding & PE_16BIT)
+    if(play_mode->encoding & PE_FLOAT)
+    {
+	bytes *= 4;
+	s32tofloat(buf, count);
+    }
+    else if(play_mode->encoding & PE_16BIT)
     {
 	bytes *= 2;
 	if(play_mode->encoding & PE_BYTESWAP)
@@ -469,10 +537,12 @@ int validate_encoding(int enc, int include_enc, int exclude_enc)
     enc |= include_enc;
     enc &= ~exclude_enc;
     if(enc & (PE_ULAW|PE_ALAW))
-	enc &= ~(PE_24BIT|PE_16BIT|PE_SIGNED|PE_BYTESWAP);
-    if(!(enc & PE_16BIT || enc & PE_24BIT))
+	enc &= ~(PE_FLOAT|PE_24BIT|PE_16BIT|PE_SIGNED|PE_BYTESWAP);
+    if(!(enc & PE_16BIT || enc & PE_24BIT || enc & PE_FLOAT))
 	enc &= ~PE_BYTESWAP;
-	if(enc & PE_24BIT)
+	if(enc & PE_FLOAT)
+	enc &= ~(PE_16BIT|PE_24BIT);	/* float overrides 16/24bit */
+	else if(enc & PE_24BIT)
 	enc &= ~PE_16BIT;	/* 24bit overrides 16bit */
     enc_name = output_encoding_string(enc);
     if(strcmp(orig_enc_name, enc_name) != 0)
@@ -485,7 +555,7 @@ int validate_encoding(int enc, int include_enc, int exclude_enc)
 int32 apply_encoding(int32 old_enc, int32 new_enc)
 {
 	const int32 mutex_flags[] = {
-		PE_16BIT | PE_24BIT | PE_ULAW | PE_ALAW,
+		PE_16BIT | PE_24BIT | PE_FLOAT | PE_ULAW | PE_ALAW,
 		PE_BYTESWAP | PE_ULAW | PE_ALAW,
 		PE_SIGNED | PE_ULAW | PE_ALAW,
 	};
@@ -502,6 +572,8 @@ const char *output_encoding_string(int enc)
 {
     if(enc & PE_MONO)
     {
+	if(enc & PE_FLOAT)
+	    return "32bit float (mono)";
 	if(enc & PE_16BIT)
 	{
 	    if(enc & PE_SIGNED)
@@ -528,6 +600,8 @@ const char *output_encoding_string(int enc)
 		return "unsigned 8bit (mono)";
 	}
     }
+    else if(enc & PE_FLOAT)
+	return "32bit float";
     else if(enc & PE_16BIT)
     {
 	if(enc & PE_BYTESWAP)
@@ -565,7 +639,9 @@ int get_encoding_sample_size(int32 enc)
 {
 	int size = (enc & PE_MONO) ? 1 : 2;
 
-	if (enc & PE_24BIT)
+	if (enc & PE_FLOAT)
+		size *= 4;
+	else if (enc & PE_24BIT)
 		size *= 3;
 	else if (enc & PE_16BIT)
 		size *= 2;

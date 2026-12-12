@@ -41,8 +41,12 @@ final class FluidSynthJNI {
 	static native long nativeCreate(int rate, int gainPermille, int blockBankSelect);
 
 	static native void nativeConfigureDsp(long handle, int polyphony,
-										  int reverbActive, int reverbLevelPermille,
+										  int reverbMode, int reverbLevel,
 										  int chorusActive, int chorusLevelPermille);
+
+	static native void nativeSetReverbReturn(long handle, int percent);
+
+	static native void nativeSetInterpMethod(long handle, int method);
 
 	/**
 	 * Installs the GUS {@code %font} lookup tables (strided by {@link GusToneMap#ENTRY_STRIDE}:
@@ -85,6 +89,8 @@ final class FluidSynthJNI {
 	static native void nativeGetChannelState(long handle, int[] progs, int[] banks, int[] vols, int[] drums);
 
 	static native int nativeRender(long handle, short[] out, int frames);
+
+	static native int nativeRenderFloat(long handle, float[] out, int frames);
 
 	static native int nativeGetActiveVoiceCount(long handle);
 

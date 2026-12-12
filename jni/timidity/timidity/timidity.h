@@ -224,7 +224,7 @@ typedef double FLOAT_T;
 
 /* The number of samples to use for ramping out a dying note. Affects
    click removal. */
-#define MAX_DIE_TIME 20
+#define MAX_DIE_TIME 192
 
 
 /* On some machines (especially PCs without math coprocessors),
@@ -354,7 +354,7 @@ typedef double FLOAT_T;
  * Channel pressure effect is different in sequencers.
  * There is a command line option to enable/disable this mode.
  */
-/* #define GM_CHANNEL_PRESSURE_ALLOW */
+#define GM_CHANNEL_PRESSURE_ALLOW
 
 
 /* Define if you want to use voice chamberlin / moog LPF.
@@ -369,7 +369,7 @@ typedef double FLOAT_T;
  * This mode needs high CPU power.
  * There is a command line option to enable/disable this mode.
  */
-/* #define MODULATION_ENVELOPE_ALLOW */
+#define MODULATION_ENVELOPE_ALLOW
 
 
 /* Define if you want to trace text meta event at playing.
@@ -422,9 +422,9 @@ typedef double FLOAT_T;
 
 /* Vibrato and tremolo Choices of the Day */
 #define SWEEP_TUNING 38
-#define VIBRATO_AMPLITUDE_TUNING 1.0L
+#define VIBRATO_AMPLITUDE_TUNING 1.0
 #define VIBRATO_RATE_TUNING 38
-#define TREMOLO_AMPLITUDE_TUNING 1.0L
+#define TREMOLO_AMPLITUDE_TUNING 1.0
 #define TREMOLO_RATE_TUNING 38
 
 #define SWEEP_SHIFT 16

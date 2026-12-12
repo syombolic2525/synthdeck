@@ -29,6 +29,11 @@ DECLARE_FLUID_RVOICE_FUNCTION(fluid_adsr_env_set_data)
     fluid_real_t min = param[4].real;
     fluid_real_t max = param[5].real;
 
+    if((unsigned int)section >= FLUID_VOICE_ENVLAST)
+    {
+        return;
+    }
+
     env->data[section].count = count;
     env->data[section].coeff = coeff;
     env->data[section].increment = increment;

@@ -154,11 +154,11 @@ public class TrackFragment extends Fragment {
 	private static int channelCount() { return JNIHandler.isUsingFluidSynth() ? 16 : Math.min(64, JNIHandler.MAX_CHANNELS); }
 
 	private static int valueAt(ArrayList<Integer> list, int index) {
-		return index < list.size() ? list.get(index) : 0;
+		return index >= 0 && index < list.size() ? list.get(index) : 0;
 	}
 
 	private boolean isDrum(int ch) {
-		return ch < JNIHandler.drums.size() && JNIHandler.drums.get(ch);
+		return ch >= 0 && ch < JNIHandler.drums.size() && JNIHandler.drums.get(ch);
 	}
 
 	private int programOf(int ch) {
@@ -238,6 +238,10 @@ public class TrackFragment extends Fragment {
 
 	private void showChannelDialog(final int ch) {
 		if (getActivity() == null || !isAdded()) return;
+		if (ddd != null && ddd.isShowing()) {
+			ddd.dismiss();
+			ddd = null;
+		}
 		final boolean drum = isDrum(ch);
 		AlertDialog.Builder b = new AlertDialog.Builder(getActivity());
 		View v = getActivity().getLayoutInflater().inflate(R.layout.track_dialog, null);
@@ -268,7 +272,7 @@ public class TrackFragment extends Fragment {
 		final SeekBar volSeek = v.findViewById(R.id.volSeek);
 		final boolean canVol = isOverride(JNIHandler.custVol, ch);
 		final int startVol = volumeOf(ch);
-		txtVol.setText(Integer.toString(startVol));
+		txtVol.setText(getString(R.string.number_format, startVol));
 		txtVol.setEnabled(canVol);
 		volSeek.setEnabled(canVol);
 		volSeek.setMax(127);
@@ -280,7 +284,7 @@ public class TrackFragment extends Fragment {
 			public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
 				if (fromUser && !ignore[0]) {
 					ignore[0] = true;
-					txtVol.setText(Integer.toString(progress));
+					txtVol.setText(getString(R.string.number_format, progress));
 					ignore[0] = false;
 				}
 			}
@@ -348,12 +352,14 @@ public class TrackFragment extends Fragment {
 				ensureSize(JNIHandler.custVol, ch + 1, false);
 				JNIHandler.custInst.set(ch, customInst);
 				JNIHandler.custVol.set(ch, customVol);
+				int selectedProg = instSpin.getSelectedItemPosition();
+				if (selectedProg < 0) selectedProg = programOf(ch);
 				JNIHandler.setChannelVolumeTimidity(ch | (customVol ? Constants.jni_tim_holdmask : Constants.jni_tim_unholdmask), volSeek.getProgress());
-				JNIHandler.setChannelTimidity(ch | (customInst ? Constants.jni_tim_holdmask : Constants.jni_tim_unholdmask), instSpin.getSelectedItemPosition());
+				JNIHandler.setChannelTimidity(ch | (customInst ? Constants.jni_tim_holdmask : Constants.jni_tim_unholdmask), selectedProg);
 				if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING) {
 					JNIHandler.seekTo(JNIHandler.currTime);
 				}
-				adapter.notifyDataSetChanged();
+				if (adapter != null) adapter.notifyDataSetChanged();
 			}
 		});
 		b.setNegativeButton(android.R.string.cancel, null);
@@ -415,7 +421,7 @@ public class TrackFragment extends Fragment {
 			holder.ch.setText(getString(R.string.trk_ch, position + 1));
 			holder.prog.setText(programLabel(position));
 			holder.bank.setText(secondLine(position));
-			holder.vol.setText(Integer.toString(volumeOf(position)));
+			holder.vol.setText(getString(R.string.number_format, volumeOf(position)));
 			holder.dot.setAlpha(position < active.length && active[position] ? 1f : 0.14f);
 
 			boolean muted = JNIHandler.isChannelMuted(position);

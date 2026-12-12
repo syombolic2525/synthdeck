@@ -82,12 +82,26 @@ static int fluid_dattorro_seconds_to_samples(float seconds, fluid_real_t sample_
     return std::max(length, 1); // prevent zero length delay lines
 }
 
+static inline float fluid_dattorro_flush_denormal(float x)
+{
+    return (x > -1e-20f && x < 1e-20f) ? 0.0f : x;
+}
+
 static float fluid_dattorro_read_tap(const fluid_reverb_delay_line<float> &delay, int tap)
 {
     int size = delay.size();
     if(size <= 0)
     {
         return 0.0f;
+    }
+
+    if(tap < 0)
+    {
+        tap = 0;
+    }
+    else if(tap >= size)
+    {
+        tap = size - 1;
     }
 
     int index = delay.line_out + tap;
@@ -120,6 +134,7 @@ fluid_revmodel_dattorro::fluid_revmodel_dattorro(fluid_real_t sample_rate)
         throw std::invalid_argument("Sample rate must be positive");
     }
     setup();
+    update();
 }
 
 fluid_revmodel_dattorro::~fluid_revmodel_dattorro() = default;
@@ -188,7 +203,8 @@ void fluid_revmodel_dattorro::process(const fluid_real_t *in, fluid_real_t *left
     {
         float input = static_cast<float>(in[i]) * DATTORRO_TRIM;
         float pre = predelay.process(input);
-        float bandwidth_filtered = bandwidth_lpf_local.process(pre);
+        float bandwidth_filtered = fluid_dattorro_flush_denormal(bandwidth_lpf_local.process(pre));
+        bandwidth_lpf_local.buffer = bandwidth_filtered;
 
         float split = input_ap[0].process(bandwidth_filtered);
         split = input_ap[1].process(split);
@@ -198,16 +214,18 @@ void fluid_revmodel_dattorro::process(const fluid_real_t *in, fluid_real_t *left
         float left = split + static_cast<float>(decay) * tank_delay[3].get_last_output();
         left = tank_ap[0].process(left);
         left = tank_delay[0].process(left);
-        float damp_left_filtered = damp_lpf_left_local.process(left);
+        float damp_left_filtered = fluid_dattorro_flush_denormal(damp_lpf_left_local.process(left));
+        damp_lpf_left_local.buffer = damp_left_filtered;
         left = tank_ap[1].process(static_cast<float>(decay) * damp_left_filtered);
-        left = tank_delay[1].process(left);
+        left = tank_delay[1].process(fluid_dattorro_flush_denormal(left));
 
         float right = split + static_cast<float>(decay) * tank_delay[1].get_last_output();
         right = tank_ap[2].process(right);
         right = tank_delay[2].process(right);
-        float damp_right_filtered = damp_lpf_right_local.process(right);
+        float damp_right_filtered = fluid_dattorro_flush_denormal(damp_lpf_right_local.process(right));
+        damp_lpf_right_local.buffer = damp_right_filtered;
         right = tank_ap[3].process(static_cast<float>(decay) * damp_right_filtered);
-        right = tank_delay[3].process(right);
+        right = tank_delay[3].process(fluid_dattorro_flush_denormal(right));
 
         float out_left = fluid_dattorro_read_tap(tank_delay[2], taps[0])
                          + fluid_dattorro_read_tap(tank_delay[2], taps[1])
@@ -314,6 +332,21 @@ void fluid_revmodel_dattorro::set(int set, fluid_real_t roomsize, fluid_real_t d
 
 int fluid_revmodel_dattorro::samplerate_change(fluid_real_t sample_rate)
 {
-    FLUID_LOG(FLUID_ERR, "Dattorro reverb: sample rate change is not supported");
-    return FLUID_FAILED;
+    if(!std::isfinite(sample_rate) || sample_rate <= 0.0f)
+    {
+        return FLUID_FAILED;
+    }
+    fluid_real_t prev_rate = cached_sample_rate;
+    cached_sample_rate = sample_rate;
+    try
+    {
+        setup();
+        update();
+    }
+    catch(...)
+    {
+        cached_sample_rate = prev_rate;
+        throw;
+    }
+    return FLUID_OK;
 }

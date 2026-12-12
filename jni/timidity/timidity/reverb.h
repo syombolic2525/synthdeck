@@ -364,6 +364,7 @@ typedef struct {
 	int32 t1, t1d;
 	double decay, ddif1, ddif2, idif1, idif2, dry, wet;
 	int32 decayi, ddif1i, ddif2i, idif1i, idif2i, dryi, weti;
+	int32 return_gain_q16;
 } InfoPlateReverb;
 
 /*! Standard Reverb */
@@ -373,6 +374,7 @@ typedef struct {
 	simple_delay buf0_L, buf0_R, buf1_L, buf1_R, buf2_L, buf2_R, buf3_L, buf3_R;
 	double fbklev, nmixlev, cmixlev, monolev, hpflev, lpflev, lpfinp, epflev, epfinp, width, wet;
 	int32 fbklevi, nmixlevi, cmixlevi, monolevi, hpflevi, lpflevi, lpfinpi, epflevi, epfinpi, widthi, weti;
+	int32 return_gain_q16;
 } InfoStandardReverb;
 
 /*! Freeverb */
@@ -395,6 +397,7 @@ typedef struct {
 	int32 size[3], index[3];
 	double level[3], feedback, send_reverb;
 	int32 leveli[3], feedbacki, send_reverbi;
+	int32 return_gain_q16;
 } InfoDelay3;
 
 /*! Stereo Chorus Effect */

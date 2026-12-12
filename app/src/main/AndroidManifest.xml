@@ -44,13 +44,14 @@
 		android:label="@string/app_name"
 		android:localeConfig="@xml/locales_config"
 		android:largeHeap="true"
-		android:theme="@style/Theme.TimidityAE">
+		android:supportsRtl="true"
+		android:theme="@style/Theme.TimidityAE"
+		tools:targetApi="33">
 
 		<activity
 			android:name="com.xperia64.timidityae.TimidityActivity"
 			android:configChanges="keyboard|keyboardHidden"
 			android:exported="true"
-			android:label="@string/app_name"
 			android:launchMode="singleTask"
 			android:windowSoftInputMode="adjustPan|stateAlwaysHidden">
 			<intent-filter>
@@ -99,7 +100,6 @@
 			android:name="com.xperia64.timidityae.SettingsActivity"
 			android:configChanges="keyboard|keyboardHidden"
 			android:exported="false"
-			android:label="@string/app_name"
 			android:theme="@style/AppTheme.SettingsTheme"
 			android:windowSoftInputMode="adjustPan|stateAlwaysHidden"/>
 
@@ -126,11 +126,13 @@
 				android:value="true" />
 		</service>
 
+		<!-- Media3's MediaSessionService action is a public entry point by design. -->
 		<service
 			android:name="com.xperia64.timidityae.MusicService"
 			android:enabled="true"
 			android:exported="true"
-			android:foregroundServiceType="mediaPlayback">
+			android:foregroundServiceType="mediaPlayback"
+			tools:ignore="ExportedService">
 			<intent-filter>
 				<action android:name="androidx.media3.session.MediaSessionService"/>
 			</intent-filter>

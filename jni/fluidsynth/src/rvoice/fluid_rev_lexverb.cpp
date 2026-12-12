@@ -26,6 +26,7 @@
 constexpr float LEX_TRIM = 0.7f;
 constexpr float LEX_SCALE_WET_WIDTH = 0.2f;
 constexpr float LEX_DELAY_SCALE = 100.0f;
+constexpr float LEX_DC_OFFSET = 1e-8f;
 
 static int fluid_lexverb_ms_to_buf_length(float ms, fluid_real_t sample_rate)
 {
@@ -38,10 +39,11 @@ static void fluid_lexverb_setup_blocks(fluid_revmodel_lexverb_t *rev)
     for(i = 0; i < NUM_OF_AP_SECTS; ++i)
     {
         int length = fluid_lexverb_ms_to_buf_length(LEX_REVERB_PARMS[i].length, rev->cached_sample_rate);
+        if(length < 1) length = 1;
 
         rev->ap[i].set_feedback(LEX_REVERB_PARMS[i].coef);
         rev->ap[i].set_buffer(length);
-        rev->ap[i].set_index(1);
+        rev->ap[i].set_index(0);
         rev->ap[i].set_last_output(0.0f);
         rev->ap[i].delay.damping.buffer = 0.0f;
     }
@@ -57,7 +59,7 @@ static void fluid_lexverb_setup_blocks(fluid_revmodel_lexverb_t *rev)
 
         rev->dl[i].set_coefficient(LEX_REVERB_PARMS[index].coef);
         rev->dl[i].set_buffer(length);
-        rev->dl[i].set_positions(1, 1);
+        rev->dl[i].set_positions(0, 0);
         rev->dl[i].set_last_output(0.0f);
         rev->dl[i].damping.buffer = 0.0f;
     }
@@ -79,8 +81,14 @@ static void fluid_lexverb_update(fluid_revmodel_lexverb_t *rev)
         int length = fluid_lexverb_ms_to_buf_length(LEX_REVERB_PARMS[index].length, rev->cached_sample_rate);
         length *= LEX_DELAY_SCALE * fluid_concave(rev->roomsize * FLUID_VEL_CB_SIZE);
         length++; // prevent zero length delay lines
-        FLUID_LOG(FLUID_DBG, "Lexverb delay line %d: length = %d samples", i, length);
-        rev->dl[i].set_buffer(length);
+        if(length != rev->dl[i].size())
+        {
+            FLUID_LOG(FLUID_DBG, "Lexverb delay line %d: length = %d samples", i, length);
+            rev->dl[i].set_buffer(length);
+            rev->dl[i].fill_buffer(0.0f);
+            rev->dl[i].set_positions(0, 0);
+            rev->dl[i].set_last_output(0.0f);
+        }
     }
 
     rev->ap[4].delay.damping.set_fb_coeff(rev->damp);
@@ -156,7 +164,9 @@ void fluid_revmodel_lexverb::process(const fluid_real_t *in, fluid_real_t *left_
         float left = 0.0f;
         float right = 0.0f;
 
-        fluid_lexverb_process_sample(this, (float)in[i], &left, &right);
+        fluid_lexverb_process_sample(this, (float)in[i] + LEX_DC_OFFSET, &left, &right);
+        left -= LEX_DC_OFFSET;
+        right -= LEX_DC_OFFSET;
 
         fluid_real_t out_left = left * wet1 + right * wet2;
         fluid_real_t out_right = right * wet1 + left * wet2;
@@ -183,7 +193,7 @@ void fluid_revmodel_lexverb::reset()
         if(this->ap[i].has_buffer())
         {
             this->ap[i].fill_buffer(0.0f);
-            this->ap[i].set_index(1);
+            this->ap[i].set_index(0);
         }
         this->ap[i].set_last_output(0.0f);
         this->ap[i].delay.damping.buffer = 0.0f;
@@ -194,7 +204,7 @@ void fluid_revmodel_lexverb::reset()
         if(this->dl[i].has_buffer())
         {
             this->dl[i].fill_buffer(0.0f);
-            this->dl[i].set_positions(1, 1);
+            this->dl[i].set_positions(0, 0);
         }
         this->dl[i].set_last_output(0.0f);
         this->dl[i].damping.buffer = 0.0f;
@@ -233,6 +243,21 @@ void fluid_revmodel_lexverb::set(int set, fluid_real_t roomsize, fluid_real_t da
 
 int fluid_revmodel_lexverb::samplerate_change(fluid_real_t sample_rate)
 {
-    FLUID_LOG(FLUID_ERR, "LEXverb: sample rate change is not supported");
-    return FLUID_FAILED;
+    if(!std::isfinite(sample_rate) || sample_rate <= 0.0f)
+    {
+        return FLUID_FAILED;
+    }
+    fluid_real_t prev_rate = this->cached_sample_rate;
+    this->cached_sample_rate = sample_rate;
+    try
+    {
+        fluid_lexverb_setup_blocks(this);
+        fluid_lexverb_update(this);
+    }
+    catch(...)
+    {
+        this->cached_sample_rate = prev_rate;
+        throw;
+    }
+    return FLUID_OK;
 }

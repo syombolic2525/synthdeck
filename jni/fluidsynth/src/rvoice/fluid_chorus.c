@@ -405,28 +405,41 @@ static FLUID_INLINE fluid_real_t get_mod_delay(fluid_chorus_t *chorus,
 
             /* forces read index (line_out)  with integer modulation value  */
             /* Boundary check and circular motion as needed */
-            if((mod->line_out = int_out_index) >= chorus->size)
-            {
-                mod->line_out -= chorus->size;
-            }
+            mod->line_out = int_out_index % chorus->size;
         }
         else /* negative */
         {
             int_out_index = (int)(out_index - 1); /* previous integer part */
             /* forces read index (line_out) with integer modulation value  */
             /* circular motion as needed */
-            mod->line_out   = int_out_index + chorus->size;
+            mod->line_out = int_out_index % chorus->size;
+            if(mod->line_out < 0)
+            {
+                mod->line_out += chorus->size;
+            }
         }
 
         /* extracts fractionnal part. (it will be used when interpolating
           between line_out and line_out +1) and memorize it.
           Memorizing is necessary for modulation rate above 1 */
         mod->frac_pos_mod = out_index - int_out_index;
+        if(mod->frac_pos_mod < 0.0f)
+        {
+            mod->frac_pos_mod = 0.0f;
+        }
+        else if(mod->frac_pos_mod > 0.999f)
+        {
+            mod->frac_pos_mod = 0.999f;
+        }
     }
 
     /*  First order all-pass interpolation ----------------------------------*/
     /* https://ccrma.stanford.edu/~jos/pasp/First_Order_Allpass_Interpolation.html */
     /*  begins interpolation: read current sample */
+    if(mod->line_out < 0 || mod->line_out >= chorus->size)
+    {
+        mod->line_out = 0;
+    }
     out = chorus->line[mod->line_out];
 
     /* updates line_out to the next sample.
@@ -440,6 +453,10 @@ static FLUID_INLINE fluid_real_t get_mod_delay(fluid_chorus_t *chorus,
        previous output added to current sample.
     */
     out += mod->frac_pos_mod * (chorus->line[mod->line_out] - mod->buffer);
+    if(!isfinite(out) || (out > -1e-20f && out < 1e-20f))
+    {
+        out = 0.0f;
+    }
     mod->buffer = out; /* memorizes current output */
     return out;
 }
@@ -515,20 +532,34 @@ static void set_center_position(fluid_chorus_t *chorus)
 static void update_parameters_from_sample_rate(fluid_chorus_t *chorus)
 {
     int i;
+    double depth_samples;
+
+    if(!(chorus->sample_rate > 0.0f))
+    {
+        return;
+    }
 
     /* initialize modulation depth (peak to peak) (in samples) */
     /* convert modulation depth in ms to sample number */
-    chorus->mod_depth = (int)(chorus->depth_ms  / 1000.0
-                              * chorus->sample_rate);
+    depth_samples = (double)chorus->depth_ms / 1000.0 * (double)chorus->sample_rate;
+    if(!(depth_samples >= 0.0))
+    {
+        depth_samples = 0.0;
+        chorus->depth_ms = 0.0f;
+    }
 
     /* the delay line is fixed. So we reduce mod_depth (if necessary) */
-    if(chorus->mod_depth > MAX_SAMPLES)
+    if(depth_samples > (double)MAX_SAMPLES)
     {
         FLUID_LOG(FLUID_WARN, "chorus: Too high depth. Setting it to max (%d).",
                   MAX_SAMPLES);
         chorus->mod_depth = MAX_SAMPLES;
         /* set depth_ms to maximum to avoid spamming console with above warning */
         chorus->depth_ms = (chorus->mod_depth * 1000) / chorus->sample_rate;
+    }
+    else
+    {
+        chorus->mod_depth = (int)depth_samples;
     }
 
     chorus->mod_depth /= 2; /* amplitude is peak to peek / 2 */
@@ -633,6 +664,11 @@ fluid_chorus_t *
 new_fluid_chorus(fluid_real_t sample_rate)
 {
     fluid_chorus_t *chorus;
+
+    if(!(sample_rate > 0.0f))
+    {
+        return NULL;
+    }
 
     chorus = FLUID_NEW(fluid_chorus_t);
 
@@ -757,7 +793,7 @@ fluid_chorus_set(fluid_chorus_t *chorus, int set, int nr, fluid_real_t level,
         chorus->number_blocks = MAX_CHORUS;
     }
 
-    if(chorus->speed_Hz < MIN_SPEED_HZ)
+    if(!isfinite(chorus->speed_Hz) || chorus->speed_Hz < MIN_SPEED_HZ)
     {
         FLUID_LOG(FLUID_WARN, "chorus: speed is too low (min %f)! Setting value to min.",
                   (double) MIN_SPEED_HZ);
@@ -770,13 +806,13 @@ fluid_chorus_set(fluid_chorus_t *chorus, int set, int nr, fluid_real_t level,
         chorus->speed_Hz = MAX_SPEED_HZ;
     }
 
-    if(chorus->depth_ms < 0.0)
+    if(!isfinite(chorus->depth_ms) || chorus->depth_ms < 0.0)
     {
         FLUID_LOG(FLUID_WARN, "chorus: depth must be positive! Setting value to 0.");
         chorus->depth_ms = 0.0;
     }
 
-    if(chorus->level < 0.0)
+    if(!isfinite(chorus->level) || chorus->level < 0.0)
     {
         FLUID_LOG(FLUID_WARN, "chorus: level must be positive! Setting value to 0.");
         chorus->level = 0.0;
@@ -918,6 +954,11 @@ fluid_chorus_set(fluid_chorus_t *chorus, int set, int nr, fluid_real_t level,
 void
 fluid_chorus_samplerate_change(fluid_chorus_t *chorus, fluid_real_t sample_rate)
 {
+    if(chorus == NULL || !(sample_rate > 0.0f))
+    {
+        return;
+    }
+
     chorus->sample_rate = sample_rate;
 
     /* update parameters dependent of sample rate */

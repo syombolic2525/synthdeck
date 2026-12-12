@@ -21,6 +21,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <new>
@@ -67,7 +68,9 @@ new_fluid_thread(const char *name, fluid_thread_func_t func, void *data, int pri
     {
         if (prio_level > 0)
         {
-            info = new fluid_thread_info_t;
+            info = FLUID_NEW(fluid_thread_info_t);
+            if (info == nullptr)
+                throw std::bad_alloc();
             info->func = func;
             info->data = data;
             info->prio_level = prio_level;
@@ -91,12 +94,14 @@ new_fluid_thread(const char *name, fluid_thread_func_t func, void *data, int pri
         FLUID_LOG(FLUID_ERR, "Failed to create thread");
     }
 
-    delete info;
+    FLUID_FREE(info);
     return nullptr;
 }
 
 void delete_fluid_thread(fluid_thread_t *_thread)
 {
+    if (_thread == nullptr)
+        return;
     std::thread *thread = static_cast<std::thread *>(_thread);
     if (thread->joinable())
     {
@@ -135,32 +140,41 @@ void fluid_mutex_destroy(fluid_mutex_t mutex)
 template<class T>
 static void ensure_lock_mutex(T *mutex)
 {
-    do
+    if (mutex == nullptr)
     {
-        try
-        {
-            mutex->lock();
-        }
-        catch (...)
-        {
-            continue;
-        }
+        FLUID_LOG(FLUID_PANIC, "Attempted to lock null mutex");
+        std::abort();
     }
-    while (false);
+    try
+    {
+        mutex->lock();
+    }
+    catch (...)
+    {
+        FLUID_LOG(FLUID_PANIC, "Failed to lock mutex");
+        std::abort();
+    }
 }
 
 void _fluid_mutex_lock(fluid_mutex_t *mutex)
 {
-    if (*mutex == nullptr)
+    void *m = __atomic_load_n(mutex, __ATOMIC_ACQUIRE);
+    if (m == nullptr)
     {
         // First use of a statically initialized mutex
         fluid_mutex_lock(_atomic_lock);
-        if (*mutex == nullptr)
-            _fluid_mutex_init(mutex);
+        m = __atomic_load_n(mutex, __ATOMIC_RELAXED);
+        if (m == nullptr)
+        {
+            m = new(std::nothrow) std::mutex();
+            if (m == nullptr)
+                FLUID_LOG(FLUID_PANIC, "Out of memory on mutex allocation");
+            __atomic_store_n(mutex, m, __ATOMIC_RELEASE);
+        }
         fluid_mutex_unlock(_atomic_lock);
     }
 
-    ensure_lock_mutex(static_cast<std::mutex *>(*mutex));
+    ensure_lock_mutex(static_cast<std::mutex *>(m));
 }
 
 void fluid_mutex_unlock(fluid_mutex_t mutex)

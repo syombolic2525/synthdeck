@@ -34,7 +34,7 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 		@Override public void run() {
 			if (progress == null || !progress.isShowing() || context.isFinishing() || context.isDestroyed()) return;
 			progress.setMax(Math.max(1, JNIHandler.maxTime));
-			progress.setProgress(JNIHandler.currTime);
+			progress.setProgress(Math.max(0, Math.min(Math.max(1, JNIHandler.maxTime), JNIHandler.currTime)));
 			handler.postDelayed(this, 250);
 		}
 	};
@@ -46,7 +46,9 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 	}
 
 	public void writeDocument(Uri uri) {
-		target = uri;
+		if (uri == null || context == null || context.isFinishing() || context.isDestroyed()) return;
+		target = uri; handler.removeCallbacks(tick); if (progress != null) { try { if (progress.isShowing()) progress.dismiss(); } catch (IllegalArgumentException ignored) {} progress = null; }
+		final android.content.Context appCtx = context.getApplicationContext();
 		progress = new ProgressDialog(context);
 		progress.setTitle(R.string.export_wav_title);
 		progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
@@ -55,12 +57,13 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 			Intent stop = new Intent(Constants.msrv_rec);
 			stop.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
 			stop.putExtra(Constants.msrv_outuri, uri.toString());
-			AppBroadcast.send(context, stop);
+			AppBroadcast.send(appCtx, stop);
 			target = null;
+			handler.removeCallbacks(tick);
 			if (!SettingsStorage.keepPartialWav) {
 				new Thread(() -> {
 					JNIHandler.waitForStop();
-					try { DocumentsContract.deleteDocument(context.getContentResolver(), uri); }
+					try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), uri); }
 					catch (Exception ignored) {}
 				}, "wav-cancel").start();
 			}
@@ -70,7 +73,11 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 		request.putExtra(Constants.msrv_cmd, current ? Constants.msrv_cmd_write_curr : Constants.msrv_cmd_write_new);
 		request.putExtra(Constants.msrv_infile, song);
 		request.putExtra(Constants.msrv_outuri, uri.toString());
-		AppBroadcast.send(context, request);
+		if (context instanceof com.xperia64.timidityae.TimidityActivity) {
+			((com.xperia64.timidityae.TimidityActivity) context).sendServiceCommand(request);
+		} else {
+			AppBroadcast.send(context, request);
+		}
 		handler.post(tick);
 	}
 
@@ -78,8 +85,8 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 		if (target == null || !target.toString().equals(uri)) return;
 		target = null;
 		handler.removeCallbacks(tick);
-		if (context.isDestroyed() || context.isFinishing()) return;
-		if (progress.isShowing()) progress.dismiss();
+		if (context == null || context.isDestroyed() || context.isFinishing()) return;
+		if (progress != null) { try { if (progress.isShowing()) progress.dismiss(); } catch (IllegalArgumentException ignored) {} progress = null; }
 		String message = failed ? context.getString(R.string.wav_error) : context.getString(R.string.export_wav_done);
 		Toast.makeText(context, message, Toast.LENGTH_SHORT).show();
 	}

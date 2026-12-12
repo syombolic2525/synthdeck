@@ -66,10 +66,10 @@ static int open_output(void)
 	}
 	if(getSixteen())
 	{
-		dpm.encoding |= PE_16BIT;
+		dpm.encoding |= PE_FLOAT;
 	}
-    exclude_enc = PE_ULAW|PE_ALAW|PE_BYTESWAP; /* They can't mean these */
-    if(dpm.encoding & PE_16BIT)
+    exclude_enc = PE_ULAW|PE_ALAW|PE_BYTESWAP|PE_16BIT|PE_24BIT; /* Use native 32-bit float */
+    if(dpm.encoding & (PE_FLOAT|PE_16BIT))
 	include_enc |= PE_SIGNED;
     else
 	exclude_enc |= PE_SIGNED;
@@ -79,10 +79,17 @@ static int open_output(void)
 }
 static int output_data(char* buf, int32 nbytes)
 {
-	//__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "Pushing");
-	__atomic_add_fetch(&position, (int64_t)nbytes, __ATOMIC_RELAXED);
-	__atomic_add_fetch(&samples, (int64_t)nbytes, __ATOMIC_RELAXED);
-	int r = nativePush(buf, nbytes);
+	int r;
+	if (dpm.encoding & PE_FLOAT) {
+		int ch = (dpm.encoding & PE_MONO) ? 1 : 2;
+		r = nativePushFloat((const float *)buf, (int)(nbytes / (int32)sizeof(float)), ch);
+	} else {
+		r = nativePush(buf, nbytes);
+	}
+	if (r == 0) {
+		__atomic_add_fetch(&position, (int64_t)nbytes, __ATOMIC_RELAXED);
+		__atomic_add_fetch(&samples, (int64_t)nbytes, __ATOMIC_RELAXED);
+	}
 	return r;
 }
 static void close_output(void)
@@ -107,18 +114,29 @@ static int acntl(int request, void *arg)
 		__atomic_store_n(&samples_flush_base, 0, __ATOMIC_RELAXED);
 		break;
 	case PM_REQ_GETQSIZ:
-		*((int *)arg) = dpm.rate*4; 
+		{
+			int bps = ((dpm.encoding & PE_FLOAT) ? 4 : ((dpm.encoding & PE_16BIT) ? 2 : 1)) * ((dpm.encoding & PE_MONO) ? 1 : 2);
+			*((int *)arg) = dpm.rate * bps;
+		} 
 		return 0;
 		break;
 	case PM_REQ_GETFRAGSIZ:
-		*((int *)arg) = dpm.rate*2;
+		{
+			int bps = ((dpm.encoding & PE_FLOAT) ? 4 : ((dpm.encoding & PE_16BIT) ? 2 : 1)) * ((dpm.encoding & PE_MONO) ? 1 : 2);
+			int frag = (dpm.rate * bps) / 2;
+			if (bps > 0) {
+				frag -= frag % bps;
+				if (frag < bps) frag = bps;
+			}
+			*((int *)arg) = frag;
+		}
 		break;
 	case PM_REQ_GETFILLABLE:
-		*((int *)arg) = dpm.rate*4;
+		*((int *)arg) = dpm.rate;
 		break;
 	case PM_REQ_GETSAMPLES:
 		{
-			int64_t bps = (int64_t)(((dpm.encoding&PE_16BIT)?2:1)*((dpm.encoding&PE_MONO)?1:2));
+			int64_t bps = (int64_t)(((dpm.encoding & PE_FLOAT) ? 4 : ((dpm.encoding & PE_16BIT) ? 2 : 1)) * ((dpm.encoding & PE_MONO) ? 1 : 2));
 			int64_t sampBytes = __atomic_load_n(&samples, __ATOMIC_RELAXED);
 			int64_t writtenFrames = (bps > 0) ? (sampBytes / bps) : 0;
 			int64_t playedFrames = getPlayedFrames();
@@ -155,7 +173,7 @@ static int acntl(int request, void *arg)
 			 * for flush residuals, DEAD_OBJECT recreation, and mono downmix),
 			 * or -1 while exporting to WAV so aq_flush() does not stall. */
 			int64_t playedFrames = getPlayedFrames();
-			int64_t bps = (int64_t)(((dpm.encoding&PE_16BIT)?2:1)*((dpm.encoding&PE_MONO)?1:2));
+			int64_t bps = (int64_t)(((dpm.encoding & PE_FLOAT) ? 4 : ((dpm.encoding & PE_16BIT) ? 2 : 1)) * ((dpm.encoding & PE_MONO) ? 1 : 2));
 			int64_t pos = __atomic_load_n(&position, __ATOMIC_RELAXED);
 			int64_t filledFrames = 0;
 			if (playedFrames >= 0 && bps > 0) {

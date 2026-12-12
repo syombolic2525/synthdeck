@@ -129,6 +129,24 @@ public class SpectrumView extends PlaybackAnalysisView {
         return true;
     }
     @Override
+    protected boolean decayWhilePaused() {
+        return true;
+    }
+    @Override
+    protected boolean decayStep(float dt) {
+        boolean any = false;
+        float barDrop = dt * 55f;
+        float peakDrop = dt * 24f;
+        for (int b = 0; b < levels.length; b++) {
+            levels[b] = Math.max(StereoSpectrum.FLOOR, levels[b] - barDrop);
+            peaks[b] = Math.max(StereoSpectrum.FLOOR, peaks[b] - peakDrop);
+            if (levels[b] > StereoSpectrum.FLOOR + 0.1f || peaks[b] > StereoSpectrum.FLOOR + 0.1f) {
+                any = true;
+            }
+        }
+        return any;
+    }
+    @Override
     protected void onRunningChanged(boolean active) {
         if (active) {
             applyPaletteIfNeeded();

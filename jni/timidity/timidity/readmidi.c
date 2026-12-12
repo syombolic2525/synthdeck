@@ -1499,10 +1499,12 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		case 0x67:	/* Portamento Switch */
 			SETMIDIEVENT(evm[num_events], 0, ME_PORTAMENTO, p, *body, SYSEX_TAG);
 		    num_events++;
+		    break;
 
 		case 0x68:	/* Portamento Time */
 			SETMIDIEVENT(evm[num_events], 0, ME_PORTAMENTO_TIME_MSB, p, *body, SYSEX_TAG);
 		    num_events++;
+		    break;
 
 		case 0x69:	/* Pitch EG Initial Level */
 		    ctl->cmsg(CMSG_INFO, VERB_NOISY, "Pitch EG Initial Level is not supported. (CH:%d VAL:%d)", p, *body); 
@@ -1773,7 +1775,10 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		}
 
 		/* drum channel */
-		dp = rhythm_part[(val[5] & 0xF0) >> 4];
+		{
+			int rp_idx = (val[5] & 0xF0) >> 4;
+			dp = (rp_idx < 2) ? rhythm_part[rp_idx] : 9;
+		}
 
 		/* calculate user drumset number */
 		udn = (val[5] & 0xF0) >> 4;
@@ -1889,7 +1894,7 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 					num_events++;
 					break;
 				case 0x15:	/* Use for Rhythm Part */
-					if(val[7]) {
+					if(val[7] >= 1 && val[7] <= 2) {
 						rhythm_part[val[7] - 1] = p;
 					}
 					break;
@@ -2009,14 +2014,16 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 					num_events += 3;
 					break;
 				case 0x40:	/* Scale Tuning */
-					for (i = 0; i < 12; i++) {
-						SETMIDIEVENT(evm[i],
-								0, ME_SCALE_TUNING, p, i, val[i + 7] - 64);
-						ctl->cmsg(CMSG_INFO, VERB_NOISY,
-								"Scale Tuning %s (CH:%d %d cent)",
-								note_name[i], p, val[i + 7] - 64);
+					if (len >= 19) {
+						for (i = 0; i < 12; i++) {
+							SETMIDIEVENT(evm[i],
+									0, ME_SCALE_TUNING, p, i, val[i + 7] - 64);
+							ctl->cmsg(CMSG_INFO, VERB_NOISY,
+									"Scale Tuning %s (CH:%d %d cent)",
+									note_name[i], p, val[i + 7] - 64);
+						}
+						num_events += 12;
 					}
-					num_events += 12;
 					break;
 				default:
 					ctl->cmsg(CMSG_INFO,VERB_NOISY,"Unsupported GS SysEx. (ADDR:%02X %02X %02X VAL:%02X %02X)",addr_h,addr_m,addr_l,val[7],val[8]);
@@ -2072,7 +2079,7 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 					SETMIDIEVENT(evm[0], 0, ME_RPN_MSB, p, 0, SYSEX_TAG);
 					SETMIDIEVENT(evm[1], 0, ME_RPN_LSB, p, 0, SYSEX_TAG);
 					SETMIDIEVENT(evm[2], 0, ME_DATA_ENTRY_MSB, p, (val[7] - 0x40) & 0x7F, SYSEX_TAG);
-					SETMIDIEVENT(evm[0], 0, ME_SYSEX_LSB, p, val[7], 0x21);
+					SETMIDIEVENT(evm[3], 0, ME_SYSEX_LSB, p, val[7], 0x21);
 					num_events += 4;
 					break;
 				case 0x11:	/* Bend TVF Cutoff Control */
@@ -2763,7 +2770,7 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		case 0x02:	/* Sample Dump packet */
 		case 0x03:	/* Dump Request */
 		case 0x04:	/* Device Control */
-			if (val[3] == 0x05)	{	/* Global Parameter Control */
+			if (val[3] == 0x05 && len >= 9)	{	/* Global Parameter Control */
 				if (val[7] == 0x01 && val[8] == 0x01) {	/* Reverb */
 					for (i = 9; i + 1 < len && val[i] != 0xf7 && num_events < 256; i+= 2) {
 						switch(val[i]) {
@@ -2810,8 +2817,10 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 		case 0x07:	/* File Dump */
 			break;
 		case 0x08:	/* MIDI Tuning Standard */
+			if (len < 4) break;
 			switch (val[3]) {
 			case 0x01:
+				if (len < 405) break;
 				SETMIDIEVENT(evm[0], 0, ME_BULK_TUNING_DUMP, 0, val[4], 0);
 				for (i = 0; i < 128; i++) {
 					SETMIDIEVENT(evm[i * 2 + 1], 0, ME_BULK_TUNING_DUMP,
@@ -2822,17 +2831,19 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 				num_events += 257;
 				break;
 			case 0x02:
+				if (len < 6) break;
 				SETMIDIEVENT(evm[0], 0, ME_SINGLE_NOTE_TUNING,
 						0, val[4], 0);
-				for (i = 0; i < val[5]; i++) {
+				for (i = 0; i < val[5] && i * 4 + 9 < len && i * 2 + 2 < 260; i++) {
 					SETMIDIEVENT(evm[i * 2 + 1], 0, ME_SINGLE_NOTE_TUNING,
 							1, val[i * 4 + 6], val[i * 4 + 7]);
 					SETMIDIEVENT(evm[i * 2 + 2], 0, ME_SINGLE_NOTE_TUNING,
 							2, val[i * 4 + 8], val[i * 4 + 9]);
 				}
-				num_events += val[5] * 2 + 1;
+				num_events += i * 2 + 1;
 				break;
 			case 0x0b:
+				if (len < 8) break;
 				channel_tt = ((val[4] & 0x03) << 14 | val[5] << 7 | val[6])
 						<< ((val[4] >> 2) * 16);
 				if (val[1] == 0x7f) {
@@ -2851,9 +2862,10 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 				}
 				break;
 			case 0x0c:
+				if (len < 22) break;
 				SETMIDIEVENT(evm[0], 0, ME_USER_TEMPER_ENTRY,
 						0, val[4], val[21]);
-				for (i = 0; i < val[21]; i++) {
+				for (i = 0; i < val[21] && i * 10 + 31 < len && i * 5 + 5 < 260; i++) {
 					SETMIDIEVENT(evm[i * 5 + 1], 0, ME_USER_TEMPER_ENTRY,
 							1, val[i * 10 + 22], val[i * 10 + 23]);
 					SETMIDIEVENT(evm[i * 5 + 2], 0, ME_USER_TEMPER_ENTRY,
@@ -2865,14 +2877,15 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 					SETMIDIEVENT(evm[i * 5 + 5], 0, ME_USER_TEMPER_ENTRY,
 							5, val[i * 10 + 30], val[i * 10 + 31]);
 				}
-				num_events += val[21] * 5 + 1;
+				num_events += i * 5 + 1;
 				break;
 			}
 			break;
 		case 0x09:	/* General MIDI Message */
+			if (len < 5) break;
 			switch(val[3]) {
 			case 0x01:	/* Channel Pressure */
-				for (i = 5; i < len && val[i] != 0xf7; i+= 2) {
+				for (i = 5; i + 1 < len && val[i] != 0xf7 && num_events < 260; i+= 2) {
 					switch(val[i]) {
 					case 0x00:	/* Pitch Control */
 						SETMIDIEVENT(evm[num_events], 0, ME_SYSEX_LSB, val[4], val[i + 1], 0x00);
@@ -2993,7 +3006,7 @@ int parse_sysex_event(uint8 *val, int32 len, MidiEvent *ev)
 	    return 1;
 	}
 
-	if(addr == 0x400000) /* Master Tune, not for SMF */
+	if(addr == 0x400000 && len >= 12) /* Master Tune, not for SMF */
 	{
 		uint16 tune = ((body[1] & 0xF) << 8) | ((body[2] & 0xF) << 4) | (body[3] & 0xF);
 		
@@ -3125,17 +3138,17 @@ int parse_sysex_event(uint8 *val, int32 len, MidiEvent *ev)
        val[6] == 0x00)
     {
 	/* Text Insert for SC */
-	uint8 save;
+	uint8 lcd_buf[64];
+	int copy_len;
 
-	len -= 2;
-	save = val[len];
-	val[len] = '\0';
-	if(readmidi_make_lcd_event(ME_GSLCD, (uint8 *)val + 7, ev))
+	memset(lcd_buf, 0, sizeof(lcd_buf));
+	copy_len = len - 2 - 7;
+	if (copy_len > 64) copy_len = 64;
+	if (copy_len > 0) memcpy(lcd_buf, val + 7, (size_t)copy_len);
+	if(readmidi_make_lcd_event(ME_GSLCD, lcd_buf, ev))
 	{
-	    val[len] = save;
 	    return 1;
 	}
-	val[len] = save;
 	return 0;
     }
     
@@ -3213,6 +3226,7 @@ int parse_sysex_event(uint8 *val, int32 len, MidiEvent *ev)
 		case 0x04:	/* MIDI Time Code Setup/Device Control */
 			switch (val[3]) {
 			case 0x01:	/* Master Volume */
+				if (len < 6) break;
 				vol = gm_convert_master_vol(val[4], val[5]);
 				if (val[1] == 0x7f) {
 					SETMIDIEVENT(*ev, 0, ME_MASTER_VOLUME, 0,
@@ -3232,6 +3246,7 @@ int parse_sysex_event(uint8 *val, int32 len, MidiEvent *ev)
 		case 0x08:	/* MIDI Tuning Standard */
 			switch (val[3]) {
 			case 0x0a:
+				if (len < 6) break;
 				SETMIDIEVENT(*ev, 0, ME_TEMPER_KEYSIG, 0,
 						val[4] - 0x40 + val[5] * 16, (val[0] == 0x7f));
 				return 1;
@@ -3354,7 +3369,11 @@ static void smf_time_signature(int32 at, struct timidity_file *tf, int len)
     }
 
     n = tf_getc(tf);
-    d = (1<<tf_getc(tf));
+    {
+	int exp = tf_getc(tf);
+	if (exp < 0 || exp > 7) exp = 2;
+	d = (1 << exp);
+    }
     c = tf_getc(tf);
     b = tf_getc(tf);
 
@@ -3484,8 +3503,7 @@ static int read_smf_track(struct timidity_file *tf, int trackno, int rewindp)
 	    return -1;
 	if((len = getvl(tf)) < 0)
 	{
-		continue; // Just because one track looks weird doesn't mean the entire midi is bad
-		//return -1;
+		return -1;
 	}
 	smf_at_time += len;
 	errno = 0;
@@ -4452,6 +4470,8 @@ static int read_smf_file(struct timidity_file *tf)
     }
     else
 	divisions = (int32)divisions_tmp;
+    if (divisions <= 0)
+	divisions = 480;
 
     if(play_mode->flag & PF_MIDI_EVENT)
 	play_mode->acntl(PM_REQ_DIVISIONS, &divisions);
@@ -4605,13 +4625,18 @@ static void insert_note_steps(void)
 			if (beat != 0)
 				meas++, beat = 0;
 			num = timesig[n].a, denom = timesig[n].b, n++;
+			if (denom == 0) denom = 4;
 		}
 		a = (meas + 1) & 0xff;
 		b = (((meas + 1) >> 8) & 0x0f) + ((beat + 1) << 4);
 		MIDIEVENT(at, ME_NOTE_STEP, 0, a, b);
 		if (++beat == num)
 			meas++, beat = 0;
-		at += current_file_info->divisions * 4 / denom;
+		{
+			int32 step = current_file_info->divisions * 4 / (denom ? denom : 4);
+			if (step <= 0) step = 1;
+			at += step;
+		}
 	}
 	}
 }
@@ -5305,6 +5330,7 @@ char *get_midi_title(char *filename)
 	if(memcmp(tmp, "MTrk", 4))
 	    break;
 
+	len = BE_LONG(len);
 	next_pos = tf_tell(tf) + len;
 	laststatus = -1;
 	for(;;)
@@ -5522,6 +5548,7 @@ void init_delay_status_gs(void)
 	p->time_r = 0x01;
 	p->feedback = 0x50;
 	p->pre_lpf = 0;
+	p->send_reverb = 0;
 	recompute_delay_status_gs();
 }
 
@@ -5552,7 +5579,7 @@ void recompute_delay_status_gs(void)
 	p->feedback_ratio = (double)(feedback - 64) * (0.763f * 2.0f / 100.0f);
 	p->send_reverb_ratio = (double)send_reverb * (0.787f / 100.0f);
 
-	if(level_left != 0 || (level_right != 0 && p->type == 0)) {
+	if((level_left != 0 || level_right != 0) && p->type == 0) {
 		p->type = 1;	/* it needs 3-tap delay effect. */
 	}
 
@@ -5568,16 +5595,19 @@ void set_delay_macro_gs(int macro)
 {
 	struct delay_status_gs_t *p = &delay_status_gs;
 	if(macro < 0 || macro >= 10) { macro = 0; }
-	if(macro >= 4) {p->type = 2;}	/* cross delay */
+	p->type = (macro >= 4) ? 2 : 0;	/* cross delay vs normal/3-tap */
 	macro *= 10;
-	p->time_center = delay_time_center_table[delay_macro_presets[macro + 1]];
-	p->time_ratio_left = (double)delay_macro_presets[macro + 2] / 24;
-	p->time_ratio_right = (double)delay_macro_presets[macro + 3] / 24;
+	p->pre_lpf = delay_macro_presets[macro + 0];
+	p->time_c = delay_macro_presets[macro + 1];
+	p->time_l = delay_macro_presets[macro + 2];
+	p->time_r = delay_macro_presets[macro + 3];
 	p->level_center = delay_macro_presets[macro + 4];
 	p->level_left = delay_macro_presets[macro + 5];
 	p->level_right = delay_macro_presets[macro + 6];
 	p->level = delay_macro_presets[macro + 7];
 	p->feedback = delay_macro_presets[macro + 8];
+	p->send_reverb = delay_macro_presets[macro + 9];
+	recompute_delay_status_gs();
 }
 
 /*! initialize Reverb Effect (GS) */
@@ -5929,7 +5959,8 @@ void recompute_userdrum_altassign(int bank, int group)
 	UserDrumset *p;
 	
 	for(p = userdrum_first; p != NULL; p = p->next) {
-		if(p->assign_group == group) {
+		if(p->bank == bank && p->assign_group == group) {
+			if (number >= 130) break;
 			sprintf(param, "%d", p->prog);
 			params[number] = safe_strdup(param);
 			number++;
@@ -6132,7 +6163,8 @@ static void set_effect_param_xg(struct effect_xg_t *st, int type_msb, int type_l
 	if (type_msb != 0) {
 		for (i = 0; effect_parameter_xg[i].type_msb != -1
 			&& effect_parameter_xg[i].type_lsb != -1; i++) {
-			if (type_lsb == effect_parameter_xg[i].type_lsb) {
+			if (type_msb == effect_parameter_xg[i].type_msb
+				&& effect_parameter_xg[i].type_lsb == 0) {
 				for (j = 0; j < 16; j++) {
 					st->param_lsb[j] = effect_parameter_xg[i].param_lsb[j];
 				}

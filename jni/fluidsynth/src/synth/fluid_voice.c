@@ -174,6 +174,7 @@ static void fluid_voice_swap_rvoice(fluid_voice_t *voice)
     voice->overflow_rvoice = rtemp;
     voice->can_access_overflow_rvoice = ctemp;
     voice->overflow_sample = voice->sample;
+    voice->sample = NULL;
 }
 
 static void fluid_voice_initialize_rvoice(fluid_voice_t *voice, fluid_real_t output_rate, fluid_iir_sincos_t* sincos_table)
@@ -400,6 +401,10 @@ fluid_voice_set_output_rate(fluid_voice_t *voice, fluid_real_t value)
 void
 fluid_voice_gen_set(fluid_voice_t *voice, int i, float val)
 {
+    if(i < 0 || i >= GEN_LAST)
+    {
+        return;
+    }
     voice->gen[i].val = val;
     voice->gen[i].flags = GEN_SET;
 
@@ -419,6 +424,10 @@ fluid_voice_gen_set(fluid_voice_t *voice, int i, float val)
 void
 fluid_voice_gen_incr(fluid_voice_t *voice, int i, float val)
 {
+    if(i < 0 || i >= GEN_LAST)
+    {
+        return;
+    }
     voice->gen[i].val += val;
     voice->gen[i].flags = GEN_SET;
 }
@@ -433,6 +442,10 @@ fluid_voice_gen_incr(fluid_voice_t *voice, int i, float val)
 float
 fluid_voice_gen_get(fluid_voice_t *voice, int gen)
 {
+    if(gen < 0 || gen >= GEN_LAST)
+    {
+        return 0.0f;
+    }
     return voice->gen[gen].val;
 }
 
@@ -499,10 +512,14 @@ fluid_real_t fluid_voice_calculate_pitch(fluid_voice_t *voice, int key)
     {
         fluid_real_t root_key = voice->root_key * (1 / 100.0f);
         int root_key_int = (int)(root_key + 0.5f);
+        int key_int = key;
+
+        fluid_clip(root_key_int, 0, 127);
+        fluid_clip(key_int, 0, 127);
 
         tuning = fluid_channel_get_tuning(voice->channel);
         tuned_root_pitch = fluid_tuning_get_pitch(tuning, root_key_int);
-        tuned_key = fluid_tuning_get_pitch(tuning, key);
+        tuned_key = fluid_tuning_get_pitch(tuning, key_int);
         pitch = voice->gen[GEN_SCALETUNE].val / 100.0f *
                 (tuned_key - tuned_root_pitch) + tuned_root_pitch;
     }
@@ -831,17 +848,21 @@ fluid_voice_update_param(fluid_voice_t *voice, int gen)
          * which offsets / corrects the original rate.  This means that the fine tuning is
          * inverted with respect to the root note (so subtract it, not add).
          */
-        z = voice->sample != NULL ? voice->sample->samplerate : voice->output_rate;
+        z = (voice->sample != NULL && voice->sample->samplerate > 0) ? voice->sample->samplerate : voice->output_rate;
+        if(z == 0)
+        {
+            z = 44100;
+        }
         if(voice->gen[GEN_OVERRIDEROOTKEY].val > -1)
         {
             voice->root_key = voice->gen[GEN_OVERRIDEROOTKEY].val * 100.0f;
         }
         else
         {
-            voice->root_key = voice->sample->origpitch * 100.0f;
+            voice->root_key = (voice->sample != NULL ? voice->sample->origpitch : 60) * 100.0f;
         }
 
-        x = (fluid_ct2hz_real(voice->root_key - voice->sample->pitchadj) * ((fluid_real_t) voice->output_rate / z));
+        x = (fluid_ct2hz_real(voice->root_key - (voice->sample != NULL ? voice->sample->pitchadj : 0)) * ((fluid_real_t) voice->output_rate / z));
 
         /* voice->pitch depends on voice->root_key, so calculate voice->pitch now */
         fluid_voice_calculate_gen_pitch(voice);
@@ -1406,7 +1427,7 @@ fluid_voice_kill_excl(fluid_voice_t *voice)
 
     at_tick = fluid_channel_get_min_note_length_ticks(voice->channel);
     UPDATE_RVOICE_I1(fluid_rvoice_noteoff, at_tick);
-
+    voice->has_noteoff = 1;
 
     return FLUID_OK;
 }

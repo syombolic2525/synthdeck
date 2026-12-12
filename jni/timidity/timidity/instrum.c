@@ -238,11 +238,13 @@ static int32 convert_vibrato_rate(uint8 rate)
 
 static void reverse_data(int16 *sp, int32 ls, int32 le)
 {
-  int16 s, *ep=sp+le;
+  int16 s, *ep;
   int32 i;
-  sp+=ls;
-  le-=ls;
-  le/=2;
+  if (le <= ls) return;
+  ep = sp + le - 1;
+  sp += ls;
+  le -= ls;
+  le /= 2;
   for(i = 0; i < le; i++)
   {
       s=*sp;
@@ -270,7 +272,7 @@ static Instrument *search_instrument_cache(char *name,
     for(p = instrument_cache[name_hash(name)]; p != NULL; p = p->next)
     {
 	if(strcmp(p->name, name) != 0)
-	    return NULL;
+	    continue;
 	if(p->panning == panning &&
 	   p->amp == amp &&
 	   p->note_to_use == note_to_use &&
@@ -739,7 +741,7 @@ static Instrument *load_gus_instrument_ex(char *name,
 		if (tf_read(&fractions, 1, 1, tf) != 1) {
 fail:
 			ctl->cmsg(CMSG_ERROR, VERB_NORMAL, "Error reading sample %d", i);
-			for (j = 0; j < i; j++)
+			for (j = 0; j <= i; j++)
 				free(ip->sample[j].data);
 			free(ip->sample);
 			free(ip);
@@ -932,6 +934,8 @@ fail:
 			int32 t;
 			
 			reverse_data((int16 *) sp->data, 0, sp->data_length / 2);
+			if (sp->loop_end > sp->data_length) sp->loop_end = sp->data_length;
+			if (sp->loop_start > sp->loop_end) sp->loop_start = sp->loop_end;
 			t = sp->loop_start;
 			sp->loop_start = sp->data_length - sp->loop_end;
 			sp->loop_end = sp->data_length - t;
@@ -977,9 +981,14 @@ fail:
 		 * in long sustain stage
 		 */
 		if (! (sp->modes & MODES_LOOPING)) {
-			sp->loop_start = sp->data_length - 1;
-			sp->loop_end = sp->data_length;
-			sp->data[sp->data_length - 1] = 0;
+			if (sp->data_length > 0) {
+				sp->loop_start = sp->data_length - 1;
+				sp->loop_end = sp->data_length;
+				sp->data[sp->data_length - 1] = 0;
+			} else {
+				sp->loop_start = 0;
+				sp->loop_end = 0;
+			}
 		}
 		/* Then fractional samples */
 		sp->data_length <<= FRACTION_BITS;

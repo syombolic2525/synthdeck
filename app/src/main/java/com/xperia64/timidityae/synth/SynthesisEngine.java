@@ -35,7 +35,7 @@ public interface SynthesisEngine {
 
 	int init(String path, String file, int mono, int resamp, int buffer, int rate,
 			 boolean preserveSilence, boolean reloading, boolean freeInsts,
-			 int verbosity, int maxVoice);
+			 int verbosity, int volume);
 
 	int play(String song);
 
@@ -92,6 +92,10 @@ public interface SynthesisEngine {
 
 	/** Resampling quality selector; only TiMidity++ has a meaningful value. */
 	default void setResample(int index) {
+	}
+
+	/** Live reverb output return level trim (0..100%). */
+	default void setReverbReturn(int percent) {
 	}
 
 	/**

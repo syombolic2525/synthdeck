@@ -190,6 +190,8 @@ mod_change_tempo (int32 at, int bpm)
   int32 tempo;
   int c, a, b;
 
+  if (bpm <= 0)
+    return;
   tempo = 60000000 / bpm;
   c = (tempo & 0xff);
   a = ((tempo >> 8) & 0xff);
@@ -612,7 +614,7 @@ void load_module_samples (SAMPLE * s, int numsamples, int ntsc)
 {
     int i;
 
-    for(i = 1; numsamples--; i++, s++)
+    for(i = 1; numsamples-- && i < NSPECIAL_PATCH; i++, s++)
     {
 	Sample *sp;
 	char name[23];
@@ -740,7 +742,7 @@ void load_module_samples (SAMPLE * s, int numsamples, int ntsc)
 
 	/* If necessary do some anti-aliasing filtering  */
 	if (antialiasing_allowed)
-	  antialiasing((int16 *)sp->data, sp->data_length / 2,
+	  antialiasing((int16 *)sp->data, sp->data_length >> FRACTION_BITS,
 		       sp->sample_rate, play_mode->rate);
 
 	s->data = NULL;		/* Avoid free-ing */

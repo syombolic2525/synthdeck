@@ -111,7 +111,13 @@ public final class TimiditySynthesisEngine implements SynthesisEngine {
 	public boolean setChannelExternalDrumKit(int channel, int[] keys, int[] kinds, String[] paths,
 	                                         int[] sfBanks, int[] sfPresets, int[] sfKeys,
 	                                         int[] amps, int[] pans, int[] notes) {
-		if (keys == null || keys.length == 0) return false;
+		if (keys == null || keys.length == 0
+				|| kinds == null || paths == null || sfBanks == null || sfPresets == null
+				|| sfKeys == null || amps == null || pans == null || notes == null
+				|| kinds.length < keys.length || paths.length < keys.length
+				|| sfBanks.length < keys.length || sfPresets.length < keys.length
+				|| sfKeys.length < keys.length || amps.length < keys.length
+				|| pans.length < keys.length || notes.length < keys.length) return false;
 		JNIHandler.setChannelExternalDrumTimidityNative(channel, keys, kinds, paths,
 				sfBanks, sfPresets, sfKeys, amps, pans, notes);
 		return true;

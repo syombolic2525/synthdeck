@@ -45,7 +45,16 @@ public final class BatchExportPlan {
 		}
 		String clean = sb.toString().trim();
 		if (clean.isEmpty() || clean.equals(".") || clean.equals("..")) clean = "track";
-		if (clean.length() > 120) clean = clean.substring(0, 120);
+		// Leave room for a numeric collision suffix and the extension.
+		int end = 0, bytes = 0;
+		while (end < clean.length()) {
+			int cp = clean.codePointAt(end);
+			int next = end + Character.charCount(cp);
+			bytes += cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+			if (next > 120 || bytes > 240) break;
+			end = next;
+		}
+		clean = clean.substring(0, end);
 		return clean + ".wav";
 	}
 

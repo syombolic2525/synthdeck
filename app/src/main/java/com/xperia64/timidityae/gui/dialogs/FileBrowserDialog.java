@@ -126,7 +126,7 @@ public class FileBrowserDialog implements OnItemClickListener {
 						fname.add(Globals.parentString);
 						// Thank you Marshmallow.
 						// Disallowing access to /storage/emulated has now prevent billions of hacking attempts daily.
-						if (new File(f.getParent()).canRead()) {
+						if (f.getParent() != null && new File(f.getParent()).canRead()) {
 							path.add(f.getParent() + File.separator);
 						} else if (new File(File.separator).canRead()) { // N seems to block reading /
 							path.add(File.separator);
@@ -139,7 +139,7 @@ public class FileBrowserDialog implements OnItemClickListener {
 							if (file.isFile() && type == 0) {
 								String extension = Globals.getFileExtension(file);
 								if (extension != null) {
-									if (extensions.contains("*" + extension + "*")) {
+									if (extensions != null && extensions.contains("*" + extension + "*")) {
 										path.add(file.getAbsolutePath());
 										fname.add(file.getName());
 									}
@@ -158,7 +158,7 @@ public class FileBrowserDialog implements OnItemClickListener {
 						fname.add(Globals.parentString);
 						// Thank you Marshmallow.
 						// Disallowing access to /storage/emulated has now prevent billions of hacking attempts daily.
-						if (new File(f.getParent()).canRead()) {
+						if (f.getParent() != null && new File(f.getParent()).canRead()) {
 							path.add(f.getParent() + File.separator);
 						} else if (new File(File.separator).canRead()) { // N seems to block reading /
 							path.add(File.separator);
@@ -190,6 +190,7 @@ public class FileBrowserDialog implements OnItemClickListener {
 	@Override
 	public void onItemClick(AdapterView<?> arg0, View arg1, int arg2, long arg3) {
 
+		if (path == null || fname == null || arg2 < 0 || arg2 >= path.size() || arg2 >= fname.size()) return;
 		File file = new File(path.get(arg2));
 		if (file.isDirectory()) {
 			if (file.canRead()) {

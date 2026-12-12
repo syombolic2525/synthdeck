@@ -26,7 +26,7 @@
             android:paddingHorizontal="8dp"
             android:text="@string/mixer_filter_active"
             android:textColor="#DCE9F2"
-            android:textSize="10.5sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
@@ -40,7 +40,7 @@
             android:maxLines="1"
             android:text="@string/mixer_hint_tap"
             android:textColor="#7C93A3"
-            android:textSize="10sp" />
+            android:textSize="11sp" />
 
         <HorizontalScrollView
             android:id="@+id/meterBadgesScroll"
@@ -69,7 +69,7 @@
                     android:gravity="center"
                     android:paddingHorizontal="7dp"
                     android:textColor="#121820"
-                    android:textSize="10.5sp"
+                    android:textSize="11sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
 
@@ -84,7 +84,7 @@
                     android:gravity="center"
                     android:paddingHorizontal="7dp"
                     android:textColor="#FFFFFF"
-                    android:textSize="10.5sp"
+                    android:textSize="11sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
 
@@ -101,7 +101,7 @@
                     android:paddingHorizontal="7dp"
                     android:text="@string/mixer_save_short"
                     android:textColor="#FFFFFF"
-                    android:textSize="10.5sp"
+                    android:textSize="11sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
 
@@ -116,7 +116,7 @@
                     android:gravity="center"
                     android:paddingHorizontal="7dp"
                     android:textColor="#0E1A22"
-                    android:textSize="10.5sp"
+                    android:textSize="11sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>

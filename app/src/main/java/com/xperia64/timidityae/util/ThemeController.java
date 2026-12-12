@@ -84,6 +84,10 @@ public final class ThemeController {
 	 */
 	public static void applyActivityTheme(android.app.Activity activity) {
 		apply(activity);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+            activity.getTheme().applyStyle(
+                    com.xperia64.timidityae.R.style.ThemeOverlay_TimidityAE_LightNavigationBar, true);
+        }
 		// Pure black only makes sense on the dark side; a black surface under
 		// the light theme would leave dark text on a black background.
 		boolean night = (activity.getResources().getConfiguration().uiMode

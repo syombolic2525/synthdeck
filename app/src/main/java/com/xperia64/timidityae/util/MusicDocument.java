@@ -22,7 +22,8 @@ public final class MusicDocument {
 
     public static String register(Context context, SharedPreferences.Editor editor, Uri doc, String name) {
         String key = UUID.nameUUIDFromBytes(doc.toString().getBytes(StandardCharsets.UTF_8)).toString();
-        String safeName = name.replace('/', '_').replace('\\', '_').replace('\0', '_');
+        String safeName = (name == null ? "" : name).replace('/', '_').replace('\\', '_').replace('\0', '_').trim();
+        if (safeName.isEmpty() || ".".equals(safeName) || "..".equals(safeName)) safeName = "track.mid";
         File dir = new File(new File(context.getCacheDir(), "music-documents"), key);
         File song = new File(dir, safeName);
         editor.putString(song.getAbsolutePath(), doc.toString());
@@ -30,16 +31,17 @@ public final class MusicDocument {
     }
 
     public static Uri source(Context context, String path) {
-        if (!path.startsWith(new File(context.getCacheDir(), "music-documents").getPath() + "/")) return null;
+        if (context == null || path == null || !path.startsWith(new File(context.getCacheDir(), "music-documents").getPath() + "/")) return null;
         String value = sources(context).getString(path, null);
         return value == null ? null : Uri.parse(value);
     }
 
     /** Always reopen the provider, including after cache eviction or an edit to the original. */
     public static void prepare(Context context, Uri source, String path) throws IOException {
+        if (context == null || source == null || path == null) throw new IOException("Invalid document arguments");
         File dst = new File(path);
         File dir = dst.getParentFile();
-        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("Cannot create song cache");
+        if (dir == null || (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory())) throw new IOException("Cannot create song cache");
         File part = File.createTempFile("song-", ".part", dir);
         try {
             try (InputStream in = context.getContentResolver().openInputStream(source);
@@ -53,7 +55,7 @@ public final class MusicDocument {
                 }
             }
             Os.rename(part.getPath(), dst.getPath());
-        } catch (ErrnoException e) {
+        } catch (ErrnoException | SecurityException e) {
             throw new IOException(e);
         } finally {
             part.delete();

@@ -49,12 +49,14 @@ public final class DocStage {
 
 	/** Reopen the original document independently when the score display needs to read it. */
 	public static synchronized Uri documentForPath(String path) {
+		if (path == null) return null;
 		for (java.util.Map.Entry<String, File> entry : refs.entrySet())
 			if (entry.getValue().getAbsolutePath().equals(path)) return Uri.parse(entry.getKey());
 		return null;
 	}
 
 	public static synchronized String stage(Context c, Uri doc) {
+		if (c == null || doc == null) return null;
 		String key = doc.toString();
 		File existing = refs.get(key);
 		if (existing != null && existing.exists() && (openFds.containsKey(key) || copiedDocuments.contains(key))) {
@@ -91,6 +93,8 @@ public final class DocStage {
 				deleteQuietly(ref);
 				return null;
 			}
+			ParcelFileDescriptor stale = openFds.remove(key);
+			if (stale != null) closeQuietly(stale);
 			copiedDocuments.add(key);
 			refs.put(key, ref);
 			return ref.getAbsolutePath();
@@ -99,6 +103,7 @@ public final class DocStage {
 			closeQuietly(pfd);
 			return null;
 		}
+		copiedDocuments.remove(key);
 		ParcelFileDescriptor previous = openFds.put(key, pfd);
 		if (previous != null) closeQuietly(previous);
 		refs.put(key, ref);
@@ -107,6 +112,7 @@ public final class DocStage {
 
 	/** Closes the descriptor behind the token and removes the token/copy. */
 	public static synchronized void release(Uri doc) {
+		if (doc == null) return;
 		String key = doc.toString();
 		ParcelFileDescriptor p = openFds.remove(key);
 		if (p != null) closeQuietly(p);
@@ -189,9 +195,11 @@ public final class DocStage {
 
 	private static String extensionOf(String name) {
 		if (name == null) return "";
+		int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
 		int dot = name.lastIndexOf('.');
-		if (dot < 0 || dot == name.length() - 1) return "";
-		return name.substring(dot).toLowerCase(Locale.US);
+		if (dot <= slash || dot == name.length() - 1) return "";
+		String ext = name.substring(dot).toLowerCase(Locale.US);
+		return ext.length() <= 12 ? ext : "";
 	}
 
 	private static String sha1(String s) {

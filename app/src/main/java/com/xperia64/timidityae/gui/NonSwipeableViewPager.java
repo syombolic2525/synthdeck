@@ -1,5 +1,6 @@
 package com.xperia64.timidityae.gui;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
@@ -21,7 +22,14 @@ public class NonSwipeableViewPager extends ViewPager {
     }
 
     @Override
+    @SuppressLint("ClickableViewAccessibility")
     public boolean onTouchEvent(MotionEvent ev) {
+        // Every touch is deliberately refused so that the pager never claims a click.
         return false;
+    }
+
+    @Override
+    public boolean performClick() {
+        return super.performClick();
     }
 }

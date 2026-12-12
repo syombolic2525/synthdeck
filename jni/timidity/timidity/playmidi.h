@@ -331,7 +331,6 @@ typedef struct {
 			   */
 
   int mapID;			/* Program map ID */
-  AlternateAssign *altassign;	/* Alternate assign patch table */
   int32 lasttime;     /* Last sample time of computed voice on this channel */
 
   /* flag for random pan */
@@ -442,7 +441,7 @@ typedef struct {
   int32 timeout;
   struct cache_hash *cache;
 
-  uint8 chorus_link;	/* Chorus link */
+  int16 chorus_link;	/* Chorus link */
   int8 proximate_flag;
 
   FilterCoefficients fc;
@@ -511,7 +510,7 @@ static inline int get_module(void) {return opt_default_module;}
 static inline int is_gs_module(void)
 {
 	int module = get_module();
-    return (module >= MODULE_SC55 && module <= MODULE_MU100);
+    return (module >= MODULE_SC55 && module <= MODULE_SC8850);
 }
 
 static inline int is_xg_module(void)

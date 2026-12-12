@@ -40,7 +40,7 @@
             android:maxLines="1"
             android:text="@string/mixer_hint_tap"
             android:textColor="#7C93A3"
-            android:textSize="10.5sp" />
+            android:textSize="11sp" />
 
         <HorizontalScrollView
             android:id="@+id/meterBadgesScroll"

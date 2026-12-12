@@ -23,7 +23,7 @@ public abstract class PlaybackAnalysisView extends View {
     private final AudioClockSmoother clockSmoother = new AudioClockSmoother();
     private boolean running, hadAudio, consumerHeld;
     private int epoch = -1, delayMs;
-    private long sampledAt, previousFrame = -1, lastRawAudible = Long.MIN_VALUE;
+    private long sampledAt, previousFrame = -1, lastRawAudible = Long.MIN_VALUE, lastPausedMs;
     private String route = "";
 
     protected PlaybackAnalysisView(Context context, AttributeSet attrs) {
@@ -31,15 +31,20 @@ public abstract class PlaybackAnalysisView extends View {
         dp = getResources().getDisplayMetrics().density;
     }
 
-    public final void setRunning(boolean active) {
-        running = active;
-        if (active && !consumerHeld) {
+    private void syncConsumer() {
+        boolean want = running && isAttachedToWindow() && getWindowVisibility() == VISIBLE && isShown();
+        if (want && !consumerHeld) {
             AudioTap.acquireConsumer();
             consumerHeld = true;
-        } else if (!active && consumerHeld) {
+        } else if (!want && consumerHeld) {
             AudioTap.releaseConsumer();
             consumerHeld = false;
         }
+    }
+
+    public final void setRunning(boolean active) {
+        running = active;
+        syncConsumer();
         onRunningChanged(active);
         if (active) {
             sampledAt = 0;
@@ -52,12 +57,30 @@ public abstract class PlaybackAnalysisView extends View {
     }
 
     @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        syncConsumer();
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        syncConsumer();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        syncConsumer();
+    }
+
+    @Override
     protected void onDetachedFromWindow() {
         if (consumerHeld) {
             AudioTap.releaseConsumer();
             consumerHeld = false;
         }
-        running = false;
+        if (running) { running = false; onRunningChanged(false); }
         super.onDetachedFromWindow();
     }
 
@@ -69,6 +92,13 @@ public abstract class PlaybackAnalysisView extends View {
     protected abstract String title();
     protected void updatePresentation(int latencyMs) {}
     protected boolean followDisplayRefresh() { return false; }
+    protected boolean decayWhilePaused() { return false; }
+    protected boolean decayStep(float dt) { return false; }
+    protected boolean usesStickyHeader() { return false; }
+    protected void drawStickyOverlay(Canvas canvas, float width, float top) {}
+    protected final int parentScrollY() {
+        return getParent() instanceof View ? Math.max(0, ((View) getParent()).getScrollY() - getTop()) : 0;
+    }
 
     @Override
     protected final void onDraw(Canvas canvas) {
@@ -76,6 +106,7 @@ public abstract class PlaybackAnalysisView extends View {
         long now = SystemClock.uptimeMillis();
         boolean active = JNIHandler.isActive() && JNIHandler.mAudioTrack != null;
         if (epoch != currentEpoch || (!active && hadAudio)) {
+            lastPausedMs = 0;
             clearAnalysis();
             previousFrame = -1;
             lastRawAudible = Long.MIN_VALUE;
@@ -94,6 +125,7 @@ public abstract class PlaybackAnalysisView extends View {
             sampledAt = now;
         }
         boolean isPlaying = active && JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING;
+        if (isPlaying) lastPausedMs = 0;
         if (active && running) {
             rate = JNIHandler.getRate();
             if (rate <= 0) rate = 44100;
@@ -116,7 +148,7 @@ public abstract class PlaybackAnalysisView extends View {
                     frame = previousFrame;
                 }
             }
-            if (frame != previousFrame && AudioTap.read(frame, left, right)) {
+            if (isPlaying && frame != previousFrame && AudioTap.read(frame, left, right)) {
                 elapsed = previousFrame < 0
                     ? .033f
                     : Math.max(0.004f, Math.min(.25f, (frame - previousFrame) / (float) rate));
@@ -125,12 +157,29 @@ public abstract class PlaybackAnalysisView extends View {
             }
             updatePresentation(delayMs);
         }
+        boolean pausedDecaying = false;
+        if (!isPlaying && running && JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED && decayWhilePaused()) {
+            float dt = lastPausedMs == 0 ? 0.033f : Math.max(0.004f, Math.min(0.1f, (now - lastPausedMs) / 1000f));
+            lastPausedMs = now;
+            pausedDecaying = decayStep(dt);
+        } else if (!isPlaying) {
+            lastPausedMs = 0;
+        }
         canvas.drawColor(0xff101820);
+        if (usesStickyHeader()) {
+            plot(canvas, getWidth(), 27 * dp, getHeight() - 4 * dp);
+            int sy = parentScrollY();
+            box(canvas, 0, sy, getWidth(), sy + 27 * dp, 0xff101820);
+            text(canvas, title(), 10 * dp, sy + 17 * dp, 12, 0xffe5eff5, Paint.Align.LEFT);
+            text(canvas, route, getWidth() - 10 * dp, sy + 17 * dp, 11, 0xff8ccac8, Paint.Align.RIGHT);
+            drawStickyOverlay(canvas, getWidth(), sy + 27 * dp);
+        } else {
         text(canvas, title(), 10 * dp, 17 * dp, 12, 0xffe5eff5, Paint.Align.LEFT);
         text(canvas, route, getWidth() - 10 * dp, 17 * dp, 11, 0xff8ccac8, Paint.Align.RIGHT);
         plot(canvas, getWidth(), 27 * dp, getHeight() - 4 * dp);
+        }
         if (running && isShown()) {
-            if (isPlaying) {
+            if (isPlaying || pausedDecaying) {
                 if (followDisplayRefresh()) {
                     postInvalidateOnAnimation();
                 } else {
@@ -149,6 +198,7 @@ public abstract class PlaybackAnalysisView extends View {
     protected final void text(
         Canvas c, String s, float x, float y, float size, int color, Paint.Align align) {
         ink.setColor(color);
+        if (s == null) return;
         ink.setTextAlign(align);
         ink.setTextSize(size * dp);
         c.drawText(s, x, y, ink);

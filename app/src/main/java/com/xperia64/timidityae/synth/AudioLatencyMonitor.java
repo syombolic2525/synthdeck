@@ -28,11 +28,13 @@ public final class AudioLatencyMonitor {
 	public static final String PREF_OFFSET_LOCAL_MS = "piano_roll_offset_local_ms";
 
 	public static int calibratedLatency(Snapshot snap, android.content.SharedPreferences prefs) {
-		int trim = prefs.getInt(snap.isBluetooth ? PREF_OFFSET_BT_MS : PREF_OFFSET_LOCAL_MS, 0);
+		if (snap == null) return 0;
+		int trim = prefs != null ? prefs.getInt(snap.isBluetooth ? PREF_OFFSET_BT_MS : PREF_OFFSET_LOCAL_MS, 0) : 0;
 		return calibratedLatency(snap, trim);
 	}
 
 	public static int calibratedLatency(Snapshot snap, int offsetMs) {
+		if (snap == null) return 0;
 		int trim = clamp(offsetMs, -300, 300);
 		if (OutputLatency.isForced() || (snap.isBluetooth && OutputLatency.getConfiguredMs() != OutputLatency.DEFAULT_BLUETOOTH_MS)) {
 			return clamp(OutputLatency.getConfiguredMs() + trim, -200, 1000);
@@ -297,8 +299,12 @@ public final class AudioLatencyMonitor {
 			if (ageNs < -50_000_000L || ageNs > 2_000_000_000L) {
 				return 0;
 			}
-			double presentedAtNowFrames = ts.framePosition + (ageNs * (double) sampleRate) / 1_000_000_000.0;
-			long lag = Math.round((headFrames - presentedAtNowFrames) * 1000.0 / sampleRate);
+			long deltaFrames = (headFrames - (ts.framePosition & 0xFFFFFFFFL)) & 0xFFFFFFFFL;
+			if (deltaFrames > 0x7FFFFFFFL) {
+				deltaFrames -= 0x100000000L;
+			}
+			double lagFrames = deltaFrames - (ageNs * (double) sampleRate) / 1_000_000_000.0;
+			long lag = Math.round(lagFrames * 1000.0 / sampleRate);
 			if (lag < 0 || lag > MAX_VALID_LAG_MS) {
 				return 0;
 			}
@@ -369,6 +375,7 @@ public final class AudioLatencyMonitor {
 			lastDeviceName = "";
 			emaDownstreamMs = 0.0;
 			hasEmaSample = false;
+			lastSampleTimeMs = 0L;
 		}
 	}
 

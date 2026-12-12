@@ -71,7 +71,7 @@ typedef double fluid_real_t;
 #    define alloca _alloca
 #  endif
 #  define FLUID_DECLARE_VLA(_type, _name, _len) \
-     _type *_name = (_type *)alloca(_len * sizeof(_type))
+     _type *_name = (_type *)alloca((_len) * sizeof(_type))
 #endif
 
 
@@ -224,11 +224,23 @@ do { strncpy(_dst,_src,_n-1); \
 #define FLUID_STRCHR(_s,_c)          strchr(_s,_c)
 #define FLUID_STRRCHR(_s,_c)         strrchr(_s,_c)
 
-#ifdef strdup
-#define FLUID_STRDUP(s)          strdup(s)
-#else
-#define FLUID_STRDUP(s)          FLUID_STRCPY(FLUID_MALLOC(FLUID_STRLEN(s) + 1), s)
-#endif
+static inline char *_fluid_strdup_safe(const char *s)
+{
+    size_t len;
+    char *copy;
+    if(s == NULL)
+    {
+        return NULL;
+    }
+    len = FLUID_STRLEN(s) + 1;
+    copy = (char *)FLUID_MALLOC(len);
+    if(copy != NULL)
+    {
+        FLUID_MEMCPY(copy, s, len);
+    }
+    return copy;
+}
+#define FLUID_STRDUP(s)          _fluid_strdup_safe(s)
 
 #define FLUID_SPRINTF                sprintf
 #define FLUID_FPRINTF                fprintf

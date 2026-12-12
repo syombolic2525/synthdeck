@@ -88,7 +88,7 @@ public class ObjectSerializer {
 			Object first = list.get(0);
 			if (first instanceof String) {
 				sb.append(V2).append('S').append('|').append(list.size());
-				for (Object o : list) sb.append('|').append(escape((String) o));
+				for (Object o : list) sb.append('|').append(escape(o == null ? null : o.toString()));
 				return sb.toString();
 			}
 			if (first instanceof Boolean) {
@@ -154,7 +154,7 @@ public class ObjectSerializer {
 
 	private static Object deserializeV2(String str) throws IOException {
 		int bar = str.indexOf('|');
-		if (bar < 0 || bar + 1 >= str.length()) throw new IOException("Malformed v2 payload");
+		if (bar <= V2.length() || bar + 1 >= str.length()) throw new IOException("Malformed v2 payload");
 		char kind = str.charAt(V2.length());
 		String[] parts = str.substring(bar + 1).split("\\|", -1);
 		int n;
@@ -167,7 +167,13 @@ public class ObjectSerializer {
 		if (kind == 'I') {
 			if (parts.length != n + 1) throw new IOException("Bad int array length");
 			int[] out = new int[n];
-			for (int i = 0; i < n; i++) out[i] = Integer.parseInt(parts[i + 1]);
+			for (int i = 0; i < n; i++) {
+				try {
+					out[i] = Integer.parseInt(parts[i + 1]);
+				} catch (NumberFormatException e) {
+					throw new IOException("Malformed v2 int element", e);
+				}
+			}
 			return out;
 		}
 		if (parts.length != n + 1) throw new IOException("Bad list length");
@@ -182,7 +188,11 @@ public class ObjectSerializer {
 					list.add(v.length() > 0 && v.charAt(0) == '1');
 					break;
 				case 'N':
-					list.add(Integer.parseInt(v));
+					try {
+						list.add(Integer.parseInt(v));
+					} catch (NumberFormatException e) {
+						throw new IOException("Malformed v2 integer element", e);
+					}
 					break;
 				default:
 					throw new IOException("Unknown v2 kind " + kind);

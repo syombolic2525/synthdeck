@@ -67,16 +67,22 @@ public final class AudioTap {
         return used == 0 || end - voiceFrames[(head - 1) & (HISTORY - 1)] >= rate / 60;
     }
     public static synchronized void recordVoices(int[] counts) {
+        if (counts == null) return;
         voiceFrames[head] = end;
-        for (int i = 0; i < 32; i++) voices[head][i] = (byte) Math.min(127, Math.max(0, counts[i]));
+        int n = Math.min(32, counts.length);
+        for (int i = 0; i < n; i++) voices[head][i] = (byte) Math.min(127, Math.max(0, counts[i]));
+        for (int i = n; i < 32; i++) voices[head][i] = 0;
         head = (head + 1) & (HISTORY - 1);
         used = Math.min(HISTORY, used + 1);
     }
     public static synchronized void voicesAt(long frame, byte[] out) {
+        if (out == null || out.length == 0) return;
+        int n = Math.min(32, out.length);
         for (int i = 0; i < used; i++) {
             int slot = (head - 1 - i) & (HISTORY - 1);
             if (voiceFrames[slot] <= frame) {
-                System.arraycopy(voices[slot], 0, out, 0, 32);
+                System.arraycopy(voices[slot], 0, out, 0, n);
+                if (n < out.length) Arrays.fill(out, n, out.length, (byte) 0);
                 return;
             }
         }
@@ -101,42 +107,60 @@ public final class AudioTap {
             append(data, 0, Math.min(length, data.length), mono ? 1 : 2);
     }
 
-    public static void appendIfObserved(byte[] data, int offset, int bytes, int channels) {
+    public static synchronized void appendIfObserved(byte[] data, int offset, int bytes, int channels) {
+        if (data == null || bytes <= 0 || offset < 0 || offset >= data.length) return;
+        int avail = Math.min(bytes, data.length - offset);
         int stride = Math.max(1, channels) * 2;
         if (activeConsumers <= 0) {
-            int frames = bytes / stride;
+            int frames = avail / stride;
             if (frames > 0) {
-                synchronized (AudioTap.class) {
-                    end += frames;
-                    first = end;
-                }
+                end += frames;
+                first = end;
             }
             return;
         }
-        append(data, offset, bytes, channels);
+        append(data, offset, avail, channels);
     }
 
-    public static void appendIfObserved(short[] data, int offset, int samples, int channels) {
+    public static synchronized void appendIfObserved(short[] data, int offset, int samples, int channels) {
+        if (data == null || samples <= 0 || offset < 0 || offset >= data.length) return;
+        int avail = Math.min(samples, data.length - offset);
         int ch = Math.max(1, channels);
         if (activeConsumers <= 0) {
-            int frames = samples / ch;
+            int frames = avail / ch;
             if (frames > 0) {
-                synchronized (AudioTap.class) {
-                    end += frames;
-                    first = end;
-                }
+                end += frames;
+                first = end;
             }
             return;
         }
-        append(data, offset, samples, channels);
+        append(data, offset, avail, channels);
+    }
+
+    public static synchronized void appendIfObserved(float[] data, int offset, int samples, int channels) {
+        if (data == null || samples <= 0 || offset < 0 || offset >= data.length) return;
+        int avail = Math.min(samples, data.length - offset);
+        int ch = Math.max(1, channels);
+        if (activeConsumers <= 0) {
+            int frames = avail / ch;
+            if (frames > 0) {
+                end += frames;
+                first = end;
+            }
+            return;
+        }
+        append(data, offset, avail, channels);
     }
 
     public static synchronized void append(byte[] data, int offset, int bytes, int channels) {
+        if (data == null || bytes <= 0 || offset < 0) return;
+        int endPos = Math.min(data.length, offset + bytes);
+        int ch = Math.max(1, channels);
         int mask = stereo.length - 1;
-        int stride = channels * 2;
-        for (int pos = offset; pos + stride <= offset + bytes; pos += stride) {
+        int stride = ch * 2;
+        for (int pos = offset; pos + stride <= endPos; pos += stride) {
             int left = (data[pos] & 255) | (data[pos + 1] << 8);
-            int right = channels == 1 ? left : (data[pos + 2] & 255) | (data[pos + 3] << 8);
+            int right = ch == 1 ? left : (data[pos + 2] & 255) | (data[pos + 3] << 8);
             stereo[(int) end++ & mask] = (left & 65535) | (right << 16);
         }
         first = Math.max(first, end - stereo.length);
@@ -148,10 +172,28 @@ public final class AudioTap {
     }
 
     public static synchronized void append(short[] data, int offset, int samples, int channels) {
+        if (data == null || samples <= 0 || offset < 0) return;
+        int endPos = Math.min(data.length, offset + samples);
+        int ch = Math.max(1, channels);
         int mask = stereo.length - 1;
-        for (int pos = offset; pos + channels <= offset + samples; pos += channels) {
+        for (int pos = offset; pos + ch <= endPos; pos += ch) {
             int left = data[pos];
-            int right = channels == 1 ? left : data[pos + 1];
+            int right = ch == 1 ? left : data[pos + 1];
+            stereo[(int) end++ & mask] = (left & 65535) | (right << 16);
+        }
+        first = Math.max(first, end - stereo.length);
+    }
+
+    public static synchronized void append(float[] data, int offset, int samples, int channels) {
+        if (data == null || samples <= 0 || offset < 0) return;
+        int endPos = Math.min(data.length, offset + samples);
+        int mask = stereo.length - 1;
+        int ch = Math.max(1, channels);
+        for (int pos = offset; pos + ch <= endPos; pos += ch) {
+            float fl = Float.isFinite(data[pos]) ? data[pos] : 0f;
+            float fr = ch == 1 ? fl : (Float.isFinite(data[pos + 1]) ? data[pos + 1] : 0f);
+            int left = Math.max(-32768, Math.min(32767, Math.round(fl * 32767f)));
+            int right = Math.max(-32768, Math.min(32767, Math.round(fr * 32767f)));
             stereo[(int) end++ & mask] = (left & 65535) | (right << 16);
         }
         first = Math.max(first, end - stereo.length);
@@ -159,9 +201,10 @@ public final class AudioTap {
 
     /** Copy a window ending at the requested audible frame. Never substitute a newer window. */
     public static synchronized boolean read(long frame, float[] left, float[] right) {
-        if (frame <= first || frame > end)
+        if (left == null || right == null || left.length == 0 || right.length == 0
+                || frame <= first || frame > end)
             return false;
-        int count = left.length;
+        int count = Math.min(left.length, right.length);
         int missing = (int) Math.max(0, first - (frame - count));
         Arrays.fill(left, 0, missing, 0);
         Arrays.fill(right, 0, missing, 0);
@@ -180,29 +223,41 @@ public final class AudioTap {
      *
      * @return number of valid source frames covered by the window (0 if {@code frame} is out of range).
      */
-    public static synchronized int readDecimated(long frame, int decim, float[] fir, float[] outLeft, float[] outRight) {
-        if (frame <= first || frame > end || decim <= 0 || fir == null || fir.length == 0
-                || outLeft == null || outRight == null) {
+    public static int readDecimated(long frame, int decim, float[] fir, float[] outLeft, float[] outRight) {
+        if (decim <= 0 || fir == null || fir.length == 0 || outLeft == null || outRight == null) {
             return 0;
+        }
+        final int[] buf;
+        final long curFirst;
+        final long curEnd;
+        final int curGen;
+        synchronized (AudioTap.class) {
+            if (frame <= first || frame > end) {
+                return 0;
+            }
+            buf = stereo;
+            curFirst = first;
+            curEnd = end;
+            curGen = generation;
         }
         int count = Math.min(outLeft.length, outRight.length);
         long windowFrames = (long) count * decim;
-        long validFrames = Math.max(0L, Math.min(windowFrames, frame - first));
+        long validFrames = Math.max(0L, Math.min(windowFrames, frame - curFirst));
         if (validFrames < (long) decim * 16L) {
             return (int) validFrames;
         }
         int taps = fir.length;
         int half = taps >> 1;
-        int mask = stereo.length - 1;
+        int mask = buf.length - 1;
         long windowStart = frame - windowFrames;
         for (int i = 0; i < count; i++) {
             long center = windowStart + (long) i * decim + (decim - 1);
             long baseIdx = center - half;
             float sumL = 0f;
             float sumR = 0f;
-            if (baseIdx >= first && baseIdx + taps <= end) {
+            if (baseIdx >= curFirst && baseIdx + taps <= curEnd) {
                 for (int t = 0; t < taps; t++) {
-                    int pair = stereo[(int) (baseIdx + t) & mask];
+                    int pair = buf[(int) (baseIdx + t) & mask];
                     float w = fir[t];
                     sumL += ((short) pair) * w;
                     sumR += ((short) (pair >>> 16)) * w;
@@ -210,8 +265,8 @@ public final class AudioTap {
             } else {
                 for (int t = 0; t < taps; t++) {
                     long idx = baseIdx + t;
-                    if (idx < first || idx >= end) continue;
-                    int pair = stereo[(int) idx & mask];
+                    if (idx < curFirst || idx >= curEnd) continue;
+                    int pair = buf[(int) idx & mask];
                     float w = fir[t];
                     sumL += ((short) pair) * w;
                     sumR += ((short) (pair >>> 16)) * w;
@@ -219,6 +274,12 @@ public final class AudioTap {
             }
             outLeft[i] = sumL / 32768f;
             outRight[i] = sumR / 32768f;
+        }
+        long oldestRead = Math.max(curFirst, windowStart + (decim - 1) - half);
+        synchronized (AudioTap.class) {
+            if (buf != stereo || curGen != generation || oldestRead < first) {
+                return 0;
+            }
         }
         return (int) validFrames;
     }

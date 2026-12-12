@@ -31,7 +31,10 @@ public final class MidiPartScore {
     MidiPartScore(MidiNoteTimeline notes, Programs programs, boolean trim) {
         int offset = trim ? notes.firstNoteMs : 0;
         int[] counts = new int[CHANNELS];
-        for (byte channel : notes.channel) counts[channel]++;
+        for (byte channel : notes.channel) {
+            int ch = channel & 0xFF;
+            if (ch < CHANNELS) counts[ch]++;
+        }
         int mask = 0;
         programs.changes.sort(Comparator.comparingInt(p -> p.ms));
         for (int ch = 0; ch < CHANNELS; ch++) {
@@ -134,16 +137,16 @@ public final class MidiPartScore {
             return i < 0 ? 0 : programValue[i];
         }
         public int countAt(int i) {
-            return i < 0 ? 0 : pressed[i];
+            return (i < 0 || i >= length) ? 0 : pressed[i];
         }
         public int velocityAt(int i) {
-            return i < 0 ? 0 : velocity[i];
+            return (i < 0 || i >= length) ? 0 : velocity[i];
         }
         public int noteAt(int i) {
-            return i < 0 ? -1 : key[i];
+            return (i < 0 || i >= length) ? -1 : key[i];
         }
         public int lastAttack(int i) {
-            return i < 0 ? -1 : lastHit[i];
+            return (i < 0 || i >= length) ? -1 : lastHit[i];
         }
         public int time(int i) {
             return times[i];
@@ -158,7 +161,8 @@ public final class MidiPartScore {
             return length;
         }
         public float level(int i, int ms) {
-            if (i < 0)
+            int limit = length > 0 ? length : times.length;
+            if (i < 0 || i >= limit)
                 return 0;
             float target = velocity[i] / 127f;
             float tau = target > envelope[i] ? 18 : 145;

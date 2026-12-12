@@ -59,6 +59,7 @@ public class DspCfgTest {
 		assertTrue(cfg.contains("#extension opt --reverb=3\n"));
 		assertTrue(cfg.contains("#extension opt --chorus=1\n"));
 		assertTrue(cfg.contains("#extension opt --delay=0\n"));
+		assertTrue(cfg.contains("#extension opt --anti-alias\n"));
 		assertFalse(cfg.contains("--polyphony"));
 	}
 

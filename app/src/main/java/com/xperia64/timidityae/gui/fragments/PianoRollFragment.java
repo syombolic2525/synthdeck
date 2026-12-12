@@ -22,6 +22,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -100,6 +101,7 @@ public class PianoRollFragment extends Fragment {
 	private int lastSummaryMaxVoice = Integer.MIN_VALUE;
 	private boolean lastSummaryEngine = false;
 	private boolean lastSummaryInitialized = false;
+	private long pausedSettleUntilUptimeMs = 0L;
 
 	private final Runnable frameLoop = new Runnable() {
 		@Override
@@ -111,7 +113,8 @@ public class PianoRollFragment extends Fragment {
 					|| st == JNIHandler.PlaybackState.STATE_SEEKING
 					|| st == JNIHandler.PlaybackState.STATE_RESUMING) {
 				rollView.postOnAnimation(this);
-			} else if (st == JNIHandler.PlaybackState.STATE_LOADING) {
+			} else if (st == JNIHandler.PlaybackState.STATE_LOADING
+					|| (st == JNIHandler.PlaybackState.STATE_PAUSED && SystemClock.uptimeMillis() < pausedSettleUntilUptimeMs)) {
 				rollView.postDelayed(this, 50L);
 			}
 		}
@@ -119,13 +122,16 @@ public class PianoRollFragment extends Fragment {
 
 	public void wakeFrameLoop() {
 		if (!running || rollView == null) return;
-		lastFrameUptimeMs = SystemClock.uptimeMillis();
+		long now = SystemClock.uptimeMillis();
+		lastFrameUptimeMs = now;
 		JNIHandler.PlaybackState st = JNIHandler.state;
 		if (st == JNIHandler.PlaybackState.STATE_PLAYING
 				|| st == JNIHandler.PlaybackState.STATE_LOADING
 				|| st == JNIHandler.PlaybackState.STATE_SEEKING
 				|| st == JNIHandler.PlaybackState.STATE_RESUMING) {
 			smoother.reset();
+		} else if (st == JNIHandler.PlaybackState.STATE_PAUSED) {
+			pausedSettleUntilUptimeMs = now + 600L;
 		}
 		rollView.removeCallbacks(frameLoop);
 		rollView.postOnAnimation(frameLoop);
@@ -247,15 +253,19 @@ public class PianoRollFragment extends Fragment {
 			rollView.removeCallbacks(frameLoop);
 		}
 		if (calibrationDialog != null) {
-			calibrationDialog.dismiss();
+			try { calibrationDialog.dismiss(); } catch (IllegalArgumentException ignored) {}
 			calibrationDialog = null;
 		}
 		if (speedDialog != null) {
-			speedDialog.dismiss();
+			try { speedDialog.dismiss(); } catch (IllegalArgumentException ignored) {}
 			speedDialog = null;
 		}
 		++loadGeneration;
 		loadedSongKey = null;
+		lastSummaryInitialized = false;
+		lastSummaryUptimeMs = 0L;
+		lastRenderedEffectiveLatencyMs = Integer.MIN_VALUE;
+		pausedSettleUntilUptimeMs = 0L;
 		rollView = null;
 		summary = null;
 		modeBtn = null;
@@ -282,7 +292,7 @@ public class PianoRollFragment extends Fragment {
 			return;
 		}
 		if (rollView != null) rollView.setTimelinePending(true);
-		final Context appCtx = requireContext().getApplicationContext();
+		Context ctx = getContext(); if (ctx == null) return; final Context appCtx = ctx.getApplicationContext();
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
@@ -362,9 +372,19 @@ public class PianoRollFragment extends Fragment {
 		}
 
 		final boolean engine = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY;
-		if (engine && rollView.hasTimeline()) {
+		final JNIHandler.PlaybackState st = JNIHandler.state;
+		final boolean stoppedState = !engine
+				|| st == JNIHandler.PlaybackState.STATE_IDLE
+				|| st == JNIHandler.PlaybackState.STATE_STOPPING
+				|| st == JNIHandler.PlaybackState.STATE_REQSTOP
+				|| st == JNIHandler.PlaybackState.STATE_ERROR
+				|| st == JNIHandler.PlaybackState.STATE_UNINIT;
+		if (stoppedState) {
+			smoother.reset();
+			rollView.clearActiveKeys();
+		} else if (rollView.hasTimeline()) {
 			updateScoreClock(dt);
-		} else if (engine && rollView.isTimelinePending()) {
+		} else if (rollView.isTimelinePending()) {
 			// MIDI timeline is still parsing asynchronously; hold clean grid without live flash.
 		} else if (nowUptime - lastLivePollUptimeMs >= livePollIntervalMs()) {
 			lastLivePollUptimeMs = nowUptime;
@@ -470,9 +490,9 @@ public class PianoRollFragment extends Fragment {
 
 	private void showLatencyCalibrationDialog() {
 		Context ctx = getContext();
-		if (ctx == null || !isAdded()) return;
+		Activity act = getActivity(); if (ctx == null || act == null || act.isFinishing() || act.isDestroyed() || !isAdded()) return;
 		if (calibrationDialog != null) {
-			calibrationDialog.dismiss();
+			try { calibrationDialog.dismiss(); } catch (IllegalArgumentException ignored) {}
 			calibrationDialog = null;
 		}
 
@@ -552,7 +572,7 @@ public class PianoRollFragment extends Fragment {
 				String signedOffset = offset > 0
 						? "+" + offset
 						: String.format(Locale.US, "%d", offset);
-				statsView.setText(getString(R.string.piano_latency_stats,
+				statsView.setText(ctx.getString(R.string.piano_latency_stats,
 						AudioLatencyMonitor.calibratedLatency(openSnap, 0), signedOffset, total));
 				updatingSeek[0] = true;
 				seekBar.setProgress((offset - OFFSET_MIN_MS) / OFFSET_STEP_MS);
@@ -606,9 +626,13 @@ public class PianoRollFragment extends Fragment {
 			}
 		});
 
+		ScrollView scroll = new ScrollView(ctx);
+		scroll.setFillViewport(true);
+		scroll.addView(root);
+
 		calibrationDialog = new MaterialAlertDialogBuilder(ctx)
 				.setTitle(R.string.piano_latency_dialog_title)
-				.setView(root)
+				.setView(scroll)
 				.setPositiveButton(R.string.done, null)
 				.setOnDismissListener(new DialogInterface.OnDismissListener() {
 					@Override
@@ -655,9 +679,9 @@ public class PianoRollFragment extends Fragment {
 
 	private void showSpeedDialog() {
 		Context ctx = getContext();
-		if (ctx == null || !isAdded()) return;
+		Activity act = getActivity(); if (ctx == null || act == null || act.isFinishing() || act.isDestroyed() || !isAdded()) return;
 		if (speedDialog != null) {
-			speedDialog.dismiss();
+			try { speedDialog.dismiss(); } catch (IllegalArgumentException ignored) {}
 			speedDialog = null;
 		}
 
@@ -733,7 +757,7 @@ public class PianoRollFragment extends Fragment {
 			@Override
 			public void run() {
 				float windowSec = PianoRollView.lookaheadMsForSpeedPercent(speedPercent) / 1000f;
-				statsView.setText(getString(R.string.piano_speed_stats,
+				statsView.setText(ctx.getString(R.string.piano_speed_stats,
 						PianoRollView.formatSpeedLabel(speedPercent), windowSec));
 				updatingSeek[0] = true;
 				seekBar.setProgress((speedPercent - PianoRollView.SPEED_MIN_PERCENT)
@@ -777,9 +801,13 @@ public class PianoRollFragment extends Fragment {
 			});
 		}
 
+		ScrollView speedScroll = new ScrollView(ctx);
+		speedScroll.setFillViewport(true);
+		speedScroll.addView(root);
+
 		speedDialog = new MaterialAlertDialogBuilder(ctx)
 				.setTitle(R.string.piano_speed_dialog_title)
-				.setView(root)
+				.setView(speedScroll)
 				.setPositiveButton(R.string.done, null)
 				.setOnDismissListener(new DialogInterface.OnDismissListener() {
 					@Override

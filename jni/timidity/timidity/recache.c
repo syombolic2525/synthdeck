@@ -85,18 +85,33 @@ static void insort_cache_array(struct cache_hash **, long);
 static int cache_resampling(struct cache_hash *);
 static void loop_connect(sample_t *, int32, int32);
 
+static int32 cache_data_cap = 0;
+
 void free_cache_data(void) {
-	free(cache_data);
-	reuse_mblock(&hash_entry_pool);
+	if (cache_data != NULL) {
+		free(cache_data);
+		cache_data = NULL;
+		cache_data_cap = 0;
+		cache_data_len = 0;
+		memset(cache_hash_table, 0, sizeof(cache_hash_table));
+		memset(channel_note_table, 0, sizeof(channel_note_table));
+		reuse_mblock(&hash_entry_pool);
+	}
 }
 
 void resamp_cache_reset(void)
 {
-	if (cache_data == NULL) {
+	if (cache_data == NULL || cache_data_cap < CACHE_DATA_LEN) {
+		if (cache_data != NULL) {
+			free(cache_data);
+			cache_data = NULL;
+		} else {
+			init_mblock(&hash_entry_pool);
+		}
 		cache_data = (sample_t *)
 				safe_large_malloc((CACHE_DATA_LEN + 1) * sizeof(sample_t));
 		memset(cache_data, 0, (CACHE_DATA_LEN + 1) * sizeof(sample_t));
-		init_mblock(&hash_entry_pool);
+		cache_data_cap = CACHE_DATA_LEN;
 	}
 	cache_data_len = 0;
 	memset(cache_hash_table, 0, sizeof(cache_hash_table));
@@ -407,9 +422,9 @@ static int cache_resampling(struct cache_hash *p)
 	double a;
 	int8 note;
 	
-	if(p!=NULL)
-		if(p->sp!=NULL)
-			sp = p->sp;
+	if (p == NULL || p->sp == NULL)
+		return CACHE_RESAMPLING_NOTOK;
+	sp = p->sp;
 
 	if (sp->note_to_use)
 		note = sp->note_to_use;
@@ -447,10 +462,13 @@ static int cache_resampling(struct cache_hash *p)
 	newsp->loop_start = xls;
 	newsp->loop_end = xle;
 	newsp->data_length = newlen << FRACTION_BITS;
-	if (sp->modes & MODES_LOOPING)
-		loop_connect(dest, (int32) (xls >> FRACTION_BITS),
-				(int32) (xle >> FRACTION_BITS));
-	dest[xle >> FRACTION_BITS] = dest[xls >> FRACTION_BITS];
+	if (sp->modes & MODES_LOOPING) {
+		int32 xls_i = (int32)(xls >> FRACTION_BITS);
+		int32 xle_i = (int32)(xle >> FRACTION_BITS);
+		loop_connect(dest, xls_i, xle_i);
+		if (xls_i >= 0 && xls_i <= (int32)newlen && xle_i >= 0 && xle_i <= (int32)newlen)
+			dest[xle_i] = dest[xls_i];
+	}
 	newsp->root_freq = get_note_freq(newsp, note);
 	newsp->sample_rate = play_mode->rate;
 	p->resampled = newsp;

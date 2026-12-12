@@ -10,6 +10,7 @@ package com.xperia64.timidityae.util;
 
 import android.content.Context;
 import android.net.Uri;
+import android.os.Build;
 import android.util.Log;
 
 import com.xperia64.timidityae.JNIHandler;
@@ -247,9 +248,17 @@ public final class SongMixPresetStore {
         public ChannelOverride(int channel, InstrumentMode instMode, int program,
                                ExternalInstrumentSpec external, int volume) {
             this.channel = channel;
-            this.instMode = (instMode != null) ? instMode : InstrumentMode.NONE;
             this.program = (program >= 0 && program <= 127) ? program : -1;
             this.external = external;
+            InstrumentMode resolved = (instMode != null) ? instMode : InstrumentMode.NONE;
+            if (resolved == InstrumentMode.GM_PROGRAM && this.program < 0) {
+                resolved = InstrumentMode.NONE;
+            } else if ((resolved == InstrumentMode.EXTERNAL_SF2
+                    || resolved == InstrumentMode.EXTERNAL_CFG_SINGLE
+                    || resolved == InstrumentMode.EXTERNAL_CFG_DRUMSET) && external == null) {
+                resolved = InstrumentMode.NONE;
+            }
+            this.instMode = resolved;
             this.volume = (volume >= 0 && volume <= 127) ? volume : -1;
         }
 
@@ -344,7 +353,9 @@ public final class SongMixPresetStore {
 
     public static File getStoreDir(Context context) {
         if (context == null) return null;
-        return new File(context.getApplicationContext().getFilesDir(), DIR_NAME);
+        Context app = context.getApplicationContext();
+        File filesDir = (app != null ? app : context).getFilesDir();
+        return filesDir != null ? new File(filesDir, DIR_NAME) : null;
     }
 
     /**
@@ -534,7 +545,16 @@ public final class SongMixPresetStore {
         String key = resolveSongKey(context, rawPathOrUri);
         if (key == null) return false;
         boolean ok = deleteFromDir(getStoreDir(context), key);
-        if (ok) updateCachedState(rawPathOrUri, null);
+        if (ok) {
+            updateCachedState(rawPathOrUri, null);
+            synchronized (SKIPPED_LOCK) {
+                if (key.equals(lastAppliedSongKey)) {
+                    lastAppliedSongKey = null;
+                    lastSkippedChannels.clear();
+                    lastSkippedInstChannels.clear();
+                }
+            }
+        }
         return ok;
     }
 
@@ -542,6 +562,11 @@ public final class SongMixPresetStore {
         deleteAllGeneration.incrementAndGet();
         flushPendingIo();
         clearAllCachedState();
+        synchronized (SKIPPED_LOCK) {
+            lastAppliedSongKey = null;
+            lastSkippedChannels.clear();
+            lastSkippedInstChannels.clear();
+        }
         return deleteAllInDir(getStoreDir(context));
     }
 
@@ -636,15 +661,22 @@ public final class SongMixPresetStore {
             if (callback != null) callback.onResult(null);
             return;
         }
-        final Context appCtx = context.getApplicationContext();
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         final String path = rawPathOrUri;
+        final long genAtEnqueue = deleteAllGeneration.get();
         IO_EXECUTOR.execute(() -> {
             SongMixPreset loaded = null;
             try {
-                String key = resolveSongKey(appCtx, path);
-                if (key != null) {
-                    loaded = loadFromDir(getStoreDir(appCtx), key);
-                    updateCachedState(path, loaded);
+                if (genAtEnqueue == deleteAllGeneration.get()) {
+                    String key = resolveSongKey(appCtx, path);
+                    if (key != null && genAtEnqueue == deleteAllGeneration.get()) {
+                        loaded = loadFromDir(getStoreDir(appCtx), key);
+                        if (genAtEnqueue == deleteAllGeneration.get()) {
+                            updateCachedState(path, loaded);
+                        } else {
+                            loaded = null;
+                        }
+                    }
                 }
             } catch (Exception e) {
                 Log.w(TAG, "Async load failed", e);
@@ -684,7 +716,7 @@ public final class SongMixPresetStore {
             if (onComplete != null) onComplete.onComplete(false, null);
             return;
         }
-        final Context appCtx = context.getApplicationContext();
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         final String path = rawPathOrUri;
         final String name = displayName;
         final int limit = JNIHandler.isUsingFluidSynth() ? 16 : Math.min(MAX_CHANNELS, JNIHandler.MAX_CHANNELS);
@@ -771,7 +803,7 @@ public final class SongMixPresetStore {
             if (onComplete != null) onComplete.onComplete(false);
             return;
         }
-        final Context appCtx = context.getApplicationContext();
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         final String path = rawPathOrUri;
         IO_EXECUTOR.execute(() -> {
             boolean success = false;
@@ -810,8 +842,12 @@ public final class SongMixPresetStore {
 
         java.util.Set<Integer> skippedSet = new java.util.HashSet<>();
         java.util.Set<Integer> skippedInstSet = new java.util.HashSet<>();
+        boolean cancelled = false;
         for (ChannelOverride ov : preset.channels.values()) {
-            if (isCancelled != null && isCancelled.getAsBoolean()) break;
+            if (isCancelled != null && isCancelled.getAsBoolean()) {
+                cancelled = true;
+                break;
+            }
             if (ov == null || ov.channel < 0) continue;
             if (ov.channel >= maxCh) {
                 skippedSet.add(ov.channel);
@@ -877,12 +913,14 @@ public final class SongMixPresetStore {
             if (instApplied || volApplied) applied++;
             else if (ov.instMode != InstrumentMode.NONE) skippedSet.add(ov.channel);
         }
-        synchronized (SKIPPED_LOCK) {
-            lastAppliedSongKey = preset.songKey;
-            lastSkippedChannels.clear();
-            lastSkippedChannels.addAll(skippedSet);
-            lastSkippedInstChannels.clear();
-            lastSkippedInstChannels.addAll(skippedInstSet);
+        if (!cancelled) {
+            synchronized (SKIPPED_LOCK) {
+                lastAppliedSongKey = preset.songKey;
+                lastSkippedChannels.clear();
+                lastSkippedChannels.addAll(skippedSet);
+                lastSkippedInstChannels.clear();
+                lastSkippedInstChannels.addAll(skippedInstSet);
+            }
         }
         return new ApplyReport(applied, skippedExt, skippedLabels);
     }
@@ -1112,28 +1150,33 @@ public final class SongMixPresetStore {
         } catch (Throwable ignored) {
             // JVM unit tests or non-Android environments fall through to NIO Files.move.
         }
-        try {
-            Files.move(tmp.toPath(), dst.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            return true;
-        } catch (Throwable ignored) {
+        // java.nio.file is unavailable on API 24-25. Keep the tested POSIX
+        // rename above as the primary path, then use the legacy backup flow.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                Files.move(tmp.toPath(), dst.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                 return true;
-            } catch (Throwable ignored2) {
-                if (tmp.renameTo(dst)) return true;
-                if (!dst.exists()) return false;
-                File backup = new File(dst.getParentFile(), dst.getName() + ".bak");
-                if (backup.exists()) backup.delete();
-                if (!dst.renameTo(backup)) return false;
-                if (tmp.renameTo(dst)) {
-                    backup.delete();
+            } catch (Throwable ignored) {
+                try {
+                    Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
                     return true;
+                } catch (Throwable ignored2) {
+                    // Fall through to the legacy replacement path.
                 }
-                backup.renameTo(dst);
-                return false;
             }
         }
+        if (tmp.renameTo(dst)) return true;
+        if (!dst.exists()) return false;
+        File backup = new File(dst.getParentFile(), dst.getName() + ".bak");
+        if (backup.exists()) backup.delete();
+        if (!dst.renameTo(backup)) return false;
+        if (tmp.renameTo(dst)) {
+            backup.delete();
+            return true;
+        }
+        backup.renameTo(dst);
+        return false;
     }
 
     private static String deriveDisplayName(Context context, String rawPathOrUri) {

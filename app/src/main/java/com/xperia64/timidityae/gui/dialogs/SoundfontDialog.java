@@ -71,6 +71,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 
 	public void create(ArrayList<String> currList, SoundfontDialogListener sl, final Activity c,
 					   final LayoutInflater f, final String path) {
+		if (c == null || c.isFinishing() || c.isDestroyed() || f == null) return;
 		sfList = new ArrayList<>(currList == null ? 0 : currList.size());
 		if (currList != null) sfList.addAll(currList);
 		context = c;
@@ -369,7 +370,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		if (position < 0 || position >= sfList.size()) return;
 		final String name = SoundfontVault.prettyName(context, sfList.get(position));
 		new AlertDialog.Builder(context)
-				.setIcon(R.drawable.ic_launcher)
+				.setIcon(R.mipmap.ic_launcher)
 				.setTitle(R.string.sf_rem)
 				.setMessage(context.getString(R.string.sf_com, name))
 				.setPositiveButton(R.string.sf_rem2, new DialogInterface.OnClickListener() {
@@ -450,6 +451,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 	private void setSFEnabled(int position, boolean enable) {
 		if (position < 0 || position >= sfList.size()) return;
 		String pos = sfList.get(position);
+		if (pos == null) return;
 		if (pos.startsWith("#") && enable) {
 			sfList.set(position, pos.substring(1));
 		} else if (!pos.startsWith("#") && !enable) {

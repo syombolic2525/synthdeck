@@ -247,6 +247,14 @@ public class SongMixPresetStoreTest {
         assertEquals(80, loaded.getChannel(1).volume);
     }
 
+    @Test
+    public void matchesRuntimeHandlesNullAndClearedStateSafely() {
+        SongMixPresetStore.markChannelInstUserCleared(0);
+        SongMixPresetStore.markChannelUserCleared(1);
+        SongMixPresetStore.markAllChannelsUserCleared();
+        assertFalse(SongMixPresetStore.matchesRuntime(null));
+    }
+
     private static void writeBytes(File f, String content) throws Exception {
         try (FileOutputStream fos = new FileOutputStream(f)) {
             fos.write(content.getBytes(StandardCharsets.UTF_8));

@@ -67,6 +67,10 @@ public final class EngineManager {
 
 	/** The engine that should handle playback for this process. */
 	public static SynthesisEngine active(Context c) {
+		if (c == null) {
+			SynthesisEngine fallback = byId(ID_TIMIDITY);
+			return fallback != null ? fallback : new TimiditySynthesisEngine();
+		}
 		String requested = PreferenceManager.getDefaultSharedPreferences(c)
 				.getString(PREF_KEY, ID_TIMIDITY);
 		SynthesisEngine e = byId(resolveSelection(requested, ENGINES));

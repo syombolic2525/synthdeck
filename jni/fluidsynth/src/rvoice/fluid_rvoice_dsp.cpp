@@ -429,8 +429,22 @@ fluid_rvoice_dsp_interpolate_4th_order_local(fluid_rvoice_t *rvoice, fluid_real_
         fluid_phase_incr(dsp_phase_incr, 1);
     }
 
+    /* Guard against short samples/loops where 4-tap window would read out of bounds */
+    if((!LOOPING && voice->end < voice->start)
+            || (LOOPING && (voice->loopend <= voice->loopstart
+                    || (!voice->has_looped && (voice->start >= voice->loopend || (voice->loopend - voice->start) < 3)))))
+    {
+        return fluid_rvoice_dsp_interpolate_linear_local<IS_24BIT, LOOPING>(rvoice, dsp_buf);
+    }
+    const unsigned int span_len = LOOPING ? (voice->loopend - voice->loopstart) : (voice->end - voice->start + 1);
+    const unsigned int last_sample_idx = LOOPING ? (voice->loopend - 1) : voice->end;
+    if(span_len < 3 || last_sample_idx < 2 || (LOOPING && voice->has_looped && fluid_phase_index(dsp_phase) < voice->loopstart))
+    {
+        return fluid_rvoice_dsp_interpolate_linear_local<IS_24BIT, LOOPING>(rvoice, dsp_buf);
+    }
+
     /* last index before 4th interpolation point must be specially handled */
-    end_index = (LOOPING ? voice->loopend - 1 : voice->end) - 2;
+    end_index = last_sample_idx - 2;
 
     /* set start_index and start point if voice has already looped AND loop points are actually valid (LOOPING==true) */
     if(LOOPING && voice->has_looped)
@@ -602,6 +616,21 @@ fluid_rvoice_dsp_interpolate_sinc_local(fluid_rvoice_t *rvoice, fluid_real_t *FL
 
     constexpr int half = SINC_ORDER / 2;
     constexpr int right_guard = SINC_ORDER - half - 1;
+
+    /* Guard against short samples/loops where SINC_ORDER window would read out of bounds */
+    if((!LOOPING && voice->end < voice->start)
+            || (LOOPING && (voice->loopend <= voice->loopstart
+                    || (!voice->has_looped && (voice->start >= voice->loopend || (voice->loopend - voice->start) < (unsigned int)SINC_ORDER)))))
+    {
+        return fluid_rvoice_dsp_interpolate_linear_local<IS_24BIT, LOOPING>(rvoice, dsp_buf);
+    }
+    const unsigned int span_len = LOOPING ? loop_len : (voice->end - voice->start + 1);
+    const unsigned int last_sample_idx = LOOPING ? (voice->loopend - 1) : voice->end;
+    if(span_len < (unsigned int)SINC_ORDER || last_sample_idx < (unsigned int)right_guard
+            || (LOOPING && voice->has_looped && fluid_phase_index(dsp_phase) < voice->loopstart))
+    {
+        return fluid_rvoice_dsp_interpolate_linear_local<IS_24BIT, LOOPING>(rvoice, dsp_buf);
+    }
     /* Guard sample storage — sized to at least 1 to avoid zero-length arrays */
     fluid_real_t start_points[half > 0 ? half : 1];
     fluid_real_t end_points[right_guard > 0 ? right_guard : 1];

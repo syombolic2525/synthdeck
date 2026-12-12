@@ -176,24 +176,19 @@ int load_soundfont(SFInfo *sf, struct timidity_file *fd)
 {
 	SFChunk chunk;
 
-	sf->preset = NULL;
-	sf->sample = NULL;
-	sf->inst = NULL;
-	sf->sf_name = NULL;
+	memset(sf, 0, sizeof(*sf));
 
-	prbags.bag = inbags.bag = NULL;
-	prbags.gen = inbags.gen = NULL;
+	memset(&prbags, 0, sizeof(prbags));
+	memset(&inbags, 0, sizeof(inbags));
 
 	/* check RIFF file header */
-	READCHUNK(&chunk, fd);
-	if (chunkid(chunk.id) != RIFF_ID) {
+	if (READCHUNK(&chunk, fd) <= 0 || chunkid(chunk.id) != RIFF_ID) {
 		ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 			  "%s: *** not a RIFF file", current_filename);
 		return -1;
 	}
 	/* check file id */
-	READID(chunk.id, fd);
-	if (chunkid(chunk.id) != SFBK_ID) {
+	if (READID(chunk.id, fd) != 1 || chunkid(chunk.id) != SFBK_ID) {
 		ctl->cmsg(CMSG_ERROR, VERB_NORMAL,
 			  "%s: *** not a SoundFont file", current_filename);
 		return -1;
@@ -361,7 +356,11 @@ static int process_info(int size, SFInfo *sf, struct timidity_file *fd)
 			break;
 		case INAM_ID:
 			/* name of the font */
-			sf->sf_name = (char*)safe_malloc(chunk.size + 1);
+			if (chunk.size < 0 || chunk.size > 65536) {
+				if (chunk.size > 0) FSKIP(chunk.size, fd);
+				break;
+			}
+			sf->sf_name = (char*)safe_malloc((size_t)chunk.size + 1);
 			tf_read(sf->sf_name, 1, chunk.size, fd);
 			sf->sf_name[chunk.size] = 0;
 			ctl->cmsg(CMSG_INFO, VERB_DEBUG,
@@ -502,6 +501,10 @@ static void load_sample_names(int size, SFInfo *sf, struct timidity_file *fd)
 	}
 
 	/* each sample name has a fixed lentgh (20 bytes) */
+	if (size <= 0 || size / 20 <= 0) {
+		if (size > 0) FSKIP(size, fd);
+		return;
+	}
 	nsamples = size / 20;
 	if (sf->sample == NULL) {
 		sf->nsamples = nsamples;
@@ -529,6 +532,12 @@ static void load_preset_header(int size, SFInfo *sf, struct timidity_file *fd)
 {
 	int i;
 
+	if (size <= 0 || size / 38 <= 0) {
+		if (size > 0) FSKIP(size, fd);
+		sf->npresets = 0;
+		sf->preset = NULL;
+		return;
+	}
 	sf->npresets = size / 38;
 	sf->preset = NEW(SFPresetHdr, sf->npresets);
 	for (i = 0; i < sf->npresets; i++) {
@@ -561,6 +570,12 @@ static void load_inst_header(int size, SFInfo *sf, struct timidity_file *fd)
 {
 	int i;
 
+	if (size <= 0 || size / 22 <= 0) {
+		if (size > 0) FSKIP(size, fd);
+		sf->ninsts = 0;
+		sf->inst = NULL;
+		return;
+	}
 	sf->ninsts = size / 22;
 	sf->inst = NEW(SFInstHdr, sf->ninsts);
 	for (i = 0; i < sf->ninsts; i++) {
@@ -585,6 +600,12 @@ static void load_bag(int size, SFBags *bagp, struct timidity_file *fd)
 {
 	int i;
 
+	if (size <= 0 || size / 4 <= 0) {
+		if (size > 0) FSKIP(size, fd);
+		bagp->nbags = 0;
+		bagp->bag = NULL;
+		return;
+	}
 	size /= 4;
 	bagp->bag = NEW(uint16, size);
 	for (i = 0; i < size; i++) {
@@ -634,13 +655,14 @@ static void load_sample_info(int size, SFInfo *sf, struct timidity_file *fd)
 			sf->nsamples = nsamples;
 			sf->sample = NEW(SFSampleInfo, sf->nsamples);
 		} else if (sf->nsamples != nsamples) {
-#if 0
-			fprintf(stderr, "*** different # of infos ?? (%d : %d)\n",
-			       sf->nsamples, nsamples);
-			FSKIP(size, fd);
-			return;
-#endif
-			/* overwrite it */
+			if (nsamples <= 0) {
+				FSKIP(size, fd);
+				return;
+			}
+			if (nsamples > sf->nsamples) {
+				sf->sample = (SFSampleInfo *)safe_realloc(sf->sample, sizeof(SFSampleInfo) * (size_t)nsamples);
+				memset(sf->sample + sf->nsamples, 0, sizeof(SFSampleInfo) * (size_t)(nsamples - sf->nsamples));
+			}
 			sf->nsamples = nsamples;
 		}
 	}
@@ -713,11 +735,16 @@ static void generate_layers(SFHeader *hdr, SFHeader *next, SFBags *bags)
 	int i;
 	SFGenLayer *layp;
 	
+	if (bags->bag == NULL || bags->gen == NULL || hdr->bagNdx >= bags->nbags || next->bagNdx >= bags->nbags) {
+		hdr->nlayers = 0;
+		return;
+	}
 	hdr->nlayers = next->bagNdx - hdr->bagNdx;
 	if (hdr->nlayers < 0) {
 		ctl->cmsg(CMSG_WARNING, VERB_NORMAL,
 			  "%s: illegal layer numbers %d",
 			  current_filename, hdr->nlayers);
+		hdr->nlayers = 0;
 		return;
 	}
 	if (hdr->nlayers == 0)
@@ -729,16 +756,18 @@ static void generate_layers(SFHeader *hdr, SFHeader *next, SFBags *bags)
 	}
 	for (layp = hdr->layer, i = hdr->bagNdx; i < next->bagNdx; layp++, i++) {
 		int genNdx = bags->bag[i];
-		layp->nlists = bags->bag[i+1] - genNdx;
-		if (layp->nlists < 0) {
+		int nextGen = bags->bag[i+1];
+		if (genNdx < 0 || nextGen < genNdx || nextGen > bags->ngens) {
 			ctl->cmsg(CMSG_WARNING, VERB_NORMAL,
 				  "%s: illegal list numbers %d",
-				  current_filename, layp->nlists);
+				  current_filename, nextGen - genNdx);
+			layp->nlists = -1;
 			return;
 		}
-		layp->list = (SFGenRec*)safe_malloc(sizeof(SFGenRec) * layp->nlists);
-		memcpy(layp->list, &bags->gen[genNdx],
-		       sizeof(SFGenRec) * layp->nlists);
+		layp->nlists = nextGen - genNdx;
+		layp->list = (SFGenRec*)safe_malloc(sizeof(SFGenRec) * (layp->nlists > 0 ? layp->nlists : 1));
+		if (layp->nlists > 0)
+			memcpy(layp->list, &bags->gen[genNdx], sizeof(SFGenRec) * layp->nlists);
 	}
 }
 

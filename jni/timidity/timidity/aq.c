@@ -62,7 +62,8 @@ static int nbuckets = 0;
 static double bucket_time;
 int aq_fill_buffer_flag = 0;
 static int32 aq_start_count;
-static int32 aq_add_count;
+static int64 aq_add_count;
+static int32 allocated_bucket_size = 0;
 
 static int32 play_counter, play_offset_counter;
 static double play_start_time;
@@ -101,7 +102,9 @@ int aq_calc_fragsize(void)
 	ch = 1;
     else
 	ch = 2;
-    if(play_mode->encoding & PE_24BIT)
+    if(play_mode->encoding & PE_FLOAT)
+	bps = ch * 4;
+    else if(play_mode->encoding & PE_24BIT)
 	bps = ch * 3;
     else if(play_mode->encoding & PE_16BIT)
 	bps = ch * 2;
@@ -133,7 +136,9 @@ void aq_setup(void)
 	ch = 1;
     else
 	ch = 2;
-    if(play_mode->encoding & PE_24BIT)
+    if(play_mode->encoding & PE_FLOAT)
+	Bps = 4 * ch;
+    else if(play_mode->encoding & PE_24BIT)
 	Bps = 3 * ch;
     else if(play_mode->encoding & PE_16BIT)
 	Bps = 2 * ch;
@@ -142,6 +147,10 @@ void aq_setup(void)
 
     if(play_mode->acntl(PM_REQ_GETFRAGSIZ, &bucket_size) == -1)
 	bucket_size = audio_buffer_size * Bps;
+    if (Bps > 0 && bucket_size > 0) {
+	bucket_size -= bucket_size % Bps;
+	if (bucket_size < Bps) bucket_size = Bps;
+    }
     bucket_time = (double)bucket_size / Bps / play_mode->rate;
 
     if(IS_STREAM_TRACE)
@@ -190,7 +199,8 @@ void aq_set_soft_queue(double soft_buff_time, double fill_start_time)
 	aq_start_count = (int32)(fill_start_time * play_mode->rate);
     aq_fill_buffer_flag = (aq_start_count > 0);
 
-    if(nbuckets != nb)
+    if (nb < 0) nb = 0;
+    if(nbuckets != nb || allocated_bucket_size != bucket_size)
     {
 	nbuckets = nb;
 	alloc_soft_queue();
@@ -364,11 +374,17 @@ static void alloc_soft_queue(void)
     char *base;
 
     free_soft_queue();
-
+    if (nbuckets <= 0 || bucket_size <= 0) {
+	nbuckets = 0;
+	allocated_bucket_size = 0;
+	flush_buckets();
+	return;
+    }
     base_buckets = (AudioBucket *)safe_malloc(nbuckets * sizeof(AudioBucket));
-    base = (char *)safe_malloc(nbuckets * bucket_size);
+    base = (char *)safe_malloc((size_t)nbuckets * (size_t)bucket_size);
     for(i = 0; i < nbuckets; i++)
-	base_buckets[i].data = base + i * bucket_size;
+	base_buckets[i].data = base + (size_t)i * (size_t)bucket_size;
+    allocated_bucket_size = bucket_size;
     flush_buckets();
 }
 
@@ -380,6 +396,7 @@ void free_soft_queue(void)
 	free(base_buckets);
 	base_buckets = NULL;
     }
+    allocated_bucket_size = 0;
 }
 
 /* aq_fill_one() transfers one audio bucket to device. */
@@ -394,6 +411,7 @@ static int aq_fill_one(void)
 	}
     tmp = head;
     head = head->next;
+    if (head == NULL) tail = NULL;
     reuse_audio_bucket(tmp);
     return 0;
 }
@@ -419,6 +437,7 @@ int aq_fill_nonblocking(void)
 	    return RC_ERROR;
 	tmp = head;
 	head = head->next;
+	if (head == NULL) tail = NULL;
 	reuse_audio_bucket(tmp);
     }
     return 0;
@@ -521,7 +540,7 @@ double aq_filled_ratio(void)
 {
     double ratio;
 
-    if(!IS_STREAM_TRACE)
+    if(!IS_STREAM_TRACE || device_qsize <= 0)
 	return 1.0;
     ratio = (double)aq_filled() * Bps / device_qsize;
     if(ratio > 1.0)
@@ -616,9 +635,11 @@ int aq_flush(int discard)
 	if(t >= timeout_expect - 0.1)
 	  break;
 
-	if(!more_trace)
-	  usleep((unsigned long)((timeout_expect - t) * 1000000));
-	else
+	if(!more_trace) {
+	  double rem = timeout_expect - t;
+	  unsigned long usec = (rem > 0.015) ? 15000UL : (rem > 0.0 ? (unsigned long)(rem * 1000000.0) : 1000UL);
+	  usleep(usec);
+	} else
 	  aq_wait_ticks();
     }
 
@@ -695,8 +716,10 @@ static void flush_buckets(void)
     int i;
 
     allocated_bucket_list = NULL;
-    for(i = 0; i < nbuckets; i++)
-	reuse_audio_bucket(&base_buckets[i]);
+    if (base_buckets != NULL) {
+	for(i = 0; i < nbuckets; i++)
+	    reuse_audio_bucket(&base_buckets[i]);
+    }
     head = tail = NULL;
     aq_fill_buffer_flag = (aq_start_count > 0);
     play_counter = play_offset_counter = 0;

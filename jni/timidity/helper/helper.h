@@ -6,6 +6,7 @@
 	extern int getSampleRate();
 	extern void controller(int aa);
 	extern int nativePush(char* buf, int nframes);
+	extern int nativePushFloat(const float* buf, int nsamples, int channels);
 	extern int getBuffer();
 	extern int64_t getPlayedFrames(void);
 	extern void flushIt(void);

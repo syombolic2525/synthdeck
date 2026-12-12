@@ -16,7 +16,8 @@ public final class PlayHistoryStore {
     private PlayHistoryStore() {}
 
     private static SharedPreferences historyPrefs(Context ctx) {
-        SharedPreferences dedicated = ctx.getApplicationContext()
+        Context app = ctx.getApplicationContext();
+        SharedPreferences dedicated = (app != null ? app : ctx)
                 .getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE);
         if (!dedicated.getBoolean(PREF_MIGRATED, false)) {
             SharedPreferences legacy = SettingsStorage.prefs(ctx);
@@ -35,6 +36,7 @@ public final class PlayHistoryStore {
 
     public static synchronized void record(Context ctx, String path) {
         if (ctx == null || path == null || path.trim().isEmpty()) return;
+        if (path.indexOf('\n') >= 0 || path.indexOf('\r') >= 0) return;
         ArrayList<String> items = list(ctx);
         if (!items.isEmpty() && path.equals(items.get(0))) return;
         items.remove(path);

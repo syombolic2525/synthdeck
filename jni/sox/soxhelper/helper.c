@@ -57,15 +57,19 @@ static int update_status(sox_bool all_done, void * client_data)
 					}
 				}
 			}
-			if (playEnv != NULL && pushClazz != NULL && flushId != NULL)
+			if (playEnv != NULL && pushClazz != NULL && flushId != NULL) {
 				(*playEnv)->CallStaticVoidMethod(playEnv, pushClazz, flushId);
+				if ((*playEnv)->ExceptionCheck(playEnv)) (*playEnv)->ExceptionClear(playEnv);
+			}
 		}
 	}
 	{
 		double denom = (double)rate * (double)timescale * (double)soxchannels;
 		int read_time = (denom > 0.0) ? (int)((double)currPos / denom) : 0;
-		if (playEnv != NULL && pushClazz != NULL)
+		if (playEnv != NULL && pushClazz != NULL && updateSeekId != NULL) {
 			(*playEnv)->CallStaticVoidMethod(playEnv, pushClazz, updateSeekId, read_time, -1);
+			if ((*playEnv)->ExceptionCheck(playEnv)) (*playEnv)->ExceptionClear(playEnv);
+		}
 	}
 	return (__atomic_load_n(&stopSox, __ATOMIC_ACQUIRE) ? SOX_EOF : SOX_SUCCESS);
 }
@@ -77,22 +81,31 @@ void droid_fail()
 
 int nativePush(const int16_t *buf, int nframes)
 {
-	if (playEnv == NULL || pushClazz == NULL || buf == NULL || nframes <= 0)
+	if (playEnv == NULL || pushClazz == NULL || pushBuffit == NULL || buf == NULL || nframes <= 0)
 		return 0;
 	currPos += (uint64_t)nframes;
 	jshortArray sArr = (*playEnv)->NewShortArray(playEnv, nframes);
-	if (sArr == NULL)
+	if (sArr == NULL) {
+		if ((*playEnv)->ExceptionCheck(playEnv)) {
+			(*playEnv)->ExceptionClear(playEnv);
+		}
 		return 0;
+	}
 	(*playEnv)->SetShortArrayRegion(playEnv, sArr, 0, nframes, (const jshort *)buf);
 	(*playEnv)->CallStaticVoidMethod(playEnv, pushClazz, pushBuffit, sArr, nframes);
+	if ((*playEnv)->ExceptionCheck(playEnv)) {
+		(*playEnv)->ExceptionClear(playEnv);
+	}
 	(*playEnv)->DeleteLocalRef(playEnv, sArr);
 	return 0;
 }
 
 void soxOverDone()
 {
-	if (playEnv != NULL && pushClazz != NULL)
+	if (playEnv != NULL && pushClazz != NULL && soxOverId != NULL) {
 		(*playEnv)->CallStaticVoidMethod(playEnv, pushClazz, soxOverId);
+		if ((*playEnv)->ExceptionCheck(playEnv)) (*playEnv)->ExceptionClear(playEnv);
+	}
 }
 
 JNIEXPORT int JNICALL
@@ -115,11 +128,23 @@ Java_com_xperia64_timidityae_JNIHandler_soxInit(JNIEnv * env, jobject this, jint
 			pushClazz = (*env)->NewGlobalRef(env, localClazz);
 			(*env)->DeleteLocalRef(env, localClazz);
 			if (pushClazz == NULL) return SOX_EOF;
-			pushBuffit = (*env)->GetStaticMethodID(env, pushClazz, "buffsox", "([SI)V");
-			flushId = (*env)->GetStaticMethodID(env, pushClazz, "flushTrack", "()V");
-			seekInitId = (*env)->GetStaticMethodID(env, pushClazz, "initSeekBar", "(I)V");
-			updateSeekId = (*env)->GetStaticMethodID(env, pushClazz, "updateSeekBar", "(II)V");
-			soxOverId = (*env)->GetStaticMethodID(env, pushClazz, "soxOverDone", "()V");
+#define RESOLVE_SOX_METHOD(var, name, sig) do { \
+				var = (*env)->GetStaticMethodID(env, pushClazz, name, sig); \
+				if (var == NULL || (*env)->ExceptionCheck(env)) { \
+					(*env)->ExceptionClear(env); \
+					(*env)->DeleteGlobalRef(env, pushClazz); \
+					pushClazz = NULL; \
+					return SOX_EOF; \
+				} \
+			} while (0)
+			RESOLVE_SOX_METHOD(pushBuffit, "buffsox", "([SI)V");
+			RESOLVE_SOX_METHOD(flushId, "flushTrack", "()V");
+			RESOLVE_SOX_METHOD(seekInitId, "initSeekBar", "(I)V");
+			RESOLVE_SOX_METHOD(updateSeekId, "updateSeekBar", "(II)V");
+			RESOLVE_SOX_METHOD(soxOverId, "soxOverDone", "()V");
+#undef RESOLVE_SOX_METHOD
+		} else if ((*env)->ExceptionCheck(env)) {
+			(*env)->ExceptionClear(env);
 		}
 	}
 	rate = jrate > 0 ? jrate : 44100;
@@ -151,7 +176,6 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 {
 	(void)this;
 	playEnv = env;
-	__atomic_store_n(&stopSox, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&jumps, -1, __ATOMIC_RELEASE);
 	currPos = 0;
 	fail_flag = 0;
@@ -162,11 +186,15 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 	in = NULL;
 	out = NULL;
 
-	if (jfilename == NULL)
+	if (jfilename == NULL) {
+		playEnv = NULL;
 		return -100;
+	}
 	const char *filename = (*env)->GetStringUTFChars(env, jfilename, NULL);
-	if (filename == NULL)
+	if (filename == NULL) {
+		playEnv = NULL;
 		return -100;
+	}
 
 	in = sox_open_read(filename, NULL, NULL, NULL);
 	if (in == NULL)
@@ -181,6 +209,11 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 	}
 	irate = (int)(in->signal.rate + 0.5);
 	ichan = (int)in->signal.channels;
+	if (irate <= 0 || ichan <= 0)
+	{
+		ret = -102;
+		goto done;
+	}
 	int outCh = (ichan >= 2) ? 2 : 1;
 	soxchannels = outCh;
 
@@ -193,8 +226,10 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 		sox_uint64_t totalU = ilength / ((sox_uint64_t)irate * (sox_uint64_t)ichan);
 		total = (totalU > (sox_uint64_t)0x7fffffffLL) ? 0x7fffffffLL : (int64_t)totalU;
 	}
-	if (pushClazz != NULL)
+	if (pushClazz != NULL && seekInitId != NULL) {
 		(*env)->CallStaticVoidMethod(env, pushClazz, seekInitId, (jint)total);
+		if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+	}
 
 	sox_signalinfo_t outSig = in->signal;
 	outSig.rate = rate;
@@ -220,8 +255,13 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 	sox_signalinfo_t interm = in->signal;
 	e = sox_create_effect(sox_find_effect("input"));
 	sargs[0] = (char *)in;
-	sox_effect_options(e, 1, sargs);
-	sox_add_effect(chain, e, &interm, &in->signal);
+	if (e == NULL || sox_effect_options(e, 1, sargs) != SOX_SUCCESS
+			|| sox_add_effect(chain, e, &interm, &in->signal) != SOX_SUCCESS) {
+		free(e);
+		e = NULL;
+		ret = -103;
+		goto done;
+	}
 	free(e);
 	e = NULL;
 
@@ -239,11 +279,23 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 		const char *effName = NULL;
 		jstring *jstrs = (jstring *)calloc((size_t)strcnt, sizeof(jstring));
 		char **args = (argcnt > 0) ? (char **)calloc((size_t)argcnt, sizeof(char *)) : NULL;
-		int badEffect = 0;
+		int badEffect = (jstrs == NULL || (argcnt > 0 && args == NULL)) ? 1 : 0;
 
-		for (int i = 0; i < strcnt; i++) {
+		for (int i = 0; !badEffect && i < strcnt; i++) {
 			jstrs[i] = (jstring)(*env)->GetObjectArrayElement(env, effectArray, i);
+			if ((*env)->ExceptionCheck(env)) {
+				(*env)->ExceptionClear(env);
+				jstrs[i] = NULL;
+				badEffect = 1;
+				break;
+			}
 			const char *raw = (jstrs[i] != NULL) ? (*env)->GetStringUTFChars(env, jstrs[i], NULL) : NULL;
+			if ((*env)->ExceptionCheck(env)) {
+				(*env)->ExceptionClear(env);
+				raw = NULL;
+				badEffect = 1;
+				break;
+			}
 			if (i == 0) {
 				effName = raw;
 				if (effName == NULL || !sox_find_effect(effName)) {
@@ -251,6 +303,10 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 					break;
 				}
 			} else {
+				if (raw == NULL) {
+					badEffect = 1;
+					break;
+				}
 				args[i - 1] = (char *)raw;
 			}
 		}
@@ -358,7 +414,16 @@ Java_com_xperia64_timidityae_JNIHandler_soxSeek(JNIEnv * env, jobject this, jint
 {
 	(void)env;
 	(void)this;
-	__atomic_store_n(&jumps, (int)jtime, __ATOMIC_RELEASE);
+	int safeTime = jtime < 0 ? 0 : (int)jtime;
+	__atomic_store_n(&jumps, safeTime, __ATOMIC_RELEASE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_JNIHandler_soxClearStop(JNIEnv * env, jclass clazz)
+{
+	(void)env;
+	(void)clazz;
+	__atomic_store_n(&stopSox, 0, __ATOMIC_RELEASE);
 }
 
 JNIEXPORT void JNICALL

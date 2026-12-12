@@ -87,6 +87,13 @@ static void fluid_freeverb_set_revmodel_buffers(fluid_revmodel_freeverb_t *rev,
                                                 fluid_real_t sample_rate);
 
 fluid_revmodel_freeverb::fluid_revmodel_freeverb(fluid_real_t sample_rate)
+    : roomsize(0.0f),
+      damp(0.0f),
+      level(0.0f),
+      wet1(0.0f),
+      wet2(0.0f),
+      width(0.0f),
+      gain(fixedgain)
 {
     int i;
 
@@ -98,45 +105,54 @@ fluid_revmodel_freeverb::fluid_revmodel_freeverb(fluid_real_t sample_rate)
         allpassL[i].set_feedback(0.5f);
         allpassR[i].set_feedback(0.5f);
     }
-
-    gain = fixedgain;
 }
 
 fluid_revmodel_freeverb::~fluid_revmodel_freeverb()
 {
 }
 
+static int
+freeverb_scale_delay(int base, float srfactor)
+{
+    int n = static_cast<int>(base * srfactor + 0.5f);
+    return n < 1 ? 1 : n;
+}
+
 static void
 fluid_freeverb_set_revmodel_buffers(fluid_revmodel_freeverb_t *rev,
                                     fluid_real_t sample_rate)
 {
+    if(!std::isfinite(sample_rate) || sample_rate <= 0.0f)
+    {
+        sample_rate = 44100.0f;
+    }
 
     float srfactor = sample_rate / 44100.0f;
 
-    rev->combL[0].set_buffer(combtuningL1 * srfactor);
-    rev->combR[0].set_buffer(combtuningR1 * srfactor);
-    rev->combL[1].set_buffer(combtuningL2 * srfactor);
-    rev->combR[1].set_buffer(combtuningR2 * srfactor);
-    rev->combL[2].set_buffer(combtuningL3 * srfactor);
-    rev->combR[2].set_buffer(combtuningR3 * srfactor);
-    rev->combL[3].set_buffer(combtuningL4 * srfactor);
-    rev->combR[3].set_buffer(combtuningR4 * srfactor);
-    rev->combL[4].set_buffer(combtuningL5 * srfactor);
-    rev->combR[4].set_buffer(combtuningR5 * srfactor);
-    rev->combL[5].set_buffer(combtuningL6 * srfactor);
-    rev->combR[5].set_buffer(combtuningR6 * srfactor);
-    rev->combL[6].set_buffer(combtuningL7 * srfactor);
-    rev->combR[6].set_buffer(combtuningR7 * srfactor);
-    rev->combL[7].set_buffer(combtuningL8 * srfactor);
-    rev->combR[7].set_buffer(combtuningR8 * srfactor);
-    rev->allpassL[0].set_buffer(allpasstuningL1 * srfactor);
-    rev->allpassR[0].set_buffer(allpasstuningR1 * srfactor);
-    rev->allpassL[1].set_buffer(allpasstuningL2 * srfactor);
-    rev->allpassR[1].set_buffer(allpasstuningR2 * srfactor);
-    rev->allpassL[2].set_buffer(allpasstuningL3 * srfactor);
-    rev->allpassR[2].set_buffer(allpasstuningR3 * srfactor);
-    rev->allpassL[3].set_buffer(allpasstuningL4 * srfactor);
-    rev->allpassR[3].set_buffer(allpasstuningR4 * srfactor);
+    rev->combL[0].set_buffer(freeverb_scale_delay(combtuningL1, srfactor));
+    rev->combR[0].set_buffer(freeverb_scale_delay(combtuningR1, srfactor));
+    rev->combL[1].set_buffer(freeverb_scale_delay(combtuningL2, srfactor));
+    rev->combR[1].set_buffer(freeverb_scale_delay(combtuningR2, srfactor));
+    rev->combL[2].set_buffer(freeverb_scale_delay(combtuningL3, srfactor));
+    rev->combR[2].set_buffer(freeverb_scale_delay(combtuningR3, srfactor));
+    rev->combL[3].set_buffer(freeverb_scale_delay(combtuningL4, srfactor));
+    rev->combR[3].set_buffer(freeverb_scale_delay(combtuningR4, srfactor));
+    rev->combL[4].set_buffer(freeverb_scale_delay(combtuningL5, srfactor));
+    rev->combR[4].set_buffer(freeverb_scale_delay(combtuningR5, srfactor));
+    rev->combL[5].set_buffer(freeverb_scale_delay(combtuningL6, srfactor));
+    rev->combR[5].set_buffer(freeverb_scale_delay(combtuningR6, srfactor));
+    rev->combL[6].set_buffer(freeverb_scale_delay(combtuningL7, srfactor));
+    rev->combR[6].set_buffer(freeverb_scale_delay(combtuningR7, srfactor));
+    rev->combL[7].set_buffer(freeverb_scale_delay(combtuningL8, srfactor));
+    rev->combR[7].set_buffer(freeverb_scale_delay(combtuningR8, srfactor));
+    rev->allpassL[0].set_buffer(freeverb_scale_delay(allpasstuningL1, srfactor));
+    rev->allpassR[0].set_buffer(freeverb_scale_delay(allpasstuningR1, srfactor));
+    rev->allpassL[1].set_buffer(freeverb_scale_delay(allpasstuningL2, srfactor));
+    rev->allpassR[1].set_buffer(freeverb_scale_delay(allpasstuningR2, srfactor));
+    rev->allpassL[2].set_buffer(freeverb_scale_delay(allpasstuningL3, srfactor));
+    rev->allpassR[2].set_buffer(freeverb_scale_delay(allpasstuningR3, srfactor));
+    rev->allpassL[3].set_buffer(freeverb_scale_delay(allpasstuningL4, srfactor));
+    rev->allpassR[3].set_buffer(freeverb_scale_delay(allpasstuningR4, srfactor));
 
     /* Clear all buffers */
     fluid_freeverb_revmodel_init(rev);
@@ -152,6 +168,8 @@ fluid_freeverb_revmodel_init(fluid_revmodel_freeverb_t *rev)
     {
         rev->combL[i].fill_buffer(DC_OFFSET);
         rev->combR[i].fill_buffer(DC_OFFSET);
+        rev->combL[i].filterstore = 0.0f;
+        rev->combR[i].filterstore = 0.0f;
     }
 
     for(i = 0; i < numallpasses; i++)
@@ -227,11 +245,13 @@ fluid_freeverb_revmodel_set(fluid_revmodel_freeverb_t *rev, int set,
 
     if(set & FLUID_REVMODEL_SET_DAMPING)
     {
+        fluid_clip(damping, 0.0f, 1.0f);
         rev->damp = damping * scaledamp;
     }
 
     if(set & FLUID_REVMODEL_SET_WIDTH)
     {
+        fluid_clip(width, 0.0f, 100.0f);
         rev->width = width;
     }
 
@@ -248,6 +268,10 @@ static int
 fluid_freeverb_revmodel_samplerate_change(fluid_revmodel_freeverb_t *rev,
                                           fluid_real_t sample_rate)
 {
+    if(!std::isfinite(sample_rate) || sample_rate <= 0.0f)
+    {
+        return FLUID_FAILED;
+    }
     fluid_freeverb_set_revmodel_buffers(rev, sample_rate);
 
     return FLUID_OK;

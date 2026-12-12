@@ -3,10 +3,14 @@ package com.xperia64.timidityae.util;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -15,6 +19,9 @@ import java.util.List;
  * candidate parsing used by live per-channel external SoundFont/CFG swapping.
  */
 public class SoundfontCatalogTest {
+
+	@Rule
+	public TemporaryFolder temp = new TemporaryFolder();
 
 	@Test
 	public void listSf2PresetsReadsAllHeadersAndSkipsTerminator() throws Exception {
@@ -140,5 +147,30 @@ public class SoundfontCatalogTest {
 		out.write((v >> 8) & 0xFF);
 		out.write((v >> 16) & 0xFF);
 		out.write((v >> 24) & 0xFF);
+	}
+
+	@Test
+	public void parseCfgFileSupportsDiamondIncludesAndQuotedSpaces() throws Exception {
+		File dir = temp.newFolder("cfg_diamond");
+		File shared = new File(dir, "shared.cfg");
+		File aCfg = new File(dir, "a.cfg");
+		File bCfg = new File(dir, "b.cfg");
+		File rootCfg = new File(dir, "root.cfg");
+		writeUtf8(shared, "soundfont \"My Synth Font.sf2\"\nbank 0\n0 %font \"My Synth Font.sf2\" 0 0\n");
+		writeUtf8(aCfg, "source shared.cfg\n");
+		writeUtf8(bCfg, "source shared.cfg\n");
+		writeUtf8(rootCfg, "source a.cfg\nsource b.cfg\n");
+
+		SoundfontCatalog.CfgSummary sum = SoundfontCatalog.parseCfgFile(rootCfg);
+		assertTrue(sum != null);
+		assertEquals(1, sum.soundfontRefs.size());
+		assertEquals("My Synth Font.sf2", sum.soundfontRefs.get(0));
+		assertEquals(1, sum.melodic.size());
+	}
+
+	private static void writeUtf8(File f, String text) throws Exception {
+		try (FileOutputStream fos = new FileOutputStream(f)) {
+			fos.write(text.getBytes(StandardCharsets.UTF_8));
+		}
 	}
 }

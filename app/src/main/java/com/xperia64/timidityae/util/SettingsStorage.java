@@ -318,7 +318,7 @@ public class SettingsStorage {
 		// permission on any supported Android version, unlike /sdcard/TimidityAE/.
 		dataFolder = normalizeDir(prefs.getString(Constants.sett_data_folder, getDefaultDataRoot(c).getAbsolutePath() + "/"));
 		manualConfig = prefs.getBoolean(Constants.sett_man_config, false);
-		JNIHandler.currsamp = defaultResamp = parseIntPref(Constants.sett_default_resamp, 0);
+		JNIHandler.currsamp = defaultResamp = parseIntPref(Constants.sett_default_resamp, 2);
 		channelMode = parseIntPref(Constants.sett_channel_mode, 2);
 		audioRate = parseIntPref(Constants.sett_audio_rate, AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC));
 		volume = parseIntPref(Constants.sett_vol, 70);
@@ -362,10 +362,8 @@ public class SettingsStorage {
 
 		unsafeSoxSwitch = prefs.getBoolean(Constants.sett_sox_unsafe, false);
 
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.HONEYCOMB_MR2) {
-			UiModeManager uiModeManager = (UiModeManager) c.getSystemService(Context.UI_MODE_SERVICE);
-			isTV = (uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION);
-		}
+		UiModeManager uiModeManager = (UiModeManager) c.getSystemService(Context.UI_MODE_SERVICE);
+		isTV = (uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION);
 
 	}
 	// -----------------------------------
@@ -423,7 +421,7 @@ public class SettingsStorage {
 	}
 
 	public static boolean updateBuffers(int[] rata) {
-		if (rata != null) {
+		if (rata != null && prefs != null) {
 			SparseIntArray buffMap = validBuffers(rata, prefs.getString(Constants.sett_channel_mode, "2").equals("2"), true);
 			int realMin = buffMap.get(parseIntPref(Constants.sett_audio_rate, AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC)));
 			if (bufferSize < realMin) {
@@ -435,7 +433,7 @@ public class SettingsStorage {
 	}
 
 	public static void disableLollipopStorageNag() {
-		prefs.edit().putBoolean(Constants.sett_should_ext_storage_nag, shouldExtStorageNag = false).commit();
+		if (prefs != null) prefs.edit().putBoolean(Constants.sett_should_ext_storage_nag, shouldExtStorageNag = false).apply();
 	}
 
 	public static boolean initialize(final Activity a) {
@@ -509,7 +507,7 @@ public class SettingsStorage {
 						e.printStackTrace();
 					}
 				}
-				eee.commit();
+				eee.apply();
 				return true;
 			} else {
 				// Should probably check if 8rock11e exists no matter what
@@ -558,7 +556,7 @@ public class SettingsStorage {
 						} catch (IOException e) {
 							e.printStackTrace();
 						}
-						eee.commit();
+						eee.apply();
 						writeCfg(a, rootStorage.getAbsolutePath() + "/timidity/timidity.cfg", tmpConfig);
 						if (alive) {
 							((TimidityActivity) a).initCallback();
@@ -648,7 +646,8 @@ public class SettingsStorage {
 		}
 	}
 
-	public static void writeCfg(Context c, String path, ArrayList<String> soundfonts) {
+	public static synchronized void writeCfg(Context c, String path, ArrayList<String> soundfonts) {
+		if (c == null) return;
 		if (path == null) {
 			postToast(c, c.getString(R.string.cfg_path_null));
 			return;
@@ -663,6 +662,10 @@ public class SettingsStorage {
 			// This is the single place where external SoundFonts are bridged into
 			// the native layer, so keep it authoritative.
 			soundfonts = SoundfontVault.resolveAll(c, soundfonts);
+			File parentDir = new File(path).getParentFile();
+			if (parentDir != null && !parentDir.exists()) {
+				parentDir.mkdirs();
+			}
 			String[] needLol = null;
 			try {
 				new FileOutputStream(path, true).close();
@@ -672,7 +675,7 @@ public class SettingsStorage {
 				e.printStackTrace();
 			}
 
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && needLol != null) {
+			if (needLol != null) {
 				if (DocumentFileUtils.docFileDevice != null) {
 					String probablyTheDirectory = needLol[0];
 					String probablyTheRoot = needLol[1];
@@ -680,19 +683,11 @@ public class SettingsStorage {
 					String value;
 					if (probablyTheDirectory.length() > 1) {
 						needRename = path.substring(path.indexOf(probablyTheRoot) + probablyTheRoot.length());
-						value = probablyTheDirectory + path.substring(path.lastIndexOf('/'));
+						int lastSlash = path.lastIndexOf('/');
+						value = probablyTheDirectory + (lastSlash >= 0 ? path.substring(lastSlash) : "/" + path);
 					} else {
 						return;
 					}
-					if (new File(path).exists()) {
-						if (cfgIsAuto(path) || new File(path).length() <= 0) {
-							DocumentFileUtils.tryToDeleteFile(c, path);
-						} else {
-							postToast(c, "Renaming manually edited cfg... (7)");
-							DocumentFileUtils.renameDocumentFile(c, path, needRename + ".manualTimidityCfg." + Long.toString(System.currentTimeMillis()));
-						}
-					}
-
 					try (java.io.Writer fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(value, false), java.nio.charset.StandardCharsets.UTF_8)) {
 						fw.write(Globals.autoSoundfontHeader + "\n");
 						for (String s : soundfonts) {
@@ -702,6 +697,14 @@ public class SettingsStorage {
 					} catch (IOException e) {
 						e.printStackTrace();
 						return;
+					}
+					if (new File(path).exists()) {
+						if (cfgIsAuto(path) || new File(path).length() <= 0) {
+							DocumentFileUtils.tryToDeleteFile(c, path);
+						} else {
+							postToast(c, "Renaming manually edited cfg... (7)");
+							DocumentFileUtils.renameDocumentFile(c, path, needRename + ".manualTimidityCfg." + Long.toString(System.currentTimeMillis()));
+						}
 					}
 					DocumentFileUtils.renameDocumentFile(c, value, needRename);
 				} else {
@@ -717,9 +720,7 @@ public class SettingsStorage {
 						postToast(c, "Could not write configuration file. Does SynthDeck have write access to the data folder? (2)");
 						return;
 					}
-					if (cfgIsAuto(path) || theConfig.length() <= 0) {
-						theConfig.delete();
-					} else {
+					if (!cfgIsAuto(path) && theConfig.length() > 0) {
 						postToast(c, "Renaming manually edited cfg... (6)");
 						theConfig.renameTo(new File(path + ".manualTimidityCfg." + System.currentTimeMillis()));
 					}
@@ -733,13 +734,27 @@ public class SettingsStorage {
 						}
 					}
 				}
-				try (java.io.Writer fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(path, false), java.nio.charset.StandardCharsets.UTF_8)) {
-					fw.write(Globals.autoSoundfontHeader + "\n");
-					for (String s : soundfonts) {
-						if (s != null) fw.write(cfgSoundfontLine(s));
+				File tmpFile = new File(path + ".tmp");
+				try {
+					try (java.io.Writer fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(tmpFile, false), java.nio.charset.StandardCharsets.UTF_8)) {
+						fw.write(Globals.autoSoundfontHeader + "\n");
+						for (String s : soundfonts) {
+							if (s != null) fw.write(cfgSoundfontLine(s));
+						}
+						fw.write(dspCfgLines());
 					}
-					fw.write(dspCfgLines());
+					if (!tmpFile.renameTo(theConfig)) {
+						try (java.io.Writer fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(path, false), java.nio.charset.StandardCharsets.UTF_8)) {
+							fw.write(Globals.autoSoundfontHeader + "\n");
+							for (String s : soundfonts) {
+								if (s != null) fw.write(cfgSoundfontLine(s));
+							}
+							fw.write(dspCfgLines());
+						}
+						tmpFile.delete();
+					}
 				} catch (IOException e) {
+					tmpFile.delete();
 					e.printStackTrace();
 					postToast(c, "Error writing config. Make sure data directory is writable (8)");
 				}
@@ -797,11 +812,9 @@ public class SettingsStorage {
 				sb.append("#extension opt --delay=0\n");
 				break;
 		}
+		sb.append("#extension opt --anti-alias\n");
 		if (polyphony > 0) {
 			sb.append("#extension opt --polyphony=").append(Math.max(8, Math.min(1024, polyphony))).append('\n');
-		}
-		if (volume > 100) {
-			sb.append("#extension opt --noise-shaping=2\n");
 		}
 		return sb.toString();
 	}

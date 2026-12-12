@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Landscape 2-Pane Studio MIDI Deck: Left 62% Stage + Top Bar, Right 38% Info & Transport -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:tools="http://schemas.android.com/tools"
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -125,7 +126,8 @@
             android:layout_marginTop="4dp"
             android:layout_weight="1"
             android:background="@drawable/bg_studio_card"
-            android:clipToOutline="true" />
+            android:clipToOutline="true" 
+        tools:targetApi="31" />
     </LinearLayout>
 
     <!-- Right Pane (38%): Track Title, SeekBar, Transport & Utility Controls -->
@@ -188,7 +190,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:minWidth="34dp"
-                android:text="0:00"
+                android:text="@string/player_zero_time"
                 android:textColor="?attr/colorOnSurfaceVariant"
                 android:textSize="11sp" />
 
@@ -206,7 +208,7 @@
                 android:fontFamily="monospace"
                 android:gravity="end"
                 android:minWidth="34dp"
-                android:text="0:00"
+                android:text="@string/player_zero_time"
                 android:textColor="?attr/colorOnSurfaceVariant"
                 android:textSize="11sp" />
         </LinearLayout>

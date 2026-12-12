@@ -32,11 +32,11 @@ template<typename sample_t>
 struct fluid_reverb_delay_damping
 {
     /** Filter history value. */
-    sample_t buffer;
+    sample_t buffer = 0;
     /** Feed-forward coefficient. */
-    sample_t b0;
+    sample_t b0 = 0;
     /** Feedback coefficient. */
-    sample_t a1;
+    sample_t a1 = 0;
 
     sample_t process(sample_t input)
     {
@@ -311,11 +311,11 @@ public:
     }
 
     /** Feedback coefficient (g) for the allpass filter. */
-    sample_t feedback;
+    sample_t feedback = 0;
     /** Shared delay buffer storage for the filter. */
     fluid_reverb_delay_line<sample_t> delay;
     /** Last output sample produced by process(). */
-    sample_t last_output;
+    sample_t last_output = 0;
 };
 
 /**
@@ -390,13 +390,13 @@ public:
     }
 
     /** Feedback coefficient (roomsize-dependent). */
-    sample_t feedback;
+    sample_t feedback = 0;
     /** Internal low-pass filter storage. */
-    sample_t filterstore;
+    sample_t filterstore = 0;
     /** Damping coefficient (damp1) for the low-pass filter. */
-    sample_t damp1;
+    sample_t damp1 = 0;
     /** Complementary damping coefficient (damp2). */
-    sample_t damp2;
+    sample_t damp2 = 0;
     /** Shared delay buffer storage for the filter. */
     fluid_reverb_delay_line<sample_t> delay;
 };

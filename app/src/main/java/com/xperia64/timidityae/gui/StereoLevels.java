@@ -7,11 +7,17 @@ final class StereoLevels {
     void measure(float[] left, float[] right, int frames) {
         for (int ch = 0; ch < 2; ch++) {
             float[] pcm = ch == 0 ? left : right;
+            if (pcm == null || pcm.length == 0) {
+                rms[ch] = FLOOR;
+                peak[ch] = FLOOR;
+                continue;
+            }
             int n = Math.min(pcm.length, Math.max(1, frames));
             double sum = 0;
             float max = 0;
             for (int i = pcm.length - n; i < pcm.length; i++) {
                 float s = pcm[i];
+                if (!Float.isFinite(s)) s = 0f;
                 max = Math.max(max, Math.abs(s));
                 sum += s * s;
             }

@@ -93,16 +93,34 @@ int fluid_samplecache_load(SFData *sf,
 
         if(entry == NULL)
         {
-            ret = -1;
-            goto unlock_exit;
+            return -1;
+        }
+
+        if(entry->sample_count == 0 || entry->sample_data == NULL)
+        {
+            ret = entry->sample_count;
+            *sample_data = NULL;
+            *sample_data24 = NULL;
+            delete_samplecache_entry(entry);
+            return ret;
         }
 
         fluid_mutex_lock(samplecache_mutex);
-        samplecache_list = fluid_list_prepend(samplecache_list, entry);
+        {
+            fluid_samplecache_entry_t *existing = get_samplecache_entry(sf, sample_start, sample_end, sample_type, mtime);
+            if(existing != NULL)
+            {
+                delete_samplecache_entry(entry);
+                entry = existing;
+            }
+            else
+            {
+                samplecache_list = fluid_list_prepend(samplecache_list, entry);
+            }
+        }
     }
-        fluid_mutex_unlock(samplecache_mutex);
 
-    if(try_mlock && !entry->mlocked)
+    if(try_mlock && !entry->mlocked && entry->sample_data != NULL && entry->sample_count > 0)
     {
         /* Lock the memory to disable paging. It's okay if this fails. It
          * probably means that the user doesn't have the required permission. */
@@ -130,7 +148,7 @@ int fluid_samplecache_load(SFData *sf,
     *sample_data24 = entry->sample_data24;
     ret = entry->sample_count;
 
-unlock_exit:
+    fluid_mutex_unlock(samplecache_mutex);
     return ret;
 }
 

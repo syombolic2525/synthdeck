@@ -638,10 +638,19 @@ DECLARE_FLUID_RVOICE_FUNCTION(fluid_rvoice_mixer_set_polyphony)
     fluid_rvoice_mixer_t *handler = static_cast<fluid_rvoice_mixer_t *>(obj);
     int value = param[0].i;
 
-    if(handler->active_voices > value)
+    if(value <= 0 || handler->active_voices > value || handler->buffers.finished_voice_count > value)
     {
         return /*FLUID_FAILED*/;
     }
+#if ENABLE_MIXER_THREADS
+    for(int ti = 0; ti < handler->thread_count; ti++)
+    {
+        if(handler->threads[ti].finished_voice_count > value)
+        {
+            return /*FLUID_FAILED*/;
+        }
+    }
+#endif
 
     newptr = FLUID_REALLOC(handler->rvoices, value * sizeof(fluid_rvoice_t *));
 
@@ -655,6 +664,7 @@ DECLARE_FLUID_RVOICE_FUNCTION(fluid_rvoice_mixer_set_polyphony)
     if(fluid_mixer_buffers_update_polyphony(&handler->buffers, value)
             == FLUID_FAILED)
     {
+        if(value < handler->polyphony) handler->polyphony = value;
         return /*FLUID_FAILED*/;
     }
 
@@ -667,6 +677,7 @@ DECLARE_FLUID_RVOICE_FUNCTION(fluid_rvoice_mixer_set_polyphony)
             if(fluid_mixer_buffers_update_polyphony(&handler->threads[i], value)
                     == FLUID_FAILED)
             {
+                if(value < handler->polyphony) handler->polyphony = value;
                 return /*FLUID_FAILED*/;
             }
         }
@@ -960,6 +971,7 @@ void delete_fluid_rvoice_mixer(fluid_rvoice_mixer_t *mixer)
     }
 #endif
 
+    if(mixer->fx != NULL)
     for(i = 0; i < mixer->fx_units; i++)
     {
         if(mixer->fx[i].reverb)
@@ -1024,6 +1036,11 @@ void fluid_rvoice_mixer_set_ladspa(fluid_rvoice_mixer_t *mixer,
 #ifdef SIGNALSMITH_SUPPORT
 int fluid_rvoice_mixer_set_limiter(fluid_rvoice_mixer_t *mixer, fluid_real_t sample_rate, fluid_limiter_settings_t* settings)
 {
+    if(mixer->limiter)
+    {
+        delete_fluid_limiter(mixer->limiter);
+        mixer->limiter = NULL;
+    }
     mixer->limiter = new_fluid_limiter(sample_rate, settings);
 
     return mixer->limiter != NULL;
@@ -1049,6 +1066,10 @@ fluid_rvoice_mixer_set_reverb_full(const fluid_rvoice_mixer_t *mixer,
     fluid_mixer_fx_t *fx = mixer->fx;
     int nr_units = mixer->fx_units;
 
+    if(fx_group >= nr_units)
+    {
+        return;
+    }
     if(fx_group >= 0) /* apply parameters to this fx group only */
     {
         nr_units = fx_group + 1;
@@ -1090,6 +1111,10 @@ double
 fluid_rvoice_mixer_reverb_get_param(const fluid_rvoice_mixer_t *mixer,
                                     int fx_group, int param)
 {
+    if(fx_group < 0 || fx_group >= mixer->fx_units || param < 0 || param >= FLUID_REVERB_PARAM_LAST)
+    {
+        return 0.0;
+    }
     return mixer->fx[fx_group].reverb_param[param];
 }
 
@@ -1113,6 +1138,10 @@ fluid_rvoice_mixer_set_chorus_full(const fluid_rvoice_mixer_t *mixer,
     fluid_mixer_fx_t *fx = mixer->fx;
     int nr_units = mixer->fx_units;
 
+    if(fx_group >= nr_units)
+    {
+        return;
+    }
     if(fx_group >= 0) /* apply parameters to this group fx only */
     {
         nr_units = fx_group + 1;
@@ -1150,6 +1179,10 @@ double
 fluid_rvoice_mixer_chorus_get_param(const fluid_rvoice_mixer_t *mixer,
                                     int fx_group, int param)
 {
+    if(fx_group < 0 || fx_group >= mixer->fx_units || param < 0 || param >= FLUID_CHORUS_PARAM_LAST)
+    {
+        return 0.0;
+    }
     return mixer->fx[fx_group].chorus_param[param];
 }
 
@@ -1171,6 +1204,10 @@ DECLARE_FLUID_RVOICE_FUNCTION(fluid_rvoice_mixer_reverb_enable)
     int nr_units = mixer->fx_units;
 
     /* does on/off must be applied only to fx group at index fx_group ? */
+    if(fx_group >= nr_units)
+    {
+        return;
+    }
     if(fx_group >= 0)
     {
         mixer->fx[fx_group].reverb_on = on;
@@ -1215,6 +1252,10 @@ DECLARE_FLUID_RVOICE_FUNCTION(fluid_rvoice_mixer_chorus_enable)
     int nr_units = mixer->fx_units;
 
     /* does on/off must be applied only to fx group at index fx_group ? */
+    if(fx_group >= nr_units)
+    {
+        return;
+    }
     if(fx_group >= 0)
     {
         mixer->fx[fx_group].chorus_on = on;
@@ -1261,6 +1302,10 @@ DECLARE_FLUID_RVOICE_FUNCTION(fluid_rvoice_mixer_set_chorus_params)
     int nr_units = mixer->fx_units;
 
     /* does parameters must be applied only to fx group i ? */
+    if(i >= nr_units)
+    {
+        return;
+    }
     if(i >= 0)
     {
         nr_units = i + 1;
@@ -1289,6 +1334,10 @@ DECLARE_FLUID_RVOICE_FUNCTION(fluid_rvoice_mixer_set_reverb_params)
     int nr_units = mixer->fx_units;
 
     /* does parameters change should be applied only to fx group i ? */
+    if(i >= nr_units)
+    {
+        return;
+    }
     if(i >= 0)
     {
         nr_units = i + 1; /* parameters change must be applied to fx groups i */

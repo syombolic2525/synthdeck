@@ -9,6 +9,23 @@ import org.junit.Test;
 import java.io.ByteArrayOutputStream;
 
 public class MidiNoteTimelineTest {
+	@Test
+	public void mergesPedalAndNoteOffAcrossTracksByPort() {
+		byte[] note = {0, (byte) 0x90, 60, 100};
+		byte[] off = {(byte) 0x83, 96, (byte) 0x80, 60, 0};
+		byte[] pedal = {0, (byte) 0xb0, 64, 127, (byte) 0x87, 64, (byte) 0xb0, 64, 0};
+		byte[] otherPort = {0, (byte) 0xff, 33, 1, 1, 0, (byte) 0xb0, 64, 127,
+				(byte) 0x87, 64, (byte) 0xb0, 64, 0};
+		assertEquals(1000, MidiNoteTimeline.parse(buildSmf(480, pedal, note, off)).endMs[0]);
+		assertEquals(500, MidiNoteTimeline.parse(buildSmf(480, otherPort, note, off)).endMs[0]);
+	}
+
+	@Test
+	public void saturatedStartStillPrecedesEnd() {
+		byte[] note = {(byte) 0xff, (byte) 0xff, (byte) 0xff, 127, (byte) 0x90, 60, 100};
+		MidiNoteTimeline timeline = MidiNoteTimeline.parse(buildSmf(1, note));
+		org.junit.Assert.assertTrue(timeline.startMs[0] < timeline.endMs[0]);
+	}
 
 	private static byte[] buildSmf(int ppq, byte[]... tracks) {
 		ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -73,8 +90,22 @@ public class MidiNoteTimelineTest {
 	}
 
 	@Test
-	public void ignoresNonMidiBytes() {
+	public void ignoresNonMidiBytes() throws Exception {
 		assertNull(MidiNoteTimeline.parse("not a midi file at all".getBytes()));
+		assertNull(MidiNoteTimeline.parse((java.io.InputStream) null));
+		assertNull(MidiNoteTimeline.readParts((java.io.InputStream) null, false));
+	}
+
+	@Test
+	public void toleratesOversizedMetaAndSysexLengths() {
+		byte[] hugeMeta = new byte[]{
+				0x00, (byte) 0xFF, 0x01, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, 0x7F
+		};
+		assertNull(MidiNoteTimeline.parse(buildSmf(480, hugeMeta)));
+		byte[] hugeSysex = new byte[]{
+				0x00, (byte) 0xF0, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, 0x7F
+		};
+		assertNull(MidiNoteTimeline.parse(buildSmf(480, hugeSysex)));
 	}
 
 	@Test
@@ -97,5 +128,26 @@ public class MidiNoteTimelineTest {
 		assertEquals(1000, tl.endMs[0]);
 		assertEquals(0, tl.firstActiveAt(999));
 		assertEquals(1, tl.firstActiveAt(1000));
+	}
+
+	@Test
+	public void toleratesTruncatedChannelMessagesWithoutCrash() {
+		byte[] truncatedAfterProgram = new byte[]{
+				0x00, (byte) 0x90, 60, 100,
+				(byte) 0x83, 0x60, (byte) 0x80, 60, 0,
+				0x00, (byte) 0xC0 // missing program byte at end of track
+		};
+		MidiNoteTimeline tl = MidiNoteTimeline.parse(buildSmf(480, truncatedAfterProgram));
+		assertNotNull(tl);
+		assertEquals(1, tl.count);
+
+		byte[] truncatedPitchBend = new byte[]{
+				0x00, (byte) 0x90, 64, 100,
+				(byte) 0x83, 0x60, (byte) 0x80, 64, 0,
+				0x00, (byte) 0xE0, 0x00 // missing second pitch-bend byte
+		};
+		MidiNoteTimeline tl2 = MidiNoteTimeline.parse(buildSmf(480, truncatedPitchBend));
+		assertNotNull(tl2);
+		assertEquals(1, tl2.count);
 	}
 }

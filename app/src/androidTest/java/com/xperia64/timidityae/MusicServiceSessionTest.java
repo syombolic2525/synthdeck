@@ -163,9 +163,9 @@ public class MusicServiceSessionTest {
 			assertTrue("no synthesized output", JNIHandler.dataWritten);
 			await(() -> playbackNotification() != null, "no media notification on first play");
 			Notification card = playbackNotification();
-			android.media.session.MediaSession.Token sessionToken = card.extras.getParcelable(Notification.EXTRA_MEDIA_SESSION);
-			assertNotNull("first notification must identify the playing session", sessionToken);
-			MediaController system = new MediaController(ctx, sessionToken);
+			android.media.session.MediaSession.Token sessionHandle = card.extras.getParcelable(Notification.EXTRA_MEDIA_SESSION);
+			assertNotNull("first notification must identify the playing session", sessionHandle);
+			MediaController system = new MediaController(ctx, sessionHandle);
 			await(() -> {
 				PlaybackState state = system.getPlaybackState();
 				return state != null && state.getState() == PlaybackState.STATE_PLAYING
@@ -178,6 +178,22 @@ public class MusicServiceSessionTest {
 			assertEquals(required, actions & required);
 			InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
 					assertTrue(service.onGetSession(null).getPlayer().isCurrentMediaItemSeekable()));
+			android.media.AudioManager audio = ctx.getSystemService(android.media.AudioManager.class);
+			android.media.AudioManager.OnAudioFocusChangeListener interruption = change -> {};
+			try {
+				assertEquals(android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED,
+						audio.requestAudioFocus(interruption, android.media.AudioManager.STREAM_MUSIC,
+								android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT));
+				await(() -> JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED,
+						"temporary audio focus loss did not pause the track");
+				InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+						assertTrue("temporary pause detached the foreground service", service.foreground));
+			} finally {
+				audio.abandonAudioFocus(interruption);
+			}
+			await(() -> JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING,
+					"track did not resume when audio focus returned");
+			assertEquals(song.getPath(), JNIHandler.currentSongPath);
 			await(() -> JNIHandler.currTime >= 3, "transport did not advance");
 			system.getTransportControls().seekTo(9000);
 			await(() -> JNIHandler.getPlaybackTimeMs() >= 8500, "framework seek did not reach the engine");

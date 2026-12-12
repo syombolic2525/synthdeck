@@ -53,7 +53,8 @@
         android:paddingHorizontal="14dp"
         android:textColor="?attr/colorOnSurface"
         android:textColorHint="?attr/colorOnSurfaceVariant"
-        android:textSize="14sp" />
+        android:textSize="14sp" 
+        android:importantForAutofill="no" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/plistRecycler"

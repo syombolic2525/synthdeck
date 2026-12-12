@@ -42,14 +42,24 @@ public final class LiveMidiInput {
 	private final HandlerThread thread;
 	private final String deviceName;
 	private final MidiReceiver receiver;
+	private final MidiManager manager;
+	private final int deviceId;
+	private final java.util.concurrent.atomic.AtomicBoolean closedFlag;
 	private volatile MidiDevice device;
 	private volatile MidiOutputPort port;
+	private volatile SynthesisEngine openedEngine;
+	private volatile MidiManager.DeviceCallback deviceCallback;
 	private volatile boolean closed;
 
-	private LiveMidiInput(HandlerThread thread, String deviceName, MidiReceiver receiver) {
+	private LiveMidiInput(HandlerThread thread, String deviceName, MidiReceiver receiver,
+						  MidiManager manager, int deviceId,
+						  java.util.concurrent.atomic.AtomicBoolean closedFlag) {
 		this.thread = thread;
 		this.deviceName = deviceName;
 		this.receiver = receiver;
+		this.manager = manager;
+		this.deviceId = deviceId;
+		this.closedFlag = closedFlag;
 	}
 
 	public String deviceName() {
@@ -62,6 +72,7 @@ public final class LiveMidiInput {
 
 	public static List<MidiDeviceInfo> devices(Context context) {
 		List<MidiDeviceInfo> out = new ArrayList<>();
+		if (context == null) return out;
 		MidiManager manager = (MidiManager) context.getSystemService(Context.MIDI_SERVICE);
 		if (manager == null) return out;
 		try {
@@ -81,7 +92,9 @@ public final class LiveMidiInput {
 	/** In Android's MIDI API, a controller sending notes to our app exposes TYPE_OUTPUT. */
 	private static MidiDeviceInfo.PortInfo findSourcePort(MidiDeviceInfo info) {
 		if (info == null) return null;
-		for (MidiDeviceInfo.PortInfo p : info.getPorts()) {
+		MidiDeviceInfo.PortInfo[] ports = info.getPorts();
+		if (ports == null) return null;
+		for (MidiDeviceInfo.PortInfo p : ports) {
 			if (p.getType() == MidiDeviceInfo.PortInfo.TYPE_OUTPUT) {
 				return p;
 			}
@@ -90,6 +103,7 @@ public final class LiveMidiInput {
 	}
 
 	public static boolean canScanBluetooth(Context context) {
+		if (context == null) return false;
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
 		return context.checkSelfPermission("android.permission.BLUETOOTH_CONNECT")
 				== android.content.pm.PackageManager.PERMISSION_GRANTED;
@@ -124,8 +138,9 @@ public final class LiveMidiInput {
 	public static LiveMidiInput open(Context context, MidiDeviceInfo info, final Listener listener,
 									 final OpenCallback callback) {
 		closeCurrent();
-		if (info == null) return null;
-		MidiManager manager = (MidiManager) context.getSystemService(Context.MIDI_SERVICE);
+		if (context == null || info == null) return null;
+		final Context appCtx = context.getApplicationContext();
+		MidiManager manager = (MidiManager) appCtx.getSystemService(Context.MIDI_SERVICE);
 		if (manager == null) return null;
 		MidiDeviceInfo.PortInfo output = findSourcePort(info);
 		if (output == null) {
@@ -141,15 +156,35 @@ public final class LiveMidiInput {
 				if (listener != null) listener.onChannelMessage(status, data1, data2);
 			}
 		});
+		final java.util.concurrent.atomic.AtomicBoolean closedFlag =
+				new java.util.concurrent.atomic.AtomicBoolean(false);
 		final MidiReceiver receiver = new MidiReceiver() {
 			@Override
 			public void onSend(byte[] data, int offset, int count, long timestamp) {
+				if (closedFlag.get()) return;
 				parser.feed(data, offset, count);
 			}
 		};
-		final LiveMidiInput stream = new LiveMidiInput(thread, describe(info), receiver);
+		final LiveMidiInput stream = new LiveMidiInput(
+				thread, describe(info), receiver, manager, info.getId(), closedFlag);
 		current = stream;
 		Handler handler = new Handler(thread.getLooper());
+		MidiManager.DeviceCallback devCb = new MidiManager.DeviceCallback() {
+			@Override
+			public void onDeviceRemoved(MidiDeviceInfo removed) {
+				if (removed != null && removed.getId() == stream.deviceId) {
+					Log.i(TAG, "MIDI device removed: " + stream.deviceName);
+					stream.close();
+				}
+			}
+		};
+		stream.deviceCallback = devCb;
+		try {
+			manager.registerDeviceCallback(devCb, handler);
+		} catch (Throwable t) {
+			stream.deviceCallback = null;
+			Log.w(TAG, "registerDeviceCallback failed", t);
+		}
 		try {
 			manager.openDevice(info, new MidiManager.OnDeviceOpenedListener() {
 				@Override
@@ -181,6 +216,7 @@ public final class LiveMidiInput {
 						if (callback != null) callback.onOpened(stream, false);
 						return;
 					}
+					SynthesisEngine active = EngineManager.active(appCtx);
 					synchronized (stream) {
 						if (stream.closed) {
 							try { openedPort.close(); } catch (Exception ignored) {}
@@ -190,10 +226,10 @@ public final class LiveMidiInput {
 						openedPort.connect(receiver);
 						stream.device = opened;
 						stream.port = openedPort;
-					}
-					SynthesisEngine active = EngineManager.active(context);
-					if (active != null && active.supportsLiveMidi()) {
-						active.setLiveMidiActive(true);
+						if (active != null && active.supportsLiveMidi()) {
+							stream.openedEngine = active;
+							active.setLiveMidiActive(true);
+						}
 					}
 					Log.i(TAG, "listening on " + stream.deviceName);
 					if (callback != null) callback.onOpened(stream, true);
@@ -216,14 +252,26 @@ public final class LiveMidiInput {
 	public void close() {
 		MidiOutputPort p;
 		MidiDevice d;
+		SynthesisEngine eng;
+		MidiManager.DeviceCallback cb;
 		synchronized (this) {
 			if (closed) return;
 			closed = true;
+			closedFlag.set(true);
 			if (current == this) current = null;
 			p = port;
 			port = null;
 			d = device;
 			device = null;
+			eng = openedEngine;
+			openedEngine = null;
+			cb = deviceCallback;
+			deviceCallback = null;
+		}
+		if (cb != null && manager != null) {
+			try {
+				manager.unregisterDeviceCallback(cb);
+			} catch (Exception ignored) {}
 		}
 		try {
 			if (p != null) {
@@ -238,11 +286,15 @@ public final class LiveMidiInput {
 		} catch (Exception e) {
 			Log.w(TAG, "device close failed", e);
 		}
-		android.content.Context ctx = com.xperia64.timidityae.TimidityApplication.appContext();
-		if (ctx != null) {
-			SynthesisEngine active = EngineManager.active(ctx);
-			if (active != null && active.supportsLiveMidi()) {
-				active.setLiveMidiActive(false);
+		if (eng != null && eng.supportsLiveMidi()) {
+			eng.setLiveMidiActive(false);
+		} else {
+			android.content.Context ctx = com.xperia64.timidityae.TimidityApplication.appContext();
+			if (ctx != null) {
+				SynthesisEngine active = EngineManager.active(ctx);
+				if (active != null && active.supportsLiveMidi()) {
+					active.setLiveMidiActive(false);
+				}
 			}
 		}
 		thread.quitSafely();

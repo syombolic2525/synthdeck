@@ -31,4 +31,11 @@ public class TextDecoderTest {
 		TextDecoder.decodeAuto(ascii, 0, ascii.length);
 		assertEquals(before, TextDecoder.getLastEncoding());
 	}
+
+	@Test
+	public void guardsAgainstOffsetLengthOverflow() {
+		byte[] data = new byte[]{65, 66};
+		assertEquals("", TextDecoder.decode(data, Integer.MAX_VALUE, 10));
+		assertEquals("", TextDecoder.decodeAuto(data, Integer.MAX_VALUE, 10));
+	}
 }

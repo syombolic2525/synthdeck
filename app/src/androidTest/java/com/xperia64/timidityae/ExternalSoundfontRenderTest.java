@@ -50,6 +50,12 @@ public class ExternalSoundfontRenderTest {
             prefs.edit().putString(EngineManager.PREF_KEY, engine).apply();
             assertEquals(0, JNIHandler.init(cfg.getParent() + "/", cfg.getName(), 2, 2, 384000, 48000, true, false, true, 0, 70));
             assertEquals(engine, JNIHandler.isUsingFluidSynth() ? EngineManager.ID_FLUIDSYNTH : EngineManager.ID_TIMIDITY);
+            String previousSong = args.getString("fixturePreviousSong");
+            if (previousSong != null) {
+                File previous = new File(ctx.getExternalFilesDir(null), previousSong);
+                assertTrue(previous.canRead());
+                checkLiveOutput(previous);
+            }
             if ("live".equals(args.getString("fixtureOutput"))) {
                 checkLiveOutput(song);
                 return;
@@ -223,6 +229,7 @@ public class ExternalSoundfontRenderTest {
         boolean wasEnabled = AudioTap.isEnabled();
         AudioTap.setEnabled(false);
         AudioTap.setEnabled(true);
+        AudioTap.acquireConsumer();
         float[] pcm = new float[AudioTap.FFT_SIZE];
         float peak = 0;
         int audibleBlocks = 0;
@@ -248,6 +255,7 @@ public class ExternalSoundfontRenderTest {
         } finally {
             JNIHandler.stop();
             JNIHandler.waitForStop();
+            AudioTap.releaseConsumer();
             AudioTap.setEnabled(wasEnabled);
         }
     }

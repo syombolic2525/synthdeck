@@ -30,8 +30,8 @@
 				android:layout_height="match_parent"
 				android:layout_weight="1.30"
 				android:gravity="center_vertical"
-				android:paddingLeft="5dp"
 				android:paddingStart="5dp"
+				android:paddingEnd="5dp"
 				android:textAppearance="?android:attr/textAppearanceMedium"/>
 
 			<Button
@@ -39,14 +39,14 @@
 				android:layout_width="wrap_content"
 				android:layout_height="wrap_content"
 				android:minWidth="50dp"
-				android:text="-"/>
+				android:text="@string/symbol_minus"/>
 
 			<Button
 				android:id="@+id/speedUp"
 				android:layout_width="wrap_content"
 				android:layout_height="wrap_content"
 				android:minWidth="50dp"
-				android:text="+"/>
+				android:text="@string/symbol_plus"/>
 		</LinearLayout>
 
 		<SeekBar
@@ -72,8 +72,8 @@
 				android:layout_height="match_parent"
 				android:layout_weight="1.30"
 				android:gravity="center_vertical"
-				android:paddingLeft="5dp"
 				android:paddingStart="5dp"
+				android:paddingEnd="5dp"
 				android:textAppearance="?android:attr/textAppearanceMedium"/>
 
 			<Button
@@ -81,14 +81,14 @@
 				android:layout_width="wrap_content"
 				android:layout_height="wrap_content"
 				android:minWidth="50dp"
-				android:text="-"/>
+				android:text="@string/symbol_minus"/>
 
 			<Button
 				android:id="@+id/keyUp"
 				android:layout_width="wrap_content"
 				android:layout_height="wrap_content"
 				android:minWidth="50dp"
-				android:text="+"/>
+				android:text="@string/symbol_plus"/>
 		</LinearLayout>
 
 		<SeekBar
@@ -114,8 +114,8 @@
 				android:layout_height="match_parent"
 				android:layout_weight="1.30"
 				android:gravity="center_vertical"
-				android:paddingLeft="5dp"
 				android:paddingStart="5dp"
+				android:paddingEnd="5dp"
 				android:textAppearance="?android:attr/textAppearanceMedium"/>
 
 			<Button
@@ -123,14 +123,14 @@
 				android:layout_width="wrap_content"
 				android:layout_height="wrap_content"
 				android:minWidth="50dp"
-				android:text="-"/>
+				android:text="@string/symbol_minus"/>
 
 			<Button
 				android:id="@+id/vplus"
 				android:layout_width="wrap_content"
 				android:layout_height="wrap_content"
 				android:minWidth="50dp"
-				android:text="+"/>
+				android:text="@string/symbol_plus"/>
 		</LinearLayout>
 
 		<TextView

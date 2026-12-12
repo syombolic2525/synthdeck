@@ -549,7 +549,6 @@ static void update_rev_time_damping(fluid_late *late,
         fluid_real_t beta = (1 - alpha)  / (1 + alpha);
         late->b1 = 1 / (1 - beta);
         late->b2 = beta * late->b1;
-        late->tone_buffer = 0.0f;
     }
 
     /* updates damping  coefficients of all lines (gi , ai) from dc_rev_time, alpha */
@@ -565,6 +564,7 @@ static void update_rev_time_damping(fluid_late *late,
 
         /* iir low pass filter feedback gain */
         ai = (20.f / 80.f) * FLUID_LOGF(gi) * (1.f - 1.f / alpha2);
+        fluid_clip(ai, 0.0f, 0.9999f);
 
         /* b0 = gi * (1 - ai),  a1 = ai */
         late->mod_delay_lines[i].dl.damping.set_coeffs(gi * (1.f - ai), ai);
@@ -841,11 +841,15 @@ fluid_fdn_revmodel_init(fluid_revmodel_fdn_t *rev)
 {
     int i;
 
-    /* clears all the delay lines */
+    /* clears all the delay lines and filter states */
     for(i = 0; i < NBR_DELAYS; i ++)
     {
-        clear_delay_line(&rev->late.mod_delay_lines[i].dl);
+        mod_delay_line *mdl = &rev->late.mod_delay_lines[i];
+        clear_delay_line(&mdl->dl);
+        mdl->dl.damping.buffer = 0.0f;
+        mdl->buffer = 0.0f;
     }
+    rev->late.tone_buffer = 0.0f;
 }
 
 
@@ -899,7 +903,7 @@ fluid_revmodel_fdn::fluid_revmodel_fdn(fluid_real_t sample_rate_max,
 {
     if(sample_rate <= 0)
     {
-        return;
+        throw std::invalid_argument("Sample rate must be positive");
     }
 
     /*--------------------------------------------------------------------------
@@ -917,7 +921,7 @@ fluid_revmodel_fdn::fluid_revmodel_fdn(fluid_real_t sample_rate_max,
     */
     if(create_mod_delay_lines(&late, sample_rate_max) == FLUID_FAILED)
     {
-        return;
+        throw std::runtime_error("Failed to create FDN modulated delay lines");
     }
 
     /*--------------------------------------------------------------------------
@@ -972,6 +976,7 @@ fluid_fdn_revmodel_set(fluid_revmodel_fdn_t *rev, int set, fluid_real_t roomsize
     /*-----------------------------------*/
     if(set & FLUID_REVMODEL_SET_WIDTH)
     {
+        fluid_clip(width, 0.0f, 100.0f);
         rev->width = width;
     }
 
@@ -1022,6 +1027,11 @@ fluid_fdn_revmodel_samplerate_change(fluid_revmodel_fdn_t *rev, fluid_real_t sam
     int status = FLUID_OK;
 
     fluid_return_val_if_fail(rev != NULL, FLUID_FAILED);
+
+    if(!std::isfinite(sample_rate) || sample_rate <= 0.0f)
+    {
+        return FLUID_FAILED;
+    }
 
     if(sample_rate > rev->late.sample_rate_max)
     {

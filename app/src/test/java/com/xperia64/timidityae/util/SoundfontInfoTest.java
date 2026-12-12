@@ -56,6 +56,22 @@ public class SoundfontInfoTest {
 		assertEquals(SoundfontInfo.UNKNOWN, SoundfontInfo.countCfgFonts(bytes, bytes.length));
 	}
 
+	@Test
+	public void handlesNullStreamAndShortListChunk() {
+		assertEquals(SoundfontInfo.UNKNOWN, SoundfontInfo.countSf2Presets((java.io.InputStream) null));
+		assertEquals(0, SoundfontInfo.listSf2Presets((java.io.InputStream) null).size());
+		ByteArrayOutputStream malformed = new ByteArrayOutputStream();
+		ascii(malformed, "RIFF");
+		le32(malformed, 16);
+		ascii(malformed, "sfbk");
+		ascii(malformed, "LIST");
+		le32(malformed, 2); // < 4 bytes: must not underflow size - 4
+		ascii(malformed, "INFO");
+		byte[] bytes = malformed.toByteArray();
+		assertEquals(SoundfontInfo.UNKNOWN, SoundfontInfo.countSf2Presets(new ByteArrayInputStream(bytes)));
+		assertEquals(0, SoundfontInfo.listSf2Presets(new ByteArrayInputStream(bytes)).size());
+	}
+
 	/** RIFF/sfbk/LIST pdta/phdr with {@code records} 38-byte PHDR entries. */
 	private static byte[] sf2(int records) {
 		ByteArrayOutputStream phdr = new ByteArrayOutputStream();

@@ -1835,7 +1835,7 @@ fluid_long_long_t fluid_file_tell(FILE* f)
     }
     return pos;
 #else
-    return ftell(f);
+    return (fluid_long_long_t)ftello(f);
 #endif
 }
 
@@ -1882,7 +1882,7 @@ int fluid_file_seek(FILE *fd, fluid_long_long_t ofs, int whence)
 #ifdef _WIN32
 #define FLUID_FSEEK(_f,_n,_set)      _fseeki64(_f,_n,_set)
 #else
-#define FLUID_FSEEK(_f,_n,_set)      fseek(_f,_n,_set)
+#define FLUID_FSEEK(_f,_n,_set)      fseeko(_f,(off_t)(_n),_set)
 #endif
 
     if(FLUID_FSEEK((FILE *)fd, ofs, whence) != 0)
@@ -1936,7 +1936,10 @@ static int fluid_strallocv_internal(char ***current, int *count, int add)
     if (new == NULL)
     {
         if (*current != NULL)
+        {
             fluid_strfreev_internal(*current);
+            *current = NULL;
+        }
         return FALSE;
     }
 
@@ -2015,10 +2018,13 @@ int fluid_shell_parse_argv_internal(const char *line, int *argcp, char ***argvp)
                 buffer[length] = 0;
                 token = FLUID_STRDUP(buffer);
 
-                if (token == NULL || (*argcp >= max && !fluid_strallocv_internal(argvp, &max, 10)))
+                if (token == NULL || (*argcp + 1 >= max && !fluid_strallocv_internal(argvp, &max, 10)))
                 {
                     FLUID_FREE(token);
                     FLUID_FREE(buffer);
+                    fluid_strfreev_internal(*argvp);
+                    *argvp = NULL;
+                    *argcp = 0;
                     return FALSE;
                 }
 

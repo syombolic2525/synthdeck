@@ -104,6 +104,7 @@ public class SoxEffectsDialog {
 
 	public void create(final Activity c, final LayoutInflater f, final Runnable onDismissed) {
 
+		if (c == null || c.isFinishing() || c.isDestroyed()) return;
 		context = c;
 		AlertDialog.Builder b = new AlertDialog.Builder(context);
 		final ScrollView mLayout = (ScrollView) f.inflate(R.layout.sox_options, null);
@@ -149,7 +150,7 @@ public class SoxEffectsDialog {
 				if (actionId == EditorInfo.IME_ACTION_DONE) {
 					mLayout.requestFocus();
 					InputMethodManager imm = (InputMethodManager)context.getSystemService(Context.INPUT_METHOD_SERVICE);
-					imm.hideSoftInputFromWindow(mLayout.getWindowToken(), 0);
+					if (imm != null) imm.hideSoftInputFromWindow(mLayout.getWindowToken(), 0);
 				}
 				return false;
 			}
@@ -181,7 +182,7 @@ public class SoxEffectsDialog {
 				if(fromUser && !speedFromSetter)
 				{
 					speedFromSetter = true;
-					speedVal.setText(String.format(Locale.US, "%.4f",speedVals[progress]));
+					speedVal.setText(String.format(Locale.US, "%.4f", speedVals[Math.max(0, Math.min(speedVals.length - 1, progress))]));
 					refreshCommandTxt();
 				}else{
 					speedFromSetter = false;
@@ -216,6 +217,7 @@ public class SoxEffectsDialog {
 						} catch (NumberFormatException ignored) {
 							return;
 						}
+						if (!Double.isFinite(d) || d <= 0) return;
 						speedFromSetter = true;
 						speedSeek.setProgress(nearestIndex(speedVals, d));
 						speedFromSetter = false;
@@ -253,7 +255,7 @@ public class SoxEffectsDialog {
 				if(fromUser && !tempoFromSetter)
 				{
 					tempoFromSetter = true;
-					tempoVal.setText(String.format(Locale.US, "%.4f",tempoVals[progress]));
+					tempoVal.setText(String.format(Locale.US, "%.4f", tempoVals[Math.max(0, Math.min(tempoVals.length - 1, progress))]));
 					refreshCommandTxt();
 				}else{
 					tempoFromSetter = false;
@@ -289,6 +291,7 @@ public class SoxEffectsDialog {
 						{
 							return;
 						}
+						if (!Double.isFinite(d) || d <= 0) return;
 						tempoFromSetter = true;
 						tempoSeek.setProgress(nearestIndex(tempoVals, d));
 						tempoFromSetter = false;
@@ -323,7 +326,7 @@ public class SoxEffectsDialog {
 				if(fromUser && !pitchFromSetter)
 				{
 					pitchFromSetter = true;
-					pitchVal.setText(Integer.toString(pitchVals[progress]));
+					pitchVal.setText(context.getString(R.string.number_format, pitchVals[Math.max(0, Math.min(pitchVals.length - 1, progress))]));
 					refreshCommandTxt();
 				}else{
 					pitchFromSetter = false;
@@ -341,7 +344,7 @@ public class SoxEffectsDialog {
 
 		pitchVal.setOnEditorActionListener(focusClearer);
 
-		pitchVal.setText(Integer.toString(SettingsStorage.soxPitchVal));
+		pitchVal.setText(context.getString(R.string.number_format, SettingsStorage.soxPitchVal));
 
 		pitchVal.addTextChangedListener(new TextWatcher() {
 			@Override
@@ -484,7 +487,8 @@ public class SoxEffectsDialog {
 		if(speedChk.isChecked())
 		{
 			try{
-				double d = Double.parseDouble(speedVal.getText().toString());
+				double d = Double.parseDouble(speedVal.getText().toString().trim());
+				if (!Double.isFinite(d) || d <= 0) throw new NumberFormatException();
 				SettingsStorage.soxSpeedVal = d;
 				if(d > 0 && (d < 0.9999 || d > 1.0001)) // Floats are cool
 				{
@@ -497,7 +501,8 @@ public class SoxEffectsDialog {
 		if(tempoChk.isChecked())
 		{
 			try{
-				double d = Double.parseDouble(tempoVal.getText().toString());
+				double d = Double.parseDouble(tempoVal.getText().toString().trim());
+				if (!Double.isFinite(d) || d <= 0) throw new NumberFormatException();
 				SettingsStorage.soxTempoVal = d;
 				if(d > 0 && (d < 0.9999 || d > 1.0001)) // Floats are cool
 				{
@@ -524,11 +529,13 @@ public class SoxEffectsDialog {
 		{
 			double delayL = 0;
 			try{
-				delayL = Double.parseDouble(delayValL.getText().toString());
+				delayL = Double.parseDouble(delayValL.getText().toString().trim());
+				if (!Double.isFinite(delayL) || delayL < 0) delayL = 0;
 			}catch(NumberFormatException ignored){}
 			double delayR = 0;
 			try{
-				delayR = Double.parseDouble(delayValR.getText().toString());
+				delayR = Double.parseDouble(delayValR.getText().toString().trim());
+				if (!Double.isFinite(delayR) || delayR < 0) delayR = 0;
 			}catch(NumberFormatException ignored){}
 
 			SettingsStorage.soxDelayL  = delayL;

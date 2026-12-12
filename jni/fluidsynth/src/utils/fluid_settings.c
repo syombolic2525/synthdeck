@@ -982,11 +982,6 @@ fluid_settings_setstr(fluid_settings_t *settings, const char *name, const char *
 
     setting = &node->str;
 
-    if(setting->value)
-    {
-        FLUID_FREE(setting->value);
-    }
-
     if(str)
     {
         new_value = FLUID_STRDUP(str);
@@ -998,10 +993,16 @@ fluid_settings_setstr(fluid_settings_t *settings, const char *name, const char *
         }
     }
 
+    if(setting->value)
+    {
+        FLUID_FREE(setting->value);
+    }
+
     setting->value = new_value;
 
     callback = setting->update;
     data = setting->data;
+    char *cb_value = (callback && new_value) ? FLUID_STRDUP(new_value) : NULL;
 
     /* Release the mutex before calling the update callback, to avoid
      * possible deadlocks with FluidSynths API lock */
@@ -1009,8 +1010,9 @@ fluid_settings_setstr(fluid_settings_t *settings, const char *name, const char *
 
     if(callback)
     {
-        (*callback)(data, name, new_value);
+        (*callback)(data, name, cb_value);
     }
+    FLUID_FREE(cb_value);
 
     return FLUID_OK;
 
@@ -1112,6 +1114,7 @@ fluid_settings_dupstr(fluid_settings_t *settings, const char *name, char **str)
         if(node->type == FLUID_STR_TYPE)
         {
             fluid_str_setting_t *setting = &node->str;
+            *str = NULL;
 
             if(setting->value)
             {
@@ -1141,7 +1144,7 @@ fluid_settings_dupstr(fluid_settings_t *settings, const char *name, char **str)
                     FLUID_LOG(FLUID_PANIC, "Out of memory");
                 }
 
-                if(!setting->value || *str)
+                if(*str)
                 {
                     retval = FLUID_OK;    /* Don't set to FLUID_OK if out of memory */
                 }
@@ -1277,9 +1280,12 @@ fluid_settings_add_option(fluid_settings_t *settings, const char *name, const ch
     {
         fluid_str_setting_t *setting = &node->str;
         char *copy = FLUID_STRDUP(s);
-        setting->options = fluid_list_append(setting->options, copy);
-        setting->hints |= FLUID_HINT_OPTIONLIST;
-        retval = FLUID_OK;
+        if (copy != NULL)
+        {
+            setting->options = fluid_list_append(setting->options, copy);
+            setting->hints |= FLUID_HINT_OPTIONLIST;
+            retval = FLUID_OK;
+        }
     }
 
     fluid_rec_mutex_unlock(settings->mutex);
@@ -1323,6 +1329,7 @@ fluid_settings_remove_option(fluid_settings_t *settings, const char *name, const
             {
                 FLUID_FREE(option);
                 setting->options = fluid_list_remove_link(setting->options, list);
+                delete1_fluid_list(list);
                 retval = FLUID_OK;
                 break;
             }
@@ -1367,7 +1374,7 @@ fluid_settings_setnum(fluid_settings_t *settings, const char *name, double val)
 
     setting = &node->num;
 
-    if(val < setting->min || val > setting->max)
+    if(!(val >= setting->min && val <= setting->max))
     {
         FLUID_LOG(FLUID_ERR, "requested set value for '%s' out of range", name);
         goto error_recovery;

@@ -50,6 +50,8 @@ public final class GusToneMap {
 	private static final int LEGACY_STRIDE = 4;
 	/** Width of the full 8-int native entry tuple with sfontId, amp, pan, sfKey. */
 	public static final int ENTRY_STRIDE = 8;
+	/** Maximum config file size read into memory (4 MB). */
+	static final int MAX_CFG_BYTES = 4 * 1024 * 1024;
 
 	/** Parsed {@code %font} directive entry. */
 	public static final class Mapping {
@@ -151,19 +153,27 @@ public final class GusToneMap {
 	}
 
 	private static int[] flattenWithSfont(List<Mapping> entries, Map<String, Integer> sfontIds) {
-		int[] out = new int[entries.size() * ENTRY_STRIDE];
+		boolean filterUnresolved = (sfontIds != null && !sfontIds.isEmpty());
+		int[] tmp = new int[entries.size() * ENTRY_STRIDE];
+		int count = 0;
 		for (int i = 0; i < entries.size(); i++) {
 			Mapping m = entries.get(i);
-			int off = i * ENTRY_STRIDE;
-			out[off] = m.bank;
-			out[off + 1] = m.element;
-			out[off + 2] = m.sfBank;
-			out[off + 3] = m.sfPreset;
-			out[off + 4] = resolveSfontId(m.sfFile, sfontIds);
-			out[off + 5] = m.amp;
-			out[off + 6] = m.pan;
-			out[off + 7] = m.sfKey;
+			int sfId = resolveSfontId(m.sfFile, sfontIds);
+			if (filterUnresolved && sfId < 0) continue;
+			int off = count * ENTRY_STRIDE;
+			tmp[off] = m.bank;
+			tmp[off + 1] = m.element;
+			tmp[off + 2] = m.sfBank;
+			tmp[off + 3] = m.sfPreset;
+			tmp[off + 4] = sfId;
+			tmp[off + 5] = m.amp;
+			tmp[off + 6] = m.pan;
+			tmp[off + 7] = m.sfKey;
+			count++;
 		}
+		if (count == entries.size()) return tmp;
+		int[] out = new int[count * ENTRY_STRIDE];
+		System.arraycopy(tmp, 0, out, 0, out.length);
 		return out;
 	}
 
@@ -234,7 +244,7 @@ public final class GusToneMap {
 				String[] extTok = tokenize(stripComment(extBody));
 				if (extTok.length > 1 && isNumber(extTok[1])) {
 					if ("copydrumset".equals(extTok[0])) {
-						int src = Integer.parseInt(extTok[1]);
+						int src = Integer.parseInt(extTok[1]) - state.progbase;
 						if (src >= 0 && src <= 127) {
 							copySectionEntries(drums, src, drumSection ? drums : melodic, bank);
 						}
@@ -544,7 +554,7 @@ public final class GusToneMap {
 	}
 
 	static boolean isNumber(String s) {
-		if (s == null || s.isEmpty()) return false;
+		if (s == null || s.isEmpty() || s.length() > 9) return false;
 		for (int i = 0; i < s.length(); i++) {
 			if (!Character.isDigit(s.charAt(i))) return false;
 		}
@@ -553,6 +563,7 @@ public final class GusToneMap {
 
 	/** Splits a config line on whitespace, honouring double and single quotes opened at token start. */
 	static String[] tokenize(String line) {
+		if (line == null) return new String[0];
 		List<String> out = new ArrayList<>();
 		StringBuilder cur = new StringBuilder();
 		char quote = 0;
@@ -579,11 +590,23 @@ public final class GusToneMap {
 	static String readCfgText(File f) {
 		InputStream in = null;
 		try {
+			if (f != null && f.length() > MAX_CFG_BYTES) {
+				Log.w(TAG, "config file exceeds " + MAX_CFG_BYTES + " bytes, skipping: " + f);
+				return null;
+			}
 			in = new FileInputStream(f);
 			ByteArrayOutputStream bos = new ByteArrayOutputStream();
 			byte[] buf = new byte[8192];
 			int n;
-			while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+			int total = 0;
+			while ((n = in.read(buf)) > 0) {
+				total += n;
+				if (total > MAX_CFG_BYTES) {
+					Log.w(TAG, "config stream exceeds " + MAX_CFG_BYTES + " bytes, skipping: " + f);
+					return null;
+				}
+				bos.write(buf, 0, n);
+			}
 			String text = com.xperia64.timidityae.util.TextDecoder.decodeAuto(bos.toByteArray(), 0, bos.size());
 			return com.xperia64.timidityae.util.TextDecoder.stripBom(text);
 		} catch (Exception e) {

@@ -171,6 +171,17 @@ fluid_iir_filter_apply_samples(fluid_iir_filter_t *iir_filter, fluid_real_t *FLU
     // Due to the linear smoothing, last_q may not exactly become zero.
     if (iir_filter->type == FLUID_IIR_DISABLED || iir_filter->last_q < Q_MIN)
     {
+        if (AMPLIFY)
+        {
+            fluid_real_t dsp_amp = iir_filter->amp;
+            fluid_real_t dsp_amp_incr = iir_filter->amp_incr;
+            for (unsigned int dsp_i = 0; dsp_i < count; dsp_i++)
+            {
+                dsp_buf[dsp_i] *= dsp_amp;
+                dsp_amp += dsp_amp_incr;
+            }
+            iir_filter->amp = dsp_amp;
+        }
         return;
     }
     else
@@ -271,12 +282,12 @@ fluid_iir_filter_apply_samples(fluid_iir_filter_t *iir_filter, fluid_real_t *FLU
         iir_filter->b02= dsp_b02;
         iir_filter->b1 = dsp_b1;
 
-        /* Check for denormal number (too close to zero). */
-        if (FLUID_FABS(dsp_hist1) < 1e-20f)
+        /* Check for denormal number (too close to zero) or non-finite values. */
+        if (!std::isfinite(dsp_hist1) || FLUID_FABS(dsp_hist1) < 1e-20f)
         {
             dsp_hist1 = 0.0f;
         }
-        if (FLUID_FABS(dsp_hist2) < 1e-20f)
+        if (!std::isfinite(dsp_hist2) || FLUID_FABS(dsp_hist2) < 1e-20f)
         {
             dsp_hist2 = 0.0f;
         }

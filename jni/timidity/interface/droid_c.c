@@ -234,7 +234,15 @@ void droid_queue_ext_drum_override(int ch, int count, const int *keys, const int
 	for (int i = 0; i < count; i++) {
 		tmp.drum_keys[i] = keys[i];
 		tmp.drum_kinds[i] = kinds[i];
-		tmp.drum_paths[i] = paths[i] ? strdup(paths[i]) : NULL;
+		if (paths[i] != NULL) {
+			tmp.drum_paths[i] = strdup(paths[i]);
+			if (tmp.drum_paths[i] == NULL) {
+				free_pending_ext_locked(&tmp);
+				return;
+			}
+		} else {
+			tmp.drum_paths[i] = NULL;
+		}
 		tmp.drum_sf_banks[i] = sf_banks ? sf_banks[i] : 128;
 		tmp.drum_sf_presets[i] = sf_presets ? sf_presets[i] : 0;
 		tmp.drum_sf_keys[i] = sf_keys ? sf_keys[i] : keys[i];
@@ -283,7 +291,7 @@ void droid_apply_pending_overrides(void)
 		return;
 	int p_valid[MAX_CHANNELS], p_ch[MAX_CHANNELS], p_val[MAX_CHANNELS];
 	int v_valid[MAX_CHANNELS], v_ch[MAX_CHANNELS], v_val[MAX_CHANNELS];
-	droid_pending_ext_t ext_copy[MAX_CHANNELS];
+	static droid_pending_ext_t ext_copy[MAX_CHANNELS];
 	pthread_mutex_lock(&droid_override_lock);
 	memcpy(p_valid, droid_pending_prog_valid, sizeof(p_valid));
 	memcpy(p_ch, droid_pending_prog_ch, sizeof(p_ch));
@@ -351,16 +359,16 @@ static void ctl_close(void)
 }
 static void ctl_total_time(long tt)
 {
-	int mins, secs;
+	int mins, secs, sr = (play_mode != NULL && play_mode->rate > 0) ? play_mode->rate : 44100;
 	if (ctl.trace_playing)
 	{
-		secs=(int)(tt/play_mode->rate);
+		secs=(int)(tt/sr);
 		mins=secs/60;
 		secs-=mins*60;
 		cmsg(CMSG_INFO, VERB_NORMAL,
 				"Total playing time: %3d min %02d s", mins, secs);
 	}
-	setMaxTime((int)(tt/play_mode->rate));
+	setMaxTime((int)(tt/sr));
 }
 
 static void ctl_file_name(char *name)
@@ -381,7 +389,7 @@ static void ctl_lyric(int lyricid)
 	char *lyric;
 
 	lyric = event2string(lyricid);
-	if(lyric != NULL)
+	if(lyric != NULL && lyric[0] != '\0')
 	{
 		if(lyric[0] == ME_KARAOKE_LYRIC)
 		{
@@ -458,10 +466,10 @@ static void ctl_volume(int ch, int vol)
 {
 	setVol(ch, vol);
 }
+static int lasttempo = CTL_STATUS_UPDATE;
+static int lastratio = CTL_STATUS_UPDATE;
 static void ctl_tempo(int t, int tr)
 {
-	static int lasttempo = CTL_STATUS_UPDATE;
-	static int lastratio = CTL_STATUS_UPDATE;
 
 	if (t == CTL_STATUS_UPDATE)
 		t = lasttempo;
@@ -552,12 +560,13 @@ int play_list(int number_of_files, char *list_of_files[])
 {
 	lyric_col=2;
 	memset(&lyric_buf, 0, 300);
-	droid_queue_clear();
+	lasttempo = CTL_STATUS_UPDATE;
+	lastratio = CTL_STATUS_UPDATE;
 	droid_clear_pending_overrides();
 	return ctl_pass_playing_list(number_of_files, list_of_files);
 }
 static int ctl_pass_playing_list(int number_of_files, char *list_of_files[]) {
-	if(number_of_files)
+	if(number_of_files > 0 && list_of_files != NULL && list_of_files[0] != NULL)
 		return play_midi_file(list_of_files[0]);
 	return 0;
 
@@ -583,16 +592,18 @@ static int cmsg(int type, int verbosity_level, char *fmt, ...)
 /* Mixer/monitoring helpers used by the JNI bridge. They live here because
  * this file already pulls in playmidi.h, which owns the channel bitmask and
  * the live voice table. */
+static pthread_mutex_t droid_voice_lock = PTHREAD_MUTEX_INITIALIZER;
 void droid_set_channel_mute(int ch, int mute)
 {
 	if (ch < 0 || ch >= MAX_CHANNELS)
 		return;
+	pthread_mutex_lock(&droid_voice_lock);
 	if (mute)
 		SET_CHANNELMASK(channel_mute, ch);
 	else
 		UNSET_CHANNELMASK(channel_mute, ch);
+	pthread_mutex_unlock(&droid_voice_lock);
 }
-static pthread_mutex_t droid_voice_lock = PTHREAD_MUTEX_INITIALIZER;
 void droid_lock_voice_table(void)
 {
 	pthread_mutex_lock(&droid_voice_lock);
@@ -603,7 +614,9 @@ void droid_unlock_voice_table(void)
 }
 void droid_clear_channel_mutes(void)
 {
+	pthread_mutex_lock(&droid_voice_lock);
 	CLEAR_CHANNELMASK(channel_mute);
+	pthread_mutex_unlock(&droid_voice_lock);
 }
 int droid_channel_voice_count(int ch)
 {

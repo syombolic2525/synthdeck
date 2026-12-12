@@ -23,12 +23,7 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">@bool/window_light_bars</item>
-        <item name="android:windowLightNavigationBar">@bool/window_light_bars</item>
     </style>
-
-    <!-- Legacy aliases used by the manifest and older call sites. -->
-    <style name="AppBaseTheme" parent="Theme.TimidityAE" />
-    <style name="AppTheme" parent="AppBaseTheme" />
 
     <!-- Settings uses the same NoActionBar Material 3 theme with its own MaterialToolbar. -->
     <style name="AppTheme.SettingsTheme" parent="Theme.TimidityAE">

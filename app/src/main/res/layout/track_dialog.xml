@@ -52,6 +52,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:labelFor="@+id/txtVol"
                 android:text="@string/trk_vol"
                 android:textAppearance="?attr/textAppearanceTitleSmall" />
 
@@ -84,7 +85,8 @@
                 android:gravity="center"
                 android:inputType="number"
                 android:maxLines="1"
-                android:text="127" />
+                android:text="@string/midi_default_volume" 
+                android:importantForAutofill="no" />
         </LinearLayout>
     </LinearLayout>
 

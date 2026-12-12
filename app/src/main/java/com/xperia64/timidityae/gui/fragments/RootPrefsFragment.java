@@ -45,6 +45,7 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
+		if (!(getActivity() instanceof SettingsActivity)) return;
 		s = (SettingsActivity) getActivity();
 		// Load the preferences from an XML resource
 		addPreferencesFromResource(R.xml.settings_root);
@@ -72,6 +73,7 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 		disp.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 			@Override
 			public boolean onPreferenceClick(Preference preference) {
+				if (s == null || s.mFragmentManager == null || s.mFragmentManager.isStateSaved()) return true;
 				FragmentTransaction mFragmentTransaction = s.mFragmentManager.beginTransaction();
 				mFragmentTransaction.replace(R.id.settings_container, new DisplayPrefsFragment());
 				mFragmentTransaction.addToBackStack(SettingsActivity.ROOT_PREFS).commit();
@@ -82,6 +84,7 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 		tplus.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 			@Override
 			public boolean onPreferenceClick(Preference preference) {
+				if (s == null || s.mFragmentManager == null || s.mFragmentManager.isStateSaved()) return true;
 				FragmentTransaction mFragmentTransaction = s.mFragmentManager.beginTransaction();
 				mFragmentTransaction.replace(R.id.settings_container, new TimidityPrefsFragment());
 				mFragmentTransaction.addToBackStack(SettingsActivity.ROOT_PREFS).commit();
@@ -157,7 +160,7 @@ public class RootPrefsFragment extends PreferenceFragmentCompat {
 		if (s.tmpSounds == null)
 			s.tmpSounds = new ArrayList<>();
 
-		if (s.loadDispSettings) {
+		if (s.loadDispSettings && s.mFragmentManager != null && !s.mFragmentManager.isStateSaved()) {
 			s.loadDispSettings = false;
 			FragmentTransaction mFragmentTransaction = s.mFragmentManager.beginTransaction();
 			mFragmentTransaction.replace(R.id.settings_container, new DisplayPrefsFragment());

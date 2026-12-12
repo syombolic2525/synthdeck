@@ -37,8 +37,8 @@ public final class MidiEventParser {
 	}
 
 	public void feed(byte[] data, int offset, int count) {
-		if (data == null || count <= 0) return;
-		int end = Math.min(data.length, offset + count);
+		if (data == null || count <= 0 || offset < 0 || offset >= data.length) return;
+		int end = offset + Math.min(count, data.length - offset);
 		for (int i = offset; i < end; i++) {
 			feedByte(data[i] & 0xFF);
 		}

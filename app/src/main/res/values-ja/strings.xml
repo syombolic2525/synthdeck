@@ -19,13 +19,7 @@
 
 	<string name="soundfont">サウンドフォントを選択</string>
 	<string name="soundfont2">サウンドフォントを管理</string>
-	<string name="dynex_alert1">WAV に変換</string>
-	<string name="dynex_alert1_msg">MIDI/MOD ファイルを WAV に書き出します。\n設定で「ネイティブ MIDI」をオフにしてください。\n注意: WAV ファイルは大きくなります。</string>
-	<string name="warning">警告</string>
-	<string name="dynex_alert2_msg">WAV ファイルを上書きしますか？</string>
-	<string name="cancel">キャンセル</string>
 
-	<string name="sett_file">ファイルブラウザ</string>
 	<string name="sett_shf">隠しファイルを表示</string>
 	<string name="sett_shf_sum">「.」で始まるファイルとフォルダを表示します</string>
 	<string name="sett_shv">動画ファイルを表示</string>
@@ -47,13 +41,11 @@
 	<string name="sett_theme">テーマ</string>
 	<string name="sett_theme_sum">アプリのテーマ</string>
 	<string name="sett_default_view">既定の再生画面</string>
-	<string name="sett_default_view_sum">プレーヤーで最初に開く画面</string>
 	<string name="sett_dyn">壁紙の色を使う</string>
 	<string name="sett_dyn_sum">Android 12 以降で Material You の配色を使います</string>
 	<string name="sett_amoled">純黒 (AMOLED)</string>
 	<string name="sett_amoled_sum">ダークテーマ時に背景を完全な黒で描画します (AMOLED)</string>
 	<string name="plist_drag_handle">並び替え</string>
-	<string name="meter_poly">同時発音数: %1$d / %2$d</string>
 
 	<string name="meter_view_desc">チャンネルごとの発音メーター</string>
 	<string name="piano_roll_view_desc">演奏中の音を表示するピアノロール</string>
@@ -79,8 +71,6 @@
 	<string name="sett_unload_sum">曲ごとに音色をアンロードします (推奨)</string>
 	<string name="sett_res">既定のリサンプリング方式</string>
 	<string name="sett_res_sum">サンプリングレートを変換するアルゴリズム</string>
-	<string name="sett_bits">オーディオビット深度</string>
-	<string name="sett_bits_sum">サンプルあたりのビット数</string>
 	<string name="sett_ddir">データフォルダを選択</string>
 	<string name="sett_ddir_sum">SynthDeck のシステムフォルダを選択します</string>
 	<string name="sett_mandir">データフォルダを直接入力</string>
@@ -92,14 +82,8 @@
 	<string name="sett_defback_sum">戻るボタンで Android 標準の動作をします</string>
 	<string name="sett_compcfg">設定ファイルを圧縮</string>
 	<string name="sett_compcfg_sum">独自の MIDI 設定ファイルを圧縮します</string>
-	<string name="sett_lolrw">ストレージ書き込み権限を要求</string>
-	<string name="sett_lolrw_sum">Timidity がアクセスするフォルダを変更します\nSD カードのルートを選択してください</string>
-	<string name="sett_lolnag">起動時に外部 SD カードの権限を確認</string>
-	<string name="sett_lolnag_sum">起動時に外部 SD カードの書き込み権限がなければ要求します</string>
 	<string name="sett_reshuff">プレイリストを再シャッフル</string>
 	<string name="sett_reshuff_sum">シャッフルモードの切り替え時にプレイリストを再シャッフルします</string>
-	<string name="sett_fancy_plist">ドラッグ＆ドロップで並べ替え</string>
-	<string name="sett_fancy_plist_sum">プレイリスト項目をドラッグ＆ドロップで並べ替えます</string>
 
 	<string name="intErr1">ファイルが見つからないか、対応していない形式です</string>
 	<string name="err_file_scope">%1$s を開けません。このアプリがアクセスできない場所にあります。アプリ内でフォルダを選ぶか、ファイルを SynthDeck に共有してください。</string>
@@ -117,12 +101,6 @@
 	<string name="addcon">追加</string>
 	<string name="tcfg_error">設定を読み込めませんでした。一部の形式は利用できません (%d)</string>
 	<string name="mop">TiMidity++ 操作</string>
-	<string name="mop_up">キー +</string>
-	<string name="mop_down">キー -</string>
-	<string name="mop_fast">速く</string>
-	<string name="mop_slow">遅く</string>
-	<string name="mop_vplus">発音数 +</string>
-	<string name="mop_vminus">発音数 -</string>
 	<string name="mop_resamp">リサンプリング方式</string>
 	<string name="mop_tempo">テンポ: %2$d BPM (%1$d%%)</string>
 	<string name="mop_pitch">ピッチ: %s</string>
@@ -133,9 +111,6 @@
 	<string name="trk_dvol">既定の音量</string>
 	<string name="trk_inst">音色</string>
 	<string name="trk_vol">音量</string>
-	<string name="trk_form">%1$s トラック %2$d  プログラム: %3$d  音量: %4$d</string>
-	<string name="trk_drum">ドラム</string>
-	<string name="trk_inst2">音色</string>
 	<string name="trk_form2">トラック %d の設定</string>
 	<string name="trk_header">MIDI チャンネル</string>
 	<string name="trk_unmute_all">ミュート解除</string>
@@ -201,7 +176,6 @@
 	<string name="extract_def">TimGM6mb.sf2 を使うには、上の「サウンドフォントを管理」から「内蔵音源 · TimGM6mb」を追加してください</string>
 	<string name="invalidbuff">バッファサイズが不正です。最小値に戻します</string>
 	<string name="invalidfold">無効なフォルダです</string>
-	<string name="restart">変更を反映するにはアプリを再起動してください</string>
 
 	<string name="sf_man">サウンドフォントを管理</string>
 	<string name="sf_not_in_place">%1$d 個のサウンドフォントを直接読み込めませんでした (%2$s)。サウンドフォントフォルダをコピーなしで使うには「すべてのファイルへのアクセス」を許可してください。</string>
@@ -212,19 +186,14 @@
 	<string name="sf_entry_size">%1$.1f MB</string>
 	<string name="sf_entry_size_kb">%1$d KB</string>
 	<plurals name="sf_entry_presets">
-		<item quantity="one">%1$d プリセット</item>
 		<item quantity="other">%1$d プリセット</item>
 	</plurals>
 	<plurals name="sf_entry_banks">
-		<item quantity="one">%1$d バンク</item>
 		<item quantity="other">%1$d バンク</item>
 	</plurals>
 	<string name="sf_entry_details">%1$s (%2$s)</string>
 	<string name="sf_unsupported_format">SFZ と DLS には対応していません。SF2・SF3・.cfg をお使いください。</string>
 	<string name="sf_sf3_needs_fluidsynth">SF3 は FluidSynth エンジンでのみ再生できます。設定 - シンセ設定 - 合成エンジン で切り替えてください。</string>
-	<string name="sf_move_up">上へ移動</string>
-	<string name="sf_move_down">下へ移動</string>
-	<string name="sf_toggle">有効 / 無効</string>
 	<string name="sf_library_sum">自分のサウンドフォントフォルダ (SF2、SF3、cfg)。ファイルは移動されず、その場で読み込まれます。</string>
 	<string name="sf_allfiles">すべてのファイルへのアクセス (任意)</string>
 	<string name="sf_allfiles_sum">エンジンがサウンドフォントを通常のパスで開けるようになります。なくても動作します。フォルダを選んでください。</string>
@@ -237,7 +206,6 @@
 	<string name="synth_engine_unavailable">このエンジンはまだこの APK に組み込まれていません。</string>
 	<string name="live_midi">ライブ MIDI 入力</string>
 	<string name="live_midi_sum">USB / Bluetooth MIDI キーボードを FluidSynth で鳴らします</string>
-	<string name="live_midi_off">オフ</string>
 	<string name="live_midi_listening">%s を入力中</string>
 	<string name="live_midi_stop">入力を停止</string>
 	<string name="live_midi_none">MIDI 機器が接続されていません。</string>
@@ -247,11 +215,6 @@
 	<string name="sf_rem">サウンドフォントを削除</string>
 	<string name="sf_rem2">削除</string>
 	<string name="sf_com">%s を cfg から削除しますか？</string>
-	<string name="sf_extract_title">sfArk を展開しますか？</string>
-	<string name="sf_extract_msg">%1$s は展開が必要です。%2$s に展開しますか？</string>
-	<string name="sf_delete_archive_title">sfArk を削除しますか？</string>
-	<string name="sf_delete_archive_msg">%1$s を削除しますか？</string>
-	<string name="sf_extract_error">sfArk を展開できませんでした</string>
 	<string name="err_audiotrack">オーディオ出力を開始できませんでした。設定でバッファサイズを小さくしてください。</string>
 	<string name="err_load_file">ファイルを読み込めませんでした: %1$s</string>
 	<string name="err_share_unreadable">共有されたファイルを読み込めませんでした: %1$s（アクセスが拒否されました）</string>
@@ -262,8 +225,6 @@
 	<string name="err_download">ダウンロードに失敗しました: %1$s</string>
 	<string name="cfg_path_null">設定フォルダが指定されていません</string>
 	<string name="cfg_sf_null">サウンドフォントのリストが空です</string>
-	<string name="yes">はい</string>
-	<string name="no">いいえ</string>
 
 	<string name="sett_sox">SoX 設定</string>
 	<string name="sett_sox_sum">SoX エフェクトを変更</string>
@@ -319,10 +280,6 @@
 		<item>1 (モノラル合成)</item>
 		<item>2 (ステレオ)</item>
 	</string-array>
-	<string-array name="select_bit_items">
-		<item>8 ビット</item>
-		<item>16 ビット</item>
-	</string-array>
 	<string-array name="select_verbosity_items">
 		<item>-1 (無音)</item>
 		<item>0 (標準)</item>
@@ -334,7 +291,6 @@
 
 	<!-- TiMidity++ DSP 設定 -->
 	<string name="sett_dsp">TiMidity++ DSP</string>
-	<string name="sett_dsp_sum">エンジンの再読み込み時に適用されます</string>
 	<string name="dsp_preset">プリセット</string>
 	<string name="dsp_preset_sum">出発点となる設定です。スライダーを動かすとカスタムになります</string>
 	<string name="dsp_reverb">リバーブ</string>
@@ -365,7 +321,6 @@
 	<string name="dsp_reverb_level_fixed">固定 %1$d/127 — 曲の CC91 を無視して全パート一律上書き（0 で自動）</string>
 	<string name="dsp_freeverb_return_active">%1$d%% — 再生画面の Freeverb と連動。曲のバランスを保ったまま残響だけ即調整</string>
 	<string name="dsp_freeverb_return_need_freeverb">無効（上のリバーブで「FreeVerb」を選ぶと有効になります）</string>
-	<string name="dsp_freeverb_return_timidity_only">TiMidity++ エンジン専用</string>
 	<string name="dsp_chorus_desc_off">オフ — コーラスなし</string>
 	<string name="dsp_chorus_desc_normal">ノーマル — 標準の MIDI コーラス</string>
 	<string name="dsp_chorus_desc_surround">サラウンド — 左右に広がるコーラス</string>
@@ -376,6 +331,9 @@
 	<string name="dsp_delay_ms_active">ディレイ %1$d ms</string>
 	<string name="dsp_polyphony_auto">エンジン既定（自動）— 下げると CPU 負荷が減ります</string>
 	<string name="dsp_polyphony_fixed">最大 %1$d 音（0 でエンジン既定に戻る）</string>
+	<string name="dsp_extended">GS/XG 拡張DSP・TVAエンベロープ</string>
+	<string name="dsp_extended_sum">ディレイ・EQ・インサーション/ドラムエフェクト・TVA音量エンベロープを有効化</string>
+	<string name="dsp_extended_timidity_only">TiMidity++ エンジン専用</string>
 
 	<string-array name="dsp_preset_items">
 		<item>エンジン既定</item>
@@ -443,9 +401,7 @@
 
 	<!-- Studio MIDI Deck & Playlist Import -->
 
-	<string name="stage_art">アート</string>
 	<string name="stage_piano">ピアノ</string>
-	<string name="stage_mixer">ミキサー</string>
 	<string name="stage_spectrum">FFT</string>
 	<string name="stage_meters">メーター</string>
 	<string name="stage_lyrics">歌詞</string>
@@ -459,10 +415,7 @@
 	<string name="sett_verb">ログ詳細度</string>
 	<string name="sett_verb_sum">TiMidity++ エンジンの出力詳細度</string>
 	<string name="sett_vol_invalid">音量は 0〜800 の範囲で入力してください</string>
-	<string name="wav_canceled">WAV 変換を中止しました</string>
-	<string name="wav_copying">コピー中… しばらくお待ちください…</string>
 	<string name="wav_error">エラー</string>
-	<string name="wav_wrote">%1$s を書き出しました</string>
 	<string name="cfg_loaded">読み込み完了</string>
 	<string name="helpt">MIDI・一般ヘルプ</string>
 	<string name="helps">SoX エフェクトヘルプ</string>
@@ -516,8 +469,6 @@
 	<string name="freeverb_manual_cfg_note">手動 timidity.cfg が有効です（cfg 側で FreeVerb が有効なときのみ反映されます）。</string>
 	<string name="freeverb_dsp_override_note">DSP リバーブ: %1$s（MIDI 上書き %2$d/127 固定）</string>
 	<string name="analyzer_fft">スペクトラム · dBFS / Hz</string>
-	<string name="analyzer_levels">ステレオ · RMS / ピーク dBFS</string>
-	<string name="analyzer_parts">MIDIチャンネルの発音</string>
     <string name="meter_score_parts">MIDI · ベロシティ 1–127</string>
     <string name="meter_live_parts">MIDI · 発音数</string>
     <string name="export_wav_title">WAVに書き出す</string>
@@ -621,7 +572,6 @@
 	<string name="mixer_sheet_search_kit_hint">ドラムキットを検索…</string>
 	<string name="mixer_cat_all">すべて</string>
 	<string name="mixer_cat_kits_named">主要キット</string>
-	<string name="mixer_cat_kits_all">全128</string>
 	<string name="mixer_btn_mute">ミュート</string>
 	<string name="mixer_btn_solo">ソロ</string>
 	<string name="mixer_tab_sf2_cfg">他音源・CFG</string>
@@ -648,9 +598,6 @@
 	<string name="release_notices">著作権・ライセンス情報</string>
 	<string name="release_notices_sum">SynthDeck %1$s · GNU GPLv2 · TiMidity AE 非公式フォーク (TiMidity++ / FluidSynth / SoX / TimGM6mb)</string>
 	<string name="sf_factory_choice">内蔵音源 · TimGM6mb</string>
-	<string name="fb_choose_folder">MIDIフォルダーを選ぶ</string>
-	<string name="fb_folder_hint">曲の入ったフォルダーを選んでアクセスを許可すると、ここに曲名が表示されます。</string>
-	<string name="fb_grant_failed">フォルダーを読み込めません。MIDIの入ったフォルダーをもう一度選んでください。</string>
 	<string name="fb_song_unavailable">曲を開けません。ファイルとフォルダーのアクセス許可を確認してください。</string>
 	<string name="sett_language">言語</string>
 	<string-array name="app_language_items">

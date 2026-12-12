@@ -389,4 +389,47 @@ public class GusToneMapTest {
 		assertEquals(sfA.getCanonicalPath(), map.melodicEntry(0, 0).sfFile.getCanonicalPath());
 		assertEquals(sfB.getCanonicalPath(), map.melodicEntry(0, 1).sfFile.getCanonicalPath());
 	}
+
+	@Test
+	public void copydrumsetHonorsProgbaseOffset() throws Exception {
+		GusToneMap map = GusToneMap.parse(cfg(
+				"progbase 1\n"
+						+ "drumset 1\n"
+						+ "    36 %font ESFM.SF2 128 0 36\n"
+						+ "drumset 9\n"
+						+ "#extension copydrumset 1\n",
+				"progbase_drum.cfg"));
+		// With progbase 1, drumset 1 -> internal 0, drumset 9 -> internal 8.
+		assertArrayEquals(new int[]{128, 0}, map.drum(8, 36));
+	}
+
+	@Test
+	public void flattenWithNonEmptySfontIdsSkipsUnresolvedSoundfonts() throws Exception {
+		File dir = Files.createTempDirectory("gusmap_filter").toFile();
+		File present = new File(dir, "present.sf2");
+		present.createNewFile();
+		File cfgFile = new File(dir, "filter.cfg");
+		try (FileOutputStream fos = new FileOutputStream(cfgFile)) {
+			fos.write(("bank 0\n"
+					+ "    0 %font present.sf2 0 0\n"
+					+ "    1 %font missing.sf2 0 1\n").getBytes(StandardCharsets.UTF_8));
+		}
+		GusToneMap map = GusToneMap.parse(cfgFile);
+		Map<String, Integer> loaded = new HashMap<>();
+		loaded.put(present.getCanonicalPath(), 7);
+		int[] mel = map.melodicTable(loaded);
+		assertEquals(GusToneMap.ENTRY_STRIDE, mel.length);
+		assertEquals(0, mel[1]);
+		assertEquals(7, mel[4]);
+	}
+
+	@Test
+	public void readCfgTextRejectsOversizedFile() throws Exception {
+		File dir = Files.createTempDirectory("gusmap_big").toFile();
+		File big = new File(dir, "oversized.cfg");
+		try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(big, "rw")) {
+			raf.setLength((long) GusToneMap.MAX_CFG_BYTES + 16L);
+		}
+		assertNull(GusToneMap.readCfgText(big));
+	}
 }

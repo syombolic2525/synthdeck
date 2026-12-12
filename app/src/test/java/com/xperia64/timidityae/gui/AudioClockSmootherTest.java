@@ -123,4 +123,21 @@ public class AudioClockSmootherTest {
         assertTrue("Stall cap should bound extrapolation", cur <= raw + 0.23 * RATE);
         assertTrue("Stall cap should allow normal deep-buffer coast", cur >= raw + 0.20 * RATE);
     }
+
+    @Test
+    public void ignoresTransientZeroAudibleFrameMidPlayback() {
+        AudioClockSmoother smoother = new AudioClockSmoother();
+        long tNs = 3_000_000_000L;
+        long raw = 48000L;
+        long tapWritten = 96000L;
+        double prev = smoother.update(raw, tapWritten, RATE, true, tNs);
+        for (int i = 0; i < 5; i++) {
+            tNs += FRAME_120HZ_NS;
+            raw += 400L;
+            prev = smoother.update(raw, tapWritten, RATE, true, tNs);
+        }
+        tNs += FRAME_120HZ_NS;
+        double afterZero = smoother.update(0L, tapWritten, RATE, true, tNs);
+        assertTrue("Transient zero rawAudible mid-playback must not snap backward", afterZero >= prev);
+    }
 }

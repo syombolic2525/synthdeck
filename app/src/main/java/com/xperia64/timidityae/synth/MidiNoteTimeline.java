@@ -154,6 +154,7 @@ public final class MidiNoteTimeline {
 	}
 
 	public static MidiNoteTimeline parse(InputStream input) throws IOException {
+		if (input == null) return null;
 		return parse(readAll(input, 4096), null);
 	}
 
@@ -164,6 +165,7 @@ public final class MidiNoteTimeline {
 	}
 
 	public static MidiPartScore readParts(InputStream input, boolean trim) throws IOException {
+		if (input == null) return null;
 		MidiPartScore.Programs programs = new MidiPartScore.Programs();
 		MidiNoteTimeline notes = parse(readAll(input, 4096), programs);
 		return notes == null ? null : new MidiPartScore(notes, programs, trim);
@@ -242,7 +244,8 @@ public final class MidiNoteTimeline {
 		if (pos < 0 || pos + 14 > data.length) return null;
 
 		int headerLen = readU32(data, pos + 4);
-		if (headerLen < 6 || pos + 8 + headerLen > data.length) return null;
+		if (headerLen < 6 || (long) pos + 8L + headerLen > data.length) return null;
+		boolean mergeTracks = readU16(data, pos + 8) == 1;
 		int numTracks = readU16(data, pos + 10);
 		int division = readU16(data, pos + 12);
 		// SMPTE negative division fallback: approximate ticks/sec
@@ -269,6 +272,19 @@ public final class MidiNoteTimeline {
 		List<RawNote> rawNotes = new ArrayList<>(1024);
 		long maxTick = 0L;
 
+		// SMF 1 tracks share a channel per port. Preserve track order for ties.
+		class ChannelEvent {
+			final long tick;
+			final int hi, ch, n, v;
+			ChannelEvent(long tick, int hi, int ch, int n, int v) {
+				this.tick = tick;
+				this.hi = hi;
+				this.ch = ch;
+				this.n = n;
+				this.v = v;
+			}
+		}
+		List<ChannelEvent> events = new ArrayList<>();
 		int tracksParsed = 0;
 		while (pos + 8 <= data.length && tracksParsed < Math.max(1, numTracks) + 4) {
 			int chunkLen = readU32(data, pos + 4);
@@ -284,12 +300,6 @@ public final class MidiNoteTimeline {
 			if (!isTrack) continue;
 			tracksParsed++;
 
-			// Per-track active note stacks (32 channels across MIDI ports 0..1 x 128 notes)
-			int chCount = 32;
-			RawNote[] active = new RawNote[chCount * 128];
-			boolean[] sustain = new boolean[chCount];
-			@SuppressWarnings("unchecked")
-			List<RawNote>[] sustained = new List[chCount];
 			int port = 0;
 			long tick = 0L;
 			int p = trkStart;
@@ -335,7 +345,8 @@ public final class MidiNoteTimeline {
 					}
 					if (metaType == 0x21 && metaLen == 1 && p < trkEnd)
 						port = (data[p] & 1) * 16;
-					p += Math.max(0, metaLen);
+					if (metaLen < 0 || metaLen > trkEnd - p) { p = trkEnd; break; }
+					p += metaLen;
 					if (metaType == 0x2F) break; // End of track
 				} else if (status == 0xF0 || status == 0xF7) {
 					int len = 0;
@@ -344,108 +355,135 @@ public final class MidiNoteTimeline {
 						len = (len << 7) | (b & 0x7F);
 						if ((b & 0x80) == 0) break;
 					}
-					p += Math.max(0, len);
+					if (len < 0 || len > trkEnd - p) { p = trkEnd; break; }
+					p += len;
 				} else {
 					int hi = status & 0xF0;
 					int ch = port + (status & 0x0F);
 					if (hi == 0xC0 || hi == 0xD0) {
-						if (programs != null && hi == 0xC0 && p < trkEnd)
+						if (p >= trkEnd) break;
+						if (programs != null && hi == 0xC0)
 							programs.add(tick, ch, data[p] & 127);
 						p += 1;
-					} else if (hi == 0x80 || hi == 0x90) {
+					} else if (hi == 0x80 || hi == 0x90 || hi == 0xB0) {
 						if (p + 2 > trkEnd) break;
-						int n = data[p++] & 0x7F;
-						int v = data[p++] & 0x7F;
-						int slot = (ch << 7) | n;
-						if (hi == 0x90 && v > 0) {
-							if (active[slot] != null) {
-								active[slot].endTick = Math.max(active[slot].startTick + 1, tick);
-							}
-							if (sustained[ch] != null && !sustained[ch].isEmpty()) {
-								for (int si = sustained[ch].size() - 1; si >= 0; si--) {
-									RawNote sn = sustained[ch].get(si);
-									if ((sn.note & 0x7F) == n) {
-										sn.endTick = Math.max(sn.startTick + 1, tick);
-										sustained[ch].remove(si);
-									}
-								}
-							}
-							if (rawNotes.size() < MAX_NOTES) {
-								RawNote rn = new RawNote(tick, (byte) n, (byte) ch, (byte) v);
-								active[slot] = rn;
-								rawNotes.add(rn);
-							}
-						} else {
-							if (active[slot] != null) {
-								if (sustain[ch]) {
-									if (sustained[ch] == null) sustained[ch] = new ArrayList<>(8);
-									sustained[ch].add(active[slot]);
-								} else {
-									active[slot].endTick = Math.max(active[slot].startTick + 1, tick);
-								}
-								active[slot] = null;
-							}
-						}
-					} else if (hi == 0xB0) {
-						if (p + 2 > trkEnd) break;
-						int cc = data[p++] & 0x7F;
-						int val = data[p++] & 0x7F;
-						if (cc == 64) {
-							boolean down = val >= 64;
-							sustain[ch] = down;
-							if (!down && sustained[ch] != null && !sustained[ch].isEmpty()) {
-								for (RawNote sn : sustained[ch]) {
-									sn.endTick = Math.max(sn.startTick + 1, tick);
-								}
-								sustained[ch].clear();
-							}
-						} else if (cc == 120 || cc == 121 || cc == 123) {
-							if (cc == 120 || cc == 123) {
-								int base = ch << 7;
-								for (int k = 0; k < 128; k++) {
-									RawNote an = active[base | k];
-									if (an != null) {
-										if (cc == 123 && sustain[ch]) {
-											if (sustained[ch] == null) sustained[ch] = new ArrayList<>(8);
-											sustained[ch].add(an);
-										} else {
-											an.endTick = Math.max(an.startTick + 1, tick);
-										}
-										active[base | k] = null;
-									}
-								}
-							}
-							if (cc == 120 || cc == 121) {
-								sustain[ch] = false;
-								if (sustained[ch] != null && !sustained[ch].isEmpty()) {
-									for (RawNote sn : sustained[ch]) {
-										sn.endTick = Math.max(sn.startTick + 1, tick);
-									}
-									sustained[ch].clear();
-								}
-							}
-						}
+						int n = data[p++] & 127;
+						int v = data[p++] & 127;
+						if (hi == 0xB0 && n != 64 && n != 120 && n != 121 && n != 123) continue;
+						if (events.size() >= MAX_NOTES * 4) return null;
+						events.add(new ChannelEvent(tick, hi, ch, n, v));
 					} else if (hi == 0xA0 || hi == 0xE0) {
+						if (p + 2 > trkEnd) break;
 						p += 2;
 					} else {
 						break;
 					}
 				}
 			}
-			// Close any unterminated or still-sustained notes at end of track
-			for (int c = 0; c < chCount; c++) {
-				if (sustained[c] != null) {
-					for (RawNote sn : sustained[c]) {
-						sn.endTick = Math.max(sn.startTick + ppq / 4, tick);
+			if (mergeTracks) continue;
+			// Format 0/2 tracks have independent note state.
+			events.add(new ChannelEvent(tick, 0, 0, 0, 0));
+		}
+		if (mergeTracks) {
+			Collections.sort(events, (a, b) -> Long.compare(a.tick, b.tick));
+			events.add(new ChannelEvent(maxTick, 0, 0, 0, 0));
+		}
+		int chCount = 32;
+		RawNote[] active = new RawNote[chCount * 128];
+		boolean[] sustain = new boolean[chCount];
+		@SuppressWarnings("unchecked")
+		List<RawNote>[] sustained = new List[chCount];
+		for (ChannelEvent event : events) {
+			long tick = event.tick;
+			int hi = event.hi, ch = event.ch, n = event.n, v = event.v;
+			if (hi == 0x80 || hi == 0x90) {
+				int slot = (ch << 7) | n;
+				if (hi == 0x90 && v > 0) {
+					if (active[slot] != null) {
+						active[slot].endTick = Math.max(active[slot].startTick + 1, tick);
+					}
+					if (sustained[ch] != null && !sustained[ch].isEmpty()) {
+						for (int si = sustained[ch].size() - 1; si >= 0; si--) {
+							RawNote sn = sustained[ch].get(si);
+							if ((sn.note & 0x7F) == n) {
+								sn.endTick = Math.max(sn.startTick + 1, tick);
+								sustained[ch].remove(si);
+							}
+						}
+					}
+					if (rawNotes.size() < MAX_NOTES) {
+						RawNote rn = new RawNote(tick, (byte) n, (byte) ch, (byte) v);
+						active[slot] = rn;
+						rawNotes.add(rn);
+					}
+				} else {
+					if (active[slot] != null) {
+						if (sustain[ch]) {
+							if (sustained[ch] == null) sustained[ch] = new ArrayList<>(8);
+							sustained[ch].add(active[slot]);
+						} else {
+							active[slot].endTick = Math.max(active[slot].startTick + 1, tick);
+						}
+						active[slot] = null;
 					}
 				}
-			}
-			for (int s = 0; s < active.length; s++) {
-				if (active[s] != null) {
-					active[s].endTick = Math.max(active[s].startTick + ppq / 4, tick);
+			} else if (hi == 0xB0) {
+				int cc = n, val = v;
+				if (cc == 64) {
+					boolean down = val >= 64;
+					sustain[ch] = down;
+					if (!down && sustained[ch] != null && !sustained[ch].isEmpty()) {
+						for (RawNote sn : sustained[ch]) {
+							sn.endTick = Math.max(sn.startTick + 1, tick);
+						}
+						sustained[ch].clear();
+					}
+				} else if (cc == 120 || cc == 121 || cc == 123) {
+					if (cc == 120 || cc == 123) {
+						int base = ch << 7;
+						for (int k = 0; k < 128; k++) {
+							RawNote an = active[base | k];
+							if (an != null) {
+								if (cc == 123 && sustain[ch]) {
+									if (sustained[ch] == null) sustained[ch] = new ArrayList<>(8);
+									sustained[ch].add(an);
+								} else {
+									an.endTick = Math.max(an.startTick + 1, tick);
+								}
+								active[base | k] = null;
+							}
+						}
+					}
+					if (cc == 120 || cc == 121) {
+						sustain[ch] = false;
+						if (sustained[ch] != null && !sustained[ch].isEmpty()) {
+							for (RawNote sn : sustained[ch]) {
+								sn.endTick = Math.max(sn.startTick + 1, tick);
+							}
+							sustained[ch].clear();
+						}
+					}
 				}
+			} else {
+				// Close any unterminated or still-sustained notes at end of track
+				for (int c = 0; c < chCount; c++) {
+					if (sustained[c] != null) {
+						for (RawNote sn : sustained[c]) {
+							sn.endTick = Math.max(sn.startTick + ppq / 4, tick);
+						}
+					}
+				}
+				for (int s = 0; s < active.length; s++) {
+					if (active[s] != null) {
+						active[s].endTick = Math.max(active[s].startTick + ppq / 4, tick);
+					}
+				}
+				java.util.Arrays.fill(active, null);
+				java.util.Arrays.fill(sustain, false);
+				java.util.Arrays.fill(sustained, null);
 			}
 		}
+		events.clear();
 
 		if (rawNotes.isEmpty()) return null;
 
@@ -509,7 +547,9 @@ public final class MidiNoteTimeline {
 					: tickToMs(rn.startTick, tempoTicks, tempoMs, tempoUs, ppq);
 			int em = isSmpte ? (int) (rn.endTick * 1000.0 / smpteTicksPerSec)
 					: tickToMs(rn.endTick, tempoTicks, tempoMs, tempoUs, ppq);
-			em = Math.max(em, sm + (programs == null ? 35 : 1));
+			int minimum = programs == null ? 35 : 1;
+			sm = Math.min(sm, Integer.MAX_VALUE - minimum);
+			em = Math.max(em, sm + minimum);
 			sMs[i] = sm;
 			eMs[i] = em;
 			notes[i] = rn.note;

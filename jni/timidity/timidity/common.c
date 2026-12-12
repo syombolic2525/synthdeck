@@ -81,7 +81,7 @@
 
 /* #define MIME_CONVERSION */
 
-char *program_name, current_filename[1024];
+char *program_name, current_filename[4096];
 MBlockList tmpbuffer;
 char *output_text_code = NULL;
 int open_file_noise_mode = OF_NORMAL;
@@ -412,8 +412,7 @@ struct timidity_file *open_file(char *name, int decompress, int noise_mode)
 		return 0;
 	}
 	/* First try the given name */
-	strncpy(current_filename, url_unexpand_home_dir(name), 1023);
-	current_filename[1023] = '\0';
+	snprintf(current_filename, sizeof(current_filename), "%s", url_unexpand_home_dir(name));
 	if (noise_mode)
 		ctl->cmsg(CMSG_INFO, VERB_DEBUG, "Trying to open %s",
 				current_filename);
@@ -431,19 +430,18 @@ struct timidity_file *open_file(char *name, int decompress, int noise_mode)
 	}
 	if (!is_abs_path(name))
 		while (plp) {	/* Try along the path then */
-			*current_filename = 0;
 			if((l = strlen(plp->path))) {
-				strncpy(current_filename, plp->path,
-						sizeof(current_filename));
-				if (!IS_PATH_SEP(current_filename[l - 1])
-						&& current_filename[l - 1] != '#'
+				if (!IS_PATH_SEP(plp->path[l - 1])
+						&& plp->path[l - 1] != '#'
 						&& name[0] != '#')
-					strncat(current_filename, PATH_STRING,
-							sizeof(current_filename)
-							- strlen(current_filename) - 1);
+					snprintf(current_filename, sizeof(current_filename), "%s%s%s",
+							plp->path, PATH_STRING, name);
+				else
+					snprintf(current_filename, sizeof(current_filename), "%s%s",
+							plp->path, name);
+			} else {
+				snprintf(current_filename, sizeof(current_filename), "%s", name);
 			}
-			strncat(current_filename, name, sizeof(current_filename)
-					- strlen(current_filename) - 1);
 			if (noise_mode)
 				ctl->cmsg(CMSG_INFO, VERB_DEBUG,
 						"Trying to open %s", current_filename);
@@ -488,8 +486,7 @@ struct timidity_file *open_file_r(char *name, int decompress, int noise_mode)
 		return 0;
 	}
 	/* First try the given name */
-	strncpy(current_filename, url_unexpand_home_dir(name), 1023);
-	current_filename[1023] = '\0';
+	snprintf(current_filename, sizeof(current_filename), "%s", url_unexpand_home_dir(name));
 	if (noise_mode)
 		ctl->cmsg(CMSG_INFO, VERB_DEBUG, "Trying to open %s",
 				current_filename);
@@ -509,19 +506,18 @@ struct timidity_file *open_file_r(char *name, int decompress, int noise_mode)
 	}
 	if (!is_abs_path(name))
 		while (plp) {	/* Try along the path then */
-			*current_filename = 0;
 			if((l = strlen(plp->path))) {
-				strncpy(current_filename, plp->path,
-						sizeof(current_filename));
-				if (!IS_PATH_SEP(current_filename[l - 1])
-						&& current_filename[l - 1] != '#'
+				if (!IS_PATH_SEP(plp->path[l - 1])
+						&& plp->path[l - 1] != '#'
 						&& name[0] != '#')
-					strncat(current_filename, PATH_STRING,
-							sizeof(current_filename)
-							- strlen(current_filename) - 1);
+					snprintf(current_filename, sizeof(current_filename), "%s%s%s",
+							plp->path, PATH_STRING, name);
+				else
+					snprintf(current_filename, sizeof(current_filename), "%s%s",
+							plp->path, name);
+			} else {
+				snprintf(current_filename, sizeof(current_filename), "%s", name);
 			}
-			strncat(current_filename, name, sizeof(current_filename)
-					- strlen(current_filename) - 1);
 			if (noise_mode)
 				ctl->cmsg(CMSG_INFO, VERB_DEBUG,
 						"Trying to open %s", current_filename);
@@ -588,7 +584,9 @@ char *tf_gets(char *buff, int n, struct timidity_file *tf)
 
 long tf_read(void *buff, int32 size, int32 nitems, struct timidity_file *tf)
 {
-    return url_nread(tf->url, buff, size * nitems) / size;
+    if(size <= 0 || nitems <= 0)
+	return 0;
+    return url_nread(tf->url, buff, (size_t)size * (size_t)nitems) / size;
 }
 
 long tf_seek(struct timidity_file *tf, long offset, int whence)
@@ -642,7 +640,7 @@ void *safe_malloc(size_t count)
     {
 	errflag = 1;
 	ctl->cmsg(CMSG_FATAL, VERB_NORMAL,
-		  "Strange, I feel like allocating %d bytes. "
+		  "Strange, I feel like allocating %zu bytes. "
 		  "This must be a bug.", count);
     }
     else {
@@ -656,7 +654,7 @@ void *safe_malloc(size_t count)
 	return p;
       errflag = 1;
       ctl->cmsg(CMSG_FATAL, VERB_NORMAL,
-		"Sorry. Couldn't malloc %d bytes.", count);
+		"Sorry. Couldn't malloc %zu bytes.", count);
     }
 #ifdef ABORT_AT_FATAL
     abort();
@@ -683,7 +681,7 @@ void *safe_large_malloc(size_t count)
       return p;
     errflag = 1;
     ctl->cmsg(CMSG_FATAL, VERB_NORMAL,
-	      "Sorry. Couldn't malloc %d bytes.", count);
+	      "Sorry. Couldn't malloc %zu bytes.", count);
 
 #ifdef ABORT_AT_FATAL
     abort();
@@ -704,7 +702,7 @@ void *safe_realloc(void *ptr, size_t count)
     {
 	errflag = 1;
 	ctl->cmsg(CMSG_FATAL, VERB_NORMAL,
-		  "Strange, I feel like allocating %d bytes. "
+		  "Strange, I feel like allocating %zu bytes. "
 		  "This must be a bug.", count);
     }
     else {
@@ -720,7 +718,7 @@ void *safe_realloc(void *ptr, size_t count)
 	return p;
       errflag = 1;
       ctl->cmsg(CMSG_FATAL, VERB_NORMAL,
-		"Sorry. Couldn't malloc %d bytes.", count);
+		"Sorry. Couldn't malloc %zu bytes.", count);
     }
 #ifdef ABORT_AT_FATAL
     abort();
@@ -915,7 +913,7 @@ static void code_convert_japan(char *in, char *out, int maxlen,
 			       char *icode, char *ocode)
 {
     static char *mode = NULL, *wrd_mode = NULL;
-    static const char *cached_output_text_code = NULL;
+    static char cached_output_text_code[64] = "";
 
     if(ocode != NULL && ocode != (char *)-1)
     {
@@ -925,9 +923,14 @@ static void code_convert_japan(char *in, char *out, int maxlen,
 	return;
     }
 
-    if(mode == NULL || wrd_mode == NULL || cached_output_text_code != output_text_code)
+    if(mode == NULL || wrd_mode == NULL ||
+       (output_text_code == NULL ? cached_output_text_code[0] != '\0'
+				 : strcmp(cached_output_text_code, output_text_code) != 0))
     {
-	cached_output_text_code = output_text_code;
+	if(output_text_code != NULL)
+	    snprintf(cached_output_text_code, sizeof(cached_output_text_code), "%s", output_text_code);
+	else
+	    cached_output_text_code[0] = '\0';
 	mode = output_text_code;
 	if(mode == NULL || strstr(mode, "AUTO"))
 	{

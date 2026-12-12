@@ -78,6 +78,10 @@ public final class QuickSoundfontPickerDialog {
 
     public static AlertDialog show(final Context context, final Runnable onManageSoundfonts) {
         if (context == null) return null;
+        if (context instanceof android.app.Activity) {
+            android.app.Activity act = (android.app.Activity) context;
+            if (act.isFinishing() || act.isDestroyed()) return null;
+        }
         if (JNIHandler.isExportingWav()) {
             Toast.makeText(context, R.string.sf_quick_export_busy, Toast.LENGTH_SHORT).show();
             return null;
@@ -85,9 +89,9 @@ public final class QuickSoundfontPickerDialog {
 
         final Context appCtx = context.getApplicationContext();
         final Handler main = new Handler(Looper.getMainLooper());
-        final boolean isFluid = EngineManager.ID_FLUIDSYNTH.equals(EngineManager.active(appCtx).id());
-        final String engineName = EngineManager.active(appCtx).displayName();
-        final String activeSummary = SoundfontVault.activeSummary(appCtx);
+        final com.xperia64.timidityae.synth.SynthesisEngine activeEngine = EngineManager.active(appCtx);
+        final boolean isFluid = activeEngine != null && EngineManager.ID_FLUIDSYNTH.equals(activeEngine.id());
+        final String engineName = activeEngine != null ? activeEngine.displayName() : "";
         final float dp = context.getResources().getDisplayMetrics().density;
         final boolean isLand = context.getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
@@ -114,8 +118,7 @@ public final class QuickSoundfontPickerDialog {
         currentTv.setTextColor(secondaryTextColor);
         currentTv.setSingleLine(true);
         currentTv.setEllipsize(TextUtils.TruncateAt.END);
-        currentTv.setText(context.getString(R.string.sf_quick_current, engineName,
-                activeSummary.isEmpty() ? "-" : activeSummary));
+        currentTv.setText(context.getString(R.string.sf_quick_current, engineName, "-"));
         root.addView(currentTv);
 
         if (SettingsStorage.manualConfig) {
@@ -178,21 +181,21 @@ public final class QuickSoundfontPickerDialog {
         final int[] activeFilter = {FILTER_ALL};
         final boolean[] dismissed = {false};
         final boolean[] loaded = {false};
-        final List<SoundfontCatalog.SourceItem> allItems = new ArrayList<>();
-        final List<SoundfontCatalog.SourceItem> visibleItems = new ArrayList<>();
-        final String singleActiveKey = resolveSingleActiveKey(appCtx);
+        final List<PickerRow> allItems = new ArrayList<>();
+        final List<PickerRow> visibleItems = new ArrayList<>();
+        final String[] singleActiveKeyRef = {null};
 
         final SourceAdapter adapter = new SourceAdapter(
-                context, visibleItems, singleActiveKey,
+                context, visibleItems, singleActiveKeyRef,
                 primaryContainer, onPrimaryContainer, defaultTextColor, secondaryTextColor);
         listView.setAdapter(adapter);
 
         final Runnable applyFilter = () -> {
             visibleItems.clear();
-            for (SoundfontCatalog.SourceItem item : allItems) {
-                if (activeFilter[0] == FILTER_CFG && !item.isCfg) continue;
-                if (activeFilter[0] == FILTER_SF2 && item.isCfg) continue;
-                visibleItems.add(item);
+            for (PickerRow rowItem : allItems) {
+                if (activeFilter[0] == FILTER_CFG && !rowItem.item.isCfg) continue;
+                if (activeFilter[0] == FILTER_SF2 && rowItem.item.isCfg) continue;
+                visibleItems.add(rowItem);
             }
             adapter.notifyDataSetChanged();
             if (!loaded[0]) {
@@ -241,15 +244,16 @@ public final class QuickSoundfontPickerDialog {
                 Toast.makeText(context, R.string.sf_quick_export_busy, Toast.LENGTH_SHORT).show();
                 return;
             }
-            final SoundfontCatalog.SourceItem chosen = visibleItems.get(position);
+            final PickerRow chosenRow = visibleItems.get(position);
+            final SoundfontCatalog.SourceItem chosen = chosenRow.item;
             // No-op if already the sole active SoundFont in managed mode
-            if (!SettingsStorage.manualConfig && singleActiveKey != null
-                    && singleActiveKey.equals(normalizeKey(chosen.ref))) {
+            if (!SettingsStorage.manualConfig && singleActiveKeyRef[0] != null
+                    && singleActiveKeyRef[0].equals(chosenRow.normKey)) {
                 dialog.dismiss();
                 return;
             }
             dialog.dismiss();
-            applyQuickSelectionAsync(appCtx, chosen);
+            applyQuickSelectionAsync(appCtx, main, chosen);
         });
 
         dialog.show();
@@ -261,6 +265,8 @@ public final class QuickSoundfontPickerDialog {
 
         // Async load of SoundFont manager list (falls back to library/built-in only if manager list is empty)
         WORKER.execute(() -> {
+            final String activeSummary = SoundfontVault.activeSummary(appCtx);
+            final String singleKey = resolveSingleActiveKey(appCtx);
             List<SoundfontCatalog.SourceItem> configured = SoundfontCatalog.listConfiguredSources(appCtx, isFluid);
             List<SoundfontCatalog.SourceItem> list;
             if (!configured.isEmpty()) {
@@ -285,10 +291,17 @@ public final class QuickSoundfontPickerDialog {
                             false, false, false, builtIn.isFile() ? builtIn.length() : -1L));
                 }
             }
+            final List<PickerRow> rows = new ArrayList<>(list.size());
+            for (SoundfontCatalog.SourceItem item : list) {
+                rows.add(new PickerRow(item, normalizeKey(item.ref)));
+            }
             main.post(() -> {
                 if (dismissed[0]) return;
+                currentTv.setText(appCtx.getString(R.string.sf_quick_current, engineName,
+                        activeSummary.isEmpty() ? "-" : activeSummary));
+                singleActiveKeyRef[0] = singleKey;
                 allItems.clear();
-                allItems.addAll(list);
+                allItems.addAll(rows);
                 loaded[0] = true;
                 applyFilter.run();
             });
@@ -352,7 +365,8 @@ public final class QuickSoundfontPickerDialog {
         return name.trim();
     }
 
-    private static void applyQuickSelectionAsync(final Context appCtx, final SoundfontCatalog.SourceItem chosen) {
+    private static void applyQuickSelectionAsync(final Context appCtx, final Handler main,
+                                                 final SoundfontCatalog.SourceItem chosen) {
         WORKER.execute(() -> {
             try {
                 // Install built-in TimGM6mb.sf2 if the user picked it before extraction
@@ -366,16 +380,11 @@ public final class QuickSoundfontPickerDialog {
 
                 List<String> currentList = SettingsStorage.getSoundfontList(appCtx);
                 ArrayList<String> updatedList = buildSingleActiveList(currentList, chosen.ref);
-                String serialized;
-                try {
-                    serialized = ObjectSerializer.serialize(updatedList);
-                } catch (IOException e) {
-                    return;
-                }
+                String serialized = ObjectSerializer.serialize(updatedList);
                 prefs.edit()
                         .putString(Constants.sett_soundfonts, serialized)
                         .putBoolean(Constants.sett_man_config, false)
-                        .commit();
+                        .apply();
                 SettingsStorage.manualConfig = false;
 
                 Intent reload = new Intent(Constants.msrv_rec);
@@ -386,7 +395,9 @@ public final class QuickSoundfontPickerDialog {
                 reload.putExtra(Constants.msrv_prev_manual_cfg, prevManual);
                 reload.putExtra(Constants.msrv_soundfont_label, chosen.displayName);
                 AppBroadcast.send(appCtx, reload);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                android.util.Log.w("QuickSoundfontPicker", "Failed to apply selection", e);
+                main.post(() -> Toast.makeText(appCtx, R.string.mixer_sf2_apply_failed, Toast.LENGTH_SHORT).show());
             }
         });
     }
@@ -447,21 +458,30 @@ public final class QuickSoundfontPickerDialog {
         return String.format(Locale.US, "%d KB", Math.max(1L, bytes / 1024L));
     }
 
+    private static final class PickerRow {
+        final SoundfontCatalog.SourceItem item;
+        final String normKey;
+        PickerRow(SoundfontCatalog.SourceItem item, String normKey) {
+            this.item = item;
+            this.normKey = normKey;
+        }
+    }
+
     private static final class SourceAdapter extends BaseAdapter {
         private final Context context;
-        private final List<SoundfontCatalog.SourceItem> items;
-        private final String singleActiveKey;
+        private final List<PickerRow> items;
+        private final String[] singleActiveKeyRef;
         private final int highlightBg;
         private final int highlightFg;
         private final int normalFg;
         private final int subFg;
         private final float dp;
 
-        SourceAdapter(Context context, List<SoundfontCatalog.SourceItem> items, String singleActiveKey,
+        SourceAdapter(Context context, List<PickerRow> items, String[] singleActiveKeyRef,
                       int highlightBg, int highlightFg, int normalFg, int subFg) {
             this.context = context;
             this.items = items;
-            this.singleActiveKey = singleActiveKey;
+            this.singleActiveKeyRef = singleActiveKeyRef;
             this.highlightBg = highlightBg;
             this.highlightFg = highlightFg;
             this.normalFg = normalFg;
@@ -470,7 +490,7 @@ public final class QuickSoundfontPickerDialog {
         }
 
         @Override public int getCount() { return items.size(); }
-        @Override public SoundfontCatalog.SourceItem getItem(int position) { return items.get(position); }
+        @Override public PickerRow getItem(int position) { return items.get(position); }
         @Override public long getItemId(int position) { return position; }
 
         @Override
@@ -517,8 +537,10 @@ public final class QuickSoundfontPickerDialog {
                 row.setTag(new TextView[]{titleTv, subTv, badgeTv});
             }
 
-            SoundfontCatalog.SourceItem item = items.get(position);
-            boolean isSoleActive = singleActiveKey != null && singleActiveKey.equals(normalizeKey(item.ref));
+            PickerRow rowItem = items.get(position);
+            SoundfontCatalog.SourceItem item = rowItem.item;
+            String singleActiveKey = singleActiveKeyRef[0];
+            boolean isSoleActive = singleActiveKey != null && singleActiveKey.equals(rowItem.normKey);
             boolean isBuiltIn = DefaultSoundfontInstaller.DEFAULT_SOUNDFONT_FILENAME.equalsIgnoreCase(item.displayName);
 
             row.setBackgroundColor(isSoleActive ? highlightBg : Color.TRANSPARENT);
@@ -539,7 +561,8 @@ public final class QuickSoundfontPickerDialog {
             subTv.setTextColor(isSoleActive ? highlightFg : subFg);
 
             if (isSoleActive) {
-                badgeTv.setText("✓ " + context.getString(R.string.sf_quick_active_badge));
+                badgeTv.setText(context.getString(R.string.sf_quick_active_format,
+                        context.getString(R.string.sf_quick_active_badge)));
                 badgeTv.setTextColor(0xff6ef0e0);
                 badgeTv.setVisibility(View.VISIBLE);
             } else if (item.activeInConfig) {

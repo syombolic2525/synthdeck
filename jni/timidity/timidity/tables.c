@@ -1349,9 +1349,9 @@ void init_modenv_vol_table(void)
 
 	modenv_vol_table[0] = (float)0;
 	for (i = 1; i < 1023; i++) {
-		x = (1.0 - (-20.0 / 96.0 * log(((double)i * (double)i) / (1023.0 * 1023.0)) / log(10.0)));
-		if (x < 0) {x = 0;}
-		modenv_vol_table[i] = log(x + 1) / log(2);
+		/* SF2 2.01 linear 0..1 modulation envelope */
+		x = (double)i / 1023.0;
+		modenv_vol_table[i] = x;
 	}
 	modenv_vol_table[1023] = (float)1.0;
 }

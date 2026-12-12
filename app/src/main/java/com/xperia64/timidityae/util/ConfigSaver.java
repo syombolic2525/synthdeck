@@ -36,6 +36,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 	private String currSongName;
 	private AlertDialog alerty;
 	private volatile boolean localfinished;
+	private volatile boolean cancelled;
 
 	public ConfigSaver(Activity context, String currSongName) {
 		this.context = context;
@@ -44,6 +45,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 
 	public void promptSaveCfg() {
 		localfinished = false;
+		if (context == null || context.isFinishing() || context.isDestroyed() || currSongName == null) return;
 		if (Globals.isMidi(currSongName) && JNIHandler.isActive()) {
 			AlertDialog.Builder saveMidiConfigDialog = new AlertDialog.Builder(context);
 
@@ -73,10 +75,12 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 	}
 
 	private void beginConfigFileSave(String configFileName) {
+		if (context == null || context.isFinishing() || context.isDestroyed() || currSongName == null || configFileName == null || configFileName.trim().isEmpty()) return;
 		if (!configFileName.toLowerCase(Locale.US).endsWith(SettingsStorage.compressCfg ? ".tzf" : ".tcf")) {
 			configFileName += (SettingsStorage.compressCfg ? ".tzf" : ".tcf");
 		}
-		String parent = currSongName.substring(0, currSongName.lastIndexOf('/') + 1);
+		int lastSlash = currSongName.lastIndexOf('/');
+		String parent = lastSlash >= 0 ? currSongName.substring(0, lastSlash + 1) : "";
 		boolean canReallyWrite = true;
 		boolean alreadyExists = new File(parent + configFileName).exists();
 		String needRename = null;
@@ -99,17 +103,18 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 		}
 		if (canReallyWrite && new File(parent).canWrite()) {
 			configFileName = parent + configFileName;
-		} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && DocumentFileUtils.docFileDevice != null) {
+		} else if (DocumentFileUtils.docFileDevice != null) {
 			// TODO
 			// Write the file to getExternalFilesDir, then move it
 			// with the Uri
 			// We need to tell JNIHandler that movement is needed.
 
 			String[] tmp = DocumentFileUtils.getExternalFilePaths(context, parent);
-			probablyTheDirectory = tmp[0];
-			probablyTheRoot = tmp[1];
-			if (probablyTheDirectory.length() > 1) {
-				needRename = parent.substring(parent.indexOf(probablyTheRoot) + probablyTheRoot.length()) + configFileName;
+			probablyTheDirectory = (tmp != null && tmp.length >= 1 && tmp[0] != null) ? tmp[0] : "";
+			probablyTheRoot = (tmp != null && tmp.length >= 2 && tmp[1] != null) ? tmp[1] : "";
+			int rootIdx = !probablyTheRoot.isEmpty() ? parent.indexOf(probablyTheRoot) : -1;
+			if (probablyTheDirectory.length() > 1 && rootIdx >= 0) {
+				needRename = parent.substring(rootIdx + probablyTheRoot.length()) + configFileName;
 				configFileName = probablyTheDirectory + '/' + configFileName;
 			} else {
 				configFileName = SettingsStorage.dataFolder + configFileName;
@@ -121,14 +126,14 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 		final boolean canWrite = canReallyWrite;
 		final String needToRename = needRename;
 		final String probRoot = probablyTheRoot;
-		if (new File(finalval).exists() || (new File(probRoot + needRename).exists() && needToRename != null)) {
+		if (new File(finalval).exists() || (needToRename != null && new File(probRoot + needToRename).exists())) {
 			AlertDialog deletionDialog = new AlertDialog.Builder(context).create();
 			deletionDialog.setTitle("Warning");
 			deletionDialog.setMessage("Overwrite config file?");
 			deletionDialog.setCancelable(false);
 			deletionDialog.setButton(DialogInterface.BUTTON_POSITIVE, context.getResources().getString(android.R.string.yes), new DialogInterface.OnClickListener() {
 				public void onClick(DialogInterface dialog, int buttonId) {
-					if (!canWrite && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+					if (!canWrite) {
 						if (needToRename != null) {
 							DocumentFileUtils.tryToDeleteFile(context, probRoot + needToRename);
 							DocumentFileUtils.tryToDeleteFile(context, finalval);
@@ -152,6 +157,8 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 	}
 
 	public void writeConfig(final String finalval, final String needToRename) {
+		localfinished = false;
+		cancelled = false;
 		Intent new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_save_cfg);
@@ -162,6 +169,8 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 		prog.setButton(DialogInterface.BUTTON_NEGATIVE, "Cancel", new DialogInterface.OnClickListener() {
 			@Override
 			public void onClick(DialogInterface dialog, int which) {
+				cancelled = true;
+				localfinished = true;
 				dialog.dismiss();
 			}
 		});
@@ -182,9 +191,9 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 
 				context.runOnUiThread(new Runnable() {
 					public void run() {
-						if (context.isFinishing() || context.isDestroyed()) return;
+						if (context.isFinishing() || context.isDestroyed() || cancelled) return;
 						String trueName = finalval;
-						if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && DocumentFileUtils.docFileDevice != null && needToRename != null) {
+						if (DocumentFileUtils.docFileDevice != null && needToRename != null) {
 							if (DocumentFileUtils.renameDocumentFile(context, finalval, needToRename)) {
 								trueName = needToRename;
 							} else {
@@ -192,7 +201,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 							}
 						}
 						Toast.makeText(context, context.getString(R.string.saver_wrote, trueName), Toast.LENGTH_SHORT).show();
-						prog.dismiss();
+						try { if (prog.isShowing()) prog.dismiss(); } catch (IllegalArgumentException ignored) {}
 						Intent outgoingIntent = new Intent();
 						outgoingIntent.setAction(Constants.ta_rec);
 						outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_refresh_filebrowser);

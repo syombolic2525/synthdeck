@@ -89,7 +89,7 @@ LOCAL_MODULE := fluidsynth
 # them; LOCAL_SRC_FILES is relative to this Android.mk.
 LOCAL_SRC_FILES := $(addprefix src/,$(FS_SRC))
 LOCAL_C_INCLUDES := $(FS_INCLUDES)
-LOCAL_CFLAGS := -O2 -fPIC -ffast-math -fno-math-errno
+LOCAL_CFLAGS := -O2 -fPIC -fno-math-errno -fno-trapping-math -D_FILE_OFFSET_BITS=64 -fvisibility=hidden
 LOCAL_CONLYFLAGS := -std=c11
 LOCAL_CPPFLAGS := -std=c++17 -fexceptions -frtti
 # Suppress warnings that are noise on bionic; upstream's CI uses GCC/Clang on
@@ -104,6 +104,7 @@ LOCAL_C_INCLUDES := $(LOCAL_PATH)/include $(LOCAL_PATH)/config
 # sndfile and the Vorbis stack are pulled in by fluidsynth's SF3 loader;
 # static libraries have to be listed in dependency order on the final link.
 LOCAL_STATIC_LIBRARIES := fluidsynth sndfile vorbisfile vorbisenc vorbis ogg
-LOCAL_LDLIBS := -llog
-LOCAL_CFLAGS := -O2 -fPIC
+LOCAL_LDLIBS := -llog -lm
+LOCAL_LDFLAGS := -Wl,--exclude-libs,ALL
+LOCAL_CFLAGS := -O2 -fPIC -D_FILE_OFFSET_BITS=64 -fvisibility=hidden
 include $(BUILD_SHARED_LIBRARY)

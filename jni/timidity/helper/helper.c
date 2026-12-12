@@ -34,6 +34,7 @@ extern int timidity_post_load_configuration(void);
 extern void timidity_init_player(void);
 extern int timidity_play_main(int nfiles, char **files);
 extern int play_list(int number_of_files, char *list_of_files[]);
+extern void droid_queue_clear(void);
 extern int set_current_resampler(int type);
 extern void midi_program_change(int ch, int prog);
 extern void midi_volume_change(int ch, int prog);
@@ -51,6 +52,27 @@ extern void set_freeverb_return_percent(int percent);
 extern int opt_chorus_control;
 extern int opt_surround_chorus;
 extern int effect_lr_mode;
+extern int opt_delay_control;
+extern int opt_eq_control;
+extern int opt_insertion_effect;
+extern int opt_drum_effect;
+extern int opt_tva_attack;
+extern int opt_tva_decay;
+extern int opt_tva_release;
+
+static int sExtendedDspEnabled = 0;
+
+static void apply_extended_dsp(int enabled)
+{
+	int v = enabled ? 1 : 0;
+	opt_delay_control = v;
+	opt_eq_control = v;
+	opt_insertion_effect = v;
+	opt_drum_effect = v;
+	opt_tva_attack = v;
+	opt_tva_decay = v;
+	opt_tva_release = v;
+}
 
 char* configFile;
 char* configFile2;
@@ -63,6 +85,7 @@ int droid_desired_pause = 0;
 
 static jclass pushClazz;
 static jmethodID pushBuffit;
+static jmethodID pushOutputFloat;
 static jmethodID flushId;
 static jmethodID readyToRenderId;
 static jmethodID buffId;
@@ -90,6 +113,8 @@ static int badState = 0;
 static jmethodID pushCmsgId;
 static jbyteArray sPushBuf = NULL;
 static int sPushBufCap = 0;
+static jfloatArray sPushFloatBuf = NULL;
+static int sPushFloatBufCap = 0;
 
 #define HELPER_LOG_TAG "TIMIDITY"
 
@@ -215,12 +240,19 @@ extern jint JNI_OnLoad(JavaVM* vm, void* reserved)
 }
 extern void JNI_OnUnload(JavaVM *vm, void *reserved)
 {
-	JNIEnv* env = Android_JNI_GetEnv();
+	(void) reserved;
+	JNIEnv* env = NULL;
+	if (vm != NULL && (*vm)->GetEnv(vm, (void**) &env, JNI_VERSION_1_4) == JNI_OK)
 	if (env != NULL) {
 		if (sPushBuf != NULL) {
 			(*env)->DeleteGlobalRef(env, sPushBuf);
 			sPushBuf = NULL;
 			sPushBufCap = 0;
+		}
+		if (sPushFloatBuf != NULL) {
+			(*env)->DeleteGlobalRef(env, sPushFloatBuf);
+			sPushFloatBuf = NULL;
+			sPushFloatBufCap = 0;
 		}
 		if (pushClazz != NULL) {
 			(*env)->DeleteGlobalRef(env, pushClazz);
@@ -274,26 +306,37 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 			if (pushClazz == NULL)
 				return set_prepare_result(-200);
 		}
-		pushBuffit=(*env)->GetStaticMethodID(env, pushClazz, "buffit", "([BI)V");
-		flushId=(*env)->GetStaticMethodID(env, pushClazz, "flushTrack", "()V");
-		readyToRenderId=(*env)->GetStaticMethodID(env, pushClazz, "readyToRenderSong", "()Z");
-		buffId=(*env)->GetStaticMethodID(env, pushClazz, "bufferSize", "()I");
-		playedFramesId=(*env)->GetStaticMethodID(env, pushClazz, "getPlayedFramesForTimidity", "()J");
-		controlId=(*env)->GetStaticMethodID(env, pushClazz, "controlCallback", "(I)V");
-		rateId=(*env)->GetStaticMethodID(env, pushClazz, "getRate", "()I");
-		finishId=(*env)->GetStaticMethodID(env, pushClazz, "finishCallback", "()V");
-		seekInitId=(*env)->GetStaticMethodID(env, pushClazz, "initSeekBar", "(I)V");
-		updateSeekId=(*env)->GetStaticMethodID(env, pushClazz, "updateSeekBar", "(II)V");
-		pushLyricId=(*env)->GetStaticMethodID(env, pushClazz, "updateLyrics", "([B)V");
-		updateMaxChanId=(*env)->GetStaticMethodID(env, pushClazz, "updateMaxChannels", "(I)V");
-		updateProgId=(*env)->GetStaticMethodID(env, pushClazz, "updateProgramInfo", "(II)V");
-		updateBankId=(*env)->GetStaticMethodID(env, pushClazz, "updateBankInfo", "(II)V");
-		updateVolId=(*env)->GetStaticMethodID(env, pushClazz, "updateVolInfo", "(II)V");
-		updateDrumId=(*env)->GetStaticMethodID(env, pushClazz, "updateDrumInfo", "(II)V");
-		updateTempoId=(*env)->GetStaticMethodID(env, pushClazz, "updateTempo", "(II)V");
-		updateMaxVoiceId=(*env)->GetStaticMethodID(env, pushClazz, "updateMaxVoice", "(I)V");
-		updateKeyId=(*env)->GetStaticMethodID(env, pushClazz, "updateKey", "(I)V");
-		pushCmsgId=(*env)->GetStaticMethodID(env, pushClazz, "updateCmsg", "([B)V");
+#define RESOLVE_TIM_METHOD(var, name, sig) do { \
+			var = (*env)->GetStaticMethodID(env, pushClazz, name, sig); \
+			if (var == NULL || (*env)->ExceptionCheck(env)) { \
+				(*env)->ExceptionClear(env); \
+				(*env)->DeleteGlobalRef(env, pushClazz); \
+				pushClazz = NULL; \
+				return set_prepare_result(-200); \
+			} \
+		} while (0)
+		RESOLVE_TIM_METHOD(pushBuffit, "buffit", "([BI)V");
+		RESOLVE_TIM_METHOD(pushOutputFloat, "outputFloat", "([FII)V");
+		RESOLVE_TIM_METHOD(flushId, "flushTrack", "()V");
+		RESOLVE_TIM_METHOD(readyToRenderId, "readyToRenderSong", "()Z");
+		RESOLVE_TIM_METHOD(buffId, "bufferSize", "()I");
+		RESOLVE_TIM_METHOD(playedFramesId, "getPlayedFramesForTimidity", "()J");
+		RESOLVE_TIM_METHOD(controlId, "controlCallback", "(I)V");
+		RESOLVE_TIM_METHOD(rateId, "getRate", "()I");
+		RESOLVE_TIM_METHOD(finishId, "finishCallback", "()V");
+		RESOLVE_TIM_METHOD(seekInitId, "initSeekBar", "(I)V");
+		RESOLVE_TIM_METHOD(updateSeekId, "updateSeekBar", "(II)V");
+		RESOLVE_TIM_METHOD(pushLyricId, "updateLyrics", "([B)V");
+		RESOLVE_TIM_METHOD(updateMaxChanId, "updateMaxChannels", "(I)V");
+		RESOLVE_TIM_METHOD(updateProgId, "updateProgramInfo", "(II)V");
+		RESOLVE_TIM_METHOD(updateBankId, "updateBankInfo", "(II)V");
+		RESOLVE_TIM_METHOD(updateVolId, "updateVolInfo", "(II)V");
+		RESOLVE_TIM_METHOD(updateDrumId, "updateDrumInfo", "(II)V");
+		RESOLVE_TIM_METHOD(updateTempoId, "updateTempo", "(II)V");
+		RESOLVE_TIM_METHOD(updateMaxVoiceId, "updateMaxVoice", "(I)V");
+		RESOLVE_TIM_METHOD(updateKeyId, "updateKey", "(I)V");
+		RESOLVE_TIM_METHOD(pushCmsgId, "updateCmsg", "([B)V");
+#undef RESOLVE_TIM_METHOD
 	}
 
 	mono = (int)jmono;
@@ -304,7 +347,7 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 	 * away. The engine reads these paths for the whole playback session,
 	 * so referencing the JNI buffer (as the original code did) left a
 	 * dangling pointer as soon as the strings were released (audit N6). */
-	if (config != NULL) {
+	sConfigFile[0] = '\0'; sConfigFile2[0] = '\0'; if (config != NULL) {
 		const char* cfg = (*env)->GetStringUTFChars(env, config, NULL);
 		helper_copy_path(sConfigFile, sizeof(sConfigFile), cfg);
 		if (cfg != NULL)
@@ -326,6 +369,7 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 		 * got_a_configuration = 0 on reload before loading the new cfg. */
 		timidity_start_initialize();
 		timidity_reset_options();
+		apply_extended_dsp(__atomic_load_n(&sExtendedDspEnabled, __ATOMIC_ACQUIRE));
 		/* Apply UI amplification after reset so resetting a setting back to
 		 * default takes effect on reload while manual timidity.cfg
 		 * #extension opt -A still wins if present. */
@@ -350,14 +394,16 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 void setMaxChannels(int ca)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || updateMaxChanId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateMaxChanId, ca);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 void finishAE()
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || finishId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, finishId);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 	JNIEXPORT int JNICALL
 Java_com_xperia64_timidityae_JNIHandler_loadSongTimidity(JNIEnv * env, jobject  obj, jstring song)
@@ -402,6 +448,17 @@ JNIEXPORT void JNICALL
 Java_com_xperia64_timidityae_JNIHandler_setFreeverbReturnNative(JNIEnv *env, jclass cls, jint percent)
 {
 	set_freeverb_return_percent(percent);
+}
+
+JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_JNIHandler_setExtendedDspNative(JNIEnv *env, jclass cls, jint enabled)
+{
+	(void)env;
+	(void)cls;
+	int v = enabled ? 1 : 0;
+	__atomic_store_n(&sExtendedDspEnabled, v, __ATOMIC_RELEASE);
+	/* Applied atomically on the next prepareTimidity() reload to avoid
+	 * mid-block torn reads of opt_* on the synthesis thread. */
 }
 
 
@@ -455,14 +512,19 @@ Java_com_xperia64_timidityae_JNIHandler_setChannelExternalDrumTimidityNative(JNI
 	else for (int i = 0; i < n; i++) pans[i] = -1;
 	if (jnotes && (*env)->GetArrayLength(env, jnotes) >= n) (*env)->GetIntArrayRegion(env, jnotes, 0, n, (jint *)notes);
 	else for (int i = 0; i < n; i++) notes[i] = -1;
+	int failed = 0;
 	for (int i = 0; i < n; i++) {
 		jstrs[i] = (jstring)(*env)->GetObjectArrayElement(env, jpaths, i);
+		if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); failed = 1; break; }
 		if (jstrs[i] != NULL) {
 			paths[i] = (*env)->GetStringUTFChars(env, jstrs[i], NULL);
+			if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); paths[i] = NULL; failed = 1; break; }
 		}
 	}
-	droid_queue_ext_drum_override((int)jchan, (int)n, keys, kinds, paths,
-		sf_banks, sf_presets, sf_keys, amps, pans, notes);
+	if (!failed) {
+		droid_queue_ext_drum_override((int)jchan, (int)n, keys, kinds, paths,
+			sf_banks, sf_presets, sf_keys, amps, pans, notes);
+	}
 	for (int i = 0; i < n; i++) {
 		if (jstrs[i] != NULL) {
 			if (paths[i] != NULL) (*env)->ReleaseStringUTFChars(env, jstrs[i], paths[i]);
@@ -541,20 +603,60 @@ int getFreeInsts()
 {
 	return shouldFreeInsts;
 }
+int nativePushFloat(const float* buf, int nsamples, int channels)
+{
+	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
+	if (theGoodEnv == NULL || pushClazz == NULL || pushOutputFloat == NULL || buf == NULL || nsamples <= 0 || channels <= 0) {
+		return -1;
+	}
+	int frames = nsamples / channels;
+	if (frames <= 0) {
+		return 0;
+	}
+	int count = frames * channels;
+	if (sPushFloatBuf == NULL || sPushFloatBufCap < count) {
+		jfloatArray local = (*theGoodEnv)->NewFloatArray(theGoodEnv, count);
+		if (local == NULL) {
+			if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
+			return -1;
+		}
+		jfloatArray global = (jfloatArray)(*theGoodEnv)->NewGlobalRef(theGoodEnv, local);
+		(*theGoodEnv)->DeleteLocalRef(theGoodEnv, local);
+		if (global == NULL) {
+			if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
+			return -1;
+		}
+		if (sPushFloatBuf != NULL) {
+			(*theGoodEnv)->DeleteGlobalRef(theGoodEnv, sPushFloatBuf);
+		}
+		sPushFloatBuf = global;
+		sPushFloatBufCap = count;
+	}
+	(*theGoodEnv)->SetFloatArrayRegion(theGoodEnv, sPushFloatBuf, 0, count, (const jfloat *)buf);
+	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, pushOutputFloat, sPushFloatBuf, frames, channels);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) {
+		(*theGoodEnv)->ExceptionClear(theGoodEnv);
+		return -1;
+	}
+	return 0;
+}
+
 int nativePush(char* buf, int nframes)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL || buf == NULL || nframes <= 0)	{
+	if (theGoodEnv == NULL || pushClazz == NULL || pushBuffit == NULL || buf == NULL || nframes <= 0)	{
 		return -1;
 	}
 	if (sPushBuf == NULL || sPushBufCap < nframes) {
 		jbyteArray local = (*theGoodEnv)->NewByteArray(theGoodEnv, nframes);
 		if (local == NULL) {
+			if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 			return -1;
 		}
 		jbyteArray global = (jbyteArray)(*theGoodEnv)->NewGlobalRef(theGoodEnv, local);
 		(*theGoodEnv)->DeleteLocalRef(theGoodEnv, local);
 		if (global == NULL) {
+			if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 			return -1;
 		}
 		if (sPushBuf != NULL) {
@@ -572,6 +674,14 @@ int nativePush(char* buf, int nframes)
 	return 0;
 }
 	JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_JNIHandler_timidityClearQueue(JNIEnv* env, jclass clazz)
+{
+	(void)env;
+	(void)clazz;
+	droid_queue_clear();
+}
+
+JNIEXPORT void JNICALL
 Java_com_xperia64_timidityae_JNIHandler_controlTimidityNative(JNIEnv*env, jobject obj, jint jcmd, jint jcmdArg)
 {
 	(void)env;
@@ -606,31 +716,34 @@ Java_com_xperia64_timidityae_JNIHandler_timidityReady(JNIEnv*env, jobject obj)
 int droid_ready_to_render_song(void)
 {
 	JNIEnv *env = Android_JNI_GetEnv();
-	return !env || !pushClazz || !readyToRenderId ||
-	    (*env)->CallStaticBooleanMethod(env, pushClazz, readyToRenderId);
+	if (!env || !pushClazz || !readyToRenderId) return 1;
+	jboolean r = (*env)->CallStaticBooleanMethod(env, pushClazz, readyToRenderId);
+	if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return 1; }
+	return r ? 1 : 0;
 }
 
 void flushIt()
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
-	/* flushTrack() is declared "()V" on the Java side. The original code
-	 * called CallStaticIntMethod here, which aborts under CheckJNI and has
-	 * undefined behaviour on a void JNI method on 64-bit ABIs (audit N1). */
+	if (theGoodEnv == NULL || pushClazz == NULL || flushId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, flushId);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 int getBuffer()
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return 0;
+	if (theGoodEnv == NULL || pushClazz == NULL || buffId == NULL) return 0;
 	int r = (int)(*theGoodEnv)->CallStaticIntMethod(theGoodEnv, pushClazz, buffId);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) { (*theGoodEnv)->ExceptionClear(theGoodEnv); return 0; }
 	return r;
 }
 int64_t getPlayedFrames(void)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
 	if (theGoodEnv == NULL || pushClazz == NULL || playedFramesId == NULL) return 0;
-	return (int64_t)(*theGoodEnv)->CallStaticLongMethod(theGoodEnv, pushClazz, playedFramesId);
+	int64_t r = (int64_t)(*theGoodEnv)->CallStaticLongMethod(theGoodEnv, pushClazz, playedFramesId);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) { (*theGoodEnv)->ExceptionClear(theGoodEnv); return 0; }
+	return r;
 }
 int getMono()
 {
@@ -644,27 +757,32 @@ int getSixteen()
 void setMaxTime(int time)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || seekInitId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, seekInitId, time);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 
 void setCurrTime(int time, int v)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || updateSeekId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateSeekId, time, v);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 void controller(int aa)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || controlId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, controlId, aa);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 int getSampleRate()
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return 44100;
-	return (*theGoodEnv)->CallStaticIntMethod(theGoodEnv, pushClazz, rateId);
+	if (theGoodEnv == NULL || pushClazz == NULL || rateId == NULL) return 44100;
+	int r = (*theGoodEnv)->CallStaticIntMethod(theGoodEnv, pushClazz, rateId);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) { (*theGoodEnv)->ExceptionClear(theGoodEnv); return 44100; }
+	return r;
 }
 
 void setCurrLyric(char* lyric)
@@ -672,9 +790,9 @@ void setCurrLyric(char* lyric)
 	if (lyric == NULL) return;
 	int len = (int)strlen(lyric);
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || pushLyricId == NULL)	return;
 	jbyteArray byteArr = (*theGoodEnv)->NewByteArray(theGoodEnv, len);
-	if (byteArr == NULL) return;
+	if (byteArr == NULL) { if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv); return; }
 	(*theGoodEnv)->SetByteArrayRegion(theGoodEnv, byteArr , 0, len, (jbyte *)lyric);
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, pushLyricId, byteArr);
 	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) {
@@ -686,44 +804,51 @@ void setCurrLyric(char* lyric)
 void setProgram(int ch, int prog)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || updateProgId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateProgId, ch, prog);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 void setBank(int ch, int bank)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || updateBankId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateBankId, ch, bank);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 void setVol(int ch, int vol)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || updateVolId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateVolId, ch, vol);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 void setDrum(int ch, int isDrum)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || updateDrumId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateDrumId, ch, isDrum);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 void sendTempo(int t, int tr)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || updateTempoId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateTempoId, t, tr);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 void sendKey(int k)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || updateKeyId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateKeyId, k);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 void sendMaxVoice(int mv)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || updateMaxVoiceId == NULL) return;
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, updateMaxVoiceId, mv);
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv);
 }
 
 int getVerbosity()
@@ -739,9 +864,9 @@ void andro_timidity_cmsg_print(const char* msg)
 	 * only went into the lyric buffer, which made engine problems invisible. */
 	__android_log_print(ANDROID_LOG_INFO, "TiMidity", "%s", msg);
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL)	return;
+	if (theGoodEnv == NULL || pushClazz == NULL || pushCmsgId == NULL)	return;
 	jbyteArray byteArr = (*theGoodEnv)->NewByteArray(theGoodEnv, len);
-	if (byteArr == NULL) return;
+	if (byteArr == NULL) { if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) (*theGoodEnv)->ExceptionClear(theGoodEnv); return; }
 	(*theGoodEnv)->SetByteArrayRegion(theGoodEnv, byteArr , 0, len, (const jbyte *)msg);
 	(*theGoodEnv)->CallStaticVoidMethod(theGoodEnv, pushClazz, pushCmsgId, byteArr);
 	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) {

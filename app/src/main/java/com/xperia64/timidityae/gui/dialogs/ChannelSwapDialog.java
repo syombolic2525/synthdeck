@@ -80,6 +80,12 @@ public final class ChannelSwapDialog {
 
     public static AlertDialog show(final Context context, final int ch, final int originalProgram,
                                    final Runnable onStateChanged) {
+        int maxCh = JNIHandler.isUsingFluidSynth() ? 16 : Math.min(32, Math.max(16, JNIHandler.MAX_CHANNELS));
+        if (context == null || ch < 0 || ch >= maxCh) return null;
+        if (context instanceof android.app.Activity) {
+            android.app.Activity act = (android.app.Activity) context;
+            if (act.isFinishing() || act.isDestroyed()) return null;
+        }
         final Context appCtx = context.getApplicationContext();
         final Handler main = new Handler(Looper.getMainLooper());
         final boolean drum = JNIHandler.isChannelDrum(ch);
@@ -135,6 +141,7 @@ public final class ChannelSwapDialog {
         final boolean[] dismissed = {false};
         final boolean[] extLoaded = {false};
         final boolean[] ignoreSeek = {false};
+        final java.util.concurrent.atomic.AtomicInteger extLoadGen = new java.util.concurrent.atomic.AtomicInteger(0);
         final SongMixPresetStore.SongMixPreset[] savedPresetRef = {null};
 
         final List<SoundfontCatalog.SourceItem> allSources = new ArrayList<>();
@@ -152,49 +159,12 @@ public final class ChannelSwapDialog {
 
         final float dp = context.getResources().getDisplayMetrics().density;
 
-        final Runnable refreshHeader = () -> {
+        final Runnable refreshPersistFooter = () -> {
             if (dismissed[0]) return;
-            String extLabel = JNIHandler.getChannelExternalLabel(ch);
             boolean instSwapped = JNIHandler.isChannelInstOverridden(ch);
-            int curProg = instSwapped ? JNIHandler.getChannelProgram(ch) : safeOrigProg;
-            int safeCur = Math.max(0, Math.min(cleanNames.length - 1, curProg));
-            String titleName;
-            if (instSwapped && extLabel != null && !extLabel.isEmpty()) {
-                titleName = "⇄ " + extLabel;
-            } else {
-                titleName = (instSwapped ? "⇄ " : "") + cleanNames[safeCur];
-            }
-            String titleStr = context.getString(R.string.mixer_sheet_title, ch + 1, titleName);
-            if (dialogRef[0] != null) {
-                dialogRef[0].setTitle(titleStr);
-            }
-
-            StringBuilder sub = new StringBuilder();
-            if (drum) sub.append(context.getString(R.string.mixer_sheet_drum_tag)).append(" · ");
-            sub.append(context.getString(R.string.mixer_sheet_midi_default))
-               .append(": ").append(cleanNames[safeOrigProg])
-               .append(" (#").append(String.format(Locale.US, "%03d", safeOrigProg)).append(')');
-            subtitle.setText(sub.toString());
-
+            boolean customVol = JNIHandler.isChannelVolOverridden(ch);
             boolean userMuted = JNIHandler.isChannelUserMuted(ch);
             boolean soloed = JNIHandler.isChannelSoloed(ch);
-            ViewCompat.setBackgroundTintList(muteBtn, ColorStateList.valueOf(userMuted ? 0xffd94b4b : defaultSurfaceColor));
-            muteBtn.setTextColor(userMuted ? Color.WHITE : defaultTextColor);
-            ViewCompat.setBackgroundTintList(soloBtn, ColorStateList.valueOf(soloed ? 0xffeab34b : defaultSurfaceColor));
-            soloBtn.setTextColor(soloed ? 0xff121820 : defaultTextColor);
-
-            int vol = JNIHandler.getChannelVolume(ch);
-            boolean customVol = JNIHandler.isChannelVolOverridden(ch);
-            volLabel.setText(context.getString(R.string.mixer_sheet_vol_label, vol));
-            ignoreSeek[0] = true;
-            volSeek.setProgress(Math.max(0, Math.min(127, vol)));
-            ignoreSeek[0] = false;
-            volAutoBtn.setAlpha(customVol ? 1f : 0.45f);
-            volAutoBtn.setEnabled(customVol);
-            ViewCompat.setBackgroundTintList(volAutoBtn,
-                    ColorStateList.valueOf(customVol ? primaryContainer : defaultSurfaceColor));
-            volAutoBtn.setTextColor(customVol ? onPrimaryContainer : defaultTextColor);
-
             boolean anyModified = userMuted || soloed || instSwapped || customVol;
             resetBtn.setAlpha(anyModified ? 1f : 0.45f);
             resetBtn.setEnabled(anyModified);
@@ -257,6 +227,52 @@ public final class ChannelSwapDialog {
                     persistBanner.setTextColor(secondaryTextColor);
                 }
             }
+        };
+
+        final Runnable refreshHeader = () -> {
+            if (dismissed[0]) return;
+            String extLabel = JNIHandler.getChannelExternalLabel(ch);
+            boolean instSwapped = JNIHandler.isChannelInstOverridden(ch);
+            int curProg = instSwapped ? JNIHandler.getChannelProgram(ch) : safeOrigProg;
+            int safeCur = Math.max(0, Math.min(cleanNames.length - 1, curProg));
+            String titleName;
+            if (instSwapped && extLabel != null && !extLabel.isEmpty()) {
+                titleName = "⇄ " + extLabel;
+            } else {
+                titleName = (instSwapped ? "⇄ " : "") + cleanNames[safeCur];
+            }
+            String titleStr = context.getString(R.string.mixer_sheet_title, ch + 1, titleName);
+            if (dialogRef[0] != null) {
+                dialogRef[0].setTitle(titleStr);
+            }
+
+            StringBuilder sub = new StringBuilder();
+            if (drum) sub.append(context.getString(R.string.mixer_sheet_drum_tag)).append(" · ");
+            sub.append(context.getString(R.string.mixer_sheet_midi_default))
+               .append(": ").append(cleanNames[safeOrigProg])
+               .append(" (#").append(String.format(Locale.US, "%03d", safeOrigProg)).append(')');
+            subtitle.setText(sub.toString());
+
+            boolean userMuted = JNIHandler.isChannelUserMuted(ch);
+            boolean soloed = JNIHandler.isChannelSoloed(ch);
+            ViewCompat.setBackgroundTintList(muteBtn, ColorStateList.valueOf(userMuted ? 0xffd94b4b : defaultSurfaceColor));
+            muteBtn.setTextColor(userMuted ? Color.WHITE : defaultTextColor);
+            ViewCompat.setBackgroundTintList(soloBtn, ColorStateList.valueOf(soloed ? 0xffeab34b : defaultSurfaceColor));
+            soloBtn.setTextColor(soloed ? 0xff121820 : defaultTextColor);
+
+            int vol = JNIHandler.getChannelVolume(ch);
+            boolean customVol = JNIHandler.isChannelVolOverridden(ch);
+            volLabel.setText(context.getString(R.string.mixer_sheet_vol_label, vol));
+            ignoreSeek[0] = true;
+            volSeek.setProgress(Math.max(0, Math.min(127, vol)));
+            ignoreSeek[0] = false;
+            volAutoBtn.setAlpha(customVol ? 1f : 0.45f);
+            volAutoBtn.setEnabled(customVol);
+            ViewCompat.setBackgroundTintList(volAutoBtn,
+                    ColorStateList.valueOf(customVol ? primaryContainer : defaultSurfaceColor));
+            volAutoBtn.setTextColor(customVol ? onPrimaryContainer : defaultTextColor);
+
+            refreshPersistFooter.run();
 
             gmAdapter.notifyDataSetChanged();
             extAdapter.notifyDataSetChanged();
@@ -340,43 +356,49 @@ public final class ChannelSwapDialog {
                         ? context.getString(R.string.mixer_chip_same_kit, safeOrigProg)
                         : context.getString(R.string.mixer_chip_same_prog, safeOrigProg);
                 addChip(context, categoryRow, dp, sameLbl,
-                        extSameProgramOnly[0] && extSourceFilter[0] == null,
+                        extSameProgramOnly[0],
                         primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
                         () -> {
                             extSameProgramOnly[0] = true;
-                            extSourceFilter[0] = null;
                             rebuildChipsRef[0].run();
                             filterExternalList.run();
                         });
                 // 2) "All presets" chip
                 addChip(context, categoryRow, dp, context.getString(R.string.mixer_chip_all_presets),
-                        !extSameProgramOnly[0] && extSourceFilter[0] == null,
+                        !extSameProgramOnly[0],
                         primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
                         () -> {
                             extSameProgramOnly[0] = false;
-                            extSourceFilter[0] = null;
                             rebuildChipsRef[0].run();
                             filterExternalList.run();
                         });
-                // 3) Format type filter chips: CFG only / SF2-SF3 only
-                addChip(context, categoryRow, dp, context.getString(R.string.mixer_chip_cfg_only),
-                        extTypeFilter[0] == 1,
-                        primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
-                        () -> {
-                            extTypeFilter[0] = (extTypeFilter[0] == 1) ? 0 : 1;
-                            extSourceFilter[0] = null;
-                            rebuildChipsRef[0].run();
-                            filterExternalList.run();
-                        });
-                addChip(context, categoryRow, dp, context.getString(R.string.mixer_chip_sf2_only),
-                        extTypeFilter[0] == 2,
-                        primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
-                        () -> {
-                            extTypeFilter[0] = (extTypeFilter[0] == 2) ? 0 : 2;
-                            extSourceFilter[0] = null;
-                            rebuildChipsRef[0].run();
-                            filterExternalList.run();
-                        });
+                // 3) Format type filter chips: CFG only / SF2-SF3 only when both types are present
+                boolean hasCfgSource = false;
+                boolean hasSfSource = false;
+                for (SoundfontCatalog.SourceItem src : allSources) {
+                    if (src.isCfg) hasCfgSource = true;
+                    else hasSfSource = true;
+                }
+                if (hasCfgSource && hasSfSource) {
+                    addChip(context, categoryRow, dp, context.getString(R.string.mixer_chip_cfg_only),
+                            extTypeFilter[0] == 1,
+                            primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
+                            () -> {
+                                extTypeFilter[0] = (extTypeFilter[0] == 1) ? 0 : 1;
+                                extSourceFilter[0] = null;
+                                rebuildChipsRef[0].run();
+                                filterExternalList.run();
+                            });
+                    addChip(context, categoryRow, dp, context.getString(R.string.mixer_chip_sf2_only),
+                            extTypeFilter[0] == 2,
+                            primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
+                            () -> {
+                                extTypeFilter[0] = (extTypeFilter[0] == 2) ? 0 : 2;
+                                extSourceFilter[0] = null;
+                                rebuildChipsRef[0].run();
+                                filterExternalList.run();
+                            });
+                }
                 // 4) Individual SoundFont / .cfg source chips (filtered by format type)
                 for (SoundfontCatalog.SourceItem src : allSources) {
                     if (extTypeFilter[0] == 1 && !src.isCfg) continue;
@@ -506,7 +528,9 @@ public final class ChannelSwapDialog {
             if (JNIHandler.isChannelInstOverridden(ch)) JNIHandler.clearChannelProgramOverride(ch);
             if (JNIHandler.isChannelVolOverridden(ch)) JNIHandler.clearChannelVolumeOverride(ch);
             refreshHeader.run();
-            if (hadOverride && persistBanner != null) {
+            boolean pendingClear = savedPresetRef[0] != null && !savedPresetRef[0].isEmpty()
+                    && !JNIHandler.hasAnyChannelOverride();
+            if (hadOverride && !pendingClear && persistBanner != null) {
                 persistBanner.setText(R.string.mixer_sheet_persist_ch_cleared);
             }
         });
@@ -525,19 +549,7 @@ public final class ChannelSwapDialog {
                 volAutoBtn.setEnabled(true);
                 ViewCompat.setBackgroundTintList(volAutoBtn, ColorStateList.valueOf(primaryContainer));
                 volAutoBtn.setTextColor(onPrimaryContainer);
-                resetBtn.setAlpha(1f);
-                resetBtn.setEnabled(true);
-                if (footerSaveBtn != null) {
-                    footerSaveBtn.setText(R.string.mixer_save_changes);
-                    footerSaveBtn.setEnabled(true);
-                    footerSaveBtn.setAlpha(1f);
-                    ViewCompat.setBackgroundTintList(footerSaveBtn, ColorStateList.valueOf(0xff1e8e7e));
-                    footerSaveBtn.setTextColor(Color.WHITE);
-                }
-                if (persistBanner != null) {
-                    persistBanner.setText(R.string.mixer_sheet_persist_saved);
-                    persistBanner.setTextColor(0xffffd180);
-                }
+                refreshPersistFooter.run();
                 if (onStateChanged != null) onStateChanged.run();
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
@@ -642,7 +654,7 @@ public final class ChannelSwapDialog {
                         } else if (onStateChanged != null) {
                             onStateChanged.run();
                         }
-                        Toast.makeText(context, ok ? R.string.mixer_clear_saved_done : R.string.mixer_clear_saved_failed, Toast.LENGTH_SHORT).show();
+                        Toast.makeText(appCtx, ok ? R.string.mixer_clear_saved_done : R.string.mixer_clear_saved_failed, Toast.LENGTH_SHORT).show();
                     }));
                     return;
                 }
@@ -655,7 +667,7 @@ public final class ChannelSwapDialog {
                     } else if (onStateChanged != null) {
                         onStateChanged.run();
                     }
-                    Toast.makeText(context, ok ? R.string.mixer_save_done : R.string.mixer_save_failed, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(appCtx, ok ? R.string.mixer_save_done : R.string.mixer_save_failed, Toast.LENGTH_SHORT).show();
                 }));
             });
         }
@@ -684,6 +696,7 @@ public final class ChannelSwapDialog {
         }));
 
         // Async scan of all available SoundFonts & .cfg files (cached after first open)
+        final int loadGen = extLoadGen.incrementAndGet();
         WORKER.execute(() -> {
             List<SoundfontCatalog.SourceItem> sources = SoundfontCatalog.discoverSources(appCtx, isFluid);
             List<SoundfontCatalog.SwapCandidate> candidates = SoundfontCatalog.findCandidates(
@@ -695,14 +708,14 @@ public final class ChannelSwapDialog {
             }
             final int sameMatchCount = sameCount;
             main.post(() -> {
-                if (dismissed[0]) return;
+                if (dismissed[0] || loadGen != extLoadGen.get() || !isSameSong.getAsBoolean()) return;
                 allSources.clear();
                 allSources.addAll(sources);
                 rawExtCandidates.clear();
                 rawExtCandidates.addAll(candidates);
                 extLoaded[0] = true;
                 if (sameMatchCount > 0) {
-                    tabExternal.setText(context.getString(R.string.mixer_tab_sf2_cfg_count, sameMatchCount));
+                    tabExternal.setText(appCtx.getString(R.string.mixer_tab_sf2_cfg_count, sameMatchCount));
                 }
                 if (activeTab[0] == MODE_EXTERNAL) {
                     rebuildChipsRef[0].run();
@@ -820,8 +833,7 @@ public final class ChannelSwapDialog {
             titleTv.setText(title);
             titleTv.setTextColor(isActive ? highlightFg : normalFg);
             titleTv.setTypeface(isActive ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-
-            subTv.setText(c.sourceName + " · " + c.detailTag);
+            subTv.setText(context.getString(R.string.info_separator_format, c.sourceName, c.detailTag));
             subTv.setTextColor(isActive ? highlightFg : subFg);
 
             if (isActive) {
@@ -829,7 +841,7 @@ public final class ChannelSwapDialog {
                 badgeTv.setTextColor(0xff6ef0e0);
                 badgeTv.setVisibility(View.VISIBLE);
             } else if (c.matchTier == 0) {
-                badgeTv.setText("EXACT");
+                badgeTv.setText(context.getString(R.string.channel_swap_exact_badge));
                 badgeTv.setTextColor(0xff6ef0e0);
                 badgeTv.setVisibility(View.VISIBLE);
             } else {

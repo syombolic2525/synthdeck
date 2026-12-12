@@ -56,6 +56,7 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 	private Bitmap cachedArt;
 	@Nullable
 	private byte[] cachedArtBytes;
+	private volatile boolean released;
 
 	public TimidityPlayer(MusicService service) {
 		super(Looper.getMainLooper());
@@ -124,13 +125,15 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 				.setMediaId(uid)
 				.setMediaMetadata(songMetadata)
 				.build();
+		long durationUs = (durationMs > 0 && durationMs <= Long.MAX_VALUE / 1000L)
+				? durationMs * 1000L : C.TIME_UNSET;
 		List<MediaItemData> playlist = title == null
 				? Collections.emptyList()
 				: Collections.singletonList(new MediaItemData.Builder(uid)
 						.setMediaItem(mediaItem)
 						.setMediaMetadata(songMetadata)
-						.setIsSeekable(durationMs > 0)
-						.setDurationUs(durationMs > 0 ? durationMs * 1000L : C.TIME_UNSET)
+						.setIsSeekable(durationUs != C.TIME_UNSET)
+						.setDurationUs(durationUs)
 						.build());
 
 		int repeatMode = Player.REPEAT_MODE_OFF;
@@ -160,13 +163,14 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 	}
 
 	public void refresh() {
+		if (released) return;
 		if (Looper.myLooper() == Looper.getMainLooper()) {
 			invalidateState();
 		} else {
 			mainHandler.post(new Runnable() {
 				@Override
 				public void run() {
-					invalidateState();
+					if (!released) invalidateState();
 				}
 			});
 		}
@@ -191,15 +195,19 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 		switch (seekCommand) {
 			case Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM:
 			case Player.COMMAND_SEEK_TO_NEXT:
+				service.shouldAdvance = false;
 				service.next();
 				break;
 			case Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM:
 			case Player.COMMAND_SEEK_TO_PREVIOUS:
+				service.shouldAdvance = false;
 				service.previous();
 				break;
 			default:
+				if (!JNIHandler.isActive()) break;
+				long effectiveMs = (positionMs == C.TIME_UNSET) ? 0L : positionMs;
 				boolean mediaPlayer = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER;
-				long target = mediaPlayer ? positionMs : positionMs / 1000L;
+				long target = mediaPlayer ? effectiveMs : effectiveMs / 1000L;
 				int clamped = (int) Math.max(0, Math.min(Integer.MAX_VALUE, target));
 				if (JNIHandler.maxTime > 0 && clamped > JNIHandler.maxTime) {
 					clamped = JNIHandler.maxTime;
@@ -217,6 +225,7 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 	protected ListenableFuture<?> handleStop() {
 		service.shouldAdvance = false;
 		service.fullStop = true;
+		Globals.hardStop = true;
 		service.stop();
 		invalidateState();
 		return Futures.immediateVoidFuture();
@@ -224,6 +233,10 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 
 	@Override
 	protected ListenableFuture<?> handleRelease() {
+		released = true;
+		mainHandler.removeCallbacksAndMessages(null);
+		cachedArt = null;
+		cachedArtBytes = null;
 		return Futures.immediateVoidFuture();
 	}
 
@@ -231,6 +244,8 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 	private byte[] artworkBytes() {
 		Bitmap art = Globals.currArt;
 		if (art == null || art.isRecycled()) {
+			cachedArt = null;
+			cachedArtBytes = null;
 			return null;
 		}
 		if (art == cachedArt && cachedArtBytes != null) {

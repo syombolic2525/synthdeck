@@ -16,7 +16,7 @@ LOCAL_MODULE := timidityhelperstatic
 LOCAL_CPP_EXTENSION := .cpp
 
 LOCAL_SRC_FILES:= helper.c
-LOCAL_CFLAGS += -O3 -fno-math-errno -fno-trapping-math -fomit-frame-pointer
+LOCAL_CFLAGS += -DHAVE_CONFIG_H -O3 -fno-strict-aliasing -fno-math-errno -fno-trapping-math
 LOCAL_EXPORT_LDLIBS := -llog -lz
 #LOCAL_SHARED_LIBRARIES := timidityplusplus
 LOCAL_LDLIBS = -llog -lz

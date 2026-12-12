@@ -22,6 +22,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:orientation="vertical"
+            android:paddingStart="8dp"
             android:paddingEnd="8dp">
 
             <LinearLayout
@@ -50,7 +51,7 @@
                     android:minWidth="0dp"
                     android:minHeight="0dp"
                     android:padding="0dp"
-                    android:text="-" />
+                    android:text="@string/symbol_minus" />
 
                 <Button
                     android:id="@+id/speedUp"
@@ -62,7 +63,7 @@
                     android:minWidth="0dp"
                     android:minHeight="0dp"
                     android:padding="0dp"
-                    android:text="+" />
+                    android:text="@string/symbol_plus" />
             </LinearLayout>
 
             <SeekBar
@@ -99,7 +100,7 @@
                     android:minWidth="0dp"
                     android:minHeight="0dp"
                     android:padding="0dp"
-                    android:text="-" />
+                    android:text="@string/symbol_minus" />
 
                 <Button
                     android:id="@+id/keyUp"
@@ -111,7 +112,7 @@
                     android:minWidth="0dp"
                     android:minHeight="0dp"
                     android:padding="0dp"
-                    android:text="+" />
+                    android:text="@string/symbol_plus" />
             </LinearLayout>
 
             <SeekBar
@@ -148,7 +149,7 @@
                     android:minWidth="0dp"
                     android:minHeight="0dp"
                     android:padding="0dp"
-                    android:text="-" />
+                    android:text="@string/symbol_minus" />
 
                 <Button
                     android:id="@+id/vplus"
@@ -160,7 +161,7 @@
                     android:minWidth="0dp"
                     android:minHeight="0dp"
                     android:padding="0dp"
-                    android:text="+" />
+                    android:text="@string/symbol_plus" />
             </LinearLayout>
         </LinearLayout>
 
@@ -175,7 +176,8 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:orientation="vertical"
-            android:paddingStart="8dp">
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp">
 
             <TextView
                 android:id="@+id/resampTitle"

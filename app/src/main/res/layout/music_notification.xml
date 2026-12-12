@@ -8,23 +8,21 @@
 		android:id="@+id/imagey"
 		android:layout_width="wrap_content"
 		android:layout_height="fill_parent"
-		android:layout_alignParentLeft="true"
 		android:layout_alignParentStart="true"
 		android:layout_marginEnd="10dp"
-		android:layout_marginRight="10dp"
-		android:src="@drawable/ic_launcher"/>
+		android:contentDescription="@null"
+		android:src="@mipmap/ic_launcher"/>
 
 	<TextView
 		android:id="@+id/titley"
 		android:layout_width="wrap_content"
 		android:layout_height="wrap_content"
 		android:layout_alignParentEnd="true"
-		android:layout_alignParentRight="true"
 		android:layout_toEndOf="@id/imagey"
-		android:layout_toRightOf="@id/imagey"
 		android:ellipsize="end"
 		android:singleLine="true"
-		android:text=""/>
+		android:text=""
+		android:textAppearance="@style/TextAppearance.Compat.Notification.Title"/>
 
 	<ImageButton
 		android:id="@+id/notPrev"
@@ -32,7 +30,6 @@
 		android:layout_width="wrap_content"
 		android:layout_height="fill_parent"
 		android:layout_alignBottom="@+id/imagey"
-		android:layout_alignLeft="@+id/titley"
 		android:layout_alignStart="@+id/titley"
 		android:layout_below="@+id/titley"
 		android:src="@android:drawable/ic_media_previous"/>
@@ -44,7 +41,6 @@
 		android:layout_height="wrap_content"
 		android:layout_alignParentBottom="true"
 		android:layout_alignParentEnd="true"
-		android:layout_alignParentRight="true"
 		android:layout_alignTop="@+id/notNext"
 		android:src="@android:drawable/ic_menu_close_clear_cancel"/>
 
@@ -56,7 +52,6 @@
 		android:layout_alignParentBottom="true"
 		android:layout_alignTop="@+id/notPrev"
 		android:layout_toEndOf="@+id/notPrev"
-		android:layout_toRightOf="@+id/notPrev"
 		android:src="@android:drawable/ic_media_pause"/>
 
 	<ImageButton
@@ -67,7 +62,6 @@
 		android:layout_alignParentBottom="true"
 		android:layout_below="@+id/titley"
 		android:layout_toEndOf="@+id/notPause"
-		android:layout_toRightOf="@+id/notPause"
 		android:src="@android:drawable/ic_media_next"/>
 
 </RelativeLayout>

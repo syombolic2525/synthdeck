@@ -256,6 +256,8 @@ static SFInsts *new_soundfont(char *sf_file)
 	init_mblock(&sf->pool);
 	sf->fname = SFStrdup(sf, FILENAME_NORMALIZE(sf_file));
 	sf->def_order = DEFAULT_SOUNDFONT_ORDER;
+	sf->def_cutoff_allowed = 1;
+	sf->def_resonance_allowed = 1;
 	sf->amptune = 1.0;
 	return sf;
 }
@@ -387,6 +389,8 @@ Instrument *load_override_soundfont_inst(const char *sf_file, int bank, int pres
 	init_mblock(&sf->pool);
 	sf->fname = SFStrdup(sf, FILENAME_NORMALIZE((char *)sf_file));
 	sf->def_order = DEFAULT_SOUNDFONT_ORDER;
+	sf->def_cutoff_allowed = 1;
+	sf->def_resonance_allowed = 1;
 	sf->amptune = 1.0;
 	sf->next = override_sfrecs;
 	override_sfrecs = sf;
@@ -471,10 +475,14 @@ static void init_sf(SFInsts *rec)
 		int bank = sfinfo.preset[i].bank;
 		int preset = sfinfo.preset[i].preset;
 
-		if (bank == 128)
+		if (bank == 128) {
+		    if (preset < 0 || preset >= 128 + MAP_BANK_COUNT)
+			continue;
 		    /* FIXME: why not allow exclusion of drumsets? */
 		    alloc_instrument_bank(1, preset);
-		else {
+		} else {
+			if (bank < 0 || bank >= 128 + MAP_BANK_COUNT)
+				continue;
 			if (is_excluded(rec, bank, preset, -1))
 				continue;
 			alloc_instrument_bank(0, bank);
@@ -526,6 +534,7 @@ static void end_soundfont(SFInsts *rec)
 	rec->inst_namebuf = NULL;
 	rec->sfexclude = NULL;
 	rec->sforder = NULL;
+	memset(rec->instlist, 0, sizeof(rec->instlist));
 	reuse_mblock(&rec->pool);
 }
 
@@ -555,6 +564,16 @@ static Instrument *try_load_soundfont(SFInsts *rec, int order, int bank,
 	Instrument *inst = NULL;
 	int addr;
 
+	addr = INSTHASH(bank, preset, keynote);
+	for (ip = rec->instlist[addr]; ip; ip = ip->next) {
+		if (ip->pat.bank == bank && ip->pat.preset == preset &&
+		    (keynote < 0 || ip->pat.keynote == keynote) &&
+		    (order < 0 || ip->order == order))
+			break;
+	}
+	if (!ip || !ip->samples)
+		return NULL;
+
 	if (rec->tf == NULL) {
 		if (rec->fname == NULL)
 			return NULL;
@@ -570,16 +589,7 @@ static Instrument *try_load_soundfont(SFInsts *rec, int order, int bank,
 				rec->tf->url = url_cache_open(rec->tf->url, 1);
 	}
 
-	addr = INSTHASH(bank, preset, keynote);
-	for (ip = rec->instlist[addr]; ip; ip = ip->next) {
-		if (ip->pat.bank == bank && ip->pat.preset == preset &&
-		    (keynote < 0 || ip->pat.keynote == keynote) &&
-		    (order < 0 || ip->order == order))
-			break;
-	}
-
-	if (ip && ip->samples)
-		inst = load_from_file(rec, ip);
+	inst = load_from_file(rec, ip);
 
 	if (opt_sf_close_each_file) {
 		close_file(rec->tf);
@@ -796,12 +806,13 @@ static Instrument *load_from_file(SFInsts *rec, InstList *ip)
 		}
 
 		len = sp->len / 2;
-		sample->data = (sample_t *)safe_large_malloc((len + 128) * sizeof(sample_t));
-		memset(sample->data, 0, (len + 128) * sizeof(sample_t));
+		if (len < 0) len = 0;
+		sample->data = (sample_t *)safe_large_malloc(((size_t)len + 128) * sizeof(sample_t));
 		sample->data_alloced = 1;
 
 		tf_seek(rec->tf, sp->start, SEEK_SET);
-		tf_read(sample->data, sp->len, 1, rec->tf);
+		if (tf_read(sample->data, sp->len, 1, rec->tf) != 1)
+			memset(sample->data, 0, len * sizeof(sample_t));
 
 #ifndef LITTLE_ENDIAN
 		tmp = (int16*)sample->data;
@@ -966,7 +977,7 @@ static int parse_layer(SFInfo *sf, int pridx, LayerTable *tbl, int level)
 	}
 
 	/* instrument must be defined */
-	if (!tbl->set[SF_instrument])
+	if (!tbl->set[SF_instrument] || sf->inst == NULL || tbl->val[SF_instrument] < 0 || tbl->val[SF_instrument] >= sf->ninsts)
 		return AWE_RET_SKIP;
 
 	inst = &sf->inst[tbl->val[SF_instrument]];
@@ -1057,6 +1068,7 @@ static void set_to_table(SFInfo *sf, LayerTable *tbl, SFGenLayer *lay, int level
 	int i;
 	for (i = 0; i < lay->nlists; i++) {
 		SFGenRec *gen = &lay->list[i];
+		if (gen->oper < 0 || gen->oper >= SF_EOF) continue;
 		/* copy the value regardless of its copy policy */
 		tbl->val[gen->oper] = gen->amount;
 		tbl->set[gen->oper] = level;
@@ -1191,6 +1203,10 @@ static int make_patch(SFInfo *sf, int pridx, LayerTable *tbl)
     SFSampleInfo *sample;
     SampleList *sp;
 
+    if (sf->sample == NULL || tbl->val[SF_sampleId] < 0 || tbl->val[SF_sampleId] >= sf->nsamples)
+	return AWE_RET_SKIP;
+    if (sf->sample == NULL || tbl->val[SF_sampleId] < 0 || tbl->val[SF_sampleId] >= sf->nsamples)
+	return AWE_RET_SKIP;
     sample = &sf->sample[tbl->val[SF_sampleId]];
 #ifdef CFG_FOR_SF
 	cfg_for_sf_scan(sample->name,sf->preset[pridx].bank,sf->preset[pridx].preset,LOWNUM(tbl->val[SF_keyRange]),
@@ -1373,7 +1389,9 @@ static void set_envelope_parameters(SampleList *vp)
 /* set sample address */
 static void set_sample_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 {
-    SFSampleInfo *sp = &sf->sample[tbl->val[SF_sampleId]];
+    SFSampleInfo *sp;
+    if (sf->sample == NULL || tbl->val[SF_sampleId] < 0 || tbl->val[SF_sampleId] >= sf->nsamples) return;
+    sp = &sf->sample[tbl->val[SF_sampleId]];
 
     /* set sample position */
     vp->start = (tbl->val[SF_startAddrsHi] << 15)
@@ -1409,7 +1427,7 @@ static void set_sample_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 	}
 
     /* Sample rate */
-	if(sp->samplerate > 50000) {sp->samplerate = 50000;}
+	if(sp->samplerate > 192000) {sp->samplerate = 192000;}
 	else if(sp->samplerate < 400) {sp->samplerate = 400;}
     vp->v.sample_rate = sp->samplerate;
 
@@ -1455,6 +1473,8 @@ static void set_sample_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 
     /* point to the file position */
     vp->start = vp->start * 2 + sf->samplepos;
+    if (vp->len < 0) vp->len = 0;
+    else if (vp->len > 0x3fffffff) vp->len = 0x3fffffff;
     vp->len *= 2;
 
 	vp->v.vel_to_fc = -2400;	/* SF2 default value */
@@ -1480,6 +1500,7 @@ static void set_init_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 {
     int val;
     SFSampleInfo *sample;
+    if (sf->sample == NULL || tbl->val[SF_sampleId] < 0 || tbl->val[SF_sampleId] >= sf->nsamples) return;
     sample = &sf->sample[tbl->val[SF_sampleId]];
 
     /* key range */
@@ -1581,10 +1602,7 @@ static void set_init_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 		vp->v.modenv_keyf[2] = (int16)tbl->val[SF_autoDecayEnv1];
 	}
 
-#ifndef CFG_FOR_SF
-	current_sfrec->def_cutoff_allowed = 1;
-	current_sfrec->def_resonance_allowed = 1;
-#endif
+/* def_cutoff_allowed/def_resonance_allowed default to 1 in new_soundfont() and respect cfg overrides */
 
     /* initial cutoff & resonance */
     vp->cutoff_freq = 0;
@@ -1622,6 +1640,7 @@ static void set_init_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
     if(current_sfrec->def_resonance_allowed && tbl->set[SF_initialFilterQ])
     {
 	val = (int)tbl->val[SF_initialFilterQ];
+	if (val < 0) val = 0; else if (val > 960) val = 960;
 	vp->resonance = val;
 	}
 	vp->v.resonance = vp->resonance;
@@ -1654,7 +1673,9 @@ static int abscent_to_Hz(int abscents)
 /* calculate root key & fine tune */
 static void set_rootkey(SFInfo *sf, SampleList *vp, LayerTable *tbl)
 {
-	SFSampleInfo *sp = &sf->sample[tbl->val[SF_sampleId]];
+	SFSampleInfo *sp;
+	if (sf->sample == NULL || tbl->val[SF_sampleId] < 0 || tbl->val[SF_sampleId] >= sf->nsamples) return;
+	sp = &sf->sample[tbl->val[SF_sampleId]];
 	
 	/* scale factor */
 	vp->v.scale_factor = 1024 * (double) tbl->val[SF_scaleTuning] / 100 + 0.5;
@@ -1701,12 +1722,14 @@ static void set_rootfreq(SampleList *vp)
 	while (tune > 255)
 		root++, tune -= 256;
 	if (root < 0) {
+		int ci = -root > 127 ? 127 : -root;
 		vp->v.root_freq = freq_table[0] * (double) bend_fine[tune]
-				/ bend_coarse[-root] + 0.5;
+				/ bend_coarse[ci] + 0.5;
 		vp->v.scale_freq = 0;		/* scale freq */
 	} else if (root > 127) {
+		int ci = (root - 127) > 127 ? 127 : (root - 127);
 		vp->v.root_freq = freq_table[127] * (double) bend_fine[tune]
-				* bend_coarse[root - 127] + 0.5;
+				* bend_coarse[ci] + 0.5;
 		vp->v.scale_freq = 127;		/* scale freq */
 	} else {
 		vp->v.root_freq = freq_table[root] * (double) bend_fine[tune] + 0.5;

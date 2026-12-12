@@ -364,9 +364,10 @@ static int import_wave_load(char *sample_file, Instrument *inst)
 			int				frames;
 			sample_t		*sdata[MAX_SAMPLE_CHANNELS];
 			
-			if (state != 1)
+			if (state != 1 || format.wBlockAlign == 0 || format.wChannels == 0 || chunk_size <= 0)
 				break;
 			frames = chunk_size / format.wBlockAlign;
+			if (frames <= 0) break;
 			inst->samples = samples = format.wChannels;
 			inst->sample = (Sample *)safe_malloc(sizeof(Sample) * samples);
 			ctl->cmsg(CMSG_INFO, VERB_NOISY, "Format: %d-bits %dHz %dch, %d frames",
@@ -375,7 +376,8 @@ static int import_wave_load(char *sample_file, Instrument *inst)
 			/* load waveform data */
 			for(i = 0; i < samples; i++)
 			{
-				inst->sample[i].data = sdata[i] = (sample_t *)safe_malloc(sizeof(sample_t) * frames);
+				inst->sample[i].data = sdata[i] = (sample_t *)safe_malloc(sizeof(sample_t) * (frames + 128));
+				memset(&sdata[i][frames], 0, sizeof(sample_t) * 128);
 				inst->sample[i].data_alloced = 1;
 			}
 			if (!read_sample_data(SAMPLE_8BIT_UNSIGNED, tf, format.wBitsPerSample, samples, frames, sdata))
@@ -407,13 +409,16 @@ static int import_wave_load(char *sample_file, Instrument *inst)
 		uint32		loopStart = 0, loopEnd = 0;
 		
 		sample_rate = samplerc.dwSamplePeriod == 0 ? 0 : 1000000000 / samplerc.dwSamplePeriod;
-		root_freq = freq_table[samplerc.dwMIDIUnityNote];
+		int unityNote = samplerc.dwMIDIUnityNote;
+		if (unityNote < 0) unityNote = 0;
+		else if (unityNote > 127) unityNote = 127;
+		root_freq = freq_table[unityNote];
 		if (samplerc.dwMIDIPitchFraction != 0
-				&& samplerc.dwMIDIUnityNote != 127)	/* no table data */
+				&& unityNote < 127)	/* no table data */
 		{
 			int32		diff;
 			
-			diff = freq_table[samplerc.dwMIDIUnityNote + 1] - root_freq;
+			diff = freq_table[unityNote + 1] - root_freq;
 			root_freq += (float)samplerc.dwMIDIPitchFraction * diff / 0xFFFFFFFF;
 		}
 		if (samplerc.hasLoop)
@@ -690,8 +695,9 @@ static int import_aiff_load(char *sample_file, Instrument *inst)
 		}
 		else if (inst->instname == NULL && memcmp(&buf[4 + 0], "NAME", 4) == 0)
 		{
-			inst->instname = malloc(chunk_size + 1);
-			if (tf_read(inst->instname, chunk_size, 1, tf) != 1)
+			if (chunk_size < 0 || chunk_size > 65536) { chunk_flags |= AIFF_CHUNKFLAG_READERR; break; }
+			inst->instname = malloc((size_t)chunk_size + 1);
+			if (inst->instname == NULL || tf_read(inst->instname, chunk_size, 1, tf) != 1)
 			{
 				chunk_flags |= AIFF_CHUNKFLAG_READERR;
 				break;
@@ -840,7 +846,7 @@ static int read_AIFFSoundData(struct timidity_file *tf, Instrument *inst, AIFFCo
 	Sample			*sample;
 	sample_t		*sdata[MAX_SAMPLE_CHANNELS];
 	
-	if ((samples = common->numChannels) > MAX_SAMPLE_CHANNELS)
+	if ((samples = common->numChannels) <= 0 || samples > MAX_SAMPLE_CHANNELS || common->numSampleFrames <= 0)
 		goto fail;
 	inst->samples = samples;
 	inst->sample = sample = (Sample *)safe_malloc(sizeof(Sample) * samples);
@@ -848,7 +854,8 @@ static int read_AIFFSoundData(struct timidity_file *tf, Instrument *inst, AIFFCo
 	/* load samples */
 	for(i = 0; i < samples; i++)
 	{
-		sample[i].data = sdata[i] = (sample_t *)safe_malloc(sizeof(sample_t) * common->numSampleFrames);
+		sample[i].data = sdata[i] = (sample_t *)safe_malloc(sizeof(sample_t) * ((size_t)common->numSampleFrames + 128));
+		memset(&sdata[i][common->numSampleFrames], 0, sizeof(sample_t) * 128);
 		sample[i].data_alloced = 1;
 	}
 	if (!read_sample_data(SAMPLE_BIG_ENDIAN, tf, common->sampleSize, samples, common->numSampleFrames, sdata))
@@ -1146,22 +1153,25 @@ static void apply_GeneralInstrumentInfo(int samples, Sample *sample, const Gener
 	FLOAT_T		gain;
 	int			i;
 	
-	root_freq = freq_table[info->baseNote];
+	int base_note = info->baseNote < 0 ? 0 : (info->baseNote > 127 ? 127 : info->baseNote);
+	int low_note = info->lowNote < 0 ? 0 : (info->lowNote > 127 ? 127 : info->lowNote);
+	int high_note = info->highNote < 0 ? 0 : (info->highNote > 127 ? 127 : info->highNote);
+	root_freq = freq_table[base_note];
 	if (info->detune < 0)
 	{
-		if (info->baseNote != 0)	/* no table data */
-			root_freq += (root_freq - freq_table[info->baseNote - 1]) * 50 / info->detune;
+		if (base_note > 0)	/* no table data */
+			root_freq += (int32)((int64)(root_freq - freq_table[base_note - 1]) * info->detune / 100);
 	}
 	else if (info->detune > 0)
 	{
-		if (info->baseNote != 127)	/* no table data */
-			root_freq += (freq_table[info->baseNote + 1] - root_freq) * 50 / info->detune;
+		if (base_note < 127)	/* no table data */
+			root_freq += (int32)((int64)(freq_table[base_note + 1] - root_freq) * info->detune / 100);
 	}
 	gain = pow(10, info->gain / 20.0);
 	for(i = 0; i < samples; i++)
 	{
-		sample[i].low_freq = freq_table[info->lowNote];
-		sample[i].high_freq = freq_table[info->highNote];
+		sample[i].low_freq = freq_table[low_note];
+		sample[i].high_freq = freq_table[high_note];
 		sample[i].root_freq = root_freq;
 		sample[i].volume *= gain;
 		sample[i].low_vel = info->lowVelocity;

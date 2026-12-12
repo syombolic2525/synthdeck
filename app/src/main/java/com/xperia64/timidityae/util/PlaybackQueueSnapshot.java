@@ -33,10 +33,23 @@ public final class PlaybackQueueSnapshot {
 
 		public State(List<String> playList, int currSongNumber, int realSongNumber,
 				int shuffleMode, int loopMode, String currFold, String currTitle) {
-			this.playList = playList != null ? new ArrayList<>(playList) : new ArrayList<>();
+			this.playList = new ArrayList<>();
+			int adjustedCurr = currSongNumber;
+			int adjustedReal = realSongNumber;
+			if (playList != null) {
+				for (int i = 0; i < playList.size(); i++) {
+					String item = playList.get(i);
+					if (item != null && !item.isEmpty()) {
+						this.playList.add(item);
+					} else {
+						if (i < currSongNumber) adjustedCurr--;
+						if (i < realSongNumber) adjustedReal--;
+					}
+				}
+			}
 			int size = this.playList.size();
-			this.currSongNumber = size > 0 ? clamp(currSongNumber, 0, size - 1) : -1;
-			this.realSongNumber = size > 0 ? clamp(realSongNumber, 0, size - 1) : -1;
+			this.currSongNumber = size > 0 ? clamp(adjustedCurr, 0, size - 1) : -1;
+			this.realSongNumber = size > 0 ? clamp(adjustedReal, 0, size - 1) : -1;
 			this.shuffleMode = clamp(shuffleMode, 0, 2);
 			this.loopMode = clamp(loopMode, 0, 2);
 			this.currFold = currFold;
@@ -83,11 +96,7 @@ public final class PlaybackQueueSnapshot {
 	}
 
 	public static synchronized boolean hasSaved(Context ctx) {
-		State mem = cached;
-		if (mem != null && mem.isValid()) return true;
-		if (ctx == null) return false;
-		String raw = prefs(ctx).getString(KEY_BLOB, null);
-		return raw != null && !raw.isEmpty();
+		return load(ctx) != null;
 	}
 
 	public static synchronized void clear(Context ctx) {
@@ -158,7 +167,8 @@ public final class PlaybackQueueSnapshot {
 	}
 
 	private static SharedPreferences prefs(Context ctx) {
-		return ctx.getApplicationContext().getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE);
+		Context app = ctx.getApplicationContext();
+		return (app != null ? app : ctx).getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE);
 	}
 
 	private static int parseInt(String s, int def) {

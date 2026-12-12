@@ -2,7 +2,6 @@
 <resources>
 
 	<!-- Dark counterparts of the brand palette (values/colors.xml). -->
-	<color name="listSelection">#FF44474E</color>
 
 	<color name="brand_primary">#A8C7FA</color>
 	<color name="brand_on_primary">#062E6F</color>

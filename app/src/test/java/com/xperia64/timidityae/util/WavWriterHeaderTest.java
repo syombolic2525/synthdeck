@@ -11,6 +11,31 @@ import org.junit.Test;
  * then stops, which is exactly the bug fixed in audit C2.
  */
 public class WavWriterHeaderTest {
+	@Test
+	public void failedWriteSurvivesFinalizationAndResetsForNextFile() throws Exception {
+		java.io.File file = java.io.File.createTempFile("wav-test", ".wav");
+		try {
+			WavWriter writer = new WavWriter();
+			org.junit.Assert.assertTrue(writer.setupOutputFile(file.getPath(), false, 44100));
+			writer.write(new byte[8], 0, 8);
+			java.lang.reflect.Field stream = WavWriter.class.getDeclaredField("outFile");
+			stream.setAccessible(true);
+			((java.io.DataOutputStream) stream.get(writer)).close();
+			try {
+				writer.write(new byte[16384], 0, 16384);
+				org.junit.Assert.fail("closed stream accepted PCM");
+			} catch (java.io.IOException expected) {}
+			writer.finishOutput();
+			org.junit.Assert.assertTrue(writer.hasFailed());
+			org.junit.Assert.assertTrue(writer.setupOutputFile(file.getPath(), false, 44100));
+			writer.write(new byte[8], 0, 8);
+			writer.finishOutput();
+			assertFalse(writer.hasFailed());
+			assertEquals(52, file.length());
+		} finally {
+			file.delete();
+		}
+	}
 
 	private static int le32(byte[] h, int at) {
 		return (h[at] & 0xFF) | ((h[at + 1] & 0xFF) << 8)

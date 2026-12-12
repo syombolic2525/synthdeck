@@ -71,10 +71,17 @@ fluid_adsr_env_calc(fluid_adsr_env_t *env)
     fluid_env_data_t *env_data;
     fluid_real_t x;
 
+    if(env->section >= FLUID_VOICE_ENVFINISHED)
+    {
+        env->section = FLUID_VOICE_ENVFINISHED;
+        env->val = 0.0f;
+        return;
+    }
+
     env_data = &env->data[env->section];
 
     /* skip to the next section of the envelope if necessary */
-    while(env->count >= env_data->count)
+    while(env->count >= env_data->count && env->section < FLUID_VOICE_ENVFINISHED)
     {
         // If we're switching envelope stages from decay to sustain, force the value to be the end value of the previous stage
         // Hmm, should this only apply to volenv? It was so before refactoring, so keep it for now. [DH]
@@ -86,6 +93,13 @@ fluid_adsr_env_calc(fluid_adsr_env_t *env)
 
         env_data = &env->data[++env->section];
         env->count = 0;
+    }
+
+    if(env->section >= FLUID_VOICE_ENVFINISHED)
+    {
+        env->section = FLUID_VOICE_ENVFINISHED;
+        env->val = 0.0f;
+        return;
     }
 
     /* calculate the envelope value and check for valid range */

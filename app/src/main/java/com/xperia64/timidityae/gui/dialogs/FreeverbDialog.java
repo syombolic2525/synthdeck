@@ -3,7 +3,6 @@ package com.xperia64.timidityae.gui.dialogs;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.os.Bundle;
-import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.TextView;
 
@@ -17,6 +16,7 @@ import com.google.android.material.color.MaterialColors;
 import com.google.android.material.slider.Slider;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
+import com.xperia64.timidityae.synth.EngineManager;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.SettingsStorage;
 
@@ -25,7 +25,7 @@ public class FreeverbDialog extends DialogFragment {
 	@Override
 	public Dialog onCreateDialog(Bundle state) {
 		Context ctx = requireContext();
-		View content = LayoutInflater.from(ctx).inflate(R.layout.freeverb_dialog, null);
+		View content = getLayoutInflater().inflate(R.layout.freeverb_dialog, null);
 		TextView status = content.findViewById(R.id.freeverbStatus);
 		Slider slider = content.findViewById(R.id.freeverbSlider);
 		TextView value = content.findViewById(R.id.freeverbValue);
@@ -46,10 +46,14 @@ public class FreeverbDialog extends DialogFragment {
 		});
 
 		SharedPreferences prefs = SettingsStorage.prefs(ctx);
+		String engineId = EngineManager.active(ctx).id();
+		boolean isTimidity = EngineManager.ID_TIMIDITY.equals(engineId);
 		boolean manualCfg = prefs.getBoolean(Constants.sett_man_config, SettingsStorage.manualConfig);
 		int reverbMode = readIntPref(prefs, Constants.sett_dsp_reverb, SettingsStorage.reverb);
 		int reverbLevel = readIntPref(prefs, Constants.sett_dsp_reverb_level, SettingsStorage.reverbLevel);
-		boolean freeverbActive = manualCfg || reverbMode == 3 || reverbMode == 4;
+		boolean freeverbActive = isTimidity
+				? (manualCfg || reverbMode == 3 || reverbMode == 4)
+				: (reverbMode != 0);
 		if (status != null) {
 			if (!freeverbActive) {
 				String modeLabel = reverbModeLabel(ctx, reverbMode);
@@ -60,7 +64,7 @@ public class FreeverbDialog extends DialogFragment {
 				slider.setEnabled(false);
 				resetBtn.setEnabled(false);
 				value.setAlpha(0.45f);
-			} else if (manualCfg) {
+			} else if (isTimidity && manualCfg) {
 				status.setText(R.string.freeverb_manual_cfg_note);
 				status.setVisibility(View.VISIBLE);
 			} else if (reverbLevel > 0) {

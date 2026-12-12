@@ -303,6 +303,11 @@ fluid_mod_get_source_value(const unsigned char mod_src,
 fluid_real_t
 fluid_mod_transform_source_value(fluid_mod_t* mod, fluid_real_t val, const fluid_real_t range, int is_src1, fluid_voice_t *voice)
 {
+    if(FLUID_UNLIKELY(mod == NULL))
+    {
+        return 0.0f;
+    }
+
     /* normalized value, i.e. usually in the range [0;1] */
     const fluid_real_t val_norm = val / range;
     /* inverted value used for negative mapping functions */
@@ -316,13 +321,14 @@ fluid_mod_transform_source_value(fluid_mod_t* mod, fluid_real_t val, const fluid
     unsigned char mod_src = is_src1 ? mod->src1 : mod->src2;
     unsigned char mod_flags = is_src1 ? mod->flags1 : mod->flags2;
     unsigned char applyModulationDepth = is_src1 && (mod_flags & FLUID_MOD_CC) && (mod_src == MODULATION_MSB) && ((mod->dest == GEN_VIBLFOTOPITCH) || (mod->dest == GEN_MODLFOTOPITCH));
-    mod_flags &= ~FLUID_MOD_CC;
 
-    if(mod_src == FLUID_MOD_NONE)
+    if((mod_flags & FLUID_MOD_CC) == 0 && mod_src == FLUID_MOD_NONE)
     {
         // early opt out if no source has been set
         return 1.0f;
     }
+
+    mod_flags &= ~FLUID_MOD_CC;
 
     if(FLUID_UNLIKELY((mod_flags & FLUID_MOD_CUSTOM) != 0))
     {
@@ -699,8 +705,6 @@ int fluid_mod_check_sources(const fluid_mod_t *mod, char *name)
         {
             FLUID_LOG(FLUID_WARN, src1_is_none, name, mod->src1);
         }
-
-        return TRUE;
     }
 
     if(!fluid_mod_check_non_cc_source(mod, 0)) /* check src2 */
