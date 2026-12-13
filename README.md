@@ -51,9 +51,18 @@ An unofficial fork based on [TiMidity AE](https://github.com/xperia64/timidity-a
 
 ## Screenshots
 
-| Piano Roll | Live Channel Mixer & Meters | 64-Band FFT & Waterfall |
-|---|---|---|
-| ![Piano Roll](fastlane/metadata/android/en-US/images/phoneScreenshots/1.png) | ![Channel Mixer](fastlane/metadata/android/en-US/images/phoneScreenshots/2.png) | ![FFT Spectrum](fastlane/metadata/android/en-US/images/phoneScreenshots/3.png) |
+<table>
+  <tr>
+    <th width="33%" align="center">Piano Roll</th>
+    <th width="33%" align="center">Live Channel Mixer &amp; Meters</th>
+    <th width="33%" align="center">64-Band FFT &amp; Waterfall</th>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="260" alt="Piano Roll" /></td>
+    <td width="33%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="260" alt="Channel Mixer" /></td>
+    <td width="33%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="260" alt="FFT Spectrum" /></td>
+  </tr>
+</table>
 
 ---
 
