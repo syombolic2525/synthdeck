@@ -38,6 +38,11 @@ public class FileBrowserDialog implements OnItemClickListener {
 	private String currPath;
 	private ArrayList<String> fname;
 	private ArrayList<String> path;
+	private ArrayList<Boolean> safIsDir;
+	private ArrayList<String> safDocIds;
+	private boolean safMode = false;
+	private android.net.Uri safTreeUri;
+	private final ArrayList<String> safDocIdStack = new ArrayList<>();
 	private String extensions;
 	private Activity context;
 	private int type;
@@ -92,11 +97,20 @@ public class FileBrowserDialog implements OnItemClickListener {
 				}
 			});
 		}
-		if (path == null)
-			path = Environment.getExternalStorageDirectory().getAbsolutePath();
-		else if (!new File(path).exists())
-			path = Environment.getExternalStorageDirectory().getAbsolutePath();
-		getDir(path);
+		if (type == 0 && com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode()
+				&& com.xperia64.timidityae.util.MidiFolderVault.hasFolder(context)) {
+			safMode = true;
+			safTreeUri = com.xperia64.timidityae.util.MidiFolderVault.getTreeUri(context);
+			safDocIdStack.clear();
+			safDocIdStack.add(android.provider.DocumentsContract.getTreeDocumentId(safTreeUri));
+			getSafDir();
+		} else {
+			if (path == null)
+				path = Environment.getExternalStorageDirectory().getAbsolutePath();
+			else if (!new File(path).exists())
+				path = Environment.getExternalStorageDirectory().getAbsolutePath();
+			getDir(path);
+		}
 		ddd = b.create();
 		ddd.show();
 		Button theButton = ddd.getButton(DialogInterface.BUTTON_NEUTRAL);
@@ -187,10 +201,72 @@ public class FileBrowserDialog implements OnItemClickListener {
 		}
 	}
 
+	private void getSafDir() {
+		fname = new ArrayList<>();
+		path = new ArrayList<>();
+		safIsDir = new ArrayList<>();
+		safDocIds = new ArrayList<>();
+		if (safTreeUri == null || safDocIdStack.isEmpty()) return;
+		if (safDocIdStack.size() > 1) {
+			fname.add(Globals.parentString);
+			path.add(Globals.parentString);
+			safIsDir.add(true);
+			safDocIds.add(null);
+		}
+		String currDocId = safDocIdStack.get(safDocIdStack.size() - 1);
+		java.util.List<com.xperia64.timidityae.util.MidiFolderVault.SafItem> items =
+				com.xperia64.timidityae.util.MidiFolderVault.listChildren(
+						context, safTreeUri, currDocId, SettingsStorage.showHiddenFiles, extensions);
+		for (com.xperia64.timidityae.util.MidiFolderVault.SafItem item : items) {
+			fname.add(item.isDir ? (item.name + File.separator) : item.name);
+			path.add(item.uri.toString());
+			safIsDir.add(item.isDir);
+			safDocIds.add(item.documentId);
+		}
+		ArrayAdapter<String> fileList = new ArrayAdapter<String>(context, R.layout.row, fname) {
+			@Override
+			public View getView(int position, View convertView, android.view.ViewGroup parent) {
+				View rowView = super.getView(position, convertView, parent);
+				if (rowView instanceof android.widget.TextView) {
+					((android.widget.TextView) rowView).setTextSize(
+							android.util.TypedValue.COMPLEX_UNIT_SP,
+							SettingsStorage.getListFontSizeSp(context));
+				}
+				return rowView;
+			}
+		};
+		fbdList.setFastScrollEnabled(true);
+		fbdList.setAdapter(fileList);
+	}
+
 	@Override
 	public void onItemClick(AdapterView<?> arg0, View arg1, int arg2, long arg3) {
 
 		if (path == null || fname == null || arg2 < 0 || arg2 >= path.size() || arg2 >= fname.size()) return;
+		if (safMode) {
+			if (safIsDir != null && arg2 < safIsDir.size() && safIsDir.get(arg2)) {
+				if (Globals.parentString.equals(path.get(arg2))) {
+					if (safDocIdStack.size() > 1) {
+						safDocIdStack.remove(safDocIdStack.size() - 1);
+						getSafDir();
+					}
+				} else if (safDocIds != null && arg2 < safDocIds.size() && safDocIds.get(arg2) != null) {
+					safDocIdStack.add(safDocIds.get(arg2));
+					getSafDir();
+				}
+			} else {
+				String uriStr = path.get(arg2);
+				String displayName = fname.get(arg2);
+				android.content.SharedPreferences.Editor ed = com.xperia64.timidityae.util.MusicDocument.sources(context).edit();
+				String virtualPath = com.xperia64.timidityae.util.MusicDocument.register(
+						context, ed, android.net.Uri.parse(uriStr), displayName);
+				ed.apply();
+				Toast.makeText(context, String.format("%1$s '%2$s'", msg, displayName), Toast.LENGTH_SHORT).show();
+				onSelectedCallback.setItem(virtualPath, type);
+				if (closeImmediately) ddd.dismiss();
+			}
+			return;
+		}
 		File file = new File(path.get(arg2));
 		if (file.isDirectory()) {
 			if (file.canRead()) {

@@ -74,8 +74,9 @@ public class Globals {
 	}
 
 	public static String getFileExtension(String s) { if (s == null) return null;
+		int lastSep = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
 		int dotPosition = s.lastIndexOf(".");
-		if (dotPosition != -1) {
+		if (dotPosition > lastSep) {
 			return (s.substring(dotPosition)).toLowerCase(Locale.US);
 		}
 		return null;
@@ -126,9 +127,27 @@ public class Globals {
 	public static ArrayList<String> uuidToNormal(ArrayList<String> list) { if (list == null) return new ArrayList<>();
 		ArrayList<String> normal = new ArrayList<>();
 		for (String xx : list) {
-			int star = xx == null ? -1 : xx.lastIndexOf("*"); normal.add(star >= 0 ? xx.substring(0, star) : (xx == null ? "" : xx));
+			if (xx == null) {
+				normal.add("");
+				continue;
+			}
+			int star = xx.lastIndexOf('*');
+			if (star >= 0 && xx.length() - star == 9 && isHex8(xx, star + 1)) {
+				normal.add(xx.substring(0, star));
+			} else {
+				normal.add(xx);
+			}
 		}
 		return normal;
+	}
+
+	private static boolean isHex8(String s, int offset) {
+		for (int i = 0; i < 8; i++) {
+			char c = s.charAt(offset + i);
+			boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+			if (!hex) return false;
+		}
+		return true;
 	}
 
 	public static String playlistFiles = "*.tpl*";

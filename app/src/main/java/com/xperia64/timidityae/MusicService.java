@@ -666,6 +666,15 @@ public class MusicService extends MediaSessionService {
 							String resolvedInput = input;
 							if (resolvedInput != null) {
 								android.net.Uri docSrc = com.xperia64.timidityae.util.MusicDocument.source(getApplicationContext(), resolvedInput);
+								if (docSrc == null) {
+									android.net.Uri safUri = resolveSafFallback(resolvedInput);
+									if (safUri != null) {
+										android.content.SharedPreferences.Editor ed = com.xperia64.timidityae.util.MusicDocument.sources(getApplicationContext()).edit();
+										resolvedInput = com.xperia64.timidityae.util.MusicDocument.register(getApplicationContext(), ed, safUri, baseName(resolvedInput));
+										ed.apply();
+										docSrc = safUri;
+									}
+								}
 								if (docSrc != null) {
 									try {
 										com.xperia64.timidityae.util.MusicDocument.prepare(getApplicationContext(), docSrc, resolvedInput);
@@ -1210,6 +1219,17 @@ public class MusicService extends MediaSessionService {
 	 * session need the title synchronously; the wait is capped so a wedged
 	 * decoder cannot hang playback forever.
 	 */
+	private Uri resolveSafFallback(final String fileName) {
+		if (fileName == null || fileName.isEmpty()) return null;
+		if (fileName.startsWith("content://")) {
+			return Uri.parse(fileName);
+		}
+		Uri registered = MusicDocument.source(this, fileName);
+		if (registered != null) return registered;
+		if (new File(fileName).canRead()) return null;
+		return com.xperia64.timidityae.util.SafPathResolver.toDocumentUri(this, fileName);
+	}
+
 	private boolean songExists(final String fileName) {
 		if (fileName == null || fileName.isEmpty()) return false;
 		if (fileName.startsWith("content://")) {
@@ -1219,7 +1239,9 @@ public class MusicService extends MediaSessionService {
 				return false;
 			}
 		}
-		return new File(fileName).exists();
+		if (MusicDocument.source(this, fileName) != null) return true;
+		if (new File(fileName).canRead()) return true;
+		return com.xperia64.timidityae.util.SafPathResolver.toDocumentUri(this, fileName) != null;
 	}
 
 	private SongInfo loadSongInfo(final String fileName) {
@@ -2068,17 +2090,29 @@ public class MusicService extends MediaSessionService {
 
 		final String fileName = candidate;
 		Uri source = MusicDocument.source(this, fileName);
+		String preparedPath = fileName;
 		if (source == null) {
-			startPreparedSong(fileName);
+			Uri safFallback = resolveSafFallback(fileName);
+			if (safFallback != null) {
+				android.content.SharedPreferences.Editor ed = MusicDocument.sources(this).edit();
+				preparedPath = MusicDocument.register(this, ed, safFallback, baseName(fileName));
+				ed.apply();
+				source = safFallback;
+			}
+		}
+		final String targetPath = preparedPath;
+		final Uri targetSource = source;
+		if (targetSource == null) {
+			startPreparedSong(targetPath);
 		} else {
 			final long generation = playGeneration.get();
 			pendingDocument = metadataExecutor.submit(() -> {
 				try {
-					MusicDocument.prepare(this, source, fileName);
+					MusicDocument.prepare(this, targetSource, targetPath);
 					handler.post(() -> {
 						if (generation != playGeneration.get() || serviceDestroyed) return;
 						pendingDocument = null;
-						startPreparedSong(fileName);
+						startPreparedSong(targetPath);
 					});
 				} catch (java.io.IOException | RuntimeException e) {
 					Log.w("MusicService", "Cannot open song document", e);
@@ -2088,7 +2122,7 @@ public class MusicService extends MediaSessionService {
 						clearPendingReloadState();
 						paused = true;
 						abandonAudioFocus();
-						updateNotification(baseName(fileName), true);
+						updateNotification(baseName(targetPath), true);
 						Toast.makeText(this, R.string.fb_song_unavailable, Toast.LENGTH_LONG).show();
 					});
 				}

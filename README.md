@@ -6,6 +6,20 @@
 
 ---
 
+## Download & Install / ダウンロード・導入
+
+- **Latest Release / 最新版 APK:** [GitHub Releases (Latest)](https://github.com/syombolic2525/synthdeck/releases/latest)
+- **Supported Android / 対応 OS:** Android 8–16（`minSdk 24` / Android 7.0+、16 KB ページサイズ対応）
+- **Choosing an APK / ABI の選び方:**
+  - `SynthDeck-*-arm64-v8a.apk` — Recommended for modern 64-bit Android devices / 現行の 64bit Android 端末向け（実機検証済み・16 KB ELF アライン済み）
+  - `SynthDeck-*-armeabi-v7a.apk` — For older 32-bit Android devices / 旧型の 32bit Android 端末向け（ビルド・署名検証のみ）
+  - Verify checksums with `SHA256SUMS.txt` attached to each release / 各リリース添付の `SHA256SUMS.txt` で整合性を確認できます。
+- **Auto-Updates via Obtainium / Obtainium での自動更新:** Add `https://github.com/syombolic2525/synthdeck` in [Obtainium](https://github.com/ImranR98/Obtainium) to track signed GitHub Releases directly.
+- **Sideloading / インストール手順:** Download the APK matching your device ABI and open it to install. Android will ask you to allow installing unknown apps for your browser or file manager. / 端末に合う APK をダウンロードして開き、Android の案内どおりに「不明なアプリのインストール」を許可してください。
+- **Privacy / プライバシー:** Offline-first — no ads, no analytics, no telemetry. Audio and SoundFont folders are accessed strictly via Android Storage Access Framework (SAF). See [PRIVACY.md](PRIVACY.md). / 完全オフライン動作・広告なし・解析やテレメトリなし。ファイルアクセスは Android SAF 経由のみです（詳細は [PRIVACY.md](PRIVACY.md)）。
+
+---
+
 ## Credits / クレジット
 
 xperia64 氏の [TiMidity AE](https://github.com/xperia64/timidity-ae) をもとに、TiMidity++（unko 版）の改良を取り入れた非公式フォークです。
@@ -30,6 +44,8 @@ An unofficial fork based on [TiMidity AE](https://github.com/xperia64/timidity-a
   Mute, multi-solo, adjust channel levels, or swap any instrument mid-song across all `.sf2` / `.cfg` presets in your library — with optional per-song preset saving.
 - **64-Band Dual-Rate FFT Waterfall, Live Freeverb & Tools**
   Real-time Freeverb output trim (`%`), clarified DSP presets, tempo & transpose, A–B repeat, synced lyrics, SAF WAV/batch export, and USB/Bluetooth MIDI keyboard input.
+- **Default Built-in SoundFont / 既定の同梱音源**
+  Bundles unmodified `TimGM6mb.sf2` (GNU GPLv2) so you can play immediately out of the box, then point SynthDeck to any `.sf2`, `.sf3`, or TiMidity `.cfg` folder on your device via SAF.
 
 ---
 
@@ -41,18 +57,19 @@ An unofficial fork based on [TiMidity AE](https://github.com/xperia64/timidity-a
 
 ---
 
-## Download & Install / 入手方法
+## Known Limitations / 既知の制限事項
 
-- **GitHub Releases / Obtainium:** Download the latest signed APK from [GitHub Releases](https://github.com/syombolic2525/synthdeck/releases) (`arm64-v8a` for modern 64-bit devices, `armeabi-v7a` for 32-bit devices), or track updates directly in Obtainium using this repository URL.
-- **Default Built-in SoundFont:** Bundles unmodified `TimGM6mb.sf2` (GPLv2) so you can play immediately, then point SynthDeck to any `.sf2`, `.sf3`, or TiMidity `.cfg` folder on your device.
+- **32-bit (`armeabi-v7a`) builds are not hardware-tested / 32bit 版は実機未検証:** `armeabi-v7a` APKs are verified for build, 16 KB alignment, and release signature, but have not been tested on physical 32-bit Android hardware.
+- **Excluded legacy components / 公開版に含まれない要素:** `sfArk` decompression (`sfArkLib`) and the original legacy default SoundFont (`8Rock11e.sfArk`) are excluded from public releases for licensing clarity.
+- **External SoundFont licensing / 外部音源の権利:** Users are responsible for complying with the license terms of any external `.sf2`, `.sf3`, `.cfg`, or audio files they load into SynthDeck.
 
 ---
 
 ## Build from Source
 
-See [BUILD-PUBLIC.md](BUILD-PUBLIC.md) and [REBORN.md](REBORN.md) for SDK/NDK versions, 16 KB ELF alignment checks, and public release (`-PpublicRelease=true`) build commands.
+See [BUILD-PUBLIC.md](BUILD-PUBLIC.md) and [REBORN.md](REBORN.md) for SDK/NDK versions, release signing & verification steps, 16 KB ELF alignment checks, and public release (`-PpublicRelease=true`) build commands.
 
 ## Privacy & License
 
 - Privacy policy: [PRIVACY.md](PRIVACY.md) (no ads, no analytics, no telemetry).
-- License: [LICENSE](LICENSE) (GNU GPLv2) and bundled third-party notices under `app/src/main/assets/licenses/`. Please review [BUILD-PUBLIC.md](BUILD-PUBLIC.md) before redistributing third-party binaries.
+- License: [LICENSE](LICENSE) (GNU GPLv2) and bundled third-party notices under `app/src/main/assets/licenses/`. See [BUILD-PUBLIC.md](BUILD-PUBLIC.md) for native library linking and source distribution details.

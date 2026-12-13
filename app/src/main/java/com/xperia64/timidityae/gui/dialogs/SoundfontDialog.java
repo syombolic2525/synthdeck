@@ -182,6 +182,53 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 	}
 
 	private void browseFiles() {
+		if (com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode()) {
+			SoundfontVault.launchFilePicker(activity, uris -> {
+				if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+				if (dialog == null || !dialog.isShowing()) return;
+				final boolean isFluid = EngineManager.ID_FLUIDSYNTH.equals(EngineManager.active(context).id());
+				boolean warnedSf3 = false;
+				boolean warnedUnsupported = false;
+				boolean warnedCfg = false;
+				boolean addedAny = false;
+				for (Uri uri : uris) {
+					if (uri == null) continue;
+					String name = SoundfontVault.displayName(context, uri);
+					String lower = name == null ? "" : name.toLowerCase(Locale.US);
+					if (lower.endsWith(".sfz") || lower.endsWith(".dls")) {
+						warnedUnsupported = true;
+						continue;
+					}
+					if (lower.endsWith(".sf3") && !isFluid) {
+						warnedSf3 = true;
+						continue;
+					}
+					if (!lower.endsWith(".sf2") && !lower.endsWith(".sf3") && !lower.endsWith(".cfg")) {
+						warnedUnsupported = true;
+						continue;
+					}
+					if (lower.endsWith(".cfg") && !SoundfontVault.hasLibrary(context)) {
+						warnedCfg = true;
+					}
+					String uriStr = uri.toString();
+					if (findEntryIndex(uriStr) < 0) {
+						addExternal(uriStr);
+						addedAny = true;
+					}
+				}
+				if (warnedSf3) {
+					Toast.makeText(context, R.string.sf_sf3_needs_fluidsynth, Toast.LENGTH_LONG).show();
+				} else if (warnedUnsupported) {
+					Toast.makeText(context, R.string.sf_unsupported_format, Toast.LENGTH_LONG).show();
+				} else if (warnedCfg) {
+					Toast.makeText(context, R.string.sf_cfg_folder_hint, Toast.LENGTH_LONG).show();
+				}
+				if (addedAny) {
+					refreshList();
+				}
+			});
+			return;
+		}
 		tmpList = new ArrayList<>();
 		String start = com.xperia64.timidityae.util.SettingsStorage.prefs(activity)
 				.getString("defaultPath", android.os.Environment.getExternalStorageDirectory().getPath());

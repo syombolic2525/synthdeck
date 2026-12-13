@@ -171,14 +171,39 @@ public class DisplayPrefsFragment extends PreferenceFragmentCompat {
 			});
 		}
 
-		defaultFoldPreference.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-			public boolean onPreferenceClick(Preference preference) {
-				s.tmpItemEdit = manHomeFolder;
-				s.tmpItemScreen = getPreferenceScreen();
-				new FileBrowserDialog().create(3, null, s, s, s.getLayoutInflater(), true, s.prefs.getString("defaultPath", Environment.getExternalStorageDirectory().getAbsolutePath()), getResources().getString(R.string.fb_add));
-				return true;
+		final boolean safMode = com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode();
+		if (safMode) {
+			if (manHomeFolder != null) {
+				manHomeFolder.setVisible(false);
 			}
-		});
+			if (defaultFoldPreference != null) {
+				updateSafFolderSummary();
+				defaultFoldPreference.setOnPreferenceClickListener(preference -> {
+					com.xperia64.timidityae.util.MidiFolderVault.launchFolderPicker(s, this::updateSafFolderSummary);
+					return true;
+				});
+			}
+		} else if (defaultFoldPreference != null) {
+			defaultFoldPreference.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
+				public boolean onPreferenceClick(Preference preference) {
+					s.tmpItemEdit = manHomeFolder;
+					s.tmpItemScreen = getPreferenceScreen();
+					new FileBrowserDialog().create(3, null, s, s, s.getLayoutInflater(), true, s.prefs.getString("defaultPath", Environment.getExternalStorageDirectory().getAbsolutePath()), getResources().getString(R.string.fb_add));
+					return true;
+				}
+			});
+		}
+	}
+
+	private void updateSafFolderSummary() {
+		if (defaultFoldPreference == null || !isAdded() || s == null) return;
+		if (com.xperia64.timidityae.util.MidiFolderVault.hasFolder(s)) {
+			defaultFoldPreference.setSummary(getString(
+					R.string.fb_saf_current_folder,
+					com.xperia64.timidityae.util.MidiFolderVault.getLabel(s)));
+		} else {
+			defaultFoldPreference.setSummary(R.string.sett_midi_folder_not_set);
+		}
 	}
 
 	private void postRestartSettingsToDisplay() {

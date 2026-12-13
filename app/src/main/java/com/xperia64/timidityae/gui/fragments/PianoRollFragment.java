@@ -298,12 +298,18 @@ public class PianoRollFragment extends Fragment {
 			public void run() {
 				MidiNoteTimeline tl = null;
 				Uri docUri = path.startsWith("content://") ? Uri.parse(path) : DocStage.documentForPath(path);
+				if (docUri == null) {
+					docUri = com.xperia64.timidityae.util.MusicDocument.source(appCtx, path);
+				}
+				if (docUri == null && !new java.io.File(path).canRead()) {
+					docUri = com.xperia64.timidityae.util.SafPathResolver.toDocumentUri(appCtx, path);
+				}
 				if (docUri != null) {
 					try (InputStream in = appCtx.getContentResolver().openInputStream(docUri)) {
 						if (in != null) tl = MidiNoteTimeline.parse(in);
 					} catch (Exception ignored) {}
 				}
-				if (tl == null) {
+				if (tl == null && !path.startsWith("content://")) {
 					tl = MidiNoteTimeline.parseFile(path);
 				}
 				if (tl != null && trimSilence) {

@@ -44,12 +44,21 @@ public class FileBrowserFragment extends ListFragment {
 
 	private List<String> path;
 	private List<Boolean> isDir;
+	private List<String> safDocIds;
+	private List<String> safDisplayNames;
+	private boolean safMode = false;
+	private android.net.Uri safTreeUri;
+	private final ArrayList<String> safDocIdStack = new ArrayList<>();
+	private final ArrayList<String> safNameStack = new ArrayList<>();
 	private boolean gotDir = false;
 	private int loadGeneration = 0;
 	private ActionFileBackListener mCallback;
 	private Activity mActivity;
 	private android.widget.EditText searchBox;
 	private View searchClearBtn;
+	private View folderSwitchBtn;
+	private View safEmptyState;
+	private View safPickBtn;
 	private String searchQuery = "";
 	private final android.os.Handler searchHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 	private Runnable pendingSearch;
@@ -60,8 +69,21 @@ public class FileBrowserFragment extends ListFragment {
 		public boolean onItemLongClick(AdapterView<?> l, View v, final int position, long id) {
 			if (path == null || isDir == null || position < 0
 					|| position >= path.size() || position >= isDir.size()) return false;
+			if (isDir.get(position) || !(mActivity instanceof TimidityActivity)) return false;
 			String pressed = path.get(position);
-			if (!isDir.get(position) && Globals.isMidi(pressed) && mActivity instanceof TimidityActivity) {
+			if (safMode && pressed != null && pressed.startsWith("content://")) {
+				String dispName = (safDisplayNames != null && position < safDisplayNames.size())
+						? safDisplayNames.get(position) : pressed;
+				if (!Globals.isMidi(dispName)) return false;
+				Context appCtx = mActivity.getApplicationContext();
+				android.content.SharedPreferences.Editor ed = com.xperia64.timidityae.util.MusicDocument.sources(appCtx).edit();
+				String virtualPath = com.xperia64.timidityae.util.MusicDocument.register(
+						appCtx, ed, android.net.Uri.parse(pressed), baseFileName(dispName));
+				ed.apply();
+				((TimidityActivity) mActivity).dynExport(virtualPath, false);
+				return true;
+			}
+			if (Globals.isMidi(pressed)) {
 				((TimidityActivity) mActivity).dynExport(pressed, false);
 				return true;
 			}
@@ -105,6 +127,17 @@ public class FileBrowserFragment extends ListFragment {
 		super.onViewCreated(view, savedInstanceState);
 		searchBox = view.findViewById(R.id.fbSearchText);
 		searchClearBtn = view.findViewById(R.id.fbSearchClear);
+		folderSwitchBtn = view.findViewById(R.id.fbFolderBtn);
+		safEmptyState = view.findViewById(R.id.fbSafEmptyState);
+		safPickBtn = view.findViewById(R.id.fbSafPickBtn);
+		safMode = com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode();
+		if (folderSwitchBtn != null) {
+			folderSwitchBtn.setVisibility(safMode ? View.VISIBLE : View.GONE);
+			folderSwitchBtn.setOnClickListener(v -> pickMidiFolder());
+		}
+		if (safPickBtn != null) {
+			safPickBtn.setOnClickListener(v -> pickMidiFolder());
+		}
 		if (searchClearBtn != null) {
 			searchClearBtn.setOnClickListener(v -> {
 				if (searchBox != null) searchBox.setText("");
@@ -123,7 +156,13 @@ public class FileBrowserFragment extends ListFragment {
 					searchQuery = q;
 					if (pendingSearch != null) searchHandler.removeCallbacks(pendingSearch);
 					pendingSearch = () -> {
-						if (searchQuery.isEmpty()) {
+						if (safMode) {
+							if (searchQuery.isEmpty()) {
+								loadSafCurrentDir(false);
+							} else {
+								searchSafSubtree(searchQuery);
+							}
+						} else if (searchQuery.isEmpty()) {
 							getDirInternal(currPath, false);
 						} else {
 							searchSubtree(currPath, searchQuery);
@@ -135,8 +174,191 @@ public class FileBrowserFragment extends ListFragment {
 		}
 		if (!gotDir) {
 			gotDir = true;
-			getDir(currPath);
+			if (safMode) {
+				initSafBrowser();
+			} else {
+				getDir(currPath);
+			}
 		}
+	}
+
+	public void pickMidiFolder() {
+		if (mActivity == null) return;
+		com.xperia64.timidityae.util.MidiFolderVault.launchFolderPicker(mActivity, this::onMidiFolderPicked);
+	}
+
+	public void onMidiFolderPicked() {
+		if (!isAdded() || mActivity == null) return;
+		safMode = com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode()
+				|| com.xperia64.timidityae.util.MidiFolderVault.hasFolder(mActivity);
+		if (folderSwitchBtn != null) {
+			folderSwitchBtn.setVisibility(safMode ? View.VISIBLE : View.GONE);
+		}
+		initSafBrowser();
+	}
+
+	public void goHome() {
+		if (safMode) {
+			initSafBrowser();
+		} else {
+			getDir(SettingsStorage.homeFolder);
+		}
+	}
+
+	public boolean navigateUp() {
+		if (safMode) {
+			if (!searchQuery.isEmpty()) {
+				clearSearchBox();
+				loadSafCurrentDir(false);
+				return true;
+			}
+			if (safDocIdStack.size() > 1) {
+				safDocIdStack.remove(safDocIdStack.size() - 1);
+				if (safNameStack.size() > 1) safNameStack.remove(safNameStack.size() - 1);
+				loadSafCurrentDir(true);
+				return true;
+			}
+			return false;
+		}
+		if (currPath != null && !currPath.matches(Globals.repeatedSeparatorString)) {
+			String parent = new File(currPath).getParent();
+			if (parent != null) {
+				getDir(parent);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void clearSearchBox() {
+		searchQuery = "";
+		if (pendingSearch != null) searchHandler.removeCallbacks(pendingSearch);
+		if (searchBox != null && searchBox.getText().length() > 0) searchBox.setText("");
+		if (searchClearBtn != null) searchClearBtn.setVisibility(View.GONE);
+	}
+
+	private void showSafEmptyPrompt(boolean show) {
+		View root = getView();
+		if (root == null) return;
+		View list = root.findViewById(android.R.id.list);
+		View empty = root.findViewById(android.R.id.empty);
+		View searchRow = root.findViewById(R.id.fbSearchRow);
+		if (safEmptyState != null) safEmptyState.setVisibility(show ? View.VISIBLE : View.GONE);
+		if (list != null) list.setVisibility(show ? View.GONE : View.VISIBLE);
+		if (empty != null && show) empty.setVisibility(View.GONE);
+		if (searchRow != null) searchRow.setVisibility(show ? View.GONE : View.VISIBLE);
+	}
+
+	private void initSafBrowser() {
+		if (mActivity == null) return;
+		clearSearchBox();
+		safTreeUri = com.xperia64.timidityae.util.MidiFolderVault.getTreeUri(mActivity);
+		safDocIdStack.clear();
+		safNameStack.clear();
+		if (safTreeUri == null) {
+			View root = getView();
+			if (root != null) {
+				android.widget.TextView pathView = root.findViewById(R.id.path);
+				if (pathView != null) pathView.setText(R.string.fb_choose_folder);
+			}
+			showSafEmptyPrompt(true);
+			if (mCallback != null) mCallback.needFileBackCallback(false);
+			return;
+		}
+		showSafEmptyPrompt(false);
+		String rootDocId = android.provider.DocumentsContract.getTreeDocumentId(safTreeUri);
+		String rootLabel = com.xperia64.timidityae.util.MidiFolderVault.getLabel(mActivity);
+		safDocIdStack.add(rootDocId);
+		safNameStack.add(rootLabel == null || rootLabel.isEmpty() ? "MIDI" : rootLabel);
+		loadSafCurrentDir(false);
+	}
+
+	private String buildSafBreadcrumb() {
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < safNameStack.size(); i++) {
+			if (i > 0) sb.append('/');
+			sb.append(safNameStack.get(i));
+		}
+		return sb.toString();
+	}
+
+	private void loadSafCurrentDir(boolean clearSearch) {
+		if (clearSearch && !searchQuery.isEmpty()) clearSearchBox();
+		final Activity activity = mActivity;
+		if (activity == null) return;
+		if (safTreeUri == null || safDocIdStack.isEmpty()) {
+			initSafBrowser();
+			return;
+		}
+		final android.net.Uri tree = safTreeUri;
+		final String docId = safDocIdStack.get(safDocIdStack.size() - 1);
+		final boolean hasParent = safDocIdStack.size() > 1;
+		final String breadcrumb = buildSafBreadcrumb();
+		final int generation = ++loadGeneration;
+		final Context appCtx = activity.getApplicationContext();
+		new Thread(() -> {
+			List<com.xperia64.timidityae.util.MidiFolderVault.SafItem> items =
+					com.xperia64.timidityae.util.MidiFolderVault.listChildren(
+							appCtx, tree, docId, SettingsStorage.showHiddenFiles, null);
+			Listing out = new Listing();
+			out.resolvedPath = breadcrumb;
+			out.updateBack = true;
+			out.back = hasParent;
+			if (hasParent) {
+				out.names.add(Globals.parentString);
+				out.paths.add(Globals.parentString);
+				out.dirs.add(true);
+				out.docIds.add(null);
+			}
+			for (com.xperia64.timidityae.util.MidiFolderVault.SafItem item : items) {
+				out.names.add(item.isDir ? (item.name + File.separator) : item.name);
+				out.paths.add(item.uri.toString());
+				out.dirs.add(item.isDir);
+				out.docIds.add(item.documentId);
+			}
+			activity.runOnUiThread(() -> {
+				if (generation != loadGeneration) return;
+				if (!isAdded() || mActivity == null || getView() == null) return;
+				showSafEmptyPrompt(false);
+				applyListing(out, breadcrumb);
+			});
+		}, "timidity-saf-browser").start();
+	}
+
+	private void searchSafSubtree(final String query) {
+		final Activity activity = mActivity;
+		if (activity == null || safTreeUri == null || safDocIdStack.isEmpty()) return;
+		final android.net.Uri tree = safTreeUri;
+		final String docId = safDocIdStack.get(safDocIdStack.size() - 1);
+		final String breadcrumb = buildSafBreadcrumb();
+		final String needle = query.toLowerCase(Locale.ROOT);
+		final int generation = ++loadGeneration;
+		final Context appCtx = activity.getApplicationContext();
+		new Thread(() -> {
+			List<com.xperia64.timidityae.util.MidiFolderVault.SafItem> items =
+					com.xperia64.timidityae.util.MidiFolderVault.searchTree(
+							appCtx, tree, docId, needle, SettingsStorage.showHiddenFiles, null, 10, 500);
+			Listing out = new Listing();
+			out.resolvedPath = breadcrumb;
+			for (com.xperia64.timidityae.util.MidiFolderVault.SafItem item : items) {
+				out.names.add(item.name);
+				out.paths.add(item.uri.toString());
+				out.dirs.add(false);
+				out.docIds.add(item.documentId);
+			}
+			activity.runOnUiThread(() -> {
+				if (generation != loadGeneration) return;
+				if (!isAdded() || mActivity == null || getView() == null) return;
+				showSafEmptyPrompt(false);
+				applyListing(out, breadcrumb);
+			});
+		}, "timidity-saf-search").start();
+	}
+
+	private static String baseFileName(String name) {
+		if (name == null) return "track.mid";
+		int slash = name.lastIndexOf('/');
+		return slash >= 0 ? name.substring(slash + 1) : name;
 	}
 
 	@Override
@@ -181,6 +403,20 @@ public class FileBrowserFragment extends ListFragment {
 	}
 
 	public void refresh() {
+		if (safMode) {
+			android.net.Uri current = mActivity != null
+					? com.xperia64.timidityae.util.MidiFolderVault.getTreeUri(mActivity) : null;
+			if (current == null || !current.equals(safTreeUri)) {
+				initSafBrowser();
+				return;
+			}
+			if (!searchQuery.isEmpty()) {
+				searchSafSubtree(searchQuery);
+			} else {
+				loadSafCurrentDir(false);
+			}
+			return;
+		}
 		if (!searchQuery.isEmpty()) {
 			searchSubtree(currPath, searchQuery);
 		} else {
@@ -296,6 +532,8 @@ public class FileBrowserFragment extends ListFragment {
 		}
 		path = listing.paths;
 		isDir = listing.dirs;
+		safDocIds = listing.docIds;
+		safDisplayNames = listing.names;
 		ArrayAdapter<String> fileList = new ArrayAdapter<String>(mActivity, R.layout.row, listing.names) {
 			@Override
 			public View getView(int position, View convertView, ViewGroup parent) {
@@ -320,6 +558,7 @@ public class FileBrowserFragment extends ListFragment {
 		final List<String> names = new ArrayList<>();
 		final List<String> paths = new ArrayList<>();
 		final List<Boolean> dirs = new ArrayList<>();
+		final List<String> docIds = new ArrayList<>();
 		String resolvedPath;
 		boolean updateBack;
 		boolean back;
@@ -410,6 +649,45 @@ public class FileBrowserFragment extends ListFragment {
 	public void onListItemClick(ListView l, View v, int position, long id) {
 		if (path == null || isDir == null || position < 0
 				|| position >= path.size() || position >= isDir.size()) return;
+		if (safMode) {
+			if (isDir.get(position)) {
+				String clickedPath = path.get(position);
+				if (Globals.parentString.equals(clickedPath)) {
+					navigateUp();
+				} else if (safDocIds != null && position < safDocIds.size() && safDocIds.get(position) != null) {
+					String folderName = (safDisplayNames != null && position < safDisplayNames.size())
+							? safDisplayNames.get(position) : "";
+					if (folderName.endsWith(File.separator)) {
+						folderName = folderName.substring(0, folderName.length() - 1);
+					}
+					safDocIdStack.add(safDocIds.get(position));
+					safNameStack.add(folderName);
+					loadSafCurrentDir(true);
+				}
+			} else if (mActivity instanceof TimidityActivity) {
+				Context appCtx = mActivity.getApplicationContext();
+				android.content.SharedPreferences.Editor ed = com.xperia64.timidityae.util.MusicDocument.sources(appCtx).edit();
+				ArrayList<String> files = new ArrayList<>();
+				int clickedIdx = -1;
+				for (int i = 0; i < path.size(); i++) {
+					if (i < isDir.size() && !isDir.get(i)) {
+						String uriStr = path.get(i);
+						String dispName = (safDisplayNames != null && i < safDisplayNames.size())
+								? safDisplayNames.get(i) : uriStr;
+						String virtualPath = com.xperia64.timidityae.util.MusicDocument.register(
+								appCtx, ed, android.net.Uri.parse(uriStr), baseFileName(dispName));
+						if (i == position) clickedIdx = files.size();
+						files.add(virtualPath);
+					}
+				}
+				ed.apply();
+				if (clickedIdx >= 0) {
+					((TimidityActivity) mActivity).selectedSong(files, clickedIdx, true, false, true);
+				}
+			}
+			fixLongClick();
+			return;
+		}
 		String clicked = path.get(position);
 		if (isDir.get(position)) {
 			if (clicked.equals("/storage/emulated") || clicked.equals("/storage/emulated/")) {
@@ -447,8 +725,7 @@ public class FileBrowserFragment extends ListFragment {
 	 */
 	private void warnUnreadable(File file) {
 		if (mActivity == null) return;
-		boolean hasSafFolder = !mActivity.getContentResolver().getPersistedUriPermissions().isEmpty();
-		if (hasSafFolder) return;
+		if (com.xperia64.timidityae.util.MidiFolderVault.hasFolder(mActivity)) return;
 		Toast.makeText(mActivity, String.format("[%1$s] %2$s", file.getName(),
 				mActivity.getResources().getString(R.string.fb_cread)), Toast.LENGTH_SHORT).show();
 	}
@@ -463,6 +740,9 @@ public class FileBrowserFragment extends ListFragment {
 		searchQuery = "";
 		searchBox = null;
 		searchClearBtn = null;
+		folderSwitchBtn = null;
+		safEmptyState = null;
+		safPickBtn = null;
 		super.onDestroyView();
 	}
 

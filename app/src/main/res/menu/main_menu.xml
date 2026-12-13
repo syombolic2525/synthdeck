@@ -17,6 +17,11 @@
 		timidityae:showAsAction="ifRoom">
 	</item>
 	<item
+		android:id="@+id/menuChangeFolder"
+		android:title="@string/fb_choose_folder"
+		android:titleCondensed="@string/fb_change_folder">
+	</item>
+	<item
 		android:id="@+id/ahelp"
 		android:title="@string/action_help"
 		android:titleCondensed="@string/action_help">

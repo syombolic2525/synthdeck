@@ -1,0 +1,277 @@
+/*******************************************************************************
+ * Copyright (C) 2026 SynthDeck contributors
+ * <p>
+ * This program and the accompanying materials are made available under the
+ * terms of the GNU Public License v2.0 which accompanies this distribution,
+ * and is available at http://www.gnu.org/licenses/gpl.html
+ ******************************************************************************/
+package com.xperia64.timidityae.util;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.UriPermission;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.util.Log;
+import android.widget.Toast;
+
+import androidx.documentfile.provider.DocumentFile;
+
+import com.xperia64.timidityae.R;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Persists and browses the user's SAF-selected MIDI / music folder on Android 11+
+ * (Scoped Storage / public release without {@code MANAGE_EXTERNAL_STORAGE}).
+ *
+ * <p>Takes a READ-only persistable URI grant so it never collides with
+ * {@link DocumentFileUtils#docFileDevice} (which looks for read+write grants).</p>
+ */
+public final class MidiFolderVault {
+    private static final String TAG = "MidiFolderVault";
+    private static final String PREFS = "midi_folder_vault";
+    private static final String KEY_TREE = "midi_tree";
+    private static final String KEY_LABEL = "midi_tree_label";
+
+    public static final int REQ_PICK_MIDI_TREE = 51235;
+    private static Runnable pendingCallback;
+
+    private MidiFolderVault() {}
+
+    public static final class SafItem {
+        public final String documentId;
+        public final Uri uri;
+        public final String name;
+        public final boolean isDir;
+
+        public SafItem(String documentId, Uri uri, String name, boolean isDir) {
+            this.documentId = documentId;
+            this.uri = uri;
+            this.name = name;
+            this.isDir = isDir;
+        }
+    }
+
+    private static SharedPreferences prefs(Context c) {
+        return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public static Uri getTreeUri(Context c) {
+        if (c == null) return null;
+        String s = prefs(c).getString(KEY_TREE, null);
+        if (s == null || s.isEmpty()) return null;
+        Uri uri = Uri.parse(s);
+        if (!hasReadPermission(c, uri)) {
+            Log.w(TAG, "Persisted MIDI folder grant is no longer valid: " + uri);
+            return null;
+        }
+        return uri;
+    }
+
+    public static boolean hasFolder(Context c) {
+        return getTreeUri(c) != null;
+    }
+
+    public static String getLabel(Context c) {
+        if (c == null) return "";
+        String saved = prefs(c).getString(KEY_LABEL, null);
+        if (saved != null && !saved.isEmpty()) return saved;
+        Uri tree = getTreeUri(c);
+        if (tree == null) return "";
+        return deriveLabel(c, tree);
+    }
+
+    public static boolean saveFolder(Context c, Uri treeUri) {
+        if (c == null || treeUri == null) return false;
+        try {
+            c.getContentResolver().takePersistableUriPermission(
+                    treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException e) {
+            Log.w(TAG, "takePersistableUriPermission failed for MIDI folder", e);
+        }
+        String label = deriveLabel(c, treeUri);
+        prefs(c).edit()
+                .putString(KEY_TREE, treeUri.toString())
+                .putString(KEY_LABEL, label)
+                .apply();
+        return hasReadPermission(c, treeUri);
+    }
+
+    public static void clearFolder(Context c) {
+        if (c == null) return;
+        String oldStr = prefs(c).getString(KEY_TREE, null);
+        prefs(c).edit().remove(KEY_TREE).remove(KEY_LABEL).apply();
+        if (oldStr == null || oldStr.isEmpty()) return;
+        Uri old = Uri.parse(oldStr);
+        Uri sfTree = SoundfontVault.getLibraryTree(c);
+        if (old.equals(sfTree) || old.equals(DocumentFileUtils.docFileDevice)) {
+            return;
+        }
+        try {
+            c.getContentResolver().releasePersistableUriPermission(
+                    old, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static void launchFolderPicker(Activity a, Runnable onPicked) {
+        if (a == null || a.isFinishing() || a.isDestroyed()) return;
+        pendingCallback = onPicked;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        String last = prefs(a).getString(KEY_TREE, null);
+        try {
+            if (last != null && !last.isEmpty()) {
+                intent.putExtra("android.provider.extra.INITIAL_URI", Uri.parse(last));
+            } else {
+                intent.putExtra("android.provider.extra.INITIAL_URI",
+                        Uri.parse("content://com.android.externalstorage.documents/root/primary"));
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            a.startActivityForResult(intent, REQ_PICK_MIDI_TREE);
+        } catch (Exception e) {
+            Log.w(TAG, "No document provider available for MIDI folder picker", e);
+            Toast.makeText(a, R.string.fb_no_picker, Toast.LENGTH_LONG).show();
+            pendingCallback = null;
+        }
+    }
+
+    public static boolean handleActivityResult(Activity a, int requestCode, int resultCode, Intent data) {
+        if (requestCode != REQ_PICK_MIDI_TREE) return false;
+        Runnable cb = pendingCallback;
+        pendingCallback = null;
+        if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+            boolean ok = saveFolder(a, data.getData());
+            Toast.makeText(a, ok ? R.string.fb_folder_saved : R.string.fb_folder_save_failed,
+                    Toast.LENGTH_SHORT).show();
+            if (ok && cb != null) cb.run();
+        }
+        return true;
+    }
+
+    public static boolean hasReadPermission(Context c, Uri uri) {
+        if (c == null || uri == null) return false;
+        try {
+            for (UriPermission p : c.getContentResolver().getPersistedUriPermissions()) {
+                if (p.isReadPermission() && uri.equals(p.getUri())) return true;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "getPersistedUriPermissions failed", e);
+        }
+        return false;
+    }
+
+    private static String deriveLabel(Context c, Uri treeUri) {
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(treeUri);
+            if (docId != null) {
+                int colon = docId.indexOf(':');
+                if (colon >= 0) {
+                    String rel = docId.substring(colon + 1);
+                    if (!rel.isEmpty()) return rel;
+                    String vol = docId.substring(0, colon);
+                    return "primary".equalsIgnoreCase(vol) ? "Internal storage" : vol;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            DocumentFile df = DocumentFile.fromTreeUri(c, treeUri);
+            if (df != null && df.getName() != null) return df.getName();
+        } catch (Exception ignored) {
+        }
+        return treeUri.toString();
+    }
+
+    private static final String[] PROJECTION = {
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+    };
+
+    private static final Comparator<SafItem> ITEM_COMPARATOR = (a, b) -> {
+        if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
+        return a.name.compareToIgnoreCase(b.name);
+    };
+
+    /**
+     * Fast child listing using {@link DocumentsContract#buildChildDocumentsUriUsingTree}.
+     * If {@code allowedExtensions} is null, uses {@link Globals#getSupportedExtensions()}.
+     */
+    public static List<SafItem> listChildren(Context c, Uri treeUri, String parentDocumentId,
+            boolean showHidden, String allowedExtensions) {
+        ArrayList<SafItem> out = new ArrayList<>();
+        if (c == null || treeUri == null) return out;
+        String docId = (parentDocumentId == null || parentDocumentId.isEmpty())
+                ? DocumentsContract.getTreeDocumentId(treeUri)
+                : parentDocumentId;
+        String extFilter = allowedExtensions != null ? allowedExtensions : Globals.getSupportedExtensions();
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
+        try (Cursor cursor = c.getContentResolver().query(childrenUri, PROJECTION, null, null, null)) {
+            if (cursor == null) return out;
+            while (cursor.moveToNext()) {
+                String childId = cursor.getString(0);
+                String name = cursor.getString(1);
+                String mime = cursor.getString(2);
+                if (childId == null || name == null || name.isEmpty()) continue;
+                if (!showHidden && name.startsWith(".")) continue;
+                boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                if (!isDir) {
+                    String ext = Globals.getFileExtension(name);
+                    if (ext == null || !extFilter.contains("*" + ext + "*")) continue;
+                }
+                Uri childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
+                out.add(new SafItem(childId, childUri, name, isDir));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "listChildren failed for " + docId, e);
+        }
+        Collections.sort(out, ITEM_COMPARATOR);
+        return out;
+    }
+
+    /**
+     * Recursive subtree search under a SAF tree directory, bounded by depth and result count.
+     */
+    public static List<SafItem> searchTree(Context c, Uri treeUri, String startDocumentId,
+            String needleLower, boolean showHidden, String allowedExtensions,
+            int maxDepth, int maxResults) {
+        ArrayList<SafItem> out = new ArrayList<>();
+        if (c == null || treeUri == null || needleLower == null || needleLower.isEmpty()) return out;
+        String docId = (startDocumentId == null || startDocumentId.isEmpty())
+                ? DocumentsContract.getTreeDocumentId(treeUri)
+                : startDocumentId;
+        String extFilter = allowedExtensions != null ? allowedExtensions : Globals.getSupportedExtensions();
+        searchRecursive(c, treeUri, docId, "", needleLower, showHidden, extFilter, 0, maxDepth, maxResults, out);
+        return out;
+    }
+
+    private static void searchRecursive(Context c, Uri treeUri, String parentId, String relPrefix,
+            String needleLower, boolean showHidden, String extFilter,
+            int depth, int maxDepth, int maxResults, List<SafItem> out) {
+        if (depth > maxDepth || out.size() >= maxResults) return;
+        List<SafItem> children = listChildren(c, treeUri, parentId, showHidden, extFilter);
+        for (SafItem item : children) {
+            if (out.size() >= maxResults) return;
+            String displayRel = relPrefix.isEmpty() ? item.name : (relPrefix + "/" + item.name);
+            if (item.isDir) {
+                searchRecursive(c, treeUri, item.documentId, displayRel, needleLower,
+                        showHidden, extFilter, depth + 1, maxDepth, maxResults, out);
+            } else if (item.name.toLowerCase(Locale.ROOT).contains(needleLower)) {
+                out.add(new SafItem(item.documentId, item.uri, displayRel, false));
+            }
+        }
+    }
+}

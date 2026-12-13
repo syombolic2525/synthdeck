@@ -687,7 +687,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		// getExternalFilesDirs() stats every mounted volume; the startup
 		// worker already probed them (TimidityApplication.prewarm()).
 		int trueExt = SettingsStorage.getExternalVolumeCount(this);
-		if (permissions.isEmpty() && SettingsStorage.shouldExtStorageNag && trueExt > 1) {
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && permissions.isEmpty() && SettingsStorage.shouldExtStorageNag && trueExt > 1) {
 			new AlertDialog.Builder(this).setTitle("SD Card Access").setCancelable(false).setMessage("Would you like to give SynthDeck write access to your external sd card? This is recommended if you're converting files or would like to place SynthDeck's data directory there. Problems may occur if a directory other than the root of your SD card is selected.").setPositiveButton("Yes", new OnClickListener() {
 
 				@Override
@@ -1166,6 +1166,17 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	@Override
 	public boolean onOptionsItemSelected(MenuItem item) {
+		if (item.getItemId() == R.id.menuChangeFolder) {
+			if (fileFrag != null) {
+				if (!twoPane && viewPager != null && pageId(viewPager.getCurrentItem()) != 0) {
+					showPage(0, true);
+				}
+				fileFrag.pickMidiFolder();
+			} else {
+				com.xperia64.timidityae.util.MidiFolderVault.launchFolderPicker(this, null);
+			}
+			return true;
+		}
 		if (item.getItemId() == R.id.abatch) {
 			if (batchExport != null && batchExport.isRunning()) {
 				Toast.makeText(this, R.string.batch_export_busy, Toast.LENGTH_SHORT).show();
@@ -1207,7 +1218,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			switch (pageId(viewPager.getCurrentItem())) {
 				case 0:
 					if (fileFrag != null)
-						fileFrag.getDir(SettingsStorage.homeFolder);
+						fileFrag.goHome();
 					break;
 				case 1:
 					if (playFrag != null) {
@@ -1485,13 +1496,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	private boolean handleStudioBackNavigation() {
 		if (twoPane) {
-			if (fileFrag != null && fileFrag.currPath != null
-					&& !fileFrag.currPath.matches(Globals.repeatedSeparatorString)) {
-				String parent = new File(fileFrag.currPath).getParent();
-				if (parent != null) {
-					fileFrag.getDir(parent);
-					return true;
-				}
+			if (fileFrag != null && fileFrag.navigateUp()) {
+				return true;
 			}
 			int page = pageId(viewPager.getCurrentItem());
 			if (page == 2) {
@@ -1509,13 +1515,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 		switch (viewPager.getCurrentItem()) {
 			case 0:
-				if (fileFrag != null && fileFrag.currPath != null
-						&& !fileFrag.currPath.matches(Globals.repeatedSeparatorString)) {
-					String parent = new File(fileFrag.currPath).getParent();
-					if (parent != null) {
-						fileFrag.getDir(parent);
-						return true;
-					}
+				if (fileFrag != null && fileFrag.navigateUp()) {
+					return true;
 				}
 				if (SettingsStorage.useDefaultBack) return false;
 				viewPager.setCurrentItem(1);
@@ -1714,6 +1715,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			return;
 		}
 		if (com.xperia64.timidityae.util.SoundfontVault.handleActivityResult(this, requestCode, resultCode, data)) {
+			return;
+		}
+		if (com.xperia64.timidityae.util.MidiFolderVault.handleActivityResult(this, requestCode, resultCode, data)) {
 			return;
 		}
 		if (batchExport != null && batchExport.onActivityResult(requestCode, resultCode, data)) {

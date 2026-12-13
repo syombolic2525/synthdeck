@@ -878,6 +878,15 @@
 	<string name="release_notices_sum">SynthDeck %1$s · GNU GPLv2 · Unofficial fork of TiMidity AE (TiMidity++ / FluidSynth / SoX / TimGM6mb)</string>
 	<string name="sf_factory_choice">Built-in · TimGM6mb</string>
 	<string name="fb_song_unavailable">Cannot open this song. Check the file and its folder permission.</string>
+	<string name="fb_choose_folder">Choose MIDI folder</string>
+	<string name="fb_change_folder">Folder</string>
+	<string name="fb_saf_empty_hint">Select a folder containing your MIDI or audio files to browse and play them.</string>
+	<string name="fb_folder_saved">MIDI folder saved</string>
+	<string name="fb_folder_save_failed">Could not keep access to that folder</string>
+	<string name="fb_no_picker">No file manager available to pick a folder</string>
+	<string name="fb_saf_current_folder">Folder: %1$s</string>
+	<string name="sf_cfg_folder_hint">For .cfg files that reference other SoundFonts, use \"SoundFont library\" to pick the whole folder.</string>
+	<string name="sett_midi_folder_not_set">Tap to choose a MIDI folder</string>
 	<string name="sett_language">Language</string>
 	<string-array name="app_language_items">
 		<item>System default</item>

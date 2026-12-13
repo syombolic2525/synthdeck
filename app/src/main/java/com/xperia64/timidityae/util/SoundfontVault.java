@@ -170,23 +170,49 @@ public final class SoundfontVault {
 
 	public static void clearLibraryTree(Context c) {
 		Uri old = getLibraryTree(c);
-		if (old != null) {
+		prefs(c).edit().remove(KEY_TREE).remove(KEY_TREE_LABEL).apply();
+		if (old != null && !old.equals(MidiFolderVault.getTreeUri(c))
+				&& !old.equals(DocumentFileUtils.docFileDevice)) {
 			try {
 				c.getContentResolver().releasePersistableUriPermission(old,
 						Intent.FLAG_GRANT_READ_URI_PERMISSION);
 			} catch (Exception ignored) {
 			}
 		}
-		prefs(c).edit().remove(KEY_TREE).remove(KEY_TREE_LABEL).apply();
 		clearStagedCaches();
 	}
 
 	// ------------------------------------------------------------------
-	// Folder picker plumbing
+	// Folder & single-file picker plumbing
 	// ------------------------------------------------------------------
 
 	public static final int REQ_PICK_TREE = 51234;
+	public static final int REQ_PICK_FILE = 51236;
 	private static Runnable pendingPickerCallback;
+	private static FilePickerCallback pendingFileCallback;
+
+	public interface FilePickerCallback {
+		void onFilesPicked(List<Uri> uris);
+	}
+
+	/** Launches the system SAF document picker for one or more SoundFont files. */
+	public static void launchFilePicker(Activity a, FilePickerCallback callback) {
+		if (a == null || a.isFinishing() || a.isDestroyed()) return;
+		pendingFileCallback = callback;
+		Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+		i.addCategory(Intent.CATEGORY_OPENABLE);
+		i.setType("*/*");
+		i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+		i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+				| Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+		try {
+			a.startActivityForResult(i, REQ_PICK_FILE);
+		} catch (Exception e) {
+			Log.w(TAG, "No document picker available for SoundFont files", e);
+			Toast.makeText(a, com.xperia64.timidityae.R.string.fb_no_picker, Toast.LENGTH_LONG).show();
+			pendingFileCallback = null;
+		}
+	}
 
 	/** Asks the user for their SoundFont folder; the grant survives reboots. */
 	public static void launchLibraryPicker(Activity a, Runnable onDone) {
@@ -224,6 +250,34 @@ public final class SoundfontVault {
 	 * @return true when the result belonged to the library picker.
 	 */
 	public static boolean handleActivityResult(Activity a, int requestCode, int resultCode, Intent data) {
+		if (requestCode == REQ_PICK_FILE) {
+			FilePickerCallback cb = pendingFileCallback;
+			pendingFileCallback = null;
+			if (resultCode == Activity.RESULT_OK && data != null) {
+				ArrayList<Uri> picked = new ArrayList<>();
+				if (data.getClipData() != null) {
+					int count = data.getClipData().getItemCount();
+					for (int idx = 0; idx < count; idx++) {
+						Uri u = data.getClipData().getItemAt(idx).getUri();
+						if (u != null) picked.add(u);
+					}
+				} else if (data.getData() != null) {
+					picked.add(data.getData());
+				}
+				for (Uri u : picked) {
+					try {
+						a.getContentResolver().takePersistableUriPermission(
+								u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+					} catch (SecurityException e) {
+						Log.w(TAG, "takePersistableUriPermission failed for SoundFont file: " + u, e);
+					}
+				}
+				if (!picked.isEmpty() && cb != null) {
+					cb.onFilesPicked(picked);
+				}
+			}
+			return true;
+		}
 		if (requestCode != REQ_PICK_TREE) return false;
 		Runnable cb = pendingPickerCallback;
 		pendingPickerCallback = null;

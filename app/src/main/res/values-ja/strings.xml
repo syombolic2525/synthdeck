@@ -599,6 +599,15 @@
 	<string name="release_notices_sum">SynthDeck %1$s · GNU GPLv2 · TiMidity AE 非公式フォーク (TiMidity++ / FluidSynth / SoX / TimGM6mb)</string>
 	<string name="sf_factory_choice">内蔵音源 · TimGM6mb</string>
 	<string name="fb_song_unavailable">曲を開けません。ファイルとフォルダーのアクセス許可を確認してください。</string>
+	<string name="fb_choose_folder">MIDIフォルダーを選択</string>
+	<string name="fb_change_folder">フォルダー</string>
+	<string name="fb_saf_empty_hint">MIDIや音声ファイルが入ったフォルダーを選択すると、ここから一覧表示して再生できます。</string>
+	<string name="fb_folder_saved">MIDIフォルダーを保存しました</string>
+	<string name="fb_folder_save_failed">フォルダーへのアクセス権を保持できませんでした</string>
+	<string name="fb_no_picker">フォルダーを選択できるファイルマネージャーが見つかりません</string>
+	<string name="fb_saf_current_folder">フォルダー: %1$s</string>
+	<string name="sf_cfg_folder_hint">他のSoundFontを参照する .cfg を使う場合は、「SoundFontライブラリ」からフォルダーごと選択してください。</string>
+	<string name="sett_midi_folder_not_set">タップしてMIDIフォルダーを選択</string>
 	<string name="sett_language">言語</string>
 	<string-array name="app_language_items">
 		<item>システムに従う</item>
