@@ -2,21 +2,21 @@
 <resources>
 
 
-	<!-- Material 3 brand palette: the blue of the TiMidity artwork, carried
+	<!-- Material 3 brand palette: the teal of the playback meters, carried
 	     through every surface so light and dark stay recognisably the same app. -->
-	<color name="brand_primary">#0B57D0</color>
+	<color name="brand_primary">#006B65</color>
 	<color name="brand_on_primary">#FFFFFF</color>
-	<color name="brand_primary_container">#D3E3FD</color>
-	<color name="brand_on_primary_container">#041E49</color>
-	<color name="brand_secondary">#00639B</color>
+	<color name="brand_primary_container">#B0F4E8</color>
+	<color name="brand_on_primary_container">#002923</color>
+	<color name="brand_secondary">#425B87</color>
 	<color name="brand_on_secondary">#FFFFFF</color>
-	<color name="brand_secondary_container">#C8E6FF</color>
-	<color name="brand_on_secondary_container">#001D31</color>
-	<color name="brand_surface">#FDFCFF</color>
-	<color name="brand_on_surface">#1A1C1E</color>
-	<color name="brand_surface_variant">#DFE2EB</color>
-	<color name="brand_on_surface_variant">#43474E</color>
-	<color name="brand_outline">#73777F</color>
+	<color name="brand_secondary_container">#D9E5FF</color>
+	<color name="brand_on_secondary_container">#102949</color>
+	<color name="brand_surface">#F5F9FA</color>
+	<color name="brand_on_surface">#12222A</color>
+	<color name="brand_surface_variant">#E3EEEF</color>
+	<color name="brand_on_surface_variant">#41565C</color>
+	<color name="brand_outline">#71858A</color>
 	<color name="brand_error">#BA1A1A</color>
 	<color name="brand_on_error">#FFFFFF</color>
 

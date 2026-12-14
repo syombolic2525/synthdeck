@@ -63,12 +63,26 @@ public class SpectrumView extends PlaybackAnalysisView {
     private double audioRow, displayRow;
     private long lastDisplayMs;
     private String activeScheme;
+    private String panel="both";
+    private final Paint bars=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private float lastTop=-1,lastBottom=-1;
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(focused) readPanel();
+    }
+    private void readPanel() {
+        panel=com.xperia64.timidityae.util.SettingsStorage.prefs(getContext()).getString("studioFftPanel","both");
+        applyPaletteIfNeeded();
+        invalidate();
+    }
 
     public SpectrumView(Context c, AttributeSet attrs) {
         super(c, attrs);
         // Hardware bilinear filtering smooths vertical sub-pixel motion while BAND_TEXELS preserves sharp band columns.
         historyPaint.setFilterBitmap(true);
         heading = c.getString(R.string.analyzer_fft);
+        readPanel();
         applyPaletteIfNeeded();
         clearAnalysis();
     }
@@ -85,13 +99,14 @@ public class SpectrumView extends PlaybackAnalysisView {
         } else if ("mono".equals(scheme)) {
             return new int[]{0xff0f141c, 0xff2b3a4a, 0xff64748b, 0xffcbd5e1, 0xfff8fafc};
         }
-        return new int[]{0xff101c2a, 0xff22466a, 0xff19838c, 0xff6bdcb2, 0xffffdf82};
+        return new int[]{0xff080f1c, 0xff213362, 0xff167f9d, 0xff56e4ca, 0xffffe493};
     }
 
     private void applyPaletteIfNeeded() {
         String scheme = com.xperia64.timidityae.util.SettingsStorage.getFftColorScheme(getContext());
         if (scheme.equals(activeScheme)) return;
         activeScheme = scheme;
+        lastTop=-1;
         int[] stops = stopsForScheme(scheme);
         for (int i = 0; i < 256; i++) {
             float k = i * (stops.length - 1) / 255f;
@@ -316,7 +331,15 @@ public class SpectrumView extends PlaybackAnalysisView {
         float x = 32 * dp, right = w - 8 * dp, axis = 16 * dp;
         if (right <= x || bottom - top < axis + 4 * dp)
             return;
-        float graphBottom = bottom - top > 140 * dp ? top + (bottom - top) * .60f : bottom - axis;
+        boolean historyOnly="water".equals(panel);
+        float graphBottom = historyOnly ? top : !"bars".equals(panel) && bottom - top > 140 * dp ? top + (bottom - top) * .60f : bottom - axis;
+        if (!historyOnly) {
+        if(lastTop!=top || lastBottom!=graphBottom) {
+            bars.setShader(new android.graphics.LinearGradient(0,graphBottom,0,top,
+                    new int[]{palette[75],palette[142],palette[205],palette[255]},null,android.graphics.Shader.TileMode.CLAMP));
+            lastTop=top;
+            lastBottom=graphBottom;
+        }
         float h = graphBottom - top;
         for (int idx = 0, db = 0; db >= -72; db -= 24, idx++) {
             float y = top + h * db / StereoSpectrum.FLOOR;
@@ -333,8 +356,7 @@ public class SpectrumView extends PlaybackAnalysisView {
             float v =
                 Math.max(0, Math.min(1, (levels[b] - StereoSpectrum.FLOOR) / -StereoSpectrum.FLOOR));
             if (v > 0.005f) {
-                box(c, bx0, graphBottom - v * h, bx1, graphBottom,
-                    palette[32 + Math.min(223, (int) (223 * v))]);
+                c.drawRect(bx0, graphBottom - v * h, bx1, graphBottom,bars);
             }
             float pv =
                 Math.max(0, Math.min(1, (peaks[b] - StereoSpectrum.FLOOR) / -StereoSpectrum.FLOOR));
@@ -342,6 +364,7 @@ public class SpectrumView extends PlaybackAnalysisView {
                 float py = Math.max(top, graphBottom - pv * h);
                 box(c, bx0, py - capH, bx1, py, palette[255]);
             }
+        }
         }
         for (int i = 0; i < HZ.length; i++) {
             float f = rate > 0 ? fft.position(HZ[i])

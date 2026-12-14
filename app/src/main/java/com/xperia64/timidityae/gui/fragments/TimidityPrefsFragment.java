@@ -47,7 +47,7 @@ import java.util.List;
  * Created by xperia64 on 1/2/17.
  */
 
-public class TimidityPrefsFragment extends PreferenceFragmentCompat {
+public class TimidityPrefsFragment extends StudioPreferences {
 	SettingsActivity s;
 
 	// TiMidity++ Settings

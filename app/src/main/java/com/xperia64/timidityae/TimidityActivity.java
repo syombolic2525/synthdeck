@@ -1445,9 +1445,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 							SettingsStorage.manualConfig = false;
 							Intent reload = new Intent(Constants.msrv_rec);
 							reload.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_reload_libs);
-							if (prevRaw != null) reload.putExtra(Constants.msrv_prev_soundfonts, prevRaw);
+							reload.putExtra(Constants.msrv_prev_soundfonts, prevRaw);
 							reload.putExtra(Constants.msrv_prev_manual_cfg, prevManual);
-							AppBroadcast.send(TimidityActivity.this, reload);
+							sendServiceCommand(reload);
 						} catch (IOException ignored) {}
 					}
 				},
@@ -1899,7 +1899,17 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	/** Switches to a page by historical id; the tablet file pane is always shown. */
-	private void showPage(int page) {
+	public void chooseLibrarySongs(File target) {
+        showPage(0,true);
+        if (fileFrag!=null) fileFrag.beginSelection(target);
+    }
+
+    public void libraryChanged() {
+        if (plistFrag!=null && plistFrag.getView()!=null)
+            plistFrag.getPlaylists(plistFrag.isPlaylist ? plistFrag.plistName : null);
+    }
+
+    private void showPage(int page) {
 		showPage(page, false);
 	}
 

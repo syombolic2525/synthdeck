@@ -1,0 +1,24 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackground" android:minHeight="62dp"
+    android:gravity="center_vertical" android:paddingStart="4dp" android:paddingEnd="4dp">
+    <ImageView android:id="@+id/libIcon" android:layout_width="44dp" android:layout_height="48dp"
+        android:importantForAccessibility="no" android:padding="10dp" app:tint="?attr/colorPrimary"/>
+    <CheckBox android:id="@+id/libCheck" android:layout_width="48dp" android:layout_height="48dp"
+        android:visibility="gone" android:clickable="false" android:focusable="false" />
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingTop="8dp" android:paddingBottom="8dp">
+        <TextView android:id="@+id/menuRowText" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="?attr/colorOnSurface" android:maxLines="2" android:ellipsize="end" />
+        <TextView android:id="@+id/libSub" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="?attr/colorOnSurfaceVariant" android:textSize="12sp" android:layout_marginTop="2dp"
+            android:singleLine="true" android:ellipsize="start" />
+    </LinearLayout>
+    <ImageView android:id="@+id/dragHandle" android:layout_width="48dp" android:layout_height="48dp"
+        android:visibility="gone" android:contentDescription="@string/plist_drag_handle"
+        android:padding="12dp" android:src="@android:drawable/ic_menu_sort_by_size" app:tint="?attr/colorOnSurfaceVariant"/>
+    <ImageButton android:id="@+id/libMore" android:layout_width="48dp" android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless" android:contentDescription="@string/lib_more"
+        android:focusable="false" android:src="@drawable/ic_studio_more" app:tint="?attr/colorOnSurfaceVariant"/>
+</LinearLayout>

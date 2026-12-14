@@ -26,7 +26,7 @@ import com.xperia64.timidityae.util.SettingsStorage;
 import java.io.IOException;
 import java.util.ArrayList;
 
-public class RootPrefsFragment extends PreferenceFragmentCompat {
+public class RootPrefsFragment extends StudioPreferences {
 	@SuppressWarnings("unchecked")
 	SettingsActivity s;
 

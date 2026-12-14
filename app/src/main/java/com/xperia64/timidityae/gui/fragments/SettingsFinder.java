@@ -1,0 +1,143 @@
+package com.xperia64.timidityae.gui.fragments;
+
+import android.content.res.XmlResourceParser;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.*;
+import androidx.fragment.app.FragmentManager;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.xperia64.timidityae.R;
+import com.xperia64.timidityae.SettingsActivity;
+import java.util.*;
+import org.xmlpull.v1.XmlPullParser;
+
+/** Index the localized XML labels without constructing preferences or changing defaults. */
+public final class SettingsFinder {
+    private final SettingsActivity host;
+    private final List<Entry> entries=new ArrayList<>();
+    private static final String NS="http://schemas.android.com/apk/res/android";
+    private static class Entry {
+        int page;
+        String title,key,group,terms;
+    }
+    public SettingsFinder(SettingsActivity host) { this.host=host; }
+
+    private String attr(XmlResourceParser xml,String name) {
+        int res=xml.getAttributeResourceValue(NS,name,0);
+        if(res!=0) return host.getString(res);
+        String text=xml.getAttributeValue(NS,name);
+        return text==null?"":text;
+    }
+
+    private void read(int page, int label) {
+        String group="";
+        try (XmlResourceParser xml=host.getResources().getXml(page)) {
+            for(int event=xml.next();event!=XmlPullParser.END_DOCUMENT;event=xml.next()) {
+                if(event!=XmlPullParser.START_TAG) continue;
+                String title=attr(xml,"title");
+                if("PreferenceCategory".equals(xml.getName())) { group=title; continue; }
+                String key=attr(xml,"key");
+                if(key.isEmpty() || title.isEmpty()) continue;
+                Entry e=new Entry();
+                e.page=page;
+                e.key=key;
+                e.title=title;
+                e.group=host.getString(label)+"  ›  "+group;
+                String aliases="";
+                if(key.startsWith("dspReverb") || key.startsWith("freeverb")) aliases="残響 reverb リバーブ";
+                if(key.startsWith("bt")) aliases="Bluetooth 遅延 同期 イヤホン";
+                if(key.startsWith("sf")) aliases="音源 sf2 cfg soundfont サウンドフォント";
+                if(key.startsWith("studio") || key.startsWith("fft")) aliases="ビジュアライザ visualizer";
+                e.terms=normalize(title+" "+key+" "+e.group+" "+attr(xml,"summary")+" "+aliases);
+                entries.add(e);
+            }
+        } catch(java.io.IOException | org.xmlpull.v1.XmlPullParserException ex) {
+            android.util.Log.w("SettingsFinder","Could not index preference file",ex);
+        }
+    }
+
+    private static String normalize(String s) {
+        return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).trim();
+    }
+
+    public void show() {
+        read(R.xml.settings_root,R.string.action_settings);
+        read(R.xml.settings_disp,R.string.settings_appearance);
+        read(R.xml.settings_tim,R.string.settings_audio);
+        LinearLayout body=new LinearLayout(host);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int gap=Math.round(host.getResources().getDisplayMetrics().density*16);
+        body.setPadding(gap,gap,gap,0);
+        EditText input=new EditText(host);
+        input.setSingleLine();
+        input.setHint(R.string.settings_find);
+        input.setBackgroundResource(R.drawable.bg_studio_search);
+        input.setPadding(gap,0,gap,0);
+        body.addView(input,-1,3*gap);
+        ListView list=new ListView(host);
+        list.setDivider(null);
+        body.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        TextView empty=new TextView(host);
+        empty.setText(R.string.settings_empty);
+        empty.setGravity(android.view.Gravity.CENTER);
+        body.addView(empty,new LinearLayout.LayoutParams(-1,0,1));
+        list.setEmptyView(empty);
+        ArrayList<Entry> shown=new ArrayList<>(entries);
+        ArrayAdapter<Entry> adapter=new ArrayAdapter<Entry>(host,android.R.layout.simple_list_item_2,android.R.id.text1,shown) {
+            @Override public View getView(int i,View row,ViewGroup parent) {
+                if(row==null) row=host.getLayoutInflater().inflate(android.R.layout.simple_list_item_2,parent,false);
+                ((TextView)row.findViewById(android.R.id.text1)).setText(shown.get(i).title);
+                ((TextView)row.findViewById(android.R.id.text2)).setText(shown.get(i).group);
+                return row;
+            }
+        };
+        list.setAdapter(adapter);
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(Editable s) {
+                String[] words=normalize(s.toString()).split("\\s+");
+                shown.clear();
+                outer: for(Entry e:entries) {
+                    for(String word:words) if(!e.terms.contains(word)) continue outer;
+                    shown.add(e);
+                }
+                adapter.notifyDataSetChanged();
+                list.setSelection(0);
+            }
+        });
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(host)
+            .setView(body).setNegativeButton(android.R.string.cancel,null).create();
+        list.setOnItemClickListener((parent,v,i,id)->{
+            Entry e=shown.get(i);
+            dialog.dismiss();
+            open(e);
+        });
+        dialog.show();
+        input.requestFocus();
+        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    }
+
+    private void open(Entry e) {
+        FragmentManager fm=host.getSupportFragmentManager();
+        if(fm.isStateSaved()) return;
+        Class<? extends StudioPreferences> type=e.page==R.xml.settings_disp?DisplayPrefsFragment.class:
+                e.page==R.xml.settings_tim?TimidityPrefsFragment.class:RootPrefsFragment.class;
+        androidx.fragment.app.Fragment current=fm.findFragmentById(R.id.settings_container);
+        if(!type.isInstance(current) && fm.getBackStackEntryCount()>0) {
+            fm.popBackStackImmediate();
+            current=fm.findFragmentById(R.id.settings_container);
+        }
+        if(type.isInstance(current)) {
+            ((StudioPreferences)current).focusSetting(e.key);
+        } else {
+            StudioPreferences next=e.page==R.xml.settings_disp?new DisplayPrefsFragment():new TimidityPrefsFragment();
+            next.focusSetting(e.key);
+            fm.beginTransaction().replace(R.id.settings_container,next)
+                    .addToBackStack(SettingsActivity.ROOT_PREFS).commit();
+        }
+    }
+}

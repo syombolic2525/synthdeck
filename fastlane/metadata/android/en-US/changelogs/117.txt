@@ -1,0 +1,4 @@
+- Files & Playlists: redesigned browsing, multi-select actions, sorting, batch playlist editing with undo, and folder playback including nested folders
+- UI: refreshed player and visualizer palettes, plus searchable settings with section shortcuts
+- SoundFonts: quick switcher now covers every registered source with access status and resolved file sizes
+- Reliability: smoother library actions and SoundFont switching across stopped and active playback states

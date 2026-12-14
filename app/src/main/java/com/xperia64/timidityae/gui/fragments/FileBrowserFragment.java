@@ -31,6 +31,9 @@ import com.xperia64.timidityae.TimidityActivity;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.FileComparator;
 import com.xperia64.timidityae.util.Globals;
+import com.xperia64.timidityae.util.FolderQueue;
+import com.xperia64.timidityae.util.MidiFolderVault;
+import com.xperia64.timidityae.util.MusicDocument;
 import com.xperia64.timidityae.util.SettingsStorage;
 
 import java.io.File;
@@ -125,6 +128,7 @@ public class FileBrowserFragment extends ListFragment {
 	@Override
 	public void onViewCreated(View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
+		view.findViewById(R.id.fbPlayTree).setOnClickListener(v -> playTree());
 		searchBox = view.findViewById(R.id.fbSearchText);
 		searchClearBtn = view.findViewById(R.id.fbSearchClear);
 		folderSwitchBtn = view.findViewById(R.id.fbFolderBtn);
@@ -246,6 +250,7 @@ public class FileBrowserFragment extends ListFragment {
 		if (safEmptyState != null) safEmptyState.setVisibility(show ? View.VISIBLE : View.GONE);
 		if (list != null) list.setVisibility(show ? View.GONE : View.VISIBLE);
 		if (empty != null && show) empty.setVisibility(View.GONE);
+		if (show) root.findViewById(R.id.fbPlayTree).setVisibility(View.GONE);
 		if (searchRow != null) searchRow.setVisibility(show ? View.GONE : View.VISIBLE);
 	}
 
@@ -534,21 +539,246 @@ public class FileBrowserFragment extends ListFragment {
 		isDir = listing.dirs;
 		safDocIds = listing.docIds;
 		safDisplayNames = listing.names;
-		ArrayAdapter<String> fileList = new ArrayAdapter<String>(mActivity, R.layout.row, listing.names) {
-			@Override
-			public View getView(int position, View convertView, ViewGroup parent) {
-				View rowView = super.getView(position, convertView, parent);
-				if (rowView instanceof android.widget.TextView) {
-					((android.widget.TextView) rowView).setTextSize(
-							android.util.TypedValue.COMPLEX_UNIT_SP,
-							SettingsStorage.getListFontSizeSp(getContext()));
-				}
-				return rowView;
-			}
-		};
-		getListView().setFastScrollEnabled(true);
+		currentListing = listing;
+        showFiles();
+    }
+
+    private Thread scanWorker;
+    private androidx.appcompat.app.AlertDialog scanDialog;
+
+    private void cancelTree() {
+        if (scanWorker != null) scanWorker.interrupt();
+        scanWorker = null;
+        if (scanDialog != null) scanDialog.dismiss();
+        scanDialog = null;
+    }
+
+    private void playTree() {
+        if (scanWorker != null || !isResumed() || choosing || !searchQuery.isEmpty()) return;
+        final android.net.Uri tree = safMode ? safTreeUri : null;
+        if (safMode && (tree == null || safDocIdStack.isEmpty())) return;
+        final String root = safMode ? safDocIdStack.get(safDocIdStack.size()-1) : currPath;
+        if (root == null || root.isEmpty()) return;
+        final Context app = requireContext().getApplicationContext();
+        final boolean hidden = SettingsStorage.showHiddenFiles;
+        final String extensions = Globals.getSupportedExtensions();
+        final boolean descending = sortMode == R.string.lib_desc;
+        final int generation = loadGeneration;
+        scanDialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.fb_tree_label)
+                .setMessage(getString(R.string.fb_tree_progress,0))
+                .setNegativeButton(android.R.string.cancel,(dialog,which) -> cancelTree())
+                .setOnCancelListener(dialog -> cancelTree()).show();
+        scanWorker = new Thread(() -> {
+            Thread worker = Thread.currentThread();
+            long[] reported = {0};
+            try {
+                android.content.SharedPreferences.Editor sources = tree == null ? null : MusicDocument.sources(app).edit();
+                ArrayList<String> songs = FolderQueue.collect(root, (id, tracks, folders) -> {
+                    int start = tracks.size();
+                    if (tree != null) {
+                        for (MidiFolderVault.SafItem item : MidiFolderVault.listChildren(app,tree,id,hidden,extensions)) {
+                            if (worker.isInterrupted()) return;
+                            if (item.isDir) folders.add(item.documentId);
+                            else tracks.add(MusicDocument.register(app,sources,item.uri,item.name));
+                        }
+                    } else {
+                        File parent = new File(id).getCanonicalFile();
+                        File[] files = parent.listFiles();
+                        if (files == null) {
+                            if (id.equals(root)) throw new java.io.IOException("Unreadable folder");
+                            return;
+                        }
+                        Arrays.sort(files,new FileComparator());
+                        for (File file : files) {
+                            if (worker.isInterrupted()) return;
+                            if (!hidden && file.getName().startsWith(".")) continue;
+                            if (file.isDirectory()) {
+                                String canonical = file.getCanonicalPath();
+                                if (canonical.equals(file.getAbsolutePath())) folders.add(canonical);
+                            } else {
+                                String ext = Globals.getFileExtension(file);
+                                if (ext != null && extensions.contains("*"+ext+"*") && file.isFile() && file.canRead())
+                                    tracks.add(file.getAbsolutePath());
+                            }
+                        }
+                    }
+                    if (descending) java.util.Collections.reverse(tracks.subList(start,tracks.size()));
+                }, worker::isInterrupted, count -> {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (now - reported[0] < 200) return;
+                    reported[0] = now;
+                    searchHandler.post(() -> {
+                        if (worker == scanWorker && scanDialog != null && isAdded())
+                            scanDialog.setMessage(getString(R.string.fb_tree_progress,count));
+                    });
+                });
+                if (songs == null || worker.isInterrupted()) return;
+                if (sources != null && !songs.isEmpty() && !sources.commit())
+                    throw new java.io.IOException("Cannot save track sources");
+                searchHandler.post(() -> finishTree(worker,generation,songs));
+            } catch (java.io.IOException | RuntimeException failure) {
+                android.util.Log.w("FolderQueue","Folder playback scan failed",failure);
+                searchHandler.post(() -> finishTree(worker,generation,null));
+            }
+        },"synthdeck-folder-queue");
+        scanWorker.start();
+    }
+
+    private void finishTree(Thread worker,int generation,ArrayList<String> songs) {
+        if (worker != scanWorker) return;
+        scanWorker = null;
+        if (scanDialog != null) scanDialog.dismiss();
+        scanDialog = null;
+        if (!isResumed() || getView() == null || generation != loadGeneration) return;
+        if (songs == null || songs.isEmpty()) {
+            Toast.makeText(requireContext(),songs == null ? R.string.fb_tree_error : R.string.fb_tree_empty,
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(requireContext(),getString(R.string.fb_tree_ready,songs.size()),Toast.LENGTH_SHORT).show();
+        ((TimidityActivity)requireActivity()).selectedSong(songs,0,true,false,true);
+    }
+
+    private Listing currentListing;
+    private final java.util.LinkedHashMap<String,String> picked = new java.util.LinkedHashMap<>();
+    private boolean choosing;
+    private File destination;
+    private int sortMode;
+
+    public void beginSelection(File target) {
+        destination = target;
+        choosing = true;
+        updateTools();
+    }
+
+    private void updateTools() {
+        if (getView()==null) return;
+        android.widget.LinearLayout bar = getView().findViewById(R.id.libBar);
+        bar.removeAllViews();
+        if (path==null) return;
+        getView().findViewById(R.id.fbPlayTree).setVisibility(!choosing && searchQuery.isEmpty()
+                && (!safMode || !safDocIdStack.isEmpty()) ? View.VISIBLE : View.GONE);
+        if (!choosing) {
+            LibraryActions.label(bar,getString(R.string.lib_songs,java.util.Collections.frequency(isDir,false)));
+            LibraryActions.button(bar,R.string.lib_sort,false,()->LibraryActions.menu(requireContext(),
+                getString(R.string.lib_sort),new int[]{R.string.lib_original,R.string.lib_asc,R.string.lib_desc},
+                id->{sortMode=id; showFiles();}));
+            LibraryActions.button(bar,R.string.lib_pick,true,()->beginSelection(null));
+        } else {
+            LibraryActions.button(bar,R.string.lib_done,false,this::finishSelection);
+            LibraryActions.label(bar,getString(R.string.lib_selected,picked.size()));
+            LibraryActions.button(bar,R.string.lib_all,false,()->{
+                for(int i=0;i<path.size();i++) if(!isDir.get(i)) picked.put(path.get(i),safDisplayNames.get(i));
+                updateTools();
+            });
+            if(!picked.isEmpty()) LibraryActions.button(bar,R.string.lib_more,true,this::selectionMenu);
+        }
+        if(getListAdapter()!=null) ((android.widget.BaseAdapter)getListAdapter()).notifyDataSetChanged();
+    }
+
+    private void finishSelection() {
+        choosing=false;
+        destination=null;
+        picked.clear();
+        updateTools();
+    }
+
+    private void selectionMenu() {
+        LibraryActions.menu(requireContext(),getString(R.string.lib_selected,picked.size()),
+            new int[]{R.string.lib_save,R.string.lib_review,R.string.lib_play},id->{
+                if(id==R.string.lib_review) {
+                    ArrayList<String> keys=new ArrayList<>(picked.keySet());
+                    boolean[] checked=new boolean[keys.size()];
+                    java.util.Arrays.fill(checked,true);
+                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.lib_review).setMultiChoiceItems(picked.values().toArray(new String[0]),checked,
+                            (d,i,b)->checked[i]=b)
+                        .setPositiveButton(android.R.string.ok,(d,n)->{
+                            for(int i=0;i<keys.size();i++) if(!checked[i]) picked.remove(keys.get(i));
+                            updateTools();
+                        }).setNegativeButton(android.R.string.cancel,null).show();
+                    return;
+                }
+                Context c=requireContext().getApplicationContext();
+                android.content.SharedPreferences.Editor ed=com.xperia64.timidityae.util.MusicDocument.sources(c).edit();
+                ArrayList<String> songs=new ArrayList<>();
+                for(String key:picked.keySet()) songs.add(key.startsWith("content://") ?
+                    com.xperia64.timidityae.util.MusicDocument.register(c,ed,android.net.Uri.parse(key),baseFileName(picked.get(key))) : key);
+                ed.apply();
+                if(id==R.string.lib_play) ((TimidityActivity)requireActivity()).selectedSong(songs,0,true,false,true);
+                else LibraryActions.choose(requireContext(),songs,destination,()->{
+                    finishSelection();
+                    if(isAdded()) ((TimidityActivity)requireActivity()).libraryChanged();
+                });
+            });
+    }
+
+    private void toggleFile(int i) {
+        String key=path.get(i);
+        if(picked.remove(key)==null) picked.put(key,safDisplayNames.get(i));
+        choosing=true;
+        updateTools();
+    }
+
+    private void showFiles() {
+        Listing source=currentListing;
+        if(source==null || getView()==null) return;
+        ArrayList<Integer> order=new ArrayList<>();
+        for(int i=0;i<source.names.size();i++) order.add(i);
+        if(sortMode==R.string.lib_asc || sortMode==R.string.lib_desc) order.sort((x,y)->{
+            if(source.dirs.get(x)) return source.dirs.get(y)?0:-1;
+            if(source.dirs.get(y)) return 1;
+            return (sortMode==R.string.lib_desc?-1:1)*baseFileName(source.names.get(x)).compareToIgnoreCase(baseFileName(source.names.get(y)));
+        });
+        Listing listing=new Listing();
+        listing.updateBack=source.updateBack;
+        listing.back=source.back;
+        for(int i:order) {
+            listing.names.add(source.names.get(i));
+            listing.paths.add(source.paths.get(i));
+            listing.dirs.add(source.dirs.get(i));
+            listing.docIds.add(i<source.docIds.size()?source.docIds.get(i):null);
+        }
+        path=listing.paths;
+        isDir=listing.dirs;
+        safDocIds=listing.docIds;
+        safDisplayNames=listing.names;
+        ArrayAdapter<String> fileList = new ArrayAdapter<String>(mActivity,R.layout.library_row,listing.names) {
+            @Override public View getView(int i, View recycled, ViewGroup parent) {
+                View row=recycled!=null?recycled:LayoutInflater.from(getContext()).inflate(R.layout.library_row,parent,false);
+                boolean dir=listing.dirs.get(i);
+                String raw=listing.names.get(i);
+                android.widget.TextView title=row.findViewById(R.id.menuRowText);
+                title.setText(dir?raw:baseFileName(raw));
+                title.setTextSize(SettingsStorage.getListFontSizeSp(getContext()));
+                android.widget.TextView sub=row.findViewById(R.id.libSub);
+                sub.setVisibility(dir?View.GONE:View.VISIBLE);
+                String ext=Globals.getFileExtension(raw);
+                sub.setText(raw.lastIndexOf('/')>0?raw.substring(0,raw.lastIndexOf('/')):
+                    (ext==null?"":ext.substring(1).toUpperCase(Locale.ROOT)));
+                android.widget.ImageView icon=row.findViewById(R.id.libIcon);
+                icon.setImageResource(dir?R.drawable.ic_nav_files:R.drawable.ic_nav_player);
+                icon.setVisibility(choosing&&!dir?View.GONE:View.VISIBLE);
+                android.widget.CheckBox check=row.findViewById(R.id.libCheck);
+                check.setVisibility(choosing&&!dir?View.VISIBLE:View.GONE);
+                check.setChecked(picked.containsKey(listing.paths.get(i)));
+                android.widget.ImageButton more=row.findViewById(R.id.libMore);
+                more.setVisibility(dir||choosing?View.GONE:View.VISIBLE);
+                more.setImageResource(R.drawable.ic_menu_add);
+                more.setContentDescription(getString(R.string.lib_pick)+" "+title.getText());
+                more.setOnClickListener(v->toggleFile(i));
+                // A focusable child suppresses ListView item clicks on Android.
+                // Keep the separate add action touchable without taking row focus.
+                more.setFocusable(false);
+                ((ViewGroup) row).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+                return row;
+            }
+        };
+        getListView().setFastScrollEnabled(true);
 		getListView().setOnItemLongClickListener(longClick);
 		setListAdapter(fileList);
+        updateTools();
 		if (listing.updateBack && mCallback != null) {
 			mCallback.needFileBackCallback(listing.back);
 		}
@@ -649,7 +879,8 @@ public class FileBrowserFragment extends ListFragment {
 	public void onListItemClick(ListView l, View v, int position, long id) {
 		if (path == null || isDir == null || position < 0
 				|| position >= path.size() || position >= isDir.size()) return;
-		if (safMode) {
+		if (choosing && !isDir.get(position)) { toggleFile(position); return; }
+        if (safMode) {
 			if (isDir.get(position)) {
 				String clickedPath = path.get(position);
 				if (Globals.parentString.equals(clickedPath)) {
@@ -732,6 +963,7 @@ public class FileBrowserFragment extends ListFragment {
 
 	@Override
 	public void onDestroyView() {
+        cancelTree();
 		if (pendingSearch != null) {
 			searchHandler.removeCallbacks(pendingSearch);
 			pendingSearch = null;

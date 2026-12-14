@@ -72,6 +72,10 @@
         android:layout_height="1dp"
         android:background="?attr/colorOutlineVariant" />
 
+    <LinearLayout android:id="@+id/libBar" android:orientation="horizontal" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:gravity="center_vertical"
+        android:paddingStart="8dp" android:paddingEnd="8dp" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/plistRecycler"
         android:layout_width="match_parent"

@@ -1,0 +1,32 @@
+<resources>
+    <string name="settings_find">設定を検索</string>
+    <string name="settings_empty">一致する設定がありません</string>
+    <string name="settings_audio">音源とMIDI</string>
+    <string name="settings_appearance">表示とライブラリ</string>
+    <string name="settings_play">再生</string>
+    <string name="settings_files">ファイルと書き出し</string>
+    <string name="settings_engine">再生エンジン</string>
+    <string name="settings_output">音質と出力</string>
+    <string name="settings_effect">空間エフェクト</string>
+    <string name="settings_voices">同時発音とMIDI</string>
+    <string name="settings_library">ファイルブラウザ</string>
+    <string name="settings_visual">ビジュアライザ</string>
+    <string name="settings_design">配色と文字</string>
+    <string name="settings_shortcuts">設定メニュー</string>
+    <string name="settings_go">項目へ移動</string>
+    <string name="settings_hint_audio">サウンドフォント・音質・エフェクト・MIDI</string>
+    <string name="settings_hint_appearance">配色・ビジュアライザ・フォルダ・Bluetooth同期</string>
+    <string name="viz_color">ピアノロールの配色</string>
+    <string name="viz_color_hint">16チャンネルの色の組み合わせ</string>
+    <string name="viz_default">スタジオ</string>
+    <string name="viz_ocean">ラグーン</string>
+    <string name="viz_sunset">夕映え</string>
+    <string name="viz_classic">クラシック</string>
+    <string name="viz_glow">発音中の鍵盤を光らせる</string>
+    <string name="viz_glow_hint">ノートが鍵盤に触れる位置を淡く照らします</string>
+    <string name="viz_fft">FFTの表示</string>
+    <string name="viz_both">スペクトラム＋履歴</string>
+    <string name="viz_bars">スペクトラムのみ</string>
+    <string name="viz_water">履歴のみ</string>
+    <string name="settings_unavailable">現在の構成ではこの設定は使えません</string>
+</resources>

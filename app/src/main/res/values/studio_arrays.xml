@@ -1,0 +1,14 @@
+<resources>
+    <string-array name="viz_palettes">
+        <item>@string/viz_default</item><item>@string/viz_ocean</item><item>@string/viz_sunset</item><item>@string/viz_classic</item>
+    </string-array>
+    <string-array name="viz_palette_values" translatable="false">
+        <item>studio</item><item>ocean</item><item>sunset</item><item>classic</item>
+    </string-array>
+    <string-array name="viz_panels">
+        <item>@string/viz_both</item><item>@string/viz_bars</item><item>@string/viz_water</item>
+    </string-array>
+    <string-array name="viz_panel_values" translatable="false">
+        <item>both</item><item>bars</item><item>water</item>
+    </string-array>
+</resources>

@@ -59,7 +59,7 @@ final class MidiPartLanes {
     private float cachedSwapWidth = -1f;
     private float labelWidth = -1;
     private final String scoreTitle, liveTitle, muteLetter, soloLetter;
-    private final int[] colors = {0xff64d9bd, 0xff79afeb, 0xffbba4e5, 0xffe9a485};
+    private final int[] colors = {0xff65e5d0, 0xff86baff, 0xffd0a3ff, 0xffffac91};
     private final float d;
     private String path;
     private boolean trim;
@@ -471,7 +471,7 @@ final class MidiPartLanes {
 
             // Card background
             view.ink.setStyle(Paint.Style.FILL);
-            int cardBg = effMuted ? 0xff131c25 : (soloed ? 0xff222d37 : (sounding ? 0xff1e303f : 0xff182430));
+            int cardBg = effMuted ? 0xff0e1722 : (soloed ? 0xff222d37 : (sounding ? 0xff18374a : 0xff101d2e));
             view.ink.setColor(cardBg);
             c.drawRoundRect(x, y, r, y + cardH, cardRad, cardRad, view.ink);
 
@@ -491,7 +491,7 @@ final class MidiPartLanes {
                 stripeW * 0.5f, stripeW * 0.5f, view.ink);
 
             // Channel number
-            int chNumCol = effMuted ? 0xff5e707d : (drum ? 0xffedb36d : (sounding ? tint : 0xff8da0ae));
+            int chNumCol = effMuted ? 0xff8598ac : (drum ? 0xffedb36d : (sounding ? tint : 0xffacbed0));
             view.text(c, channels[ch], x + 6 * d, y + topTextY, 10.5f, chNumCol, Paint.Align.LEFT);
 
             // Instrument / Drum kit label (with swap indicator when overridden)
@@ -516,7 +516,7 @@ final class MidiPartLanes {
             }
             int instCol = effMuted
                     ? (swappedInst ? 0xff4f948e : 0xff627380)
-                    : (swappedInst ? 0xff6ef0e0 : (sounding ? 0xfff0f8fc : 0xffc0cfd9));
+                    : (swappedInst ? 0xff6ef0e0 : (sounding ? 0xfff0f8fc : 0xffd4e1ef));
             view.text(c, instText, x + 22.5f * d, y + topTextY, 10.5f, instCol, Paint.Align.LEFT);
 
             // M & S interactive pills (top-right)
@@ -530,21 +530,21 @@ final class MidiPartLanes {
 
             // M button
             view.ink.setStyle(Paint.Style.FILL);
-            view.ink.setColor(userMuted ? 0xffd94b4b : 0xff243442);
+            view.ink.setColor(userMuted ? 0xffd94b4b : 0xff22354d);
             c.drawRoundRect(mLeft, btnTop, mRight, btnBot, btnRad, btnRad, view.ink);
             view.text(c, muteLetter, (mLeft + mRight) * 0.5f, btnTextY, 9.5f,
                 userMuted ? 0xffffffff : (anySolo && !soloed ? 0xff5c6f7d : 0xff98aebc), Paint.Align.CENTER);
 
             // S button
             view.ink.setStyle(Paint.Style.FILL);
-            view.ink.setColor(soloed ? 0xffeab34b : 0xff243442);
+            view.ink.setColor(soloed ? 0xffeab34b : 0xff22354d);
             c.drawRoundRect(sLeft, btnTop, sRight, btnBot, btnRad, btnRad, view.ink);
             view.text(c, soloLetter, (sLeft + sRight) * 0.5f, btnTextY, 9.5f,
                 soloed ? 0xff121820 : 0xff98aebc, Paint.Align.CENTER);
 
             // Middle row: note/drum hit, polyphony, custom volume badge + 1.5s velocity trail
             float middle = x + cellW * .54f;
-            int noteCol = effMuted ? 0xff51626e : (sounding ? 0xffc8dce8 : 0xff7b8d9a);
+            int noteCol = effMuted ? 0xff7c92a4 : (sounding ? 0xffc8dce8 : 0xff7b8d9a);
             if (part != null) {
                 view.text(c, note(key, drum), x + 6 * d, y + midTextY, 9.5f, noteCol, Paint.Align.LEFT);
             } else if (voices[ch] > 0) {
@@ -558,7 +558,7 @@ final class MidiPartLanes {
                 int poly = part == null ? 0 : part.countAt(step);
                 if (poly > 1) {
                     view.text(c, counts[Math.min(128, poly)], middle - 4 * d, y + midTextY, 8.8f,
-                        effMuted ? 0xff51626e : 0xff9dafbf, Paint.Align.RIGHT);
+                        effMuted ? 0xff7c92a4 : 0xff9dafbf, Paint.Align.RIGHT);
                 }
             }
             if (part != null) {
@@ -568,7 +568,7 @@ final class MidiPartLanes {
 
             // Bottom level bar + peak hold (subtle ghost bar when muted so musical timing remains visible)
             float barL = x + 6 * d, barR = r - padR, barSpan = barR - barL;
-            view.box(c, barL, y + barTop, barR, y + barBottom, 0xff253543);
+            view.box(c, barL, y + barTop, barR, y + barBottom, 0xff233149);
             if (effMuted) {
                 if (rawLevel > 0.02f) {
                     view.box(c, barL, y + barTop, barL + barSpan * rawLevel, y + barBottom, 0x446f818f);

@@ -192,21 +192,44 @@ public final class SoundfontCatalog {
 	 * SoundFont manager list, preserving their exact configured order.
 	 */
 	public static List<SourceItem> listConfiguredSources(Context context, boolean allowSf3) {
-		if (context == null) return Collections.emptyList();
-		Map<String, SourceItem> byKey = new LinkedHashMap<>();
-		Map<String, String> keyByLowerName = new HashMap<>();
-		List<String> configured = SettingsStorage.getSoundfontList(context);
-		for (String raw : configured) {
-			if (raw == null) continue;
-			String trimmed = raw.trim();
-			if (trimmed.isEmpty()) continue;
-			boolean enabled = !trimmed.startsWith("#");
-			String clean = enabled ? trimmed : trimmed.substring(1).trim();
-			if (clean.isEmpty()) continue;
-			addSourceIfEligible(context, byKey, keyByLowerName, clean, null, enabled, -1L, allowSf3);
-		}
-		return new ArrayList<>(byKey.values());
-	}
+        if (context == null) return Collections.emptyList();
+        return configuredRows(SettingsStorage.getSoundfontList(context),
+                ref -> SoundfontVault.prettyName(context, ref));
+    }
+
+    // Manager visibility is independent of direct filesystem access and current engine.
+    // Keep the original ref for toggling, including disabled and legacy path entries.
+    static List<SourceItem> configuredRows(List<String> configured,
+            java.util.function.Function<String, String> displayName) {
+        return configuredRows(configured, displayName, null);
+    }
+
+    static List<SourceItem> configuredRows(List<String> configured,
+            java.util.function.Function<String, String> displayName,
+            java.util.function.ToLongFunction<String> sizeResolver) {
+        Map<String, SourceItem> rows = new LinkedHashMap<>();
+        for (String raw : configured) {
+            if (raw == null) continue;
+            String clean = raw.trim();
+            boolean enabled = !clean.startsWith("#");
+            if (!enabled) clean = clean.substring(1).trim();
+            if (clean.isEmpty()) continue;
+            String key = normalizeDedupKey(clean);
+            SourceItem old = rows.get(key);
+            if (old != null && (!enabled || old.activeInConfig)) continue;
+            String name = displayName.apply(clean);
+            if (name == null || name.isEmpty()) name = clean;
+            String lower = name.toLowerCase(Locale.ROOT);
+            File file = clean.startsWith("content://") ? null : new File(clean);
+            long sizeHint = file != null && file.isFile() ? file.length() : -1L;
+            if (sizeHint <= 0 && sizeResolver != null) {
+                sizeHint = sizeResolver.applyAsLong(clean);
+            }
+            rows.put(key, new SourceItem(clean, name, lower.endsWith(".cfg"), lower.endsWith(".sf3"),
+                    enabled, sizeHint));
+        }
+        return new ArrayList<>(rows.values());
+    }
 
 	/**
 	 * Discovers all selectable SoundFont (.sf2, plus .sf3 when {@code allowSf3}) and

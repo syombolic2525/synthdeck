@@ -1,0 +1,32 @@
+<resources>
+    <string name="settings_find">Search all settings</string>
+    <string name="settings_empty">No matching settings</string>
+    <string name="settings_audio">Sound &amp; MIDI</string>
+    <string name="settings_appearance">Display &amp; library</string>
+    <string name="settings_play">Playback</string>
+    <string name="settings_files">Files &amp; export</string>
+    <string name="settings_engine">Playback engine</string>
+    <string name="settings_output">Quality &amp; output</string>
+    <string name="settings_effect">Spatial effects</string>
+    <string name="settings_voices">Polyphony &amp; MIDI</string>
+    <string name="settings_library">File browser</string>
+    <string name="settings_visual">Visualizer</string>
+    <string name="settings_design">Theme &amp; text</string>
+    <string name="settings_shortcuts">Settings</string>
+    <string name="settings_go">Jump to section</string>
+    <string name="settings_hint_audio">SoundFonts, quality, effects and MIDI</string>
+    <string name="settings_hint_appearance">Theme, visualizer, folders and Bluetooth sync</string>
+    <string name="viz_color">Piano roll colors</string>
+    <string name="viz_color_hint">Choose the color palette for the 16 channels</string>
+    <string name="viz_default">Studio</string>
+    <string name="viz_ocean">Lagoon</string>
+    <string name="viz_sunset">Sunset</string>
+    <string name="viz_classic">Classic</string>
+    <string name="viz_glow">Light up playing keys</string>
+    <string name="viz_glow_hint">Show a soft light where notes reach the keyboard</string>
+    <string name="viz_fft">FFT display</string>
+    <string name="viz_both">Spectrum and history</string>
+    <string name="viz_bars">Spectrum only</string>
+    <string name="viz_water">History only</string>
+    <string name="settings_unavailable">Unavailable in the current configuration</string>
+</resources>

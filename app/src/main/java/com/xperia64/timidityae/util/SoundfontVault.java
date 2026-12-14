@@ -17,6 +17,7 @@ import android.net.Uri;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -558,34 +559,122 @@ public final class SoundfontVault {
 				}
 				return isSafeForCfg(stored) ? stored : linkDirectFile(c, direct);
 			}
-			// Legacy absolute path that this process can no longer read:
-			// try to find it inside a renamed/moved library tree.
-			String name = direct.getName();
-			List<Entry> lib = getCachedResolveLib(c, libCache);
-			for (Entry e : lib) {
-				if (e.name.equalsIgnoreCase(name)) {
-					if (isCfgName(e.name)) {
-						String staged = stageCfgWithLibrary(c, e.uri, lib);
-						if (staged != null) return staged;
-					}
-					return materialize(c, Uri.parse(e.uri));
-				}
-			}
-			return null;
-		}
-		// Bare relative name inside the library.
-		List<Entry> lib = getCachedResolveLib(c, libCache);
-		for (Entry e : lib) {
-			if (e.relativePath.equalsIgnoreCase(stored) || e.name.equalsIgnoreCase(stored)) {
-				if (isCfgName(e.name)) {
-					String staged = stageCfgWithLibrary(c, e.uri, lib);
-					if (staged != null) return staged;
-				}
-				return materialize(c, Uri.parse(e.uri));
-			}
-		}
-		return null;
-	}
+            // Prefer an exact persisted Android document grant before trying moved files.
+            Uri exact = SafPathResolver.toDocumentUri(c, stored);
+            if (exact != null) return enginePathFor(c, exact.toString(), libCache);
+        }
+        Entry moved = matchRegisteredFile(stored, getCachedResolveLib(c, libCache));
+        return moved == null ? null : enginePathFor(c, moved.uri, libCache);
+    }
+
+    /** A retry via the library must never silently pick the first same-named file. */
+    static Entry matchRegisteredFile(String ref, List<Entry> entries) {
+        String path = ref.replace('\\', '/');
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        Entry candidate = null;
+        int best = 0;
+        boolean ambiguous = false;
+        for (Entry entry : entries) {
+            if (!entry.name.equalsIgnoreCase(name)) continue;
+            String rel = entry.relativePath;
+            int score = (path.equals(rel) || path.endsWith("/" + rel)) ? 4 + rel.length() :
+                    (path.equalsIgnoreCase(rel) || path.toLowerCase(Locale.ROOT).endsWith("/" + rel.toLowerCase(Locale.ROOT))) ?
+                            3 : entry.name.equals(name) ? 2 : 1;
+            if (score > best) {
+                best = score;
+                candidate = entry;
+                ambiguous = false;
+            } else if (score == best && !entry.uri.equals(candidate.uri)) {
+                ambiguous = true;
+            }
+        }
+        return ambiguous ? null : candidate;
+    }
+
+    /** Resolve access without opening the synth, copying large files, or rewriting preferences. */
+    public static String readableReference(Context context, String stored, List<Entry> library) {
+        if (stored == null || stored.isEmpty()) return null;
+        try {
+            if (stored.startsWith("content://")) {
+                Uri doc = Uri.parse(stored);
+                try (ParcelFileDescriptor fd = context.getContentResolver().openFileDescriptor(doc, "r")) {
+                    return fd != null ? stored : null;
+                }
+            }
+            File file = new File(stored);
+            if (file.isFile() && file.canRead()) return stored;
+            Uri exact = SafPathResolver.toDocumentUri(context, stored);
+            if (exact != null) return exact.toString();
+            Entry moved = matchRegisteredFile(stored, library);
+            return moved == null ? null : moved.uri;
+        } catch (Exception unavailable) {
+            return null;
+        }
+    }
+
+    /**
+     * Resolve file byte length for either a direct file path or a SAF {@code content://} URI,
+     * falling back through library metadata, {@link DocumentFile}, {@link OpenableColumns#SIZE},
+     * and {@link ParcelFileDescriptor#getStatSize()}.
+     */
+    public static long resolveByteSize(Context context, String ref, String readableRef, List<Entry> library) {
+        if (library != null && !library.isEmpty()) {
+            for (Entry entry : library) {
+                if (entry == null || entry.uri == null || entry.size <= 0) continue;
+                if (entry.uri.equals(readableRef) || entry.uri.equals(ref)) {
+                    return entry.size;
+                }
+            }
+            if (ref != null && !ref.startsWith("content://")) {
+                Entry matched = matchRegisteredFile(ref, library);
+                if (matched != null && matched.size > 0) {
+                    return matched.size;
+                }
+            }
+        }
+        String fileCandidate = (readableRef != null && !readableRef.startsWith("content://")) ? readableRef
+                : (ref != null && !ref.startsWith("content://") ? ref : null);
+        if (fileCandidate != null && !fileCandidate.isEmpty()) {
+            File f = new File(fileCandidate);
+            if (f.isFile()) {
+                long len = f.length();
+                if (len > 0) return len;
+            }
+        }
+        if (context == null) return -1L;
+        String uriCandidate = (readableRef != null && readableRef.startsWith("content://")) ? readableRef
+                : (ref != null && ref.startsWith("content://") ? ref : null);
+        if (uriCandidate == null) return -1L;
+        return queryContentSize(context, Uri.parse(uriCandidate));
+    }
+
+    private static long queryContentSize(Context context, Uri uri) {
+        if (context == null || uri == null) return -1L;
+        try {
+            DocumentFile doc = DocumentFile.fromSingleUri(context, uri);
+            if (doc != null) {
+                long len = doc.length();
+                if (len > 0) return len;
+            }
+        } catch (Exception ignored) {
+        }
+        try (Cursor cursor = context.getContentResolver().query(
+                uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
+                long len = cursor.getLong(0);
+                if (len > 0) return len;
+            }
+        } catch (Exception ignored) {
+        }
+        try (ParcelFileDescriptor fd = context.getContentResolver().openFileDescriptor(uri, "r")) {
+            if (fd != null) {
+                long stat = fd.getStatSize();
+                if (stat > 0) return stat;
+            }
+        } catch (Exception ignored) {
+        }
+        return -1L;
+    }
 
 	private static boolean isInCfgStagingDir(Context c, File f) {
 		try {

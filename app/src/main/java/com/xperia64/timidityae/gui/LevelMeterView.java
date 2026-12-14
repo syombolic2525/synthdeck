@@ -213,13 +213,13 @@ public class LevelMeterView extends PlaybackAnalysisView {
 
     @Override
     protected void drawStickyOverlay(Canvas c, float w, float top) {
-        box(c, 0, top, w, top + 31 * dp, 0xff101820);
+        box(c, 0, top, w, top + 31 * dp, 0xff09111e);
         // Compact Stereo Master L/R card (27dp tall + 4dp gap = 31dp total)
         float cardL = 5 * dp, cardR = w - 5 * dp;
         float cardH = 27 * dp;
         float cardRad = 4 * dp;
         ink.setStyle(Paint.Style.FILL);
-        ink.setColor(0xff16222c);
+        ink.setColor(0xff101f31);
         c.drawRoundRect(cardL, top, cardR, top + cardH, cardRad, cardRad, ink);
 
         float barL = cardL + 16 * dp, barR = cardR - 28 * dp;
@@ -233,7 +233,7 @@ public class LevelMeterView extends PlaybackAnalysisView {
             float y = top + 4 * dp + ch * (barH + 3 * dp);
             float b = y + barH;
             // Groove
-            ink.setColor(0xff25343f);
+            ink.setColor(0xff213249);
             c.drawRoundRect(barL, y, barR, b, barRad, barRad, ink);
             // Subtle scale ticks inside groove (-36, -18, -6 dB)
             ink.setColor(0x44adbbc6);
@@ -244,17 +244,17 @@ public class LevelMeterView extends PlaybackAnalysisView {
             // Peak wash
             float peakF = fraction(peak[ch]);
             if (peakF > 0.005f) {
-                ink.setColor(0xff365e63);
+                ink.setColor(0xff265664);
                 c.drawRoundRect(barL, y, Math.min(barR, barL + Math.max(barH, barSpan * peakF)), b, barRad, barRad, ink);
             }
             // RMS bar with green/amber/red zones
             float rmsF = fraction(rms[ch]);
             if (rmsF > 0.005f) {
                 float fillR = Math.min(barR, barL + Math.max(barH, barSpan * rmsF));
-                ink.setColor(0xff50cbb0);
+                ink.setColor(0xff5be0ca);
                 c.drawRoundRect(barL, y, fillR, b, barRad, barRad, ink);
                 if (fillR > warnX) {
-                    ink.setColor(0xffffcd79);
+                    ink.setColor(0xffffcf85);
                     c.drawRoundRect(warnX, y, fillR, b, barRad, barRad, ink);
                 }
                 if (fillR > hotX) {
@@ -266,12 +266,12 @@ public class LevelMeterView extends PlaybackAnalysisView {
             int value = Math.max(0, Math.min(72, Math.round(-hold[ch])));
             if (hold[ch] > StereoLevels.FLOOR && value < 72) {
                 float px = Math.min(barR, barL + barSpan * fraction(hold[ch]));
-                int holdCol = hold[ch] > -3f ? 0xffff7566 : (hold[ch] > -12f ? 0xffffcd79 : 0xffeef6fa);
+                int holdCol = hold[ch] > -3f ? 0xffff7566 : (hold[ch] > -12f ? 0xffffcf85 : 0xffeef6fa);
                 box(c, Math.max(barL, px - 1.8f * dp), y - 0.5f * dp, px, b + 0.5f * dp, holdCol);
             }
             text(c, ch == 0 ? "L" : "R", cardL + 5 * dp, b - 0.5f * dp, 9.5f, 0xffb8ccd6, Paint.Align.LEFT);
 
-            int dbCol = displayHold[ch] > -3f ? 0xffff7566 : (displayHold[ch] > -12f ? 0xffffcd79 : 0xffcfdce3);
+            int dbCol = displayHold[ch] > -3f ? 0xffff7566 : (displayHold[ch] > -12f ? 0xffffcf85 : 0xffcfdce3);
             int dispVal = Math.max(0, Math.min(72, Math.round(-displayHold[ch])));
             text(c, dbLabels[dispVal], cardR - 5 * dp, b - 0.5f * dp, 9.5f, dbCol, Paint.Align.RIGHT);
             // dB label drawn above using displayHold

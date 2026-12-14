@@ -29,4 +29,13 @@ public class QuickSoundfontPickerTest {
 		assertTrue(next.contains("#" + u1));
 		assertTrue(next.contains(u2));
 	}
+
+	@Test
+	public void formatsSmallCfgAndMegabyteSizes() {
+		assertEquals("", QuickSoundfontPickerDialog.formatSize(-1L));
+		assertEquals("", QuickSoundfontPickerDialog.formatSize(0L));
+		assertEquals("1 KB", QuickSoundfontPickerDialog.formatSize(76L));
+		assertEquals("224 KB", QuickSoundfontPickerDialog.formatSize(224L * 1024L));
+		assertEquals("6.0 MB", QuickSoundfontPickerDialog.formatSize(6L * 1024L * 1024L));
+	}
 }

@@ -35,8 +35,8 @@
         <item name="android:colorBackground">#FF000000</item>
         <item name="colorSurface">#FF000000</item>
         <item name="colorSurfaceContainer">#FF000000</item>
-        <item name="colorSurfaceContainerLow">#FF060709</item>
-        <item name="colorSurfaceContainerHigh">#FF101216</item>
+        <item name="colorSurfaceContainerLow">#FF0A111B</item>
+        <item name="colorSurfaceContainerHigh">#FF132030</item>
         <item name="android:windowBackground">#FF000000</item>
     </style>
 

@@ -1,0 +1,6 @@
+<resources>
+    <string name="sf_needs_fluid">FluidSynthで利用できます</string>
+    <string name="sf_not_switchable">この形式はクイック切り替えに非対応です</string>
+    <string name="sf_access_lost">音源を開けません。管理画面で保存先を再登録してください</string>
+    <string name="sf_list_changed">登録内容が変わりました。もう一度選んでください</string>
+</resources>

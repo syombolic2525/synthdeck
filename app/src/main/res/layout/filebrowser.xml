@@ -26,6 +26,25 @@
             android:textAppearance="?attr/textAppearanceLabelLarge"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fbPlayTree"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:layout_marginStart="4dp"
+            android:visibility="gone"
+            android:text="@string/fb_tree_play"
+            android:contentDescription="@string/fb_tree_label"
+            android:textSize="13sp"
+            android:textAllCaps="false"
+            xmlns:app="http://schemas.android.com/apk/res-auto"
+            app:icon="@drawable/ic_studio_play"
+            app:iconSize="18dp"
+            app:iconPadding="3dp" />
+
         <Button
             android:id="@+id/fbFolderBtn"
             style="?android:attr/borderlessButtonStyle"
@@ -87,6 +106,10 @@
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="?attr/colorOutlineVariant" />
+
+    <LinearLayout android:id="@+id/libBar" android:orientation="horizontal" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:gravity="center_vertical"
+        android:paddingStart="8dp" android:paddingEnd="8dp" />
 
     <ListView
         android:id="@android:id/list"

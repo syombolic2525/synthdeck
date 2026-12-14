@@ -3,19 +3,19 @@
 
 	<!-- Dark counterparts of the brand palette (values/colors.xml). -->
 
-	<color name="brand_primary">#A8C7FA</color>
-	<color name="brand_on_primary">#062E6F</color>
-	<color name="brand_primary_container">#0842A0</color>
-	<color name="brand_on_primary_container">#D3E3FD</color>
-	<color name="brand_secondary">#7FCFFF</color>
-	<color name="brand_on_secondary">#003353</color>
-	<color name="brand_secondary_container">#004A6F</color>
-	<color name="brand_on_secondary_container">#C8E6FF</color>
-	<color name="brand_surface">#1A1C1E</color>
-	<color name="brand_on_surface">#E3E2E6</color>
-	<color name="brand_surface_variant">#43474E</color>
-	<color name="brand_on_surface_variant">#C3C7CF</color>
-	<color name="brand_outline">#8D9199</color>
+	<color name="brand_primary">#73E4D1</color>
+	<color name="brand_on_primary">#002E2B</color>
+	<color name="brand_primary_container">#134940</color>
+	<color name="brand_on_primary_container">#C7FFF4</color>
+	<color name="brand_secondary">#9EBFFF</color>
+	<color name="brand_on_secondary">#09244B</color>
+	<color name="brand_secondary_container">#243958</color>
+	<color name="brand_on_secondary_container">#DEEAFF</color>
+	<color name="brand_surface">#0A1019</color>
+	<color name="brand_on_surface">#E6F0F8</color>
+	<color name="brand_surface_variant">#1A2637</color>
+	<color name="brand_on_surface_variant">#B2C4D2</color>
+	<color name="brand_outline">#7890A5</color>
 	<color name="brand_error">#FFB4AB</color>
 	<color name="brand_on_error">#690005</color>
 

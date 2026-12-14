@@ -141,6 +141,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	public synchronized void updateFilter(CharSequence cs) {
 		if (ada != null) ada.filter(cs);
 		oldSearchTxt = cs.toString();
+        tools();
 	}
 
 	@Override
@@ -370,6 +371,8 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 				if (recycler == null || getActivity() == null)
 					return;
 				ada = new PlaylistAdapter(getActivity(), items, highlight, showHandle, rowListener);
+				ada.tracks=isPlaylist;
+				tools();
 				recycler.setAdapter(ada);
 				if (scrollPosition >= 0) {
 					int count = ada.getItemCount();
@@ -381,17 +384,117 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 					if (searchTxt.getText().length() > 0)
 						ada.filter(searchTxt.getText());
 					oldSearchTxt = searchTxt.getText().toString();
+                    tools();
 				}
 			}
 		});
 	}
 
-	private final PlaylistAdapter.Listener rowListener = new PlaylistAdapter.Listener() {
+	@Override public void onDestroyView() {
+        playlistLoadGeneration++;
+        gotPlaylists=false;
+        if(dragHelper!=null) dragHelper.attachToRecyclerView(null);
+        recycler=null;
+        ada=null;
+        searchTxt=null;
+        actionBar=null;
+        super.onDestroyView();
+    }
+
+    private boolean savedList() {
+        return isPlaylist && plistName!=null && !"CURRENT".equals(plistName) && !"HISTORY".equals(plistName);
+    }
+
+    private void tools() {
+        if (getView()==null || ada==null) return;
+        android.widget.LinearLayout bar=getView().findViewById(R.id.libBar);
+        bar.removeAllViews();
+        if(!isPlaylist) {
+            LibraryActions.label(bar,getString(R.string.lib_library)+"  ·  "+Math.max(0,ada.getItemCount()-2));
+            LibraryActions.button(bar,R.string.lib_browse,false,this::browse);
+            return;
+        }
+        int count=ada.getItemCount();
+        String name=savedList()?LibraryActions.title(new File(plistName)):
+                getString("CURRENT".equals(plistName)?R.string.plist_curr:R.string.plist_history);
+        if(!ada.editing) {
+            LibraryActions.button(bar,R.string.lib_back,false,()->getPlaylists(null));
+            LibraryActions.label(bar,count==0?getString(ada.isFiltering()?R.string.lib_none:R.string.lib_empty):
+                    name+" · "+count);
+            if(savedList()) LibraryActions.button(bar,R.string.lib_add,true,this::browse);
+            if(path!=null && !path.isEmpty()) LibraryActions.button(bar,R.string.lib_edit,false,()->{
+                ada.editing=true;
+                ada.notifyDataSetChanged();
+                tools();
+            });
+        } else {
+            LibraryActions.button(bar,R.string.lib_done,false,()->{
+                ada.selected.clear();
+                ada.editing=false;
+                ada.notifyDataSetChanged();
+                tools();
+            });
+            LibraryActions.label(bar,getString(R.string.lib_selected,ada.selected.size()));
+            LibraryActions.button(bar,R.string.lib_all,false,()->{
+                for(int i=0;i<ada.getItemCount();i++) ada.selected.add(ada.currentToReal(i));
+                ada.notifyDataSetChanged();
+                tools();
+            });
+            if(!ada.selected.isEmpty()) LibraryActions.button(bar,R.string.lib_more,true,this::batch);
+        }
+    }
+
+    private void browse() {
+        ((TimidityActivity)requireActivity()).chooseLibrarySongs(savedList()?new File(plistName):null);
+    }
+
+    private void batch() {
+        PlaylistAdapter adapter=ada;
+        ArrayList<String> before=shouldUseDragNDrop()?Globals.uuidToNormal(path):new ArrayList<>(path);
+        ArrayList<String> chosen=new ArrayList<>(),rest=new ArrayList<>();
+        for(int i=0;i<before.size();i++) (ada.selected.contains(i)?chosen:rest).add(before.get(i));
+        int[] actions=savedList()?new int[]{R.string.lib_play,R.string.lib_save,R.string.lib_top,
+                R.string.lib_end,R.string.lib_remove}:new int[]{R.string.lib_play,R.string.lib_save};
+        LibraryActions.menu(requireContext(),getString(R.string.lib_selected,chosen.size()),actions,id->{
+            if(adapter!=ada) return;
+            if(id==R.string.lib_play) {
+                ((TimidityActivity)requireActivity()).selectedSong(chosen,0,true,true,true);
+            } else if(id==R.string.lib_save) {
+                LibraryActions.choose(requireContext(),chosen,null,()->{
+                    if(isAdded()) getPlaylists(plistName);
+                });
+            } else {
+                File target=new File(plistName);
+                if(id==R.string.lib_top) rest.addAll(0,chosen);
+                if(id==R.string.lib_end) rest.addAll(chosen);
+                LibraryActions.save(requireContext(),target,before,rest,()->{
+                    searchTxt.setText("");
+                    getPlaylists(target.getAbsolutePath());
+                    com.google.android.material.snackbar.Snackbar.make(requireView(),R.string.lib_changed,
+                            com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+                        .setAction(R.string.lib_undo,v->{
+                            if(!isAdded()) return;
+                            LibraryActions.save(requireContext(),target,rest,before,()->{
+                                if(target.getAbsolutePath().equals(plistName)) getPlaylists(plistName);
+                            });
+                        }).show();
+                });
+            }
+        });
+    }
+
+    private final PlaylistAdapter.Listener rowListener = new PlaylistAdapter.Listener() {
 		@Override
 		public void onRowClick(int position) {
 			if (ada == null)
 				return;
 			int real = ada.currentToReal(position);
+			if (ada.editing) {
+				if(!ada.selected.remove(real)) ada.selected.add(real);
+				ada.notifyItemChanged(position);
+				tools();
+				return;
+			}
 			if (isPlaylist) {
 				ArrayList<String> paths = (shouldUseDragNDrop() ? Globals.uuidToNormal(path) : path);
 				if (paths == null || real < 0 || real >= paths.size() || !(getActivity() instanceof TimidityActivity))
@@ -406,7 +509,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 		@Override
 		public void onRowMenu(int position) {
-			openMenu(position);
+			if(ada.editing) onRowClick(position); else openMenu(position);
 		}
 
 		@Override
@@ -845,7 +948,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	 * A playlist name turns into a file name. Reject separators and dot names so
 	 * a typed name cannot walk out of the playlist folder (audit G13).
 	 */
-	private static String sanitizePlaylistName(String raw) {
+	static String sanitizePlaylistName(String raw) {
 		if (raw == null)
 			return null;
 		String name = raw.trim();

@@ -25,6 +25,9 @@
 			android:summary="@string/sf_allfiles_sum"
 			android:title="@string/sf_allfiles"/>
 
+		</PreferenceCategory>
+
+	<PreferenceCategory android:title="@string/settings_engine">
 		<ListPreference
 			android:defaultValue="timidity"
 			android:entries="@array/synth_engine_items"
@@ -49,6 +52,9 @@
 			android:summary="@string/sett_unload_sum"
 			android:title="@string/sett_unload"/>
 
+		</PreferenceCategory>
+
+	<PreferenceCategory android:title="@string/settings_output">
 		<ListPreference
 			android:defaultValue="2"
 			android:entries="@array/resamp_items"
@@ -173,6 +179,9 @@
 			android:title="@string/dsp_delay_ms"
 			app:min="1"
 			app:showSeekBarValue="true"/>
+		</PreferenceCategory>
+
+	<PreferenceCategory android:title="@string/settings_voices">
 		<SeekBarPreference
 			android:defaultValue="0"
 			android:key="dspPolyphony"

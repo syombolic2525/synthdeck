@@ -40,10 +40,12 @@ An unofficial fork based on [TiMidity AE](https://github.com/xperia64/timidity-a
   Select your SoundFont folder once; huge `.sf2` / `.sf3` files and Japanese/space-containing `.cfg` setups are read in place via `fd://` staging without requesting All Files Access (`MANAGE_EXTERNAL_STORAGE`).
 - **60fps Audio-Synced Studio Piano Roll**
   Horizontal scroll or vertical falling mode, `0.2x`–`2.0x` speed adjustment + two-finger pinch zoom, live polyphony readout, and automatic Bluetooth A2DP/LE/SCO vs local speaker latency compensation + manual millisecond trim.
+- **Refined File & Playlist Library**
+  Multi-select files across folders and search results, sort and batch-edit playlists with undo, and play a folder together with all of its nested subfolders.
 - **Live Per-Channel Mixer & Cross-SoundFont Hot-Swapper**
-  Mute, multi-solo, adjust channel levels, or swap any instrument mid-song across all `.sf2` / `.cfg` presets in your library — with optional per-song preset saving.
+  Mute, multi-solo, adjust channel levels, or swap any instrument mid-song across all `.sf2` / `.cfg` presets in your library — with optional per-song preset saving and a quick switcher covering every registered SoundFont source with access status and resolved file sizes.
 - **64-Band Dual-Rate FFT Waterfall, Live Freeverb & Tools**
-  Real-time Freeverb output trim (`%`), clarified DSP presets, tempo & transpose, A–B repeat, synced lyrics, SAF WAV/batch export, and USB/Bluetooth MIDI keyboard input.
+  Real-time Freeverb output trim (`%`), clarified DSP presets, refreshed visualizer palettes, searchable settings with section shortcuts, tempo & transpose, A–B repeat, synced lyrics, SAF WAV/batch export, and USB/Bluetooth MIDI keyboard input.
 - **Default Built-in SoundFont / 既定の同梱音源**
   Bundles unmodified `TimGM6mb.sf2` (GNU GPLv2) so you can play immediately out of the box, then point SynthDeck to any `.sf2`, `.sf3`, or TiMidity `.cfg` folder on your device via SAF.
 

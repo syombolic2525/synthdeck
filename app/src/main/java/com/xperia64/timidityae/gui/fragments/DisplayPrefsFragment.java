@@ -30,7 +30,7 @@ import com.xperia64.timidityae.util.SettingsStorage;
 import java.io.IOException;
 import java.util.List;
 
-public class DisplayPrefsFragment extends PreferenceFragmentCompat {
+public class DisplayPrefsFragment extends StudioPreferences {
 	SettingsActivity s;
 
 	private ListPreference themePref; // Theme selection

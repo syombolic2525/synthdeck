@@ -64,6 +64,9 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 	private final List<String> shown = new ArrayList<>();
 	private final List<Integer> realPositions = new ArrayList<>();
 	private String query = "";
+    public boolean tracks;
+    public boolean editing;
+    public final java.util.Set<Integer> selected = new java.util.TreeSet<>();
 
 	public PlaylistAdapter(Context context, List<String> items, boolean highlight,
 			boolean showHandle, Listener listener) {
@@ -145,7 +148,7 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 	@NonNull
 	@Override
 	public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-		View row = LayoutInflater.from(context).inflate(R.layout.row_menu, parent, false);
+		View row = LayoutInflater.from(context).inflate(R.layout.library_row, parent, false);
 		return new VH(row);
 	}
 
@@ -154,7 +157,25 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 		holder.text.setText(displayName(shown.get(position)));
 		holder.text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,
 				com.xperia64.timidityae.util.SettingsStorage.getListFontSizeSp(context));
-		holder.grip.setVisibility(showHandle ? View.VISIBLE : View.GONE);
+		holder.grip.setVisibility(showHandle && !editing && !isFiltering() ? View.VISIBLE : View.GONE);
+		int index=currentToReal(position);
+		android.widget.ImageView icon=holder.itemView.findViewById(R.id.libIcon);
+		icon.setImageResource(tracks ? R.drawable.ic_nav_player : R.drawable.ic_nav_playlists);
+		icon.setVisibility(editing ? View.GONE : View.VISIBLE);
+		android.widget.CheckBox check=holder.itemView.findViewById(R.id.libCheck);
+		check.setVisibility(editing ? View.VISIBLE : View.GONE);
+		check.setChecked(selected.contains(index));
+		TextView sub=holder.itemView.findViewById(R.id.libSub);
+		sub.setVisibility(tracks ? View.VISIBLE : View.GONE);
+		String parent=new java.io.File(shown.get(position)).getParent();
+		String folder=parent==null || parent.contains("/music-documents/") ? "" : "   ·   "+new java.io.File(parent).getName();
+		sub.setText((index+1)+" / "+all.size()+folder);
+		View more=holder.itemView.findViewById(R.id.libMore);
+		more.setVisibility(editing ? View.GONE : View.VISIBLE);
+		more.setOnClickListener(v->{
+			int p=holder.getBindingAdapterPosition();
+			if(p!=RecyclerView.NO_POSITION) listener.onRowMenu(p);
+		});
 		if (highlight) {
 			int realPos = currentToReal(position);
 			if (realPos == Globals.highlightMe) {

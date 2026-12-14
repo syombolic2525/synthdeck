@@ -47,7 +47,49 @@ public class PianoRollView extends View {
 	}
 
 	// Refined, cohesive studio DAW channel palette (legible without neon glare)
-	private static final int[] CHANNEL_COLORS = {
+	private static final int[] STUDIO = {
+        0xff68e5d2,0xff91adff,0xffffbd74,0xffe9a0ff,0xff71cfff,0xffff8995,0xffa3eb95,0xfff7df80,
+        0xffb49aff,0xffff9772,0xff61dba3,0xffe582c3,0xff83a1ed,0xfff2c692,0xffb5dc78,0xff83efff};
+    private static final int[] OCEAN = {
+        0xff5debdc,0xff5998ff,0xff94efac,0xffb6a3ff,0xff47caff,0xffb4ffec,0xff8ed9ef,0xff8b9af8,
+        0xff6dd3a0,0xfff8db92,0xff64e9fa,0xff77a6ed,0xffb9fafa,0xff46bdb3,0xffa6beff,0xff5ad6e6};
+    private static final int[] SUNSET = {
+        0xffff937c,0xffffd48e,0xffdc8aff,0xffff739d,0xffb7a7ff,0xffffaf5c,0xfff9a6dc,0xffeed385,
+        0xffa490ee,0xffff7054,0xffffa1a1,0xffe47dd0,0xffd89b81,0xfff9bdad,0xffffdcaf,0xffb58dcd};
+    private int[] channelColors=STUDIO;
+    private boolean keyLight=true;
+    private final Paint bloom=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final android.graphics.Matrix bloomMatrix=new android.graphics.Matrix();
+    private final android.graphics.RadialGradient[] lights=new android.graphics.RadialGradient[16];
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(focused) refreshStyle();
+    }
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        refreshStyle();
+    }
+    private void refreshStyle() {
+        android.content.SharedPreferences prefs=com.xperia64.timidityae.util.SettingsStorage.prefs(getContext());
+        String palette=prefs.getString("studioPianoPalette","studio");
+        keyLight=prefs.getBoolean("studioKeyLight",true);
+        channelColors="classic".equals(palette)?CLASSIC:"sunset".equals(palette)?SUNSET:"ocean".equals(palette)?OCEAN:STUDIO;
+        for(int i=0;i<16;i++){
+            int rgb=channelColors[i]&0xffffff;
+            lights[i]=new android.graphics.RadialGradient(0,0,1,rgb|0x99000000,rgb,android.graphics.Shader.TileMode.CLAMP);
+        }
+        invalidate();
+    }
+    private void light(Canvas canvas,int ch,float x,float y,float rx,float ry) {
+        if(!keyLight || ch<0 || lights[ch&15]==null) return;
+        bloomMatrix.setScale(rx,ry);
+        bloomMatrix.postTranslate(x,y);
+        lights[ch&15].setLocalMatrix(bloomMatrix);
+        bloom.setShader(lights[ch&15]);
+        canvas.drawRect(x-rx,y-ry,x+rx,y+ry,bloom);
+    }
+    private static final int[] CLASSIC = {
 			0xFFEF6C70, 0xFF5ABCE8, 0xFFF2AE55, 0xFF66D9A3,
 			0xFFC28FD9, 0xFFEAD96A, 0xFF52C7D6, 0xFFF08B67,
 			0xFF8393DC, 0xFF9CCB74, 0xFFE56E9A, 0xFF6BAEEB,
@@ -332,8 +374,8 @@ public class PianoRollView extends View {
 		return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
 	}
 
-	private static int channelColor(int ch, boolean muted) {
-		int c = CHANNEL_COLORS[ch & 15];
+	private int channelColor(int ch, boolean muted) {
+		int c = channelColors[ch & 15];
 		if (!muted) return c;
 		return (c & 0x00FFFFFF) | 0x34000000;
 	}
@@ -378,7 +420,7 @@ public class PianoRollView extends View {
 		final int h = getHeight();
 		if (w <= 0 || h <= 0) return;
 
-		canvas.drawColor(Color.rgb(13, 16, 23));
+		canvas.drawColor(0xff09101c);
 		MidiNoteTimeline tl = this.timeline;
 		if (verticalFalling) {
 			drawVerticalSynthesia(canvas, w, h, tl);
@@ -402,14 +444,14 @@ public class PianoRollView extends View {
 			float y = h - (n - NOTE_LOW + 1) * rowH;
 			int pc = n % 12;
 			if (isBlackKey(n)) {
-				paint.setColor(Color.rgb(9, 11, 16));
+				paint.setColor(0xff070c15);
 				canvas.drawRect(keyW, y, w, y + rowH, paint);
 			} else if (((n / 12) & 1) == 0) {
-				paint.setColor(Color.rgb(18, 22, 31));
+				paint.setColor(0xff101c2c);
 				canvas.drawRect(keyW, y, w, y + rowH, paint);
 			}
 			if (pc == 0) {
-				linePaint.setColor(0x2C7EA6FF);
+				linePaint.setColor(0x4363cae0);
 				canvas.drawLine(keyW, y + rowH, w, y + rowH, linePaint);
 			} else if (pc == 5) {
 				linePaint.setColor(0x0DFFFFFF);
@@ -537,8 +579,9 @@ public class PianoRollView extends View {
 			byte liveCh = activeKeyChannel[n];
 			boolean black = isBlackKey(n);
 			if (liveCh >= 0) {
-				paint.setColor(brightenColor(CHANNEL_COLORS[liveCh & 15], 0.30f));
+				paint.setColor(brightenColor(channelColors[liveCh & 15], 0.30f));
 				canvas.drawRect(0, y, keyW - 1f, y + rowH, paint);
+                light(canvas,liveCh,keyW,y+rowH*.5f,25*density,rowH*1.7f);
 			} else if (black) {
 				// White key under-bed on right side + raised sculpted black key on left
 				paint.setColor(Color.rgb(198, 206, 218));
@@ -572,14 +615,14 @@ public class PianoRollView extends View {
 		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
 			if (!isBlackKey(n) && ((n / 12) & 1) == 0) {
 				float lx = KEY_LEFT_UNIT[n] * whiteW;
-				paint.setColor(Color.rgb(18, 22, 31));
+				paint.setColor(0xff101c2c);
 				canvas.drawRect(lx, 0, lx + whiteW, rollH, paint);
 			}
 		}
 		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
 			if (isBlackKey(n)) {
 				float lx = KEY_LEFT_UNIT[n] * whiteW;
-				paint.setColor(Color.rgb(9, 11, 16));
+				paint.setColor(0xff070c15);
 				canvas.drawRect(lx, 0, lx + KEY_WIDTH_UNIT[n] * whiteW, rollH, paint);
 			}
 		}
@@ -587,7 +630,7 @@ public class PianoRollView extends View {
 			int pc = n % 12;
 			if (pc == 0) {
 				float gx = KEY_LEFT_UNIT[n] * whiteW;
-				linePaint.setColor(0x2C7EA6FF);
+				linePaint.setColor(0x4363cae0);
 				canvas.drawLine(gx, 0, gx, rollH, linePaint);
 			} else if (pc == 5) {
 				float gx = KEY_LEFT_UNIT[n] * whiteW;
@@ -707,7 +750,11 @@ public class PianoRollView extends View {
 		glowPaint.setColor(0x16000000);
 		canvas.drawRect(0, Math.max(0f, rollH - 5.5f * density), w, Math.max(0f, rollH - 2.5f * density), glowPaint);
 
-		// Sculpted white keys with bevel & C-octave labels
+		for(int n=NOTE_LOW;n<=NOTE_HIGH;n++) {
+            light(canvas,activeKeyChannel[n],(KEY_LEFT_UNIT[n]+(isBlackKey(n)?.31f:.5f))*whiteW,rollH,
+                    whiteW*1.75f,Math.min(rollH*.16f,32*density));
+        }
+        // Sculpted white keys with bevel & C-octave labels
 		final float savedTextSize = textPaint.getTextSize();
 		final int savedTextColor = textPaint.getColor();
 		final float keyLabelSize = Math.min(savedTextSize, Math.max(6.5f * density, whiteW * 0.56f));
@@ -717,7 +764,7 @@ public class PianoRollView extends View {
 			float x0 = KEY_LEFT_UNIT[n] * whiteW;
 			float x1 = x0 + whiteW;
 			byte liveCh = activeKeyChannel[n];
-			paint.setColor(liveCh >= 0 ? brightenColor(CHANNEL_COLORS[liveCh & 15], 0.30f) : Color.rgb(234, 239, 245));
+			paint.setColor(liveCh >= 0 ? brightenColor(channelColors[liveCh & 15], 0.30f) : Color.rgb(234, 239, 245));
 			canvas.drawRect(x0 + 0.4f, rollH, x1 - 0.4f, h, paint);
 			if (liveCh < 0) {
 				paint.setColor(Color.rgb(196, 204, 216));
@@ -742,7 +789,7 @@ public class PianoRollView extends View {
 			float x0 = KEY_LEFT_UNIT[n] * whiteW;
 			float x1 = x0 + KEY_WIDTH_UNIT[n] * whiteW;
 			byte liveCh = activeKeyChannel[n];
-			paint.setColor(liveCh >= 0 ? brightenColor(CHANNEL_COLORS[liveCh & 15], 0.30f) : Color.rgb(20, 24, 32));
+			paint.setColor(liveCh >= 0 ? brightenColor(channelColors[liveCh & 15], 0.30f) : Color.rgb(20, 24, 32));
 			rect.set(x0, rollH, x1, rollH + blackH);
 			canvas.drawRoundRect(rect, 1.5f * density, 1.5f * density, paint);
 			if (liveCh < 0 && x1 - x0 > 3f * density) {

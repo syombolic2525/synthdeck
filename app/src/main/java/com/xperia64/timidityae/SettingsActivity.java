@@ -111,6 +111,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 
 		final MaterialToolbar toolbar = findViewById(R.id.settings_toolbar);
 		setSupportActionBar(toolbar);
+
 		if (getSupportActionBar() != null) {
 			getSupportActionBar().setDisplayHomeAsUpEnabled(true);
 		}
@@ -163,7 +164,17 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	}
 
 	@Override
-	public boolean onOptionsItemSelected(MenuItem item) {
+	public boolean onCreateOptionsMenu(android.view.Menu menu) {
+        menu.add(R.string.settings_find).setIcon(R.drawable.ic_studio_find)
+                .setOnMenuItemClickListener(item -> {
+                    new com.xperia64.timidityae.gui.fragments.SettingsFinder(this).show();
+                    return true;
+                }).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
 		if (item.getItemId() == android.R.id.home) {
 			handleBackNavigation();
 			return true;

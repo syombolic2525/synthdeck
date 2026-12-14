@@ -165,17 +165,17 @@ public abstract class PlaybackAnalysisView extends View {
         } else if (!isPlaying) {
             lastPausedMs = 0;
         }
-        canvas.drawColor(0xff101820);
+        canvas.drawColor(0xff09111e);
         if (usesStickyHeader()) {
             plot(canvas, getWidth(), 27 * dp, getHeight() - 4 * dp);
             int sy = parentScrollY();
-            box(canvas, 0, sy, getWidth(), sy + 27 * dp, 0xff101820);
+            box(canvas, 0, sy, getWidth(), sy + 27 * dp, 0xff09111e);
             text(canvas, title(), 10 * dp, sy + 17 * dp, 12, 0xffe5eff5, Paint.Align.LEFT);
-            text(canvas, route, getWidth() - 10 * dp, sy + 17 * dp, 11, 0xff8ccac8, Paint.Align.RIGHT);
+            text(canvas, route, getWidth() - 10 * dp, sy + 17 * dp, 11, 0xff84decd, Paint.Align.RIGHT);
             drawStickyOverlay(canvas, getWidth(), sy + 27 * dp);
         } else {
         text(canvas, title(), 10 * dp, 17 * dp, 12, 0xffe5eff5, Paint.Align.LEFT);
-        text(canvas, route, getWidth() - 10 * dp, 17 * dp, 11, 0xff8ccac8, Paint.Align.RIGHT);
+        text(canvas, route, getWidth() - 10 * dp, 17 * dp, 11, 0xff84decd, Paint.Align.RIGHT);
         plot(canvas, getWidth(), 27 * dp, getHeight() - 4 * dp);
         }
         if (running && isShown()) {
