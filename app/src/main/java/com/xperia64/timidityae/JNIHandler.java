@@ -46,21 +46,77 @@ public class JNIHandler {
 	private static native int loadSongTimidity(String filename);
 	private static native void setFreeverbReturnNative(int percent);
 	private static native void setExtendedDspNative(int enabled);
+	private static native void setExtendedDspMaskNative(int mask);
+
+	public static final int EXTENDED_DSP_DELAY = 1 << 0;
+	public static final int EXTENDED_DSP_EQ = 1 << 1;
+	public static final int EXTENDED_DSP_INSERTION = 1 << 2;
+	public static final int EXTENDED_DSP_TVA = 1 << 3;
+	public static final int EXTENDED_DSP_ALL = EXTENDED_DSP_DELAY | EXTENDED_DSP_EQ
+			| EXTENDED_DSP_INSERTION | EXTENDED_DSP_TVA;
+
+	public static int resolveExtendedDspMask(boolean legacyAll,
+			Boolean delay, Boolean eq, Boolean insertion, Boolean tva) {
+		int mask = 0;
+		if (delay != null ? delay : legacyAll) mask |= EXTENDED_DSP_DELAY;
+		if (eq != null ? eq : legacyAll) mask |= EXTENDED_DSP_EQ;
+		if (insertion != null ? insertion : legacyAll) mask |= EXTENDED_DSP_INSERTION;
+		if (tva != null ? tva : legacyAll) mask |= EXTENDED_DSP_TVA;
+		return mask;
+	}
+
+	public static int extendedDspMask(Context context) {
+		if (context == null) return 0;
+		android.content.SharedPreferences prefs = SettingsStorage.prefs(context);
+		boolean legacy = prefs.getBoolean(Constants.sett_dsp_extended, false);
+		Boolean delay = prefs.contains(Constants.sett_dsp_ext_delay)
+				? prefs.getBoolean(Constants.sett_dsp_ext_delay, false) : null;
+		Boolean eq = prefs.contains(Constants.sett_dsp_ext_eq)
+				? prefs.getBoolean(Constants.sett_dsp_ext_eq, false) : null;
+		Boolean insertion = prefs.contains(Constants.sett_dsp_ext_insertion)
+				? prefs.getBoolean(Constants.sett_dsp_ext_insertion, false) : null;
+		Boolean tva = prefs.contains(Constants.sett_dsp_ext_tva)
+				? prefs.getBoolean(Constants.sett_dsp_ext_tva, false) : null;
+		return resolveExtendedDspMask(legacy, delay, eq, insertion, tva);
+	}
+
+	public static boolean extendedDspOptionEnabled(Context context, int flag) {
+		return (extendedDspMask(context) & flag) != 0;
+	}
 
 	public static boolean extendedDspEnabled(Context context) {
-		return context != null && SettingsStorage.prefs(context).getBoolean(Constants.sett_dsp_extended, false);
+		return extendedDspMask(context) != 0;
+	}
+
+	public static synchronized void setExtendedDspMask(Context context, int mask) {
+		int clamped = mask & EXTENDED_DSP_ALL;
+		try {
+			setExtendedDspMaskNative(clamped);
+		} catch (UnsatisfiedLinkError ignored) {}
+		if (context != null) {
+			SettingsStorage.prefs(context).edit()
+					.putBoolean(Constants.sett_dsp_ext_delay, (clamped & EXTENDED_DSP_DELAY) != 0)
+					.putBoolean(Constants.sett_dsp_ext_eq, (clamped & EXTENDED_DSP_EQ) != 0)
+					.putBoolean(Constants.sett_dsp_ext_insertion, (clamped & EXTENDED_DSP_INSERTION) != 0)
+					.putBoolean(Constants.sett_dsp_ext_tva, (clamped & EXTENDED_DSP_TVA) != 0)
+					.putBoolean(Constants.sett_dsp_extended, clamped != 0)
+					.apply();
+		}
+	}
+
+	public static synchronized void setExtendedDspOption(Context context, int flag, boolean enabled) {
+		int current = extendedDspMask(context);
+		int next = enabled ? (current | flag) : (current & ~flag);
+		setExtendedDspMask(context, next);
 	}
 
 	public static synchronized void setExtendedDsp(Context context, boolean enabled) {
-		try {
-			setExtendedDspNative(enabled ? 1 : 0);
-		} catch (UnsatisfiedLinkError ignored) {}
-		if (context != null) SettingsStorage.prefs(context).edit().putBoolean(Constants.sett_dsp_extended, enabled).apply();
+		setExtendedDspMask(context, enabled ? EXTENDED_DSP_ALL : 0);
 	}
 
 	private static synchronized void restoreExtendedDsp(Context context) {
 		try {
-			setExtendedDspNative(extendedDspEnabled(context) ? 1 : 0);
+			setExtendedDspMaskNative(extendedDspMask(context));
 		} catch (UnsatisfiedLinkError ignored) {}
 	}
 
@@ -1329,7 +1385,7 @@ public class JNIHandler {
 	}
 
 	@SuppressWarnings("unused")
-	private static void buffsox(short[] data, int length) {
+	private static void buffsox(float[] data, int length) {
 		if (data == null || length <= 0) return; writeOutput(data, 0, Math.min(length, data.length));
 		while (state == STATE_PAUSED) {
 			if (!awaitStateSignal(250L)) break;

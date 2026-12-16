@@ -3,29 +3,26 @@
 				  xmlns:app="http://schemas.android.com/apk/res-auto"
 				  android:layout_width="match_parent"
 				  android:layout_height="match_parent">
-	<PreferenceCategory android:title="@string/sett_plus">
-		<CheckBoxPreference
-			android:defaultValue="false"
-			android:key="manualConfig"
-			android:summary="@string/sett_mancfg_sum"
-			android:title="@string/sett_mancfg"/>
 
+	<PreferenceCategory android:title="@string/sett_plus">
 		<Preference
 			android:key="sfConfig"
 			android:summary="@string/soundfont2"
 			android:title="@string/soundfont"/>
-
 		<Preference
 			android:key="sfLibrary"
 			android:summary="@string/sf_library_sum"
 			android:title="@string/sf_library"/>
-
+		<SwitchPreferenceCompat
+			android:defaultValue="false"
+			android:key="manualConfig"
+			android:summary="@string/sett_mancfg_sum"
+			android:title="@string/sett_mancfg"/>
 		<Preference
 			android:key="sfAllFiles"
 			android:summary="@string/sf_allfiles_sum"
 			android:title="@string/sf_allfiles"/>
-
-		</PreferenceCategory>
+	</PreferenceCategory>
 
 	<PreferenceCategory android:title="@string/settings_engine">
 		<ListPreference
@@ -35,24 +32,29 @@
 			android:key="synthEngine"
 			android:summary="@string/synth_engine_sum"
 			android:title="@string/synth_engine"/>
-
 		<Preference
 			android:key="liveMidi"
 			android:summary="@string/live_midi_sum"
 			android:title="@string/live_midi"/>
-
-		<CheckBoxPreference
+		<SeekBarPreference
+			android:defaultValue="0"
+			android:key="dspPolyphony"
+			android:summary="@string/dsp_polyphony_sum"
+			android:title="@string/dsp_polyphony"
+			android:max="1024"
+			app:min="0"
+			app:showSeekBarValue="true"/>
+		<SwitchPreferenceCompat
 			android:defaultValue="true"
 			android:key="tplusSilKey"
 			android:summary="@string/sett_sil_sum"
 			android:title="@string/sett_sil"/>
-		<CheckBoxPreference
+		<SwitchPreferenceCompat
 			android:defaultValue="true"
 			android:key="tplusUnload"
 			android:summary="@string/sett_unload_sum"
 			android:title="@string/sett_unload"/>
-
-		</PreferenceCategory>
+	</PreferenceCategory>
 
 	<PreferenceCategory android:title="@string/settings_output">
 		<ListPreference
@@ -95,23 +97,20 @@
 			android:summary="@string/sett_verb_sum"
 			android:title="@string/sett_verb"/>
 	</PreferenceCategory>
+
 	<PreferenceCategory android:title="@string/sett_dat">
-
-		<Preference
-			android:key="reSF"
-			android:summary="@string/sett_resf_sum"
-			android:title="@string/sett_resf"/>
-
 		<Preference
 			android:key="clearSongOverrides"
 			android:summary="@string/sett_clear_song_overrides_empty"
 			android:title="@string/sett_clear_song_overrides"/>
-		
+		<Preference
+			android:key="reSF"
+			android:summary="@string/sett_resf_sum"
+			android:title="@string/sett_resf"/>
 		<Preference
 			android:key="defData"
 			android:summary="@string/sett_ddir_sum"
 			android:title="@string/sett_ddir"/>
-
 		<EditTextPreference
 			android:defaultValue="@string/sett_def_dir"
 			android:key="dataDir"
@@ -119,81 +118,6 @@
 			android:maxLines="1"
 			android:summary="@string/sett_mandir_sum"
 			android:title="@string/sett_mandir"/>
-
 	</PreferenceCategory>
-	<PreferenceCategory android:title="@string/sett_dsp">
-		<ListPreference
-			android:defaultValue="0"
-			android:entries="@array/dsp_preset_items"
-			android:entryValues="@array/dsp_preset_values"
-			android:key="dspPreset"
-			android:summary="@string/dsp_preset_sum"
-			android:title="@string/dsp_preset"/>
-		<ListPreference
-			android:defaultValue="3"
-			android:entries="@array/dsp_reverb_items"
-			android:entryValues="@array/dsp_reverb_values"
-			android:key="dspReverb"
-			android:summary="@string/dsp_reverb_sum"
-			android:title="@string/dsp_reverb"/>
-		<SeekBarPreference
-			android:defaultValue="0"
-			android:key="dspReverbLevel"
-			android:max="127"
-			android:title="@string/dsp_reverb_level"
-			app:min="0"
-			app:showSeekBarValue="true"/>
-		<SeekBarPreference
-			android:defaultValue="100"
-			android:key="freeverbReturnPercent"
-			android:max="100"
-			android:title="@string/dsp_freeverb_return"
-			app:min="0"
-			app:seekBarIncrement="5"
-			app:showSeekBarValue="true"/>
-		<ListPreference
-			android:defaultValue="1"
-			android:entries="@array/dsp_chorus_items"
-			android:entryValues="@array/dsp_chorus_values"
-			android:key="dspChorus"
-			android:summary="@string/dsp_chorus_sum"
-			android:title="@string/dsp_chorus"/>
-		<SeekBarPreference
-			android:defaultValue="0"
-			android:key="dspChorusLevel"
-			android:max="127"
-			android:title="@string/dsp_chorus_level"
-			app:min="0"
-			app:showSeekBarValue="true"/>
-		<ListPreference
-			android:defaultValue="0"
-			android:entries="@array/dsp_delay_items"
-			android:entryValues="@array/dsp_delay_values"
-			android:key="dspDelay"
-			android:summary="@string/dsp_delay_sum"
-			android:title="@string/dsp_delay"/>
-		<SeekBarPreference
-			android:defaultValue="12"
-			android:key="dspDelayMs"
-			android:max="50"
-			android:title="@string/dsp_delay_ms"
-			app:min="1"
-			app:showSeekBarValue="true"/>
-		</PreferenceCategory>
 
-	<PreferenceCategory android:title="@string/settings_voices">
-		<SeekBarPreference
-			android:defaultValue="0"
-			android:key="dspPolyphony"
-			android:summary="@string/dsp_polyphony_sum"
-			android:title="@string/dsp_polyphony"
-			android:max="1024"
-			app:min="0"
-			app:showSeekBarValue="true"/>
-		<CheckBoxPreference
-			android:defaultValue="false"
-			android:key="dspExtended"
-			android:summary="@string/dsp_extended_sum"
-			android:title="@string/dsp_extended"/>
-	</PreferenceCategory>
 </PreferenceScreen>

@@ -28,6 +28,7 @@ static sox_format_t *out;
 
 static JNIEnv *playEnv;
 static int fail_flag = 0;
+static int outputFailed;
 static uint64_t currPos = 0;
 
 static int is_valid_sox_length(sox_uint64_t len)
@@ -79,24 +80,29 @@ void droid_fail()
 	fail_flag = 1;
 }
 
-int nativePush(const int16_t *buf, int nframes)
+/* Local reference owned by the current soxPlay JNI call, reused across blocks. */
+static jfloatArray outputBlock;
+static int outputCapacity;
+
+int pushSoxFloat(const float *buf, int samples)
 {
-	if (playEnv == NULL || pushClazz == NULL || pushBuffit == NULL || buf == NULL || nframes <= 0)
-		return 0;
-	currPos += (uint64_t)nframes;
-	jshortArray sArr = (*playEnv)->NewShortArray(playEnv, nframes);
-	if (sArr == NULL) {
-		if ((*playEnv)->ExceptionCheck(playEnv)) {
-			(*playEnv)->ExceptionClear(playEnv);
-		}
-		return 0;
+	JNIEnv *env = playEnv;
+	if (!env || !pushClazz || !pushBuffit || !buf || samples <= 0) return 0;
+	if (samples > outputCapacity) {
+		if (outputBlock) (*env)->DeleteLocalRef(env, outputBlock);
+		outputBlock = (*env)->NewFloatArray(env, samples);
+		if (!outputBlock) goto failed;
+		outputCapacity = samples;
 	}
-	(*playEnv)->SetShortArrayRegion(playEnv, sArr, 0, nframes, (const jshort *)buf);
-	(*playEnv)->CallStaticVoidMethod(playEnv, pushClazz, pushBuffit, sArr, nframes);
-	if ((*playEnv)->ExceptionCheck(playEnv)) {
-		(*playEnv)->ExceptionClear(playEnv);
-	}
-	(*playEnv)->DeleteLocalRef(playEnv, sArr);
+	(*env)->SetFloatArrayRegion(env, outputBlock, 0, samples, buf);
+	if ((*env)->ExceptionCheck(env)) goto failed;
+	(*env)->CallStaticVoidMethod(env, pushClazz, pushBuffit, outputBlock, samples);
+	if ((*env)->ExceptionCheck(env)) goto failed;
+	currPos += (uint64_t)samples;
+	return 1;
+failed:
+	if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+	outputFailed = 1;
 	return 0;
 }
 
@@ -137,7 +143,7 @@ Java_com_xperia64_timidityae_JNIHandler_soxInit(JNIEnv * env, jobject this, jint
 					return SOX_EOF; \
 				} \
 			} while (0)
-			RESOLVE_SOX_METHOD(pushBuffit, "buffsox", "([SI)V");
+			RESOLVE_SOX_METHOD(pushBuffit, "buffsox", "([FI)V");
 			RESOLVE_SOX_METHOD(flushId, "flushTrack", "()V");
 			RESOLVE_SOX_METHOD(seekInitId, "initSeekBar", "(I)V");
 			RESOLVE_SOX_METHOD(updateSeekId, "updateSeekBar", "(II)V");
@@ -178,6 +184,7 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 	playEnv = env;
 	__atomic_store_n(&jumps, -1, __ATOMIC_RELEASE);
 	currPos = 0;
+	outputFailed = 0;
 	fail_flag = 0;
 	char *sargs[2];
 	sox_effect_t *e = NULL;
@@ -352,8 +359,9 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 	}
 
 	if (interm.rate != out->signal.rate) {
+		char *quality[] = { "-v" };
 		e = sox_create_effect(sox_find_effect("rate"));
-		if (e == NULL || sox_effect_options(e, 0, NULL) != SOX_SUCCESS
+		if (e == NULL || sox_effect_options(e, 1, quality) != SOX_SUCCESS
 				|| sox_add_effect(chain, e, &interm, &out->signal) != SOX_SUCCESS) {
 			free(e);
 			e = NULL;
@@ -399,11 +407,15 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 	e = NULL;
 
 	sox_flow_effects(chain, update_status, chain);
+	if (outputFailed) ret = -104;
 
 done:
 	if (chain != NULL) sox_delete_effects_chain(chain);
 	if (out != NULL) { sox_close(out); out = NULL; }
 	if (in != NULL) { sox_close(in); in = NULL; }
+	if (outputBlock) (*env)->DeleteLocalRef(env, outputBlock);
+	outputBlock = NULL;
+	outputCapacity = 0;
 	(*env)->ReleaseStringUTFChars(env, jfilename, filename);
 	playEnv = NULL;
 	return ret;

@@ -51,6 +51,7 @@ PlayMode dpm = {
 };
 static int open_output(void)
 {
+	reset_mix_limiter();
 	__atomic_store_n(&position, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&samples, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&samples_flush_base, 0, __ATOMIC_RELAXED);
@@ -109,6 +110,7 @@ static int acntl(int request, void *arg)
 	switch(request)
 	{
 	case PM_REQ_PLAY_START:
+		reset_mix_limiter();
 		__atomic_store_n(&samples, 0, __ATOMIC_RELAXED);
 		__atomic_store_n(&position, 0, __ATOMIC_RELAXED);
 		__atomic_store_n(&samples_flush_base, 0, __ATOMIC_RELAXED);
@@ -154,6 +156,7 @@ static int acntl(int request, void *arg)
 		}
 		break;
 	case PM_REQ_DISCARD:
+		reset_mix_limiter();
 		__atomic_store_n(&samples, 0, __ATOMIC_RELAXED);
 		__atomic_store_n(&position, 0, __ATOMIC_RELAXED);
 		__atomic_store_n(&samples_flush_base, 0, __ATOMIC_RELAXED);

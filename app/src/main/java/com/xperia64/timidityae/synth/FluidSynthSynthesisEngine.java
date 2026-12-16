@@ -1041,10 +1041,16 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 							releaseHandle();
 						}
 						if (frames <= 0) break;
-						int written = track.write(block, 0, frames * 2, AudioTrack.WRITE_BLOCKING);
-						if (written < 0) {
-							Log.w(TAG, "live MIDI AudioTrack.write error: " + written);
-							break;
+						// A blocking write can still accept only part of a block.
+						// Finish that audio before asking the synth for more frames.
+						int offset = 0;
+						while (offset < frames * 2 && livePumpRunning && liveMidiActive && !songPlaying) {
+							int written = track.write(block, offset, frames * 2 - offset, AudioTrack.WRITE_BLOCKING);
+							if (written <= 0) {
+								Log.w(TAG, "live MIDI AudioTrack.write returned " + written);
+								return;
+							}
+							offset += written;
 						}
 					}
 				} catch (Throwable t) {

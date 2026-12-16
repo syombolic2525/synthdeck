@@ -47,9 +47,12 @@ public final class SettingsFinder {
                 e.group=host.getString(label)+"  ›  "+group;
                 String aliases="";
                 if(key.startsWith("dspReverb") || key.startsWith("freeverb")) aliases="残響 reverb リバーブ";
+                if(key.startsWith("dspExt")) aliases="GS XG DSP EQ ディレイ インサーション ドラム TVA エンベロープ";
+                if(key.startsWith("sox") || key.contains("Sox") || key.equals("nativeMediaSwitch")) aliases="sox 音声 オーディオ エフェクト";
                 if(key.startsWith("bt")) aliases="Bluetooth 遅延 同期 イヤホン";
                 if(key.startsWith("sf")) aliases="音源 sf2 cfg soundfont サウンドフォント";
-                if(key.startsWith("studio") || key.startsWith("fft")) aliases="ビジュアライザ visualizer";
+                if(key.startsWith("studio") || key.startsWith("fft")) aliases="ビジュアライザ visualizer ピアノロール モーション ベンド ビブラート サステイン ペダル ポルタメント 鍵盤";
+                if(key.equals("fbTheme") || key.equals("dynColor") || key.equals("amoledTheme") || key.equals("appFontScale")) aliases="テーマ ダーク ライト 文字 フォント";
                 e.terms=normalize(title+" "+key+" "+e.group+" "+attr(xml,"summary")+" "+aliases);
                 entries.add(e);
             }
@@ -64,8 +67,10 @@ public final class SettingsFinder {
 
     public void show() {
         read(R.xml.settings_root,R.string.action_settings);
-        read(R.xml.settings_disp,R.string.settings_appearance);
         read(R.xml.settings_tim,R.string.settings_audio);
+        read(R.xml.settings_effects,R.string.settings_effects);
+        read(R.xml.settings_disp,R.string.settings_appearance);
+        read(R.xml.settings_playback,R.string.settings_playback);
         LinearLayout body=new LinearLayout(host);
         body.setOrientation(LinearLayout.VERTICAL);
         int gap=Math.round(host.getResources().getDisplayMetrics().density*16);
@@ -124,8 +129,11 @@ public final class SettingsFinder {
     private void open(Entry e) {
         FragmentManager fm=host.getSupportFragmentManager();
         if(fm.isStateSaved()) return;
-        Class<? extends StudioPreferences> type=e.page==R.xml.settings_disp?DisplayPrefsFragment.class:
-                e.page==R.xml.settings_tim?TimidityPrefsFragment.class:RootPrefsFragment.class;
+        Class<? extends StudioPreferences> type = e.page == R.xml.settings_disp ? DisplayPrefsFragment.class
+                : e.page == R.xml.settings_tim ? TimidityPrefsFragment.class
+                : e.page == R.xml.settings_effects ? EffectsPrefsFragment.class
+                : e.page == R.xml.settings_playback ? PlaybackPrefsFragment.class
+                : RootPrefsFragment.class;
         androidx.fragment.app.Fragment current=fm.findFragmentById(R.id.settings_container);
         if(!type.isInstance(current) && fm.getBackStackEntryCount()>0) {
             fm.popBackStackImmediate();
@@ -134,7 +142,10 @@ public final class SettingsFinder {
         if(type.isInstance(current)) {
             ((StudioPreferences)current).focusSetting(e.key);
         } else {
-            StudioPreferences next=e.page==R.xml.settings_disp?new DisplayPrefsFragment():new TimidityPrefsFragment();
+            StudioPreferences next = e.page == R.xml.settings_disp ? new DisplayPrefsFragment()
+                    : e.page == R.xml.settings_effects ? new EffectsPrefsFragment()
+                    : e.page == R.xml.settings_playback ? new PlaybackPrefsFragment()
+                    : new TimidityPrefsFragment();
             next.focusSetting(e.key);
             fm.beginTransaction().replace(R.id.settings_container,next)
                     .addToBackStack(SettingsActivity.ROOT_PREFS).commit();

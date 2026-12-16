@@ -16,6 +16,7 @@
 #include <errno.h>
 #include <unistd.h>
 
+#include "../../peak_limiter.h"
 #include <fluidsynth.h>
 #include <fluidsynth/gen.h>
 
@@ -71,8 +72,7 @@ typedef struct
     int gs_chorus_level;   /* 0..127, default 64 */
     int xg_chorus_return;  /* 0..127, default 64 */
     double sysex_master_vol; /* 0.0..1.0 from Universal/GS/XG Master Volume SysEx */
-    float lim_env;       /* stereo-linked peak limiter envelope */
-    int lim_hold_rem;    /* peak limiter hold samples remaining */
+    PeakLimiter limiter;
     int fade_in_rem;
     int fade_in_total;
     uint32_t dither_rng;
@@ -1769,58 +1769,6 @@ static void apply_chorus_preset(fs_handle_t *h)
     fluid_synth_set_chorus_group_level(h->synth, -1, clevel);
 }
 
-/* Zero-latency stereo-linked envelope peak limiter (-1.0 dBFS threshold, 40ms hold,
- * 250ms release) ahead of a 0.96 soft-clipper safety net. Avoids memoryless tanh IMD
- * on dense passages while preserving stereo imaging and guaranteeing [-1, +1]. */
-static inline void soft_limit_stereo(fs_handle_t *h, float *pl, float *pr)
-{
-    float l = isfinite(*pl) ? *pl : 0.0f;
-    float r = isfinite(*pr) ? *pr : 0.0f;
-    float al = fabsf(l);
-    float ar = fabsf(r);
-    float peak = al > ar ? al : ar;
-    const float thresh = 0.891f; /* -1.0 dBFS */
-    int sr = h->sample_rate > 0 ? h->sample_rate : 44100;
-    if (peak > h->lim_env)
-    {
-        h->lim_env = peak;
-        h->lim_hold_rem = (sr * 40) / 1000; /* 40 ms hold */
-    }
-    else if (h->lim_hold_rem > 0)
-    {
-        h->lim_hold_rem--;
-    }
-    else
-    {
-        /* Smooth exponential release (~250 ms time constant) */
-        float rel = 1.0f - (4.0f / (float) sr);
-        h->lim_env *= rel;
-        if (h->lim_env < thresh) h->lim_env = 0.0f;
-    }
-    if (h->lim_env > thresh)
-    {
-        float gain = thresh / h->lim_env;
-        l *= gain;
-        r *= gain;
-        peak *= gain;
-    }
-    const float knee = 0.96f;
-    if (peak > knee)
-    {
-        float excess = (peak - knee) / (1.0f - knee);
-        float shaped = knee + (1.0f - knee) * tanhf(excess);
-        float scale = shaped / peak;
-        l *= scale;
-        r *= scale;
-    }
-    if (l > 1.0f) l = 1.0f;
-    else if (l < -1.0f) l = -1.0f;
-    if (r > 1.0f) r = 1.0f;
-    else if (r < -1.0f) r = -1.0f;
-    *pl = l;
-    *pr = r;
-}
-
 static inline uint32_t xorshift32(uint32_t *state)
 {
     uint32_t x = *state;
@@ -2584,11 +2532,11 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeRender(JNIEnv *env, jclas
         pthread_mutex_unlock(&h->lock);
         return -1;
     }
+    sd_limit(&h->limiter, h->fleft, h->fright, 1, frames, h->sample_rate, 0.891f);
     for (int i = 0; i < frames; i++)
     {
         float l = h->fleft[i];
         float r = h->fright[i];
-        soft_limit_stereo(h, &l, &r);
         if (h->fade_in_rem > 0)
         {
             float g = (float) (h->fade_in_total - h->fade_in_rem + 1) / (float) (h->fade_in_total > 0 ? h->fade_in_total : 1);
@@ -2628,11 +2576,11 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeRenderFloat(JNIEnv *env, 
         pthread_mutex_unlock(&h->lock);
         return -1;
     }
+    sd_limit(&h->limiter, h->fleft, h->fright, 1, frames, h->sample_rate, 0.891f);
     for (int i = 0; i < frames; i++)
     {
         float l = h->fleft[i];
         float r = h->fright[i];
-        soft_limit_stereo(h, &l, &r);
         if (h->fade_in_rem > 0)
         {
             float g = (float) (h->fade_in_total - h->fade_in_rem + 1) / (float) (h->fade_in_total > 0 ? h->fade_in_total : 1);
@@ -2736,8 +2684,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerOpen(JNIEnv *env, j
     fluid_synth_set_interp_method(h->synth, -1, h->interp_method);
     reset_gus_channel_state(h);
     reset_reverb_chorus_params(h);
-    h->lim_env = 0.0f;
-    h->lim_hold_rem = 0;
+    h->limiter = (PeakLimiter){0};
     h->transpose_semitones = 0;
     memset(h->muted, 0, sizeof(h->muted));
     clear_channel_telemetry(h);
@@ -2843,8 +2790,7 @@ static void reset_channels_for_seek(fs_handle_t *h)
     fluid_synth_system_reset(h->synth);
     fluid_synth_set_interp_method(h->synth, -1, h->interp_method);
     reset_reverb_chorus_params(h);
-    h->lim_env = 0.0f;
-    h->lim_hold_rem = 0;
+    h->limiter = (PeakLimiter){0};
     for (int c = 0; c < 16; c++)
     {
         h->bank_msb[c] = 0;
@@ -2926,6 +2872,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerSeek(JNIEnv *env, j
     {
         fluid_player_play(h->player);
     }
+    if (r == FLUID_OK) h->limiter = (PeakLimiter){0};
     arm_fade_in(h);
     pthread_mutex_unlock(&h->lock);
     return r == FLUID_OK ? 0 : -1;

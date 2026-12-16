@@ -1874,7 +1874,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			home.setOnClickListener(new View.OnClickListener() {
 				@Override
 				public void onClick(View v) {
-					if (fileFrag != null) fileFrag.getDir(SettingsStorage.homeFolder);
+					if (fileFrag != null) fileFrag.goHome();
 				}
 			});
 		}

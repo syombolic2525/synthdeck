@@ -1,17 +1,18 @@
 #include "sox_i.h"
+#include <limits.h>
 
 typedef struct {
 	size_t buffer_size;
-	int16_t * buf;
+	float *buf;
 } priv_t;
 
-extern int nativePush(const int16_t *buf, int nframes);
+extern int pushSoxFloat(const float *buf, int samples);
 extern void soxOverDone();
 static int startwrite(sox_format_t *ft)
 {
 	priv_t * p = (priv_t *)ft->priv;
 	p->buffer_size = sox_globals.bufsiz;
-	p->buf = (int16_t*)lsx_malloc(p->buffer_size * sizeof(int16_t)); // 16 bit = 2 bytes per sample;
+	p->buf = lsx_malloc(p->buffer_size * sizeof(*p->buf));
 
 	if (ft->signal.channels == 0) {
 		ft->signal.channels = 2;
@@ -19,7 +20,7 @@ static int startwrite(sox_format_t *ft)
 	if (ft->signal.rate <= 0) {
 		ft->signal.rate = 44100;
 	}
-	ft->encoding.bits_per_sample = 16;
+	ft->encoding.bits_per_sample = 32;
 	ft->encoding.encoding = SOX_ENCODING_SIGN2;
 	return SOX_SUCCESS;
 }
@@ -27,20 +28,19 @@ static int startwrite(sox_format_t *ft)
 static size_t write_samples(sox_format_t *ft, const sox_sample_t *buf, size_t nsamp)
 {
 	priv_t * p = (priv_t *)ft->priv;
-	SOX_SAMPLE_LOCALS;
+	if (nsamp > INT_MAX || nsamp > SIZE_MAX / sizeof(*p->buf)) return 0;
 	if (nsamp > p->buffer_size) {
-		int16_t *grown = (int16_t *)realloc(p->buf, nsamp * sizeof(int16_t));
+		float *grown = realloc(p->buf, nsamp * sizeof(*p->buf));
 		if (grown == NULL) {
 			return 0;
 		}
 		p->buf = grown;
 		p->buffer_size = nsamp;
 	}
-	size_t i = nsamp;
-	int16_t * buf1 = p->buf;
-	while(i--) *buf1++ = SOX_SAMPLE_TO_SIGNED_16BIT(*buf++, ft->clips);
-	nativePush((const int16_t*) p->buf, (int)nsamp);
-	return nsamp;
+	/* Preserve low-level detail from SoX's signed 32-bit mix through AudioTrack. */
+	for (size_t i = 0; i < nsamp; i++)
+		p->buf[i] = (float)buf[i] * (1.0f / 2147483648.0f);
+	return pushSoxFloat(p->buf, (int)nsamp) ? nsamp : 0;
 }
 
 static int stopwrite(sox_format_t *ft)

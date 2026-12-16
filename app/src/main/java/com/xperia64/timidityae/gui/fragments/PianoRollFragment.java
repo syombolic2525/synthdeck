@@ -12,6 +12,8 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -83,6 +85,7 @@ public class PianoRollFragment extends Fragment {
 	private int speedPercent = PianoRollView.SPEED_DEFAULT_PERCENT;
 
 	// Async timeline loader state
+	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 	private String loadedSongKey;
 	private int loadGeneration;
 
@@ -233,7 +236,12 @@ public class PianoRollFragment extends Fragment {
 		refreshLatencySnapshot(true);
 		if (rollView != null) {
 			rollView.removeCallbacks(frameLoop);
+			if (rollView.isTimelinePending()) {
+				loadedSongKey = null;
+				ensureTimelineLoaded();
+			}
 			if (rollView.hasTimeline()) updateScoreClock(0L);
+			rollView.refreshStyle();
 			rollView.postOnAnimation(frameLoop);
 		}
 	}
@@ -279,20 +287,27 @@ public class PianoRollFragment extends Fragment {
 		final boolean trimSilence = !JNIHandler.isUsingFluidSynth() && !SettingsStorage.preserveSilence;
 		final String key = (path == null ? "" : path) + "|" + trimSilence;
 		if (key.equals(loadedSongKey)) return;
-		loadedSongKey = key;
-		final int gen = ++loadGeneration;
-		smoother.reset();
-
 		if (path == null || path.isEmpty()) {
+			loadedSongKey = key;
+			++loadGeneration;
+			smoother.reset();
 			if (rollView != null) rollView.setTimeline(null);
 			return;
 		}
 		if (key.equals(cachedSongKey)) {
+			loadedSongKey = key;
+			++loadGeneration;
+			smoother.reset();
 			bindTimeline(cachedTimeline);
 			return;
 		}
+		Context ctx = getContext();
+		if (ctx == null) return;
+		final Context appCtx = ctx.getApplicationContext();
+		loadedSongKey = key;
+		final int gen = ++loadGeneration;
+		smoother.reset();
 		if (rollView != null) rollView.setTimelinePending(true);
-		Context ctx = getContext(); if (ctx == null) return; final Context appCtx = ctx.getApplicationContext();
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
@@ -316,16 +331,14 @@ public class PianoRollFragment extends Fragment {
 					tl = tl.trimLeadingSilence();
 				}
 				final MidiNoteTimeline parsed = tl;
-				Activity activity = getActivity();
-				if (activity == null) return;
-				activity.runOnUiThread(new Runnable() {
+				mainHandler.post(new Runnable() {
 					@Override
 					public void run() {
-						if (gen != loadGeneration || rollView == null || !isAdded()) return;
 						if (parsed != null) {
 							cachedTimeline = parsed;
 							cachedSongKey = key;
 						}
+						if (gen != loadGeneration || rollView == null || !isAdded()) return;
 						bindTimeline(parsed);
 					}
 				});

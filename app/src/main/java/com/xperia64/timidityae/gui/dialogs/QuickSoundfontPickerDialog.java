@@ -23,6 +23,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -154,6 +155,18 @@ public final class QuickSoundfontPickerDialog {
         filterScroll.addView(filterRow);
         root.addView(filterScroll);
 
+        // Fixed-height container so AlertDialog measures full list height at show() time
+        // (avoids GONE->VISIBLE clipping of bottom rows on cold open).
+        int listHeightPx = isLand
+                ? Math.max(Math.round(140 * dp), Math.min(Math.round(210 * dp),
+                        Math.round(context.getResources().getDisplayMetrics().heightPixels * 0.44f)))
+                : Math.round(300 * dp);
+        FrameLayout listContainer = new FrameLayout(context);
+        LinearLayout.LayoutParams containerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listHeightPx);
+        containerLp.topMargin = Math.round((isLand ? 6 : 8) * dp);
+        listContainer.setLayoutParams(containerLp);
+
         // Status text (scanning / empty)
         final TextView statusTv = new TextView(context);
         statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -161,23 +174,21 @@ public final class QuickSoundfontPickerDialog {
         statusTv.setGravity(Gravity.CENTER);
         statusTv.setPadding(0, Math.round(14 * dp), 0, Math.round(14 * dp));
         statusTv.setText(R.string.sf_quick_scanning);
-        root.addView(statusTv);
+        statusTv.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Selectable source list (adapts height cleanly on compact landscape screens)
+        // Selectable source list
         final ListView listView = new ListView(context);
-        int listHeightPx = isLand
-                ? Math.max(Math.round(140 * dp), Math.min(Math.round(210 * dp),
-                        Math.round(context.getResources().getDisplayMetrics().heightPixels * 0.44f)))
-                : Math.round(300 * dp);
-        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, listHeightPx);
-        listLp.topMargin = Math.round((isLand ? 6 : 8) * dp);
-        listView.setLayoutParams(listLp);
+        listView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         listView.setBackgroundResource(R.drawable.bg_studio_card);
         listView.setDividerHeight(Math.max(1, Math.round(0.5f * dp)));
-        listView.setScrollbarFadingEnabled(!isLand);
-        listView.setVisibility(View.GONE);
-        root.addView(listView);
+        listView.setScrollbarFadingEnabled(false);
+        listView.setVisibility(View.INVISIBLE);
+
+        listContainer.addView(listView);
+        listContainer.addView(statusTv);
+        root.addView(listContainer);
 
         final int[] activeFilter = {FILTER_ALL};
         final boolean[] dismissed = {false};
@@ -202,29 +213,43 @@ public final class QuickSoundfontPickerDialog {
             if (!loaded[0]) {
                 statusTv.setText(R.string.sf_quick_scanning);
                 statusTv.setVisibility(View.VISIBLE);
-                listView.setVisibility(View.GONE);
+                listView.setVisibility(View.INVISIBLE);
             } else if (visibleItems.isEmpty()) {
                 statusTv.setText(R.string.sf_quick_empty);
                 statusTv.setVisibility(View.VISIBLE);
-                listView.setVisibility(View.GONE);
+                listView.setVisibility(View.INVISIBLE);
             } else {
                 statusTv.setVisibility(View.GONE);
                 listView.setVisibility(View.VISIBLE);
+                listView.requestLayout();
             }
         };
 
         final Runnable[] rebuildFiltersRef = new Runnable[1];
         rebuildFiltersRef[0] = () -> {
+            int totalCount = allItems.size();
+            int cfgCount = 0;
+            int sfCount = 0;
+            for (PickerRow rowItem : allItems) {
+                if (rowItem.item.isCfg) cfgCount++;
+                else if (rowItem.item.displayName.toLowerCase(Locale.ROOT).endsWith(".sf2") || rowItem.item.isSf3) sfCount++;
+            }
+            String allLabel = context.getString(R.string.sf_quick_filter_all)
+                    + (loaded[0] ? " (" + totalCount + ")" : "");
+            String cfgLabel = context.getString(R.string.sf_quick_filter_cfg)
+                    + (loaded[0] ? " (" + cfgCount + ")" : "");
+            String sfLabel = context.getString(R.string.sf_quick_filter_sf2)
+                    + (loaded[0] ? " (" + sfCount + ")" : "");
             filterRow.removeAllViews();
-            addChip(context, filterRow, dp, context.getString(R.string.sf_quick_filter_all),
+            addChip(context, filterRow, dp, allLabel,
                     activeFilter[0] == FILTER_ALL, primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
-                    () -> { activeFilter[0] = FILTER_ALL; rebuildFiltersRef[0].run(); applyFilter.run(); });
-            addChip(context, filterRow, dp, context.getString(R.string.sf_quick_filter_cfg),
+                    () -> { activeFilter[0] = FILTER_ALL; rebuildFiltersRef[0].run(); applyFilter.run(); listView.setSelection(0); });
+            addChip(context, filterRow, dp, cfgLabel,
                     activeFilter[0] == FILTER_CFG, primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
-                    () -> { activeFilter[0] = FILTER_CFG; rebuildFiltersRef[0].run(); applyFilter.run(); });
-            addChip(context, filterRow, dp, context.getString(R.string.sf_quick_filter_sf2),
+                    () -> { activeFilter[0] = FILTER_CFG; rebuildFiltersRef[0].run(); applyFilter.run(); listView.setSelection(0); });
+            addChip(context, filterRow, dp, sfLabel,
                     activeFilter[0] == FILTER_SF2, primaryContainer, onPrimaryContainer, defaultSurfaceColor, defaultTextColor,
-                    () -> { activeFilter[0] = FILTER_SF2; rebuildFiltersRef[0].run(); applyFilter.run(); });
+                    () -> { activeFilter[0] = FILTER_SF2; rebuildFiltersRef[0].run(); applyFilter.run(); listView.setSelection(0); });
         };
         rebuildFiltersRef[0].run();
 
@@ -311,10 +336,16 @@ public final class QuickSoundfontPickerDialog {
                 allItems.clear();
                 allItems.addAll(rows);
                 loaded[0] = true;
+                rebuildFiltersRef[0].run();
                 applyFilter.run();
             });
             // Publish the full list immediately, then probe grants and missing sizes off the UI thread.
+            // Batch UI updates to avoid spamming notifyDataSetChanged() while the user scrolls.
             List<SoundfontVault.Entry> library = null;
+            final List<PickerRow> pendingRows = new ArrayList<>();
+            final List<Integer> pendingProblems = new ArrayList<>();
+            final List<Long> pendingSizes = new ArrayList<>();
+            long lastFlush = android.os.SystemClock.uptimeMillis();
             for (PickerRow row : rows) {
                 if (dismissed[0]) break;
                 String ref = row.item.ref;
@@ -331,19 +362,51 @@ public final class QuickSoundfontPickerDialog {
                         accessLost = true;
                     }
                 }
-                final boolean markLost = accessLost;
-                final long resolvedSize = (!markLost && row.sizeBytes <= 0)
+                final long resolvedSize = (!accessLost && row.sizeBytes <= 0)
                         ? SoundfontVault.resolveByteSize(appCtx, ref, builtIn ? ref : readable, library)
                         : -1L;
-                if (markLost || resolvedSize > 0) {
-                    main.post(() -> {
-                        if (!dismissed[0]) {
-                            if (markLost) row.problem = R.string.sf_access_lost;
-                            if (resolvedSize > 0) row.sizeBytes = resolvedSize;
+                if (accessLost || resolvedSize > 0) {
+                    pendingRows.add(row);
+                    pendingProblems.add(accessLost ? R.string.sf_access_lost : 0);
+                    pendingSizes.add(resolvedSize);
+                    long nowTick = android.os.SystemClock.uptimeMillis();
+                    if (nowTick - lastFlush >= 180L) {
+                        lastFlush = nowTick;
+                        final List<PickerRow> batchRows = new ArrayList<>(pendingRows);
+                        final List<Integer> batchProblems = new ArrayList<>(pendingProblems);
+                        final List<Long> batchSizes = new ArrayList<>(pendingSizes);
+                        pendingRows.clear();
+                        pendingProblems.clear();
+                        pendingSizes.clear();
+                        main.post(() -> {
+                            if (dismissed[0]) return;
+                            for (int bi = 0; bi < batchRows.size(); bi++) {
+                                PickerRow br = batchRows.get(bi);
+                                int bp = batchProblems.get(bi);
+                                long bs = batchSizes.get(bi);
+                                if (bp != 0) br.problem = bp;
+                                if (bs > 0) br.sizeBytes = bs;
+                            }
                             adapter.notifyDataSetChanged();
-                        }
-                    });
+                        });
+                    }
                 }
+            }
+            if (!pendingRows.isEmpty() && !dismissed[0]) {
+                final List<PickerRow> batchRows = new ArrayList<>(pendingRows);
+                final List<Integer> batchProblems = new ArrayList<>(pendingProblems);
+                final List<Long> batchSizes = new ArrayList<>(pendingSizes);
+                main.post(() -> {
+                    if (dismissed[0]) return;
+                    for (int bi = 0; bi < batchRows.size(); bi++) {
+                        PickerRow br = batchRows.get(bi);
+                        int bp = batchProblems.get(bi);
+                        long bs = batchSizes.get(bi);
+                        if (bp != 0) br.problem = bp;
+                        if (bs > 0) br.sizeBytes = bs;
+                    }
+                    adapter.notifyDataSetChanged();
+                });
             }
         });
 

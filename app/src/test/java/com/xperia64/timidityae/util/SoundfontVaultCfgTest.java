@@ -295,4 +295,32 @@ public class SoundfontVaultCfgTest {
 		assertEquals(stagedPath, SoundfontVault.stageCfgTree(rootDir, "mem://izumo", backend));
 		assertEquals(Integer.valueOf(2), placements.get("ESFM.SF2"));
 	}
+
+	@Test
+	public void buildsSafSiblingCandidatePathsAndStagedRelPathsCleanly() {
+		String cfgDir = SoundfontVault.parentPosixPath("/storage/emulated/0/TimidityAE/soundfont/S23_SC88Pro_4fonts.cfg");
+		assertEquals("/storage/emulated/0/TimidityAE/soundfont", cfgDir);
+
+		List<String> dirs = new ArrayList<>();
+		dirs.add("drums");
+		List<String> sf2Cands = SoundfontVault.buildSafCandidatePaths(cfgDir, dirs, "SGM-V2.01.sf2");
+		assertEquals("/storage/emulated/0/TimidityAE/soundfont/SGM-V2.01.sf2", sf2Cands.get(0));
+		assertTrue(sf2Cands.contains("/storage/emulated/0/TimidityAE/soundfont/drums/SGM-V2.01.sf2"));
+
+		List<String> patCands = SoundfontVault.buildSafCandidatePaths(cfgDir, dirs, "acpiano");
+		assertTrue(patCands.contains("/storage/emulated/0/TimidityAE/soundfont/acpiano.pat"));
+		assertTrue(patCands.contains("/storage/emulated/0/TimidityAE/soundfont/drums/acpiano.pat"));
+
+		List<String> winCands = SoundfontVault.buildSafCandidatePaths(cfgDir, dirs, "C:\\Fonts\\Standard_Drums_Plus.sf2");
+		assertEquals(1, winCands.size());
+		assertEquals("/storage/emulated/0/TimidityAE/soundfont/Standard_Drums_Plus.sf2", winCands.get(0));
+
+		assertEquals("SGM-V2.01.sf2", SoundfontVault.safStagedRelPath(
+				cfgDir, "/storage/emulated/0/TimidityAE/soundfont/SGM-V2.01.sf2"));
+		assertEquals("drums/kick.pat", SoundfontVault.safStagedRelPath(
+				cfgDir, "/storage/emulated/0/TimidityAE/soundfont/drums/kick.pat"));
+		String externalRel = SoundfontVault.safStagedRelPath(
+				cfgDir, "/storage/emulated/0/Other/Shared.sf2");
+		assertTrue(externalRel.startsWith("_ext/") && externalRel.endsWith("_Shared.sf2"));
+	}
 }

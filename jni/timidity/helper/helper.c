@@ -60,18 +60,23 @@ extern int opt_tva_attack;
 extern int opt_tva_decay;
 extern int opt_tva_release;
 
-static int sExtendedDspEnabled = 0;
+#define EXT_DSP_DELAY     (1 << 0)
+#define EXT_DSP_EQ        (1 << 1)
+#define EXT_DSP_INSERTION (1 << 2)
+#define EXT_DSP_TVA       (1 << 3)
+#define EXT_DSP_ALL       (EXT_DSP_DELAY | EXT_DSP_EQ | EXT_DSP_INSERTION | EXT_DSP_TVA)
 
-static void apply_extended_dsp(int enabled)
+static int sExtendedDspMask = 0;
+
+static void apply_extended_dsp(int mask)
 {
-	int v = enabled ? 1 : 0;
-	opt_delay_control = v;
-	opt_eq_control = v;
-	opt_insertion_effect = v;
-	opt_drum_effect = v;
-	opt_tva_attack = v;
-	opt_tva_decay = v;
-	opt_tva_release = v;
+	opt_delay_control = (mask & EXT_DSP_DELAY) ? 1 : 0;
+	opt_eq_control = (mask & EXT_DSP_EQ) ? 1 : 0;
+	opt_insertion_effect = (mask & EXT_DSP_INSERTION) ? 1 : 0;
+	opt_drum_effect = (mask & EXT_DSP_INSERTION) ? 1 : 0;
+	opt_tva_attack = (mask & EXT_DSP_TVA) ? 1 : 0;
+	opt_tva_decay = (mask & EXT_DSP_TVA) ? 1 : 0;
+	opt_tva_release = (mask & EXT_DSP_TVA) ? 1 : 0;
 }
 
 char* configFile;
@@ -369,7 +374,7 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 		 * got_a_configuration = 0 on reload before loading the new cfg. */
 		timidity_start_initialize();
 		timidity_reset_options();
-		apply_extended_dsp(__atomic_load_n(&sExtendedDspEnabled, __ATOMIC_ACQUIRE));
+		apply_extended_dsp(__atomic_load_n(&sExtendedDspMask, __ATOMIC_ACQUIRE));
 		/* Apply UI amplification after reset so resetting a setting back to
 		 * default takes effect on reload while manual timidity.cfg
 		 * #extension opt -A still wins if present. */
@@ -455,8 +460,19 @@ Java_com_xperia64_timidityae_JNIHandler_setExtendedDspNative(JNIEnv *env, jclass
 {
 	(void)env;
 	(void)cls;
-	int v = enabled ? 1 : 0;
-	__atomic_store_n(&sExtendedDspEnabled, v, __ATOMIC_RELEASE);
+	int mask = enabled ? EXT_DSP_ALL : 0;
+	__atomic_store_n(&sExtendedDspMask, mask, __ATOMIC_RELEASE);
+	/* Applied atomically on the next prepareTimidity() reload to avoid
+	 * mid-block torn reads of opt_* on the synthesis thread. */
+}
+
+JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_JNIHandler_setExtendedDspMaskNative(JNIEnv *env, jclass cls, jint mask)
+{
+	(void)env;
+	(void)cls;
+	int clamped = ((int)mask) & EXT_DSP_ALL;
+	__atomic_store_n(&sExtendedDspMask, clamped, __ATOMIC_RELEASE);
 	/* Applied atomically on the next prepareTimidity() reload to avoid
 	 * mid-block torn reads of opt_* on the synthesis thread. */
 }

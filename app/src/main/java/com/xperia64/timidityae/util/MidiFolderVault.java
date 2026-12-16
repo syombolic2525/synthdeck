@@ -20,6 +20,8 @@ import android.widget.Toast;
 
 import androidx.documentfile.provider.DocumentFile;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
 import com.xperia64.timidityae.R;
 
 import java.util.ArrayList;
@@ -69,7 +71,7 @@ public final class MidiFolderVault {
         String s = prefs(c).getString(KEY_TREE, null);
         if (s == null || s.isEmpty()) return null;
         Uri uri = Uri.parse(s);
-        if (!hasReadPermission(c, uri)) {
+        if (!DocumentsContract.isTreeUri(uri) || !hasReadPermission(c, uri)) {
             Log.w(TAG, "Persisted MIDI folder grant is no longer valid: " + uri);
             return null;
         }
@@ -90,19 +92,23 @@ public final class MidiFolderVault {
     }
 
     public static boolean saveFolder(Context c, Uri treeUri) {
-        if (c == null || treeUri == null) return false;
-        try {
-            c.getContentResolver().takePersistableUriPermission(
-                    treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } catch (SecurityException e) {
-            Log.w(TAG, "takePersistableUriPermission failed for MIDI folder", e);
+        if (c == null || treeUri == null || !DocumentsContract.isTreeUri(treeUri)) return false;
+        if (!hasReadPermission(c, treeUri)) {
+            try {
+                c.getContentResolver().takePersistableUriPermission(
+                        treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException e) {
+                Log.w(TAG, "takePersistableUriPermission failed for MIDI folder", e);
+            }
+            // Never replace a working bookmark with a transient or refused grant.
+            if (!hasReadPermission(c, treeUri)) return false;
         }
         String label = deriveLabel(c, treeUri);
         prefs(c).edit()
                 .putString(KEY_TREE, treeUri.toString())
                 .putString(KEY_LABEL, label)
                 .apply();
-        return hasReadPermission(c, treeUri);
+        return true;
     }
 
     public static void clearFolder(Context c) {
@@ -124,21 +130,67 @@ public final class MidiFolderVault {
 
     public static void launchFolderPicker(Activity a, Runnable onPicked) {
         if (a == null || a.isFinishing() || a.isDestroyed()) return;
+        // A system picker may hide an entire volume even though our existing
+        // read grants still work. Reopen these through the original tree URIs.
+        List<Uri> trees = readableTrees(a);
+        if (trees.isEmpty()) {
+            launchSystemPicker(a, onPicked);
+            return;
+        }
+        Uri current = getTreeUri(a);
+        ArrayList<String> labels = new ArrayList<>();
+        for (Uri tree : trees) {
+            String label = pickerLabel(tree);
+            labels.add(tree.equals(current) ? a.getString(R.string.fb_open_current, label) : label);
+        }
+        labels.add(a.getString(R.string.fb_pick_other));
+        new MaterialAlertDialogBuilder(a)
+                .setTitle(R.string.fb_choose_folder)
+                .setItems(labels.toArray(new String[0]), (dialog, index) -> {
+                    if (index == trees.size()) {
+                        launchSystemPicker(a, onPicked);
+                    } else {
+                        finishSelection(a, trees.get(index), onPicked);
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    static List<Uri> readableTrees(Context c) {
+        List<Uri> trees = new ArrayList<>();
+        Uri current = getTreeUri(c);
+        if (current != null) trees.add(current);
+        try {
+            for (UriPermission grant : c.getContentResolver().getPersistedUriPermissions()) {
+                Uri uri = grant.getUri();
+                if (grant.isReadPermission() && uri != null && DocumentsContract.isTreeUri(uri)
+                        && !trees.contains(uri)) trees.add(uri);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Could not list saved folders", e);
+        }
+        return trees;
+    }
+
+    // Avoid document-provider round trips on the UI thread.
+    private static String pickerLabel(Uri tree) {
+        String id = DocumentsContract.getTreeDocumentId(tree);
+        if ("com.android.externalstorage.documents".equals(tree.getAuthority())) {
+            return id.startsWith("primary:") && id.length() > 8 ? id.substring(8) : id;
+        }
+        return tree.getAuthority() + " · " + id;
+    }
+
+    private static void launchSystemPicker(Activity a, Runnable onPicked) {
+        if (a.isFinishing() || a.isDestroyed()) return;
         pendingCallback = onPicked;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                 | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-        String last = prefs(a).getString(KEY_TREE, null);
-        try {
-            if (last != null && !last.isEmpty()) {
-                intent.putExtra("android.provider.extra.INITIAL_URI", Uri.parse(last));
-            } else {
-                intent.putExtra("android.provider.extra.INITIAL_URI",
-                        Uri.parse("content://com.android.externalstorage.documents/root/primary"));
-            }
-        } catch (Exception ignored) {
-        }
+        // Let DocumentsUI choose its starting location. Passing the saved
+        // tree here can send "another folder" straight back to a blocked one.
         try {
             a.startActivityForResult(intent, REQ_PICK_MIDI_TREE);
         } catch (Exception e) {
@@ -153,12 +205,19 @@ public final class MidiFolderVault {
         Runnable cb = pendingCallback;
         pendingCallback = null;
         if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
-            boolean ok = saveFolder(a, data.getData());
-            Toast.makeText(a, ok ? R.string.fb_folder_saved : R.string.fb_folder_save_failed,
-                    Toast.LENGTH_SHORT).show();
-            if (ok && cb != null) cb.run();
+            finishSelection(a, data.getData(), cb);
         }
         return true;
+    }
+
+    private static void finishSelection(Activity a, Uri tree, Runnable callback) {
+        boolean same = tree.equals(getTreeUri(a));
+        if (!same && !saveFolder(a, tree)) {
+            Toast.makeText(a, R.string.fb_folder_save_failed, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!same) Toast.makeText(a, R.string.fb_folder_saved, Toast.LENGTH_SHORT).show();
+        if (callback != null) callback.run();
     }
 
     public static boolean hasReadPermission(Context c, Uri uri) {
@@ -212,15 +271,23 @@ public final class MidiFolderVault {
      */
     public static List<SafItem> listChildren(Context c, Uri treeUri, String parentDocumentId,
             boolean showHidden, String allowedExtensions) {
+        List<SafItem> rows = tryListChildren(c, treeUri, parentDocumentId, showHidden, allowedExtensions);
+        return rows == null ? Collections.emptyList() : rows;
+    }
+
+    /** Null denotes a provider failure. An empty list is a successful query. */
+    public static List<SafItem> tryListChildren(Context c, Uri treeUri, String parentDocumentId,
+            boolean showHidden, String allowedExtensions) {
+        if (c == null || treeUri == null) return null;
         ArrayList<SafItem> out = new ArrayList<>();
-        if (c == null || treeUri == null) return out;
         String docId = (parentDocumentId == null || parentDocumentId.isEmpty())
                 ? DocumentsContract.getTreeDocumentId(treeUri)
                 : parentDocumentId;
         String extFilter = allowedExtensions != null ? allowedExtensions : Globals.getSupportedExtensions();
         Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
         try (Cursor cursor = c.getContentResolver().query(childrenUri, PROJECTION, null, null, null)) {
-            if (cursor == null) return out;
+            if (cursor == null || cursor.getExtras().getString(DocumentsContract.EXTRA_ERROR) != null)
+                return null;
             while (cursor.moveToNext()) {
                 String childId = cursor.getString(0);
                 String name = cursor.getString(1);
@@ -237,6 +304,7 @@ public final class MidiFolderVault {
             }
         } catch (Exception e) {
             Log.w(TAG, "listChildren failed for " + docId, e);
+            return null;
         }
         Collections.sort(out, ITEM_COMPARATOR);
         return out;

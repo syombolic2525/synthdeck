@@ -166,6 +166,7 @@ extern void s32tos24(int32 *lp, int32 c);
 extern void s32tou24(int32 *lp, int32 c);
 
 /* 32-bit float with stereo-linked soft-knee safety ceiling */
+extern void reset_mix_limiter(void);
 extern void s32tofloat(int32 *lp, int32 c);
 
 /* byte-exchanged 16-bit */

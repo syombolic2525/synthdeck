@@ -63,7 +63,7 @@
 #define CACHE_RESAMPLING_OK 0
 #define CACHE_RESAMPLING_NOTOK 1
 #define SORT_THRESHOLD 20
-#define RESAMPLATION_CACHE _x = do_resamplation(src, ofs, &resrc); \
+#define RESAMPLATION_CACHE _x = do_resamplation(src, ofs, &resrc, incr, sp->modes & MODES_LOOPING); \
 		dest[i] = (int16) ((_x > 32767) ? 32767 \
 				: ((_x < -32768) ? -32768 : _x))
 

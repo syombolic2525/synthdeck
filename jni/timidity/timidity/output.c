@@ -35,6 +35,7 @@
 #include "timidity.h"
 #include "common.h"
 #include "output.h"
+#include "../../peak_limiter.h"
 #include "tables.h"
 #include "controls.h"
 #include "audio_cnv.h"
@@ -415,66 +416,24 @@ void s32toalaw(int32 *lp, int32 c)
     }
 }
 
+static PeakLimiter mix_limiter;
+
+void reset_mix_limiter(void)
+{
+    mix_limiter = (PeakLimiter){0};
+}
+
 void s32tofloat(int32 *lp, int32 c)
 {
-    float *fp = (float *)(lp);
+    float *fp = (float *)lp;
     const float inv_scale = 1.0f / (float)(1u << (31 - GUARD_BITS));
-    const float knee = 0.92f;
-    const float head = 1.0f - knee;
-    int32 i;
-
-    if (play_mode->encoding & PE_MONO)
-    {
-        for (i = 0; i < c; i++)
-        {
-            float x = (float)lp[i] * inv_scale;
-            float ax = fabsf(x);
-            if (ax > knee)
-            {
-                float shaped = knee + head * tanhf((ax - knee) / head);
-                x = (x < 0.0f) ? -shaped : shaped;
-            }
-            if (x > 1.0f) x = 1.0f;
-            else if (x < -1.0f) x = -1.0f;
-            fp[i] = x;
-        }
+    const int channels = (play_mode->encoding & PE_MONO) ? 1 : 2;
+    for (int32 i = 0; i < c; ++i) {
+        float x = (float)lp[i] * inv_scale;
+        memcpy(lp + i, &x, sizeof(x));
     }
-    else
-    {
-        for (i = 0; i + 1 < c; i += 2)
-        {
-            float fl = (float)lp[i] * inv_scale;
-            float fr = (float)lp[i + 1] * inv_scale;
-            float peak = fmaxf(fabsf(fl), fabsf(fr));
-            if (peak > knee)
-            {
-                float shaped = knee + head * tanhf((peak - knee) / head);
-                float gain = shaped / peak;
-                fl *= gain;
-                fr *= gain;
-            }
-            if (fl > 1.0f) fl = 1.0f;
-            else if (fl < -1.0f) fl = -1.0f;
-            if (fr > 1.0f) fr = 1.0f;
-            else if (fr < -1.0f) fr = -1.0f;
-            fp[i] = fl;
-            fp[i + 1] = fr;
-        }
-        if (i < c)
-        {
-            float x = (float)lp[i] * inv_scale;
-            float ax = fabsf(x);
-            if (!(ax >= 0.0f)) x = 0.0f;
-            else if (ax > knee)
-            {
-                float shaped = knee + head * tanhf((ax - knee) / head);
-                x = (x < 0.0f) ? -shaped : shaped;
-            }
-            if (x > 1.0f) x = 1.0f;
-            else if (x < -1.0f) x = -1.0f;
-            fp[i] = x;
-        }
-    }
+    sd_limit(&mix_limiter, fp, channels == 2 ? fp + 1 : NULL,
+             channels, c / channels, play_mode->rate, 0.92f);
 }
 
 /* return: number of bytes */

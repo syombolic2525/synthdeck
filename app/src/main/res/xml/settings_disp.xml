@@ -3,24 +3,6 @@
 				  xmlns:app="http://schemas.android.com/apk/res-auto"
 				  android:layout_width="match_parent"
 				  android:layout_height="match_parent">
-	<PreferenceCategory android:title="@string/sett_ds">
-		<ListPreference
-			android:defaultValue=""
-			android:entries="@array/app_language_items"
-			android:entryValues="@array/app_language_values"
-			android:key="appLanguage"
-			android:title="@string/sett_language"
-			app:useSimpleSummaryProvider="true"/>
-
-		<ListPreference
-			android:defaultValue="0"
-			android:entries="@array/theme_items"
-			android:entryValues="@array/background_theme_items"
-			android:key="fbTheme"
-			android:summary="@string/sett_theme_sum"
-			android:title="@string/sett_theme"/>
-
-		</PreferenceCategory>
 
 	<PreferenceCategory android:title="@string/settings_visual">
 		<ListPreference
@@ -30,26 +12,83 @@
 			android:key="defaultPlayerView"
 			android:title="@string/sett_default_view"
 			app:useSimpleSummaryProvider="true"/>
-
-		<ListPreference android:key="studioPianoPalette" android:title="@string/viz_color"
-            android:entries="@array/viz_palettes" android:entryValues="@array/viz_palette_values"
-            android:summary="%s" android:defaultValue="studio"/>
-        <SwitchPreferenceCompat android:key="studioKeyLight" android:title="@string/viz_glow"
-            android:summary="@string/viz_glow_hint" android:defaultValue="true"/>
-        <ListPreference android:key="studioFftPanel" android:title="@string/viz_fft"
-            android:entries="@array/viz_panels" android:entryValues="@array/viz_panel_values"
-            android:summary="%s" android:defaultValue="both"/>
-        <ListPreference
+		<ListPreference
+			android:key="studioPianoPalette"
+			android:title="@string/viz_color"
+			android:entries="@array/viz_palettes"
+			android:entryValues="@array/viz_palette_values"
+			android:summary="%s"
+			android:defaultValue="studio"/>
+		<SwitchPreferenceCompat
+			android:key="studioKeyLight"
+			android:dependency="studioRollKeyDepth"
+			android:title="@string/viz_glow"
+			android:summary="@string/viz_glow_hint"
+			android:defaultValue="true"/>
+		<ListPreference
+			android:key="studioFftPanel"
+			android:title="@string/viz_fft"
+			android:entries="@array/viz_panels"
+			android:entryValues="@array/viz_panel_values"
+			android:summary="%s"
+			android:defaultValue="both"/>
+		<ListPreference
 			android:defaultValue="studio"
 			android:entries="@array/fft_color_items"
 			android:entryValues="@array/fft_color_values"
 			android:key="fftColorScheme"
 			android:title="@string/sett_fft_color"
 			app:useSimpleSummaryProvider="true"/>
+	</PreferenceCategory>
 
-		</PreferenceCategory>
+	<PreferenceCategory android:title="@string/settings_piano_motion">
+		<SwitchPreferenceCompat
+			android:key="studioRollBend"
+			android:title="@string/viz_roll_bend"
+			android:summary="@string/viz_roll_bend_hint"
+			android:defaultValue="true"/>
+		<SwitchPreferenceCompat
+			android:key="studioRollVibrato"
+			android:title="@string/viz_roll_vibrato"
+			android:summary="@string/viz_roll_vibrato_hint"
+			android:defaultValue="true"/>
+		<SwitchPreferenceCompat
+			android:key="studioRollDynamics"
+			android:title="@string/viz_roll_dynamics"
+			android:summary="@string/viz_roll_dynamics_hint"
+			android:defaultValue="true"/>
+		<SwitchPreferenceCompat
+			android:key="studioRollSustain"
+			android:title="@string/viz_roll_sustain"
+			android:summary="@string/viz_roll_sustain_hint"
+			android:defaultValue="true"/>
+		<SwitchPreferenceCompat
+			android:key="studioRollKeyDepth"
+			android:title="@string/viz_roll_key_depth"
+			android:summary="@string/viz_roll_key_depth_hint"
+			android:defaultValue="true"/>
+		<SwitchPreferenceCompat
+			android:key="studioRollGlide"
+			android:title="@string/viz_roll_glide"
+			android:summary="@string/viz_roll_glide_hint"
+			android:defaultValue="true"/>
+	</PreferenceCategory>
 
 	<PreferenceCategory android:title="@string/settings_design">
+		<ListPreference
+			android:defaultValue=""
+			android:entries="@array/app_language_items"
+			android:entryValues="@array/app_language_values"
+			android:key="appLanguage"
+			android:title="@string/sett_language"
+			app:useSimpleSummaryProvider="true"/>
+		<ListPreference
+			android:defaultValue="0"
+			android:entries="@array/theme_items"
+			android:entryValues="@array/background_theme_items"
+			android:key="fbTheme"
+			android:summary="@string/sett_theme_sum"
+			android:title="@string/sett_theme"/>
 		<ListPreference
 			android:defaultValue="1.0"
 			android:entries="@array/app_font_scale_items"
@@ -57,7 +96,6 @@
 			android:key="appFontScale"
 			android:title="@string/sett_app_font_scale"
 			app:useSimpleSummaryProvider="true"/>
-
 		<SeekBarPreference
 			android:defaultValue="18"
 			android:key="listFontSizeSp"
@@ -66,62 +104,16 @@
 			android:title="@string/sett_list_font_size"
 			app:min="12"
 			app:showSeekBarValue="true"/>
-
-		<CheckBoxPreference
+		<SwitchPreferenceCompat
 			android:defaultValue="true"
 			android:key="dynColor"
 			android:summary="@string/sett_dyn_sum"
 			android:title="@string/sett_dyn"/>
-
-		<CheckBoxPreference
+		<SwitchPreferenceCompat
 			android:defaultValue="false"
 			android:key="amoledTheme"
 			android:summary="@string/sett_amoled_sum"
 			android:title="@string/sett_amoled"/>
-
-		</PreferenceCategory>
-
-	<PreferenceCategory android:title="@string/settings_library">
-		<CheckBoxPreference
-			android:defaultValue="false"
-			android:key="hiddenSwitch"
-			android:summary="@string/sett_shf_sum"
-			android:title="@string/sett_shf"/>
-
-		<CheckBoxPreference
-			android:defaultValue="true"
-			android:key="videoSwitch"
-			android:summary="@string/sett_shv_sum"
-			android:title="@string/sett_shv"/>
-
-		<PreferenceScreen
-			android:key="defFold"
-			android:summary="@string/sett_brows4fb_sum"
-			android:title="@string/sett_brows4fb">
-		</PreferenceScreen>
-
-		<EditTextPreference
-			android:defaultValue="/sdcard/"
-			android:key="defaultPath"
-			android:summary="@string/sett_fbpath"
-			android:title="@string/sett_fbpath"
-			android:inputType="text"
-			android:maxLines="1"/>
 	</PreferenceCategory>
 
-	<PreferenceCategory android:title="@string/sett_sync">
-		<SeekBarPreference
-			android:defaultValue="150"
-			android:key="btLatencyMs"
-			android:max="500"
-			android:summary="@string/sett_bt_lat_sum"
-			android:title="@string/sett_bt_lat"
-			app:showSeekBarValue="true" />
-
-		<CheckBoxPreference
-			android:defaultValue="false"
-			android:key="btLatencyForce"
-			android:summary="@string/sett_bt_force_sum"
-			android:title="@string/sett_bt_force" />
-	</PreferenceCategory>
 </PreferenceScreen>

@@ -605,6 +605,14 @@
 	<string name="dsp_polyphony_fixed">Max %1$d voices (0 restores engine default)</string>
 	<string name="dsp_extended">GS/XG extended DSP &amp; TVA envelopes</string>
 	<string name="dsp_extended_sum">Enable TiMidity++ delay, EQ, insertion/drum effects, and TVA attack/decay/release envelopes</string>
+	<string name="dsp_ext_delay">GS/XG Delay effect (CC94)</string>
+	<string name="dsp_ext_delay_sum">Enable TiMidity++ CC94 / GS/XG system delay effect</string>
+	<string name="dsp_ext_eq">GS/XG Equalizer (EQ)</string>
+	<string name="dsp_ext_eq_sum">Enable TiMidity++ GS/XG channel and master equalizer</string>
+	<string name="dsp_ext_insertion">GS/XG Insertion &amp; drum effects</string>
+	<string name="dsp_ext_insertion_sum">Enable TiMidity++ GS/XG insertion EFX and drum variation effects</string>
+	<string name="dsp_ext_tva">TVA volume envelopes</string>
+	<string name="dsp_ext_tva_sum">Enable TiMidity++ TVA attack, decay, and release volume envelope shaping</string>
 	<string name="dsp_extended_timidity_only">TiMidity++ engine only</string>
 
 	<string-array name="dsp_preset_items">
@@ -879,6 +887,9 @@
 	<string name="sf_factory_choice">Built-in · TimGM6mb</string>
 	<string name="fb_song_unavailable">Cannot open this song. Check the file and its folder permission.</string>
 	<string name="fb_choose_folder">Choose MIDI folder</string>
+	<string name="fb_open_current">Open %1$s (current folder)</string>
+	<string name="fb_pick_other">Choose another folder…</string>
+	<string name="fb_read_failed">Unable to read this folder. Refresh or choose another folder.</string>
 	<string name="fb_change_folder">Folder</string>
 	<string name="fb_saf_empty_hint">Select a folder containing your MIDI or audio files to browse and play them.</string>
 	<string name="fb_folder_saved">MIDI folder saved</string>

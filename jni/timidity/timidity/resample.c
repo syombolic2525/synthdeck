@@ -42,6 +42,7 @@
 #include "tables.h"
 #include "resample.h"
 #include "recache.h"
+#include "pitch_filter.h"
 
 
 /* for start/end of samples */
@@ -323,7 +324,7 @@ static float *gauss_table[(1<<FRACTION_BITS)] = {0};	/* don't need doubles */
 static int gauss_n = DEFAULT_GAUSS_ORDER;
 
 static resample_t resample_linear(sample_t *src, splen_t ofs, resample_rec_t *rec);
-static resample_t resample_gauss(sample_t *src, splen_t ofs, resample_rec_t *rec)
+static resample_t gauss_interpolate(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
     sample_t *sptr;
     sample_t tmp[36];
@@ -511,8 +512,45 @@ static resample_t resample_none(sample_t *src, splen_t ofs, resample_rec_t *rec)
 }
 
 
-/*
- */
+/* Preserve the selected Gaussian interpolation for untransposed and
+ * upsampled material. Filter only when stepping past source samples. */
+static resample_t resample_gauss(sample_t *src, splen_t ofs, resample_rec_t *rec)
+{
+    const float unit = (float)(1 << FRACTION_BITS);
+    float speed = fabsf((float)cur_resample_incr) / unit;
+    if (speed <= 1.0f) return gauss_interpolate(src, ofs, rec);
+
+    int32 left = (int32)(ofs >> FRACTION_BITS);
+    int32 start = left - (SD_TAPS / 2 - 1);
+    int32 end = start + SD_TAPS;
+    int interior = start >= 0 && end <= (int32)(rec->data_length >> FRACTION_BITS);
+    if (cur_resample_mode != RS_MODE_PLAIN) {
+        int32 ls = (int32)(rec->loop_start >> FRACTION_BITS);
+        int32 le = (int32)(rec->loop_end >> FRACTION_BITS);
+        interior = interior && end <= le && (left < ls || start >= ls);
+    }
+    sample_t tmp[SD_TAPS];
+    const sample_t *samples;
+    if (interior) {
+        samples = src + start;
+    } else {
+        for (int i = 0; i < SD_TAPS; ++i)
+            tmp[i] = fetch_sample_at(src, left, start + i, rec);
+        samples = tmp;
+    }
+    /* Ease in over ~one semitone to avoid switching discontinuities when
+     * vibrato crosses unity. Leave a transition band for the finite FIR. */
+    float blend = fminf(1.0f, (speed - 1.0f) * 16.0f);
+    float cutoff = (1.0f - 0.045f * blend) / speed;
+    float y = sd_filter_sample(samples, (ofs & FRACTION_MASK) / unit, cutoff);
+    if (blend < 1.0f) {
+        float dry = (float)gauss_interpolate(src, ofs, rec);
+        y = dry + blend * (y - dry);
+    }
+    long r = lrintf(y);
+    return r > sample_bounds_max ? sample_bounds_max :
+           r < sample_bounds_min ? sample_bounds_min : (resample_t)r;
+}
 
 typedef resample_t (*resampler_t)(sample_t*, splen_t, resample_rec_t *);
 static resampler_t resamplers[] = {
@@ -539,11 +577,11 @@ static resampler_t active_resample = DEFAULT_RESAMPLATION;
 #define RESAMPLATION *dest++ = active_resample(src, ofs, &resrc);
 
 /* exported for recache.c */
-resample_t do_resamplation(sample_t *src, splen_t ofs, resample_rec_t *rec)
+resample_t do_resamplation(sample_t *src, splen_t ofs, resample_rec_t *rec, int32 incr, int looping)
 {
     resampler_t r;
-    cur_resample_mode = RS_MODE_PLAIN;
-    cur_resample_incr = 1;
+    cur_resample_mode = looping ? RS_MODE_LOOP : RS_MODE_PLAIN;
+    cur_resample_incr = incr;
 #ifdef FIXED_RESAMPLATION
     r = cur_resample;
 #else
@@ -681,6 +719,7 @@ static void initialize_newton_coeffs(void)
 void initialize_resampler_coeffs(void)
 {
     /* initialize_newton_coeffs(); */
+    sd_init_pitch_filter();
     initialize_gauss_table(gauss_n);
     /* we don't have to initialize newton table any more */
 
@@ -1711,7 +1750,7 @@ void pre_resample(Sample * sp)
   resrc.loop_end = sp->data_length;
   resrc.data_length = sp->data_length;
   cur_resample_mode = RS_MODE_PLAIN;
-  cur_resample_incr = 1;
+  cur_resample_incr = incr;
 
   /* Since we're pre-processing and this doesn't have to be done in
      real-time, we go ahead and do the higher order interpolation. */

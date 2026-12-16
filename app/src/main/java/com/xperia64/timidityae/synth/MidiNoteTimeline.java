@@ -32,36 +32,250 @@ public final class MidiNoteTimeline {
 	/** Guard against pathological multi-million-note Black MIDI files. */
 	private static final int MAX_NOTES = 200_000;
 	private static final int MAX_FILE_BYTES = 16 * 1024 * 1024;
+	/** Maximum visual sustain tail after finger release when CC 64 stays held. */
+	static final int MAX_SUSTAIN_TAIL_MS = 6000;
+	/** Fallback sustain tail when CC 64 is never released before end-of-track. */
+	static final int UNRELEASED_SUSTAIN_TAIL_MS = 2500;
 
 	public final int count;
 	public final int[] startMs;
 	public final int[] endMs;
+	public final int[] releaseMs;
 	public final int[] longestEndMs;
 	public final byte[] note;
 	public final byte[] channel;
 	public final byte[] velocity;
+	public final byte[] glideFromNote;
+	public final int[] glideFromMs;
 	public final int durationMs;
 	public final int firstNoteMs;
 	public final int maxNoteDurationMs;
 	public final int[] beatMs;
 	public final boolean[] isBar;
 	public final int[] barNumber;
+	private final Curve[] bendCurves;
+	private final Curve[] modCurves;
+	private final Curve[] dynCurves;
+	private final Curve pedalCurve;
 
-	private MidiNoteTimeline(int[] startMs, int[] endMs, byte[] note, byte[] channel, byte[] velocity,
-			int durationMs, int firstNoteMs, int maxNoteDurationMs, int[] beatMs, boolean[] isBar, int[] barNumber) {
+	private static final int CHANNEL_COUNT = 32;
+
+	private static final class Curve {
+		final int[] ms;
+		final float[] val;
+
+		Curve(int[] ms, float[] val) {
+			this.ms = ms;
+			this.val = val;
+		}
+
+		float valueAt(int timeMs, float defaultVal) {
+			int n = ms.length;
+			if (n == 0 || timeMs < ms[0]) return defaultVal;
+			int lo = 0;
+			int hi = n;
+			while (lo < hi) {
+				int mid = (lo + hi) >>> 1;
+				if (ms[mid] <= timeMs) lo = mid + 1;
+				else hi = mid;
+			}
+			int idx = lo - 1;
+			return idx >= 0 ? val[idx] : defaultVal;
+		}
+
+		boolean hasNonNeutralInRange(int t0, int t1, float neutral, float eps) {
+			int n = ms.length;
+			if (n == 0) return false;
+			int lo = 0;
+			int hi = n;
+			while (lo < hi) {
+				int mid = (lo + hi) >>> 1;
+				if (ms[mid] <= t0) lo = mid + 1;
+				else hi = mid;
+			}
+			int atStart = lo - 1;
+			if (atStart >= 0 && Math.abs(val[atStart] - neutral) > eps) return true;
+			for (int i = lo; i < n && ms[i] <= t1; i++) {
+				if (Math.abs(val[i] - neutral) > eps) return true;
+			}
+			return false;
+		}
+
+		int collectTimesInOpenRange(int t0, int t1, int[] out, int count, int maxOut) {
+			int n = ms.length;
+			if (n == 0 || count >= maxOut) return count;
+			int lo = 0;
+			int hi = n;
+			while (lo < hi) {
+				int mid = (lo + hi) >>> 1;
+				if (ms[mid] <= t0) lo = mid + 1;
+				else hi = mid;
+			}
+			for (int i = lo; i < n && ms[i] < t1 && count < maxOut; i++) {
+				out[count++] = ms[i];
+			}
+			return count;
+		}
+
+		Curve trimLeadingSilence(int shiftMs) {
+			int n = ms.length;
+			if (n == 0 || shiftMs <= 0) return this;
+			int firstAfter = 0;
+			while (firstAfter < n && ms[firstAfter] <= shiftMs) {
+				firstAfter++;
+			}
+			boolean hasInit = firstAfter > 0;
+			int remain = n - firstAfter;
+			int outLen = (hasInit ? 1 : 0) + remain;
+			if (outLen == 0) return null;
+			int[] outMs = new int[outLen];
+			float[] outVal = new float[outLen];
+			int k = 0;
+			if (hasInit) {
+				outMs[k] = 0;
+				outVal[k] = val[firstAfter - 1];
+				k++;
+			}
+			for (int i = firstAfter; i < n; i++) {
+				outMs[k] = ms[i] - shiftMs;
+				outVal[k] = val[i];
+				k++;
+			}
+			return new Curve(outMs, outVal);
+		}
+	}
+
+	private static final class CurveBuilder {
+		long[] ticks = new long[16];
+		float[] vals = new float[16];
+		int size = 0;
+
+		void add(long tick, float val, float eps) {
+			if (size > 0 && ticks[size - 1] == tick) {
+				vals[size - 1] = val;
+				return;
+			}
+			if (size > 0 && Math.abs(vals[size - 1] - val) <= eps) {
+				return;
+			}
+			if (size == ticks.length) {
+				int next = ticks.length * 2;
+				ticks = Arrays.copyOf(ticks, next);
+				vals = Arrays.copyOf(vals, next);
+			}
+			ticks[size] = tick;
+			vals[size] = val;
+			size++;
+		}
+
+		Curve build(boolean isSmpte, double smpteTicksPerSec,
+				long[] tempoTicks, double[] tempoMs, int[] tempoUs, int ppq, float eps) {
+			if (size == 0) return null;
+			int[] msBuf = new int[size];
+			float[] valBuf = new float[size];
+			int out = 0;
+			for (int i = 0; i < size; i++) {
+				int t = isSmpte ? (int) (ticks[i] * 1000.0 / smpteTicksPerSec)
+						: tickToMs(ticks[i], tempoTicks, tempoMs, tempoUs, ppq);
+				float v = vals[i];
+				if (out > 0 && msBuf[out - 1] == t) {
+					valBuf[out - 1] = v;
+				} else if (out == 0 || Math.abs(valBuf[out - 1] - v) > eps) {
+					msBuf[out] = t;
+					valBuf[out] = v;
+					out++;
+				}
+			}
+			if (out == 0) return null;
+			return new Curve(Arrays.copyOf(msBuf, out), Arrays.copyOf(valBuf, out));
+		}
+	}
+
+	private MidiNoteTimeline(int[] startMs, int[] endMs, int[] releaseMs, byte[] note, byte[] channel, byte[] velocity,
+			byte[] glideFromNote, int[] glideFromMs,
+			int durationMs, int firstNoteMs, int maxNoteDurationMs, int[] beatMs, boolean[] isBar, int[] barNumber,
+			Curve[] bendCurves, Curve[] modCurves, Curve[] dynCurves, Curve pedalCurve) {
 		this.count = startMs.length;
 		this.startMs = startMs;
 		this.endMs = endMs;
+		this.releaseMs = releaseMs != null ? releaseMs : endMs;
 		this.longestEndMs = buildLongestEndMs(endMs);
 		this.note = note;
 		this.channel = channel;
 		this.velocity = velocity;
+		this.glideFromNote = glideFromNote;
+		this.glideFromMs = glideFromMs;
 		this.durationMs = durationMs;
 		this.firstNoteMs = firstNoteMs;
 		this.maxNoteDurationMs = maxNoteDurationMs;
 		this.beatMs = beatMs != null ? beatMs : new int[0];
 		this.isBar = isBar != null ? isBar : new boolean[0];
 		this.barNumber = barNumber != null ? barNumber : new int[0];
+		this.bendCurves = bendCurves;
+		this.modCurves = modCurves;
+		this.dynCurves = dynCurves;
+		this.pedalCurve = pedalCurve;
+	}
+
+	public float pitchBendSemisAt(int ch, int timeMs) {
+		if (bendCurves == null || ch < 0 || ch >= bendCurves.length) return 0f;
+		Curve c = bendCurves[ch];
+		return c == null ? 0f : c.valueAt(timeMs, 0f);
+	}
+
+	public boolean hasPitchBendInRange(int ch, int t0, int t1) {
+		if (bendCurves == null || ch < 0 || ch >= bendCurves.length) return false;
+		Curve c = bendCurves[ch];
+		return c != null && c.hasNonNeutralInRange(t0, t1, 0f, 0.002f);
+	}
+
+	public int collectPitchBendTimes(int ch, int t0, int t1, int[] out, int count, int maxOut) {
+		if (bendCurves == null || ch < 0 || ch >= bendCurves.length) return count;
+		Curve c = bendCurves[ch];
+		return c == null ? count : c.collectTimesInOpenRange(t0, t1, out, count, maxOut);
+	}
+
+	public int modulationAt(int ch, int timeMs) {
+		if (modCurves == null || ch < 0 || ch >= modCurves.length) return 0;
+		Curve c = modCurves[ch];
+		return c == null ? 0 : Math.max(0, Math.min(127, Math.round(c.valueAt(timeMs, 0f))));
+	}
+
+	public boolean hasModulationInRange(int ch, int t0, int t1) {
+		if (modCurves == null || ch < 0 || ch >= modCurves.length) return false;
+		Curve c = modCurves[ch];
+		return c != null && c.hasNonNeutralInRange(t0, t1, 0f, 0.5f);
+	}
+
+	public float dynamicsAt(int ch, int timeMs) {
+		if (dynCurves == null || ch < 0 || ch >= dynCurves.length) return 1f;
+		Curve c = dynCurves[ch];
+		return c == null ? 1f : c.valueAt(timeMs, 1f);
+	}
+
+	public boolean hasDynamicsInRange(int ch, int t0, int t1) {
+		if (dynCurves == null || ch < 0 || ch >= dynCurves.length) return false;
+		Curve c = dynCurves[ch];
+		return c != null && c.hasNonNeutralInRange(t0, t1, 1f, 0.02f);
+	}
+
+	public int collectDynamicsTimes(int ch, int t0, int t1, int[] out, int count, int maxOut) {
+		if (dynCurves == null || ch < 0 || ch >= dynCurves.length) return count;
+		Curve c = dynCurves[ch];
+		return c == null ? count : c.collectTimesInOpenRange(t0, t1, out, count, maxOut);
+	}
+
+	public boolean isSustainPedalDownAt(int timeMs) {
+		return pedalCurve != null && pedalCurve.valueAt(timeMs, 0f) > 0.5f;
+	}
+
+	private static Curve[] trimCurveArray(Curve[] src, int shiftMs) {
+		if (src == null) return null;
+		Curve[] out = new Curve[src.length];
+		for (int i = 0; i < src.length; i++) {
+			if (src[i] != null) out[i] = src[i].trimLeadingSilence(shiftMs);
+		}
+		return out;
 	}
 
 	/**
@@ -72,9 +286,20 @@ public final class MidiNoteTimeline {
 		if (count == 0 || firstNoteMs <= 0) return this;
 		int[] s = new int[count];
 		int[] e = new int[count];
+		int[] r = new int[count];
+		int[] gMs = glideFromMs != null ? new int[count] : null;
 		for (int i = 0; i < count; i++) {
 			s[i] = Math.max(0, startMs[i] - firstNoteMs);
 			e[i] = Math.max(s[i] + 20, endMs[i] - firstNoteMs);
+			if (releaseMs[i] >= endMs[i]) {
+				r[i] = e[i];
+			} else {
+				int rel = Math.max(s[i], releaseMs[i] - firstNoteMs);
+				r[i] = Math.min(e[i], rel);
+			}
+			if (gMs != null) {
+				gMs[i] = glideFromNote[i] >= 0 ? Math.max(0, glideFromMs[i] - firstNoteMs) : -1;
+			}
 		}
 		int keep = 0;
 		for (int i = 0; i < beatMs.length; i++) {
@@ -92,8 +317,12 @@ public final class MidiNoteTimeline {
 				k++;
 			}
 		}
-		return new MidiNoteTimeline(s, e, note, channel, velocity,
-				Math.max(0, durationMs - firstNoteMs), 0, maxNoteDurationMs, tb, tbar, tnum);
+		return new MidiNoteTimeline(s, e, r, note, channel, velocity, glideFromNote, gMs,
+				Math.max(0, durationMs - firstNoteMs), 0, maxNoteDurationMs, tb, tbar, tnum,
+				trimCurveArray(bendCurves, firstNoteMs),
+				trimCurveArray(modCurves, firstNoteMs),
+				trimCurveArray(dynCurves, firstNoteMs),
+				pedalCurve != null ? pedalCurve.trimLeadingSilence(firstNoteMs) : null);
 	}
 
 	/** Binary search for the first musical beat index whose beatMs >= targetMs. */
@@ -221,12 +450,17 @@ public final class MidiNoteTimeline {
 	private static final class RawNote {
 		final long startTick;
 		long endTick;
+		long releaseTick;
 		final byte note;
 		final byte channel;
 		final byte velocity;
+		RawNote glidePrev;
+		int glideTimeCc;
+		boolean sustainedAtEot;
 		RawNote(long startTick, byte note, byte channel, byte velocity) {
 			this.startTick = startTick;
 			this.endTick = startTick;
+			this.releaseTick = -1L;
 			this.note = note;
 			this.channel = channel;
 			this.velocity = velocity;
@@ -285,6 +519,8 @@ public final class MidiNoteTimeline {
 			}
 		}
 		List<ChannelEvent> events = new ArrayList<>();
+		int noteEventCount = 0;
+		int controlEventCount = 0;
 		int tracksParsed = 0;
 		while (pos + 8 <= data.length && tracksParsed < Math.max(1, numTracks) + 4) {
 			int chunkLen = readU32(data, pos + 4);
@@ -365,14 +601,26 @@ public final class MidiNoteTimeline {
 						if (programs != null && hi == 0xC0)
 							programs.add(tick, ch, data[p] & 127);
 						p += 1;
-					} else if (hi == 0x80 || hi == 0x90 || hi == 0xB0) {
+					} else if (hi == 0x80 || hi == 0x90 || hi == 0xB0 || hi == 0xE0) {
 						if (p + 2 > trkEnd) break;
 						int n = data[p++] & 127;
 						int v = data[p++] & 127;
-						if (hi == 0xB0 && n != 64 && n != 120 && n != 121 && n != 123) continue;
-						if (events.size() >= MAX_NOTES * 4) return null;
+						if (hi == 0xB0) {
+							boolean wantedCc = (n == 1 || n == 5 || n == 6 || n == 7 || n == 11
+									|| n == 38 || n == 64 || n == 65 || n == 98 || n == 99
+									|| n == 100 || n == 101 || n == 120 || n == 121 || n == 123);
+							if (!wantedCc) continue;
+							if (controlEventCount >= MAX_NOTES * 4) continue;
+							controlEventCount++;
+						} else if (hi == 0xE0) {
+							if (controlEventCount >= MAX_NOTES * 4) continue;
+							controlEventCount++;
+						} else {
+							if (noteEventCount >= MAX_NOTES * 4) return null;
+							noteEventCount++;
+						}
 						events.add(new ChannelEvent(tick, hi, ch, n, v));
-					} else if (hi == 0xA0 || hi == 0xE0) {
+					} else if (hi == 0xA0) {
 						if (p + 2 > trkEnd) break;
 						p += 2;
 					} else {
@@ -388,11 +636,34 @@ public final class MidiNoteTimeline {
 			Collections.sort(events, (a, b) -> Long.compare(a.tick, b.tick));
 			events.add(new ChannelEvent(maxTick, 0, 0, 0, 0));
 		}
-		int chCount = 32;
+		int chCount = CHANNEL_COUNT;
 		RawNote[] active = new RawNote[chCount * 128];
 		boolean[] sustain = new boolean[chCount];
 		@SuppressWarnings("unchecked")
 		List<RawNote>[] sustained = new List[chCount];
+		int[] rpnMsb = new int[chCount];
+		int[] rpnLsb = new int[chCount];
+		int[] bendRangeSemi = new int[chCount];
+		int[] bendRangeCents = new int[chCount];
+		int[] bendRaw = new int[chCount];
+		int[] modVal = new int[chCount];
+		int[] volVal = new int[chCount];
+		int[] exprVal = new int[chCount];
+		boolean[] portamentoOn = new boolean[chCount];
+		int[] portamentoTime = new int[chCount];
+		RawNote[] lastNoteOnCh = new RawNote[chCount];
+		Arrays.fill(rpnMsb, 127);
+		Arrays.fill(rpnLsb, 127);
+		Arrays.fill(bendRangeSemi, 2);
+		Arrays.fill(bendRaw, 8192);
+		Arrays.fill(volVal, 100);
+		Arrays.fill(exprVal, 127);
+		CurveBuilder[] bendBuilders = new CurveBuilder[chCount];
+		CurveBuilder[] modBuilders = new CurveBuilder[chCount];
+		CurveBuilder[] dynBuilders = new CurveBuilder[chCount];
+		CurveBuilder pedalBuilder = new CurveBuilder();
+		int sustainDownCount = 0;
+
 		for (ChannelEvent event : events) {
 			long tick = event.tick;
 			int hi = event.hi, ch = event.ch, n = event.n, v = event.v;
@@ -400,7 +671,9 @@ public final class MidiNoteTimeline {
 				int slot = (ch << 7) | n;
 				if (hi == 0x90 && v > 0) {
 					if (active[slot] != null) {
-						active[slot].endTick = Math.max(active[slot].startTick + 1, tick);
+						long endT = Math.max(active[slot].startTick + 1, tick);
+						if (active[slot].releaseTick < 0) active[slot].releaseTick = endT;
+						active[slot].endTick = endT;
 					}
 					if (sustained[ch] != null && !sustained[ch].isEmpty()) {
 						for (int si = sustained[ch].size() - 1; si >= 0; si--) {
@@ -413,30 +686,86 @@ public final class MidiNoteTimeline {
 					}
 					if (rawNotes.size() < MAX_NOTES) {
 						RawNote rn = new RawNote(tick, (byte) n, (byte) ch, (byte) v);
+						if (portamentoOn[ch] && (ch & 15) != 9 && lastNoteOnCh[ch] != null) {
+							RawNote prev = lastNoteOnCh[ch];
+							if ((prev.note & 0x7F) != n && tick > prev.startTick) {
+								rn.glidePrev = prev;
+								rn.glideTimeCc = portamentoTime[ch];
+							}
+						}
 						active[slot] = rn;
+						lastNoteOnCh[ch] = rn;
 						rawNotes.add(rn);
 					}
 				} else {
 					if (active[slot] != null) {
+						long relT = Math.max(active[slot].startTick + 1, tick);
+						active[slot].releaseTick = relT;
 						if (sustain[ch]) {
 							if (sustained[ch] == null) sustained[ch] = new ArrayList<>(8);
 							sustained[ch].add(active[slot]);
 						} else {
-							active[slot].endTick = Math.max(active[slot].startTick + 1, tick);
+							active[slot].endTick = relT;
 						}
 						active[slot] = null;
 					}
 				}
+			} else if (hi == 0xE0) {
+				bendRaw[ch] = (n & 0x7F) | ((v & 0x7F) << 7);
+				float semis = ((bendRaw[ch] - 8192) / 8192.0f) * (bendRangeSemi[ch] + bendRangeCents[ch] / 100.0f);
+				if (bendBuilders[ch] != null || Math.abs(semis) > 0.002f) {
+					if (bendBuilders[ch] == null) bendBuilders[ch] = new CurveBuilder();
+					bendBuilders[ch].add(tick, semis, 0.002f);
+				}
 			} else if (hi == 0xB0) {
 				int cc = n, val = v;
 				if (cc == 64) {
+					if ((ch & 15) == 9) continue;
 					boolean down = val >= 64;
-					sustain[ch] = down;
+					if (sustain[ch] != down) {
+						sustain[ch] = down;
+						sustainDownCount += down ? 1 : -1;
+						if (sustainDownCount < 0) sustainDownCount = 0;
+						pedalBuilder.add(tick, sustainDownCount, 0.1f);
+					}
 					if (!down && sustained[ch] != null && !sustained[ch].isEmpty()) {
 						for (RawNote sn : sustained[ch]) {
 							sn.endTick = Math.max(sn.startTick + 1, tick);
 						}
 						sustained[ch].clear();
+					}
+				} else if (cc == 1) {
+					modVal[ch] = val;
+					if (modBuilders[ch] != null || val > 0) {
+						if (modBuilders[ch] == null) modBuilders[ch] = new CurveBuilder();
+						modBuilders[ch].add(tick, val, 0.5f);
+					}
+				} else if (cc == 7 || cc == 11) {
+					if (cc == 7) volVal[ch] = val;
+					else exprVal[ch] = val;
+					float dyn = (volVal[ch] / 100.0f) * (exprVal[ch] / 127.0f);
+					if (dynBuilders[ch] != null || Math.abs(dyn - 1.0f) > 0.02f) {
+						if (dynBuilders[ch] == null) dynBuilders[ch] = new CurveBuilder();
+						dynBuilders[ch].add(tick, dyn, 0.015f);
+					}
+				} else if (cc == 65) {
+					portamentoOn[ch] = val >= 64;
+				} else if (cc == 5) {
+					portamentoTime[ch] = val;
+				} else if (cc == 101) {
+					rpnMsb[ch] = val;
+				} else if (cc == 100) {
+					rpnLsb[ch] = val;
+				} else if (cc == 99 || cc == 98) {
+					rpnMsb[ch] = 127;
+					rpnLsb[ch] = 127;
+				} else if ((cc == 6 || cc == 38) && rpnMsb[ch] == 0 && rpnLsb[ch] == 0) {
+					if (cc == 6) bendRangeSemi[ch] = Math.min(48, val);
+					else bendRangeCents[ch] = Math.min(99, val);
+					if (bendRaw[ch] != 8192) {
+						float semis = ((bendRaw[ch] - 8192) / 8192.0f) * (bendRangeSemi[ch] + bendRangeCents[ch] / 100.0f);
+						if (bendBuilders[ch] == null) bendBuilders[ch] = new CurveBuilder();
+						bendBuilders[ch].add(tick, semis, 0.002f);
 					}
 				} else if (cc == 120 || cc == 121 || cc == 123) {
 					if (cc == 120 || cc == 123) {
@@ -444,24 +773,43 @@ public final class MidiNoteTimeline {
 						for (int k = 0; k < 128; k++) {
 							RawNote an = active[base | k];
 							if (an != null) {
+								long relT = Math.max(an.startTick + 1, tick);
+								if (an.releaseTick < 0) an.releaseTick = relT;
 								if (cc == 123 && sustain[ch]) {
 									if (sustained[ch] == null) sustained[ch] = new ArrayList<>(8);
 									sustained[ch].add(an);
 								} else {
-									an.endTick = Math.max(an.startTick + 1, tick);
+									an.endTick = relT;
 								}
 								active[base | k] = null;
 							}
 						}
 					}
 					if (cc == 120 || cc == 121) {
-						sustain[ch] = false;
+						if (sustain[ch]) {
+							sustain[ch] = false;
+							sustainDownCount = Math.max(0, sustainDownCount - 1);
+							pedalBuilder.add(tick, sustainDownCount, 0.1f);
+						}
 						if (sustained[ch] != null && !sustained[ch].isEmpty()) {
 							for (RawNote sn : sustained[ch]) {
 								sn.endTick = Math.max(sn.startTick + 1, tick);
 							}
 							sustained[ch].clear();
 						}
+					}
+					if (cc == 121) {
+						bendRaw[ch] = 8192;
+						if (bendBuilders[ch] != null) bendBuilders[ch].add(tick, 0f, 0.002f);
+						modVal[ch] = 0;
+						if (modBuilders[ch] != null) modBuilders[ch].add(tick, 0f, 0.5f);
+						exprVal[ch] = 127;
+						if (dynBuilders[ch] != null) {
+							dynBuilders[ch].add(tick, volVal[ch] / 100.0f, 0.015f);
+						}
+						portamentoOn[ch] = false;
+						rpnMsb[ch] = 127;
+						rpnLsb[ch] = 127;
 					}
 				}
 			} else {
@@ -470,17 +818,25 @@ public final class MidiNoteTimeline {
 					if (sustained[c] != null) {
 						for (RawNote sn : sustained[c]) {
 							sn.endTick = Math.max(sn.startTick + ppq / 4, tick);
+							if (sn.releaseTick < 0) sn.releaseTick = sn.endTick;
+							sn.sustainedAtEot = true;
 						}
 					}
 				}
 				for (int s = 0; s < active.length; s++) {
 					if (active[s] != null) {
 						active[s].endTick = Math.max(active[s].startTick + ppq / 4, tick);
+						if (active[s].releaseTick < 0) active[s].releaseTick = active[s].endTick;
 					}
 				}
 				java.util.Arrays.fill(active, null);
 				java.util.Arrays.fill(sustain, false);
 				java.util.Arrays.fill(sustained, null);
+				java.util.Arrays.fill(lastNoteOnCh, null);
+				if (sustainDownCount > 0) {
+					sustainDownCount = 0;
+					pedalBuilder.add(tick, 0f, 0.1f);
+				}
 			}
 		}
 		events.clear();
@@ -536,9 +892,14 @@ public final class MidiNoteTimeline {
 		int n = rawNotes.size();
 		int[] sMs = new int[n];
 		int[] eMs = new int[n];
+		int[] rMs = new int[n];
 		byte[] notes = new byte[n];
 		byte[] chs = new byte[n];
 		byte[] vels = new byte[n];
+		byte[] glideNotes = new byte[n];
+		int[] glideMs = new int[n];
+		Arrays.fill(glideNotes, (byte) -1);
+		Arrays.fill(glideMs, -1);
 		int maxDur = 0;
 		int durMs = 0;
 		for (int i = 0; i < n; i++) {
@@ -547,18 +908,63 @@ public final class MidiNoteTimeline {
 					: tickToMs(rn.startTick, tempoTicks, tempoMs, tempoUs, ppq);
 			int em = isSmpte ? (int) (rn.endTick * 1000.0 / smpteTicksPerSec)
 					: tickToMs(rn.endTick, tempoTicks, tempoMs, tempoUs, ppq);
+			long relTick = rn.releaseTick >= 0 ? rn.releaseTick : rn.endTick;
+			int rm = isSmpte ? (int) (relTick * 1000.0 / smpteTicksPerSec)
+					: tickToMs(relTick, tempoTicks, tempoMs, tempoUs, ppq);
 			int minimum = programs == null ? 35 : 1;
 			sm = Math.min(sm, Integer.MAX_VALUE - minimum);
 			em = Math.max(em, sm + minimum);
+			rm = Math.max(sm, Math.min(em, rm));
+			if (rm < em) {
+				int maxTail = rn.sustainedAtEot ? UNRELEASED_SUSTAIN_TAIL_MS : MAX_SUSTAIN_TAIL_MS;
+				if (em - rm > maxTail) {
+					em = rm + maxTail;
+				}
+			}
 			sMs[i] = sm;
 			eMs[i] = em;
+			rMs[i] = rm;
 			notes[i] = rn.note;
 			chs[i] = rn.channel;
 			vels[i] = rn.velocity;
+			if (rn.glidePrev != null) {
+				RawNote prev = rn.glidePrev;
+				int prevStart = isSmpte ? (int) (prev.startTick * 1000.0 / smpteTicksPerSec)
+						: tickToMs(prev.startTick, tempoTicks, tempoMs, tempoUs, ppq);
+				int prevEnd = isSmpte ? (int) (prev.endTick * 1000.0 / smpteTicksPerSec)
+						: tickToMs(prev.endTick, tempoTicks, tempoMs, tempoUs, ppq);
+				if (sm - prevEnd <= 280) {
+					int span = 55 + (rn.glideTimeCc * 165) / 127;
+					int anchor = prevEnd < sm ? prevEnd : Math.max(prevStart, sm - span);
+					if (anchor < sm) {
+						glideNotes[i] = prev.note;
+						glideMs[i] = anchor;
+					}
+				}
+			}
 			int d = em - sm;
 			if (d > maxDur) maxDur = d;
 			if (em > durMs) durMs = em;
 		}
+		Curve[] bendCurves = new Curve[chCount];
+		Curve[] modCurves = new Curve[chCount];
+		Curve[] dynCurves = new Curve[chCount];
+		boolean hasAnyBend = false, hasAnyMod = false, hasAnyDyn = false;
+		for (int c = 0; c < chCount; c++) {
+			if (bendBuilders[c] != null) {
+				bendCurves[c] = bendBuilders[c].build(isSmpte, smpteTicksPerSec, tempoTicks, tempoMs, tempoUs, ppq, 0.002f);
+				if (bendCurves[c] != null) hasAnyBend = true;
+			}
+			if (modBuilders[c] != null) {
+				modCurves[c] = modBuilders[c].build(isSmpte, smpteTicksPerSec, tempoTicks, tempoMs, tempoUs, ppq, 0.5f);
+				if (modCurves[c] != null) hasAnyMod = true;
+			}
+			if (dynBuilders[c] != null) {
+				dynCurves[c] = dynBuilders[c].build(isSmpte, smpteTicksPerSec, tempoTicks, tempoMs, tempoUs, ppq, 0.015f);
+				if (dynCurves[c] != null) hasAnyDyn = true;
+			}
+		}
+		Curve pedalCurve = pedalBuilder.build(isSmpte, smpteTicksPerSec, tempoTicks, tempoMs, tempoUs, ppq, 0.1f);
 		// Build musical beat/bar grid from FF 58 time signatures + FF 51 tempo map
 		Collections.sort(timeSigs, new Comparator<TimeSigPoint>() {
 			@Override
@@ -607,7 +1013,12 @@ public final class MidiNoteTimeline {
 		int[] beatMsArr = Arrays.copyOf(beatBuf, beatCount);
 		boolean[] isBarArr = Arrays.copyOf(barBuf, beatCount);
 		int[] barNumArr = Arrays.copyOf(numBuf, beatCount);
-		return new MidiNoteTimeline(sMs, eMs, notes, chs, vels, durMs, sMs[0], maxDur, beatMsArr, isBarArr, barNumArr);
+		return new MidiNoteTimeline(sMs, eMs, rMs, notes, chs, vels, glideNotes, glideMs,
+				durMs, sMs[0], maxDur, beatMsArr, isBarArr, barNumArr,
+				hasAnyBend ? bendCurves : null,
+				hasAnyMod ? modCurves : null,
+				hasAnyDyn ? dynCurves : null,
+				pedalCurve);
 	}
 
 	private static int tickToMs(long tick, long[] tempoTicks, double[] tempoMs, int[] tempoUs, int ppq) {

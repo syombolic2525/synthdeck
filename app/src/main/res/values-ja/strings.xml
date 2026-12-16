@@ -333,6 +333,14 @@
 	<string name="dsp_polyphony_fixed">最大 %1$d 音（0 でエンジン既定に戻る）</string>
 	<string name="dsp_extended">GS/XG 拡張DSP・TVAエンベロープ</string>
 	<string name="dsp_extended_sum">ディレイ・EQ・インサーション/ドラムエフェクト・TVA音量エンベロープを有効化</string>
+	<string name="dsp_ext_delay">GS/XG ディレイエフェクト (CC94)</string>
+	<string name="dsp_ext_delay_sum">TiMidity++ の CC94／GS・XG ディレイ処理を有効化</string>
+	<string name="dsp_ext_eq">GS/XG イコライザー (EQ)</string>
+	<string name="dsp_ext_eq_sum">TiMidity++ の GS・XG チャンネル／マスター EQ を有効化</string>
+	<string name="dsp_ext_insertion">GS/XG インサーション／ドラムエフェクト</string>
+	<string name="dsp_ext_insertion_sum">TiMidity++ の GS・XG インサーション EFX とドラムエフェクトを有効化</string>
+	<string name="dsp_ext_tva">TVA 音量エンベロープ</string>
+	<string name="dsp_ext_tva_sum">TiMidity++ の TVA アタック・ディケイ・リリース音量エンベロープを有効化</string>
 	<string name="dsp_extended_timidity_only">TiMidity++ エンジン専用</string>
 
 	<string-array name="dsp_preset_items">
@@ -600,6 +608,9 @@
 	<string name="sf_factory_choice">内蔵音源 · TimGM6mb</string>
 	<string name="fb_song_unavailable">曲を開けません。ファイルとフォルダーのアクセス許可を確認してください。</string>
 	<string name="fb_choose_folder">MIDIフォルダーを選択</string>
+	<string name="fb_open_current">%1$s を開く（現在のフォルダー）</string>
+	<string name="fb_pick_other">別のフォルダーを選択…</string>
+	<string name="fb_read_failed">フォルダーを読み込めませんでした。再読み込みするか、別のフォルダーを選択してください。</string>
 	<string name="fb_change_folder">フォルダー</string>
 	<string name="fb_saf_empty_hint">MIDIや音声ファイルが入ったフォルダーを選択すると、ここから一覧表示して再生できます。</string>
 	<string name="fb_folder_saved">MIDIフォルダーを保存しました</string>

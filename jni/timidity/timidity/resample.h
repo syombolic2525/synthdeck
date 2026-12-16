@@ -50,7 +50,7 @@ typedef struct resample_rec {
 	splen_t data_length;
 } resample_rec_t;
 
-extern resample_t do_resamplation(sample_t *src, splen_t ofs, resample_rec_t *rec);
+extern resample_t do_resamplation(sample_t *src, splen_t ofs, resample_rec_t *rec, int32 incr, int looping);
 
 extern resample_t *resample_voice(int v, int32 *countptr);
 extern void pre_resample(Sample *sp);

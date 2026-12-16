@@ -454,6 +454,19 @@ public final class SoundfontVault {
 	private static final int MAX_RESOLVE_DEPTH = 12;
 	private static final int MAX_RESOLVE_ENTRIES = 20000;
 
+	private static boolean isIgnoredForStaging(String name) {
+		if (name == null) return true;
+		String lower = name.toLowerCase(Locale.US);
+		return lower.endsWith(".mid") || lower.endsWith(".midi") || lower.endsWith(".kar")
+				|| lower.endsWith(".rmi") || lower.endsWith(".smf")
+				|| lower.endsWith(".mp3") || lower.endsWith(".flac") || lower.endsWith(".m4a")
+				|| lower.endsWith(".aac") || lower.endsWith(".opus")
+				|| lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")
+				|| lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".bmp")
+				|| lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".pdf")
+				|| lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".rar");
+	}
+
 	private static void walk(DocumentFile dir, String prefix, int depth, int maxDepth, int maxEntries,
 			boolean supportedOnly, List<Entry> out) {
 		if (depth > maxDepth || out.size() >= maxEntries) return;
@@ -472,7 +485,7 @@ public final class SoundfontVault {
 			String rel = prefix.isEmpty() ? name : prefix + "/" + name;
 			if (f.isDirectory()) {
 				walk(f, rel, depth + 1, maxDepth, maxEntries, supportedOnly, out);
-			} else if (!supportedOnly || isSupportedName(name)) {
+			} else if (supportedOnly ? isSupportedName(name) : !isIgnoredForStaging(name)) {
 				long len;
 				try {
 					len = f.length();
@@ -545,7 +558,7 @@ public final class SoundfontVault {
 		if (stored == null || stored.isEmpty()) return null;
 		if (stored.startsWith("content://")) {
 			if (isCfgName(prettyName(c, stored))) {
-				String staged = stageCfgWithLibrary(c, stored, getCachedResolveLib(c, libCache));
+				String staged = stageCfgWithLazyLibrary(c, stored, libCache);
 				if (staged != null) return staged;
 			}
 			return materialize(c, Uri.parse(stored));
@@ -554,7 +567,7 @@ public final class SoundfontVault {
 			File direct = new File(stored);
 			if (direct.canRead()) {
 				if (isCfgName(stored) && !isInCfgStagingDir(c, direct)) {
-					String staged = stageCfgWithLibrary(c, stored, getCachedResolveLib(c, libCache));
+					String staged = stageCfgWithLazyLibrary(c, stored, libCache);
 					if (staged != null) return staged;
 				}
 				return isSafeForCfg(stored) ? stored : linkDirectFile(c, direct);
@@ -958,19 +971,36 @@ public final class SoundfontVault {
 	 * @return absolute path of the staged config, or null when unreadable.
 	 */
 	public static String stageCfg(Context c, String stored) {
-		return stageCfgWithLibrary(c, stored, listLibraryForStaging(c));
+		@SuppressWarnings("unchecked")
+		List<Entry>[] libCache = new List[1];
+		return stageCfgWithLazyLibrary(c, stored, libCache);
 	}
 
-	private static String stageCfgWithLibrary(final Context c, String stored, final List<Entry> lib) {
+	private static String stageCfgWithLazyLibrary(final Context c, String stored, final List<Entry>[] libCache) {
 		if (stored == null || stored.isEmpty()) return null;
 		File rootDir = new File(c.getFilesDir(), "sf-cfg/" + sha1(stored));
-		final Map<String, Entry> libByUri = new HashMap<>();
-		if (lib != null) {
-			for (Entry e : lib) {
-				libByUri.put(e.uri, e);
-			}
-		}
+		final String rootSafDir = stored.startsWith("content://")
+				? parentPosixPath(directPathFor(c, Uri.parse(stored)))
+				: parentPosixPath(stored);
 		final File rootLocalDir = stored.startsWith("content://") ? null : new File(stored).getParentFile();
+		final Map<String, Entry> libByUri = new HashMap<>();
+		final boolean[] libIndexed = {false};
+		final Map<String, List<Entry>> safDirCache = new HashMap<>();
+
+		final Runnable ensureLibIndexed = new Runnable() {
+			@Override
+			public void run() {
+				if (libIndexed[0]) return;
+				libIndexed[0] = true;
+				List<Entry> lib = getCachedResolveLib(c, libCache);
+				if (lib != null) {
+					for (Entry e : lib) {
+						libByUri.put(e.uri, e);
+					}
+				}
+			}
+		};
+
 		CfgStagingBackend backend = new CfgStagingBackend() {
 			@Override
 			public byte[] readConfigBytes(String sourceKey) {
@@ -994,11 +1024,8 @@ public final class SoundfontVault {
 			@Override
 			public StagedTarget resolveRef(String sourceKey, String cfgRelDir, List<String> activeDirs,
 					String ref, boolean isConfigRef) {
-				Entry match = findEntry(lib, cfgRelDir, activeDirs, ref);
-				if (match != null) {
-					return new StagedTarget(match.uri, sanitizeRelPath(match.relativePath),
-							match.uri, isConfigRef || isCfgName(match.name));
-				}
+				// 1. Fast O(1) sibling resolution next to the .cfg (works for both POSIX and SAF
+				//    without walking unrelated 40,000+ file MIDI folders or needing sf_vault KEY_TREE).
 				if (!sourceKey.startsWith("content://")) {
 					File localFile = resolveLocalFile(new File(sourceKey).getParentFile(), activeDirs, ref);
 					if (localFile != null) {
@@ -1006,6 +1033,23 @@ public final class SoundfontVault {
 						String rel = localStagedRelPath(rootLocalDir, localFile, canon);
 						return new StagedTarget(canon, rel, canon, isConfigRef || isCfgName(localFile.getName()));
 					}
+				}
+				StagedTarget safSibling = resolveSafSiblingTarget(
+						c, sourceKey, rootSafDir, activeDirs, ref, isConfigRef, safDirCache);
+				if (safSibling != null) {
+					return safSibling;
+				}
+				// 2. Fallback: search the configured SoundFont library tree lazily.
+				ensureLibIndexed.run();
+				List<Entry> lib = libCache[0];
+				String resolvedCfgRelDir = cfgRelDir;
+				if ((resolvedCfgRelDir == null || resolvedCfgRelDir.isEmpty()) && libByUri.containsKey(sourceKey)) {
+					resolvedCfgRelDir = parentRelDir(libByUri.get(sourceKey).relativePath);
+				}
+				Entry match = findEntry(lib, resolvedCfgRelDir, activeDirs, ref);
+				if (match != null) {
+					return new StagedTarget(match.uri, sanitizeRelPath(match.relativePath),
+							match.uri, isConfigRef || isCfgName(match.name));
 				}
 				Log.w(TAG, "Config references a file that is not in the library: " + ref);
 				return null;
@@ -1021,6 +1065,166 @@ public final class SoundfontVault {
 			}
 		};
 		return stageCfgTree(rootDir, stored, backend);
+	}
+
+	static String parentPosixPath(String path) {
+		if (path == null || path.isEmpty()) return null;
+		String norm = path.replace('\\', '/');
+		while (norm.length() > 1 && norm.endsWith("/")) {
+			norm = norm.substring(0, norm.length() - 1);
+		}
+		int slash = norm.lastIndexOf('/');
+		return slash > 0 ? norm.substring(0, slash) : null;
+	}
+
+	static List<String> buildSafCandidatePaths(String cfgParentPath, List<String> activeDirs, String ref) {
+		ArrayList<String> out = new ArrayList<>();
+		if (ref == null || ref.isEmpty()) return out;
+		addSafCandidatePathsExact(cfgParentPath, activeDirs, ref, out);
+		if (!ref.toLowerCase(Locale.ROOT).endsWith(".pat")) {
+			int slash = Math.max(ref.lastIndexOf('/'), ref.lastIndexOf('\\'));
+			int dot = ref.lastIndexOf('.');
+			if (dot <= slash) {
+				addSafCandidatePathsExact(cfgParentPath, activeDirs, ref + ".pat", out);
+			}
+		}
+		return out;
+	}
+
+	private static void addSafCandidatePathsExact(String cfgParentPath, List<String> activeDirs,
+			String ref, List<String> out) {
+		String norm = ref.replace('\\', '/');
+		if (!isAbsoluteOrDrivePath(norm)) {
+			if (cfgParentPath != null) {
+				addUniquePath(out, joinPosixPath(cfgParentPath, norm));
+			}
+			if (activeDirs != null) {
+				for (int i = activeDirs.size() - 1; i >= 0; i--) {
+					String d = activeDirs.get(i).replace('\\', '/');
+					if (isAbsoluteOrDrivePath(d)) {
+						if (d.startsWith("/")) {
+							addUniquePath(out, joinPosixPath(d, norm));
+						}
+					} else if (cfgParentPath != null) {
+						String baseDir = joinPosixPath(cfgParentPath, d);
+						if (baseDir != null) {
+							addUniquePath(out, joinPosixPath(baseDir, norm));
+						}
+					}
+				}
+			}
+		} else if (norm.startsWith("/")) {
+			addUniquePath(out, norm);
+		}
+		String stripped = stripDriveAndLeadingSlashes(norm);
+		int slash = stripped.lastIndexOf('/');
+		String base = slash >= 0 ? stripped.substring(slash + 1) : stripped;
+		if (cfgParentPath != null && !base.isEmpty()) {
+			addUniquePath(out, joinPosixPath(cfgParentPath, base));
+		}
+	}
+
+	private static void addUniquePath(List<String> out, String path) {
+		if (path != null && !path.isEmpty() && !out.contains(path)) {
+			out.add(path);
+		}
+	}
+
+	static String joinPosixPath(String baseDir, String rel) {
+		if (baseDir == null || baseDir.isEmpty() || rel == null || rel.isEmpty()) return null;
+		String baseNorm = baseDir.replace('\\', '/');
+		if (!baseNorm.startsWith("/")) return null;
+		String combined = resolveRelativePath(baseNorm.substring(1), rel);
+		return combined == null ? null : "/" + combined;
+	}
+
+	static String safStagedRelPath(String rootSafDir, String candidatePath) {
+		if (rootSafDir != null && candidatePath != null) {
+			String rootNorm = rootSafDir.replace('\\', '/');
+			if (!rootNorm.endsWith("/")) rootNorm = rootNorm + "/";
+			String candNorm = candidatePath.replace('\\', '/');
+			if (candNorm.length() > rootNorm.length()
+					&& candNorm.regionMatches(true, 0, rootNorm, 0, rootNorm.length())) {
+				String rel = sanitizeRelPath(candNorm.substring(rootNorm.length()));
+				if (!rel.isEmpty()) return rel;
+			}
+		}
+		String name = sanitizeFileName(candidatePath);
+		String h = sha1(candidatePath == null ? name : candidatePath);
+		return "_ext/" + h.substring(0, Math.min(12, h.length())) + "_" + name;
+	}
+
+	private static StagedTarget resolveSafSiblingTarget(Context c, String sourceKey, String rootSafDir,
+			List<String> activeDirs, String ref, boolean isConfigRef, Map<String, List<Entry>> safDirCache) {
+		String cfgParentPath = sourceKey.startsWith("content://")
+				? parentPosixPath(directPathFor(c, Uri.parse(sourceKey)))
+				: parentPosixPath(sourceKey);
+		if (cfgParentPath == null) return null;
+
+		List<String> candidates = buildSafCandidatePaths(cfgParentPath, activeDirs, ref);
+		for (String candPath : candidates) {
+			Uri docUri = SafPathResolver.toDocumentUri(c, candPath);
+			if (docUri != null) {
+				String rel = safStagedRelPath(rootSafDir, candPath);
+				String name = sanitizeFileName(candPath);
+				return new StagedTarget(docUri.toString(), rel, docUri.toString(),
+						isConfigRef || isCfgName(name));
+			}
+			File f = new File(candPath);
+			if (f.isFile() && f.canRead()) {
+				String canon = canonicalOrAbsolute(f);
+				String rel = safStagedRelPath(rootSafDir, canon);
+				return new StagedTarget(canon, rel, canon, isConfigRef || isCfgName(f.getName()));
+			}
+		}
+
+		// Case-insensitive single-directory fallback inside cfgParentPath (never walks MIDI trees).
+		List<Entry> dirEntries = listSingleSafDirectory(c, cfgParentPath, safDirCache);
+		if (dirEntries != null && !dirEntries.isEmpty()) {
+			Entry match = findEntry(dirEntries, "", activeDirs, ref);
+			if (match != null) {
+				String matchPath = joinPosixPath(cfgParentPath, match.relativePath);
+				String rel = safStagedRelPath(rootSafDir, matchPath != null ? matchPath : match.relativePath);
+				return new StagedTarget(match.uri, rel, match.uri, isConfigRef || isCfgName(match.name));
+			}
+		}
+		return null;
+	}
+
+	private static List<Entry> listSingleSafDirectory(Context c, String dirPosixPath,
+			Map<String, List<Entry>> cache) {
+		if (dirPosixPath == null || dirPosixPath.isEmpty()) return null;
+		if (cache.containsKey(dirPosixPath)) return cache.get(dirPosixPath);
+		ArrayList<Entry> out = new ArrayList<>();
+		cache.put(dirPosixPath, out);
+		Uri dirUri = SafPathResolver.toDocumentUri(c, dirPosixPath);
+		if (dirUri == null || !DocumentsContract.isTreeUri(dirUri)) return out;
+		try {
+			String parentDocId = DocumentsContract.getDocumentId(dirUri);
+			Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(dirUri, parentDocId);
+			String[] cols = {
+					DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+					DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+					DocumentsContract.Document.COLUMN_MIME_TYPE,
+					DocumentsContract.Document.COLUMN_SIZE
+			};
+			try (Cursor cursor = c.getContentResolver().query(childrenUri, cols, null, null, null)) {
+				if (cursor == null) return out;
+				while (cursor.moveToNext()) {
+					String docId = cursor.getString(0);
+					String name = cursor.getString(1);
+					String mime = cursor.getString(2);
+					long size = cursor.isNull(3) ? 0L : cursor.getLong(3);
+					if (docId == null || name == null) continue;
+					if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) continue;
+					Uri childUri = DocumentsContract.buildDocumentUriUsingTree(dirUri, docId);
+					out.add(new Entry(childUri.toString(), name, name, size));
+				}
+			}
+		} catch (Exception e) {
+			Log.w(TAG, "Single-dir SAF listing failed for " + dirPosixPath, e);
+		}
+		return out;
 	}
 
 	private static File resolveLocalFile(File cfgParent, List<String> activeDirs, String ref) {

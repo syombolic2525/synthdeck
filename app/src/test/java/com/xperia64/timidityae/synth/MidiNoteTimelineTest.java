@@ -150,4 +150,113 @@ public class MidiNoteTimelineTest {
 		assertNotNull(tl2);
 		assertEquals(1, tl2.count);
 	}
+
+	@Test
+	public void parsesPitchBendWithRpnRangeModulationDynamicsSustainTailAndPortamento() {
+		// PPQ = 480, 120 BPM (500ms per 480 ticks).
+		// t=0: RPN 0,0 -> bend range = 12 semitones; CC1=64; CC11=64; CC65=127 (portamento on), CC64=127 (sustain on)
+		// t=0: C4 (60) on
+		// t=480 (500ms): pitch bend full up (0x7F, 0x7F -> ~+12 semis), C4 off (held by pedal!)
+		// t=720 (750ms): E4 (64) on (should glide from C4), CC11=127
+		// t=960 (1000ms): CC64=0 (pedal up -> C4 ends at 1000ms while releaseMs=500ms), E4 off
+		byte[] track = new byte[]{
+				0x00, (byte) 0xB0, 101, 0,
+				0x00, (byte) 0xB0, 100, 0,
+				0x00, (byte) 0xB0, 6, 12,
+				0x00, (byte) 0xB0, 1, 64,
+				0x00, (byte) 0xB0, 11, 64,
+				0x00, (byte) 0xB0, 65, 127,
+				0x00, (byte) 0xB0, 64, 127,
+				0x00, (byte) 0x90, 60, 100,
+				(byte) 0x83, 0x60, (byte) 0xE0, 0x7F, 0x7F, // +480 (500ms): bend full up
+				0x00, (byte) 0x80, 60, 0,                   // C4 key-off (sustained!)
+				(byte) 0x81, 0x70, (byte) 0xB0, 11, 127,    // +240 (750ms): expr 127
+				0x00, (byte) 0x90, 64, 100,                 // E4 on (portamento from C4)
+				(byte) 0x81, 0x70, (byte) 0xB0, 64, 0,      // +240 (1000ms): pedal up
+				0x00, (byte) 0x80, 64, 0,                   // E4 off
+				0x00, (byte) 0xFF, 0x2F, 0x00
+		};
+		MidiNoteTimeline tl = MidiNoteTimeline.parse(buildSmf(480, track));
+		assertNotNull(tl);
+		assertEquals(2, tl.count);
+		// Sustain releaseMs vs endMs
+		assertEquals(0, tl.startMs[0]);
+		assertEquals(500, tl.releaseMs[0]);
+		assertEquals(1000, tl.endMs[0]);
+		org.junit.Assert.assertTrue(tl.isSustainPedalDownAt(500));
+		org.junit.Assert.assertFalse(tl.isSustainPedalDownAt(1000));
+		// Pitch bend with RPN ±12 semitones
+		org.junit.Assert.assertTrue(tl.hasPitchBendInRange(0, 0, 1000));
+		assertEquals(0f, tl.pitchBendSemisAt(0, 250), 0.01f);
+		assertEquals(12.0f, tl.pitchBendSemisAt(0, 500), 0.05f);
+		// Modulation & dynamics
+		assertEquals(64, tl.modulationAt(0, 250));
+		org.junit.Assert.assertTrue(tl.hasModulationInRange(0, 0, 500));
+		assertEquals(64f / 127f, tl.dynamicsAt(0, 250), 0.03f);
+		assertEquals(1.0f, tl.dynamicsAt(0, 800), 0.03f);
+		// Portamento glide from C4 (60) to E4 (64)
+		assertEquals(-1, tl.glideFromNote[0]);
+		assertEquals(60, tl.glideFromNote[1]);
+		org.junit.Assert.assertTrue(tl.glideFromMs[1] < tl.startMs[1]);
+	}
+
+	@Test
+	public void trimLeadingSilencePreservesPreNoteControllerState() {
+		// t=0: pitch bend +2 semitones (default range), CC1=80
+		// t=480 (500ms): C4 on .. t=960 (1000ms): C4 off
+		byte[] track = new byte[]{
+				0x00, (byte) 0xE0, 0x7F, 0x7F,
+				0x00, (byte) 0xB0, 1, 80,
+				(byte) 0x83, 0x60, (byte) 0x90, 60, 100,
+				(byte) 0x83, 0x60, (byte) 0x80, 60, 0,
+				0x00, (byte) 0xFF, 0x2F, 0x00
+		};
+		MidiNoteTimeline raw = MidiNoteTimeline.parse(buildSmf(480, track));
+		assertNotNull(raw);
+		MidiNoteTimeline trimmed = raw.trimLeadingSilence();
+		assertEquals(0, trimmed.startMs[0]);
+		assertEquals(500, trimmed.endMs[0]);
+		assertEquals(500, trimmed.releaseMs[0]);
+		assertEquals(2.0f, trimmed.pitchBendSemisAt(0, 0), 0.02f);
+		assertEquals(80, trimmed.modulationAt(0, 0));
+	}
+
+	@Test
+	public void capsUnreleasedAndExcessiveSustainPedalTails() {
+		// PPQ = 480, 120 BPM (500ms per 480 ticks).
+		// Track 1 (ch 0): CC64=67 at tick 0 (NEVER released!), C4 on tick 0, C4 off tick 480 (500ms).
+		// Track 2 (ch 1): holds song open until tick 28800 (30,000ms) with a final note.
+		byte[] trk1 = new byte[]{
+				0x00, (byte) 0xB0, 64, 67,
+				0x00, (byte) 0x90, 60, 100,
+				(byte) 0x83, 0x60, (byte) 0x80, 60, 0,
+				0x00, (byte) 0xFF, 0x2F, 0x00
+		};
+		// 28800 ticks = 0x7080 -> VLQ: (0x01 << 14) | (0x61 << 7) | 0x00 = 0x81, 0xE1, 0x00
+		byte[] trk2 = new byte[]{
+				(byte) 0x81, (byte) 0xE1, 0x00, (byte) 0x91, 64, 100,
+				(byte) 0x83, 0x60, (byte) 0x81, 64, 0,
+				0x00, (byte) 0xFF, 0x2F, 0x00
+		};
+		MidiNoteTimeline tl = MidiNoteTimeline.parse(buildSmf(480, trk1, trk2));
+		assertNotNull(tl);
+		assertEquals(2, tl.count);
+		assertEquals(0, tl.startMs[0]);
+		assertEquals(500, tl.releaseMs[0]);
+		assertEquals(500 + MidiNoteTimeline.UNRELEASED_SUSTAIN_TAIL_MS, tl.endMs[0]);
+
+		// Also verify explicit late CC64=0 (30s later) caps sustain tail at MAX_SUSTAIN_TAIL_MS.
+		byte[] trkLateOff = new byte[]{
+				0x00, (byte) 0xB0, 64, 127,
+				0x00, (byte) 0x90, 60, 100,
+				(byte) 0x83, 0x60, (byte) 0x80, 60, 0,
+				(byte) 0x81, (byte) 0xE1, 0x00, (byte) 0xB0, 64, 0,
+				0x00, (byte) 0xFF, 0x2F, 0x00
+		};
+		MidiNoteTimeline tl2 = MidiNoteTimeline.parse(buildSmf(480, trkLateOff));
+		assertNotNull(tl2);
+		assertEquals(1, tl2.count);
+		assertEquals(500, tl2.releaseMs[0]);
+		assertEquals(500 + MidiNoteTimeline.MAX_SUSTAIN_TAIL_MS, tl2.endMs[0]);
+	}
 }

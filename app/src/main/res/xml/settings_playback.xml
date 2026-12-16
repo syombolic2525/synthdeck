@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+				  xmlns:app="http://schemas.android.com/apk/res-auto"
+				  android:layout_width="match_parent"
+				  android:layout_height="match_parent">
+
+	<PreferenceCategory android:title="@string/sett_sync">
+		<SwitchPreferenceCompat
+			android:key="btStartPauseGuard"
+			android:defaultValue="true"
+			android:title="@string/bt_start_pause_guard"
+			android:summary="@string/bt_start_pause_guard_summary"/>
+		<SeekBarPreference
+			android:defaultValue="150"
+			android:key="btLatencyMs"
+			android:max="500"
+			android:summary="@string/sett_bt_lat_sum"
+			android:title="@string/sett_bt_lat"
+			app:showSeekBarValue="true"/>
+		<SwitchPreferenceCompat
+			android:defaultValue="false"
+			android:key="btLatencyForce"
+			android:summary="@string/sett_bt_force_sum"
+			android:title="@string/sett_bt_force"/>
+	</PreferenceCategory>
+
+	<PreferenceCategory android:title="@string/settings_play">
+		<SwitchPreferenceCompat
+			android:defaultValue="false"
+			android:key="reShuffle"
+			android:summary="@string/sett_reshuff_sum"
+			android:title="@string/sett_reshuff"/>
+		<SwitchPreferenceCompat
+			android:defaultValue="false"
+			android:key="nativeMidiSwitch"
+			android:summary="@string/sett_nm_sum"
+			android:title="@string/sett_nm"/>
+		<SwitchPreferenceCompat
+			android:defaultValue="false"
+			android:key="useDefBack"
+			android:summary="@string/sett_defback_sum"
+			android:title="@string/sett_defback"/>
+	</PreferenceCategory>
+
+	<PreferenceCategory android:title="@string/settings_library">
+		<PreferenceScreen
+			android:key="defFold"
+			android:summary="@string/sett_brows4fb_sum"
+			android:title="@string/sett_brows4fb"/>
+		<EditTextPreference
+			android:defaultValue="/sdcard/"
+			android:key="defaultPath"
+			android:summary="@string/sett_fbpath"
+			android:title="@string/sett_fbpath"
+			android:inputType="text"
+			android:maxLines="1"/>
+		<SwitchPreferenceCompat
+			android:defaultValue="false"
+			android:key="hiddenSwitch"
+			android:summary="@string/sett_shf_sum"
+			android:title="@string/sett_shf"/>
+		<SwitchPreferenceCompat
+			android:defaultValue="true"
+			android:key="videoSwitch"
+			android:summary="@string/sett_shv_sum"
+			android:title="@string/sett_shv"/>
+	</PreferenceCategory>
+
+	<PreferenceCategory android:title="@string/settings_files">
+		<SwitchPreferenceCompat
+			android:defaultValue="false"
+			android:key="keepPartialWave"
+			android:summary="@string/sett_kpw_sum"
+			android:title="@string/sett_kpw"/>
+		<SwitchPreferenceCompat
+			android:defaultValue="true"
+			android:key="compressCfg"
+			android:summary="@string/sett_compcfg_sum"
+			android:title="@string/sett_compcfg"/>
+	</PreferenceCategory>
+
+</PreferenceScreen>

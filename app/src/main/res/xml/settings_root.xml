@@ -5,63 +5,21 @@
 
 	<PreferenceCategory android:title="@string/settings_shortcuts">
 		<Preference
-			android:key="dsKey"
-			android:summary="@string/settings_hint_appearance"
-			android:title="@string/settings_appearance"/>
-		<Preference
 			android:key="tplusKey"
 			android:summary="@string/settings_hint_audio"
 			android:title="@string/settings_audio"/>
 		<Preference
-			android:key="soxKey"
-			android:summary="@string/sett_sox_sum"
-			android:title="@string/sett_sox"/>
-	</PreferenceCategory>
-
-	<PreferenceCategory android:title="@string/settings_play">
-		<CheckBoxPreference
-			android:key="btStartPauseGuard"
-			android:defaultValue="true"
-			android:title="@string/bt_start_pause_guard"
-			android:summary="@string/bt_start_pause_guard_summary"/>
-		<CheckBoxPreference
-			android:defaultValue="false"
-			android:key="reShuffle"
-			android:summary="@string/sett_reshuff_sum"
-			android:title="@string/sett_reshuff"/>
-		<CheckBoxPreference
-			android:defaultValue="false"
-			android:key="nativeMidiSwitch"
-			android:summary="@string/sett_nm_sum"
-			android:title="@string/sett_nm"/>
-		<CheckBoxPreference
-			android:defaultValue="true"
-			android:key="nativeMediaSwitch"
-			android:summary="@string/sett_sox_use_sum"
-			android:title="@string/sett_sox_use"/>
-		<CheckBoxPreference
-			android:defaultValue="false"
-			android:key="unsafeSoxSwitch"
-			android:summary="@string/sett_sox_unsafe_sum"
-			android:title="@string/sett_sox_unsafe"/>
-		</PreferenceCategory>
-
-	<PreferenceCategory android:title="@string/settings_files">
-		<CheckBoxPreference
-			android:defaultValue="false"
-			android:key="keepPartialWave"
-			android:summary="@string/sett_kpw_sum"
-			android:title="@string/sett_kpw"/>
-		<CheckBoxPreference
-			android:defaultValue="false"
-			android:key="useDefBack"
-			android:summary="@string/sett_defback_sum"
-			android:title="@string/sett_defback"/>
-		<CheckBoxPreference
-			android:defaultValue="true"
-			android:key="compressCfg"
-			android:summary="@string/sett_compcfg_sum"
-			android:title="@string/sett_compcfg"/>
+			android:key="effectsKey"
+			android:summary="@string/settings_hint_effects"
+			android:title="@string/settings_effects"/>
+		<Preference
+			android:key="dsKey"
+			android:summary="@string/settings_hint_appearance"
+			android:title="@string/settings_appearance"/>
+		<Preference
+			android:key="playbackKey"
+			android:summary="@string/settings_hint_playback"
+			android:title="@string/settings_playback"/>
 	</PreferenceCategory>
 
 	<PreferenceCategory android:title="@string/sett_about_category">

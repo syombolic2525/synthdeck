@@ -248,6 +248,7 @@ public class FileBrowserFragment extends ListFragment {
 		View empty = root.findViewById(android.R.id.empty);
 		View searchRow = root.findViewById(R.id.fbSearchRow);
 		if (safEmptyState != null) safEmptyState.setVisibility(show ? View.VISIBLE : View.GONE);
+		root.findViewById(R.id.libBar).setVisibility(show ? View.GONE : View.VISIBLE);
 		if (list != null) list.setVisibility(show ? View.GONE : View.VISIBLE);
 		if (empty != null && show) empty.setVisibility(View.GONE);
 		if (show) root.findViewById(R.id.fbPlayTree).setVisibility(View.GONE);
@@ -256,6 +257,7 @@ public class FileBrowserFragment extends ListFragment {
 
 	private void initSafBrowser() {
 		if (mActivity == null) return;
+		++loadGeneration;
 		clearSearchBox();
 		safTreeUri = com.xperia64.timidityae.util.MidiFolderVault.getTreeUri(mActivity);
 		safDocIdStack.clear();
@@ -267,6 +269,7 @@ public class FileBrowserFragment extends ListFragment {
 				if (pathView != null) pathView.setText(R.string.fb_choose_folder);
 			}
 			showSafEmptyPrompt(true);
+			if (root != null) ((android.widget.TextView) root.findViewById(R.id.fbSafEmptyText)).setText(R.string.fb_saf_empty_hint);
 			if (mCallback != null) mCallback.needFileBackCallback(false);
 			return;
 		}
@@ -302,9 +305,18 @@ public class FileBrowserFragment extends ListFragment {
 		final int generation = ++loadGeneration;
 		final Context appCtx = activity.getApplicationContext();
 		new Thread(() -> {
-			List<com.xperia64.timidityae.util.MidiFolderVault.SafItem> items =
-					com.xperia64.timidityae.util.MidiFolderVault.listChildren(
-							appCtx, tree, docId, SettingsStorage.showHiddenFiles, null);
+			List<MidiFolderVault.SafItem> items = MidiFolderVault.tryListChildren(
+					appCtx, tree, docId, SettingsStorage.showHiddenFiles, null);
+			if (items == null) {
+				activity.runOnUiThread(() -> {
+					if (generation != loadGeneration || !isAdded() || getView() == null) return;
+					showSafEmptyPrompt(true);
+					((android.widget.TextView) getView().findViewById(R.id.path)).setText(breadcrumb);
+					((android.widget.TextView) getView().findViewById(R.id.fbSafEmptyText)).setText(R.string.fb_read_failed);
+					if (mCallback != null) mCallback.needFileBackCallback(hasParent);
+				});
+				return;
+			}
 			Listing out = new Listing();
 			out.resolvedPath = breadcrumb;
 			out.updateBack = true;
@@ -369,6 +381,10 @@ public class FileBrowserFragment extends ListFragment {
 	@Override
 	public void onResume() {
 		super.onResume();
+		// A folder can also be changed in Settings or while the Activity is recreated.
+		if (safMode && !java.util.Objects.equals(safTreeUri, MidiFolderVault.getTreeUri(mActivity))) {
+			initSafBrowser();
+		}
 		if (getListAdapter() instanceof android.widget.BaseAdapter) {
 			((android.widget.BaseAdapter) getListAdapter()).notifyDataSetChanged();
 		}
@@ -430,6 +446,12 @@ public class FileBrowserFragment extends ListFragment {
 	}
 
 	public void getDir(String dirPath) {
+		// Legacy service callbacks carry raw filesystem paths, sometimes only
+		// the displayed breadcrumb. Never replace a granted tree with that list.
+		if (safMode) {
+			refresh();
+			return;
+		}
 		getDirInternal(dirPath, true);
 	}
 
@@ -963,6 +985,7 @@ public class FileBrowserFragment extends ListFragment {
 
 	@Override
 	public void onDestroyView() {
+		++loadGeneration;
         cancelTree();
 		if (pendingSearch != null) {
 			searchHandler.removeCallbacks(pendingSearch);

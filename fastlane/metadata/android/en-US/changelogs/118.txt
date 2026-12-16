@@ -1,0 +1,4 @@
+• Customize piano roll motion. Turn off key press depth and release fade for simple key lighting in both orientations.
+• Held keys and pedal tails are now shown separately. Fixed stuck keys in some MIDI files.
+• Updated peak limiting, high-pitch interpolation and audio resampling.
+• Reorganized settings, made it easier to reuse authorized MIDI folders and improved how CFG files find their samples.

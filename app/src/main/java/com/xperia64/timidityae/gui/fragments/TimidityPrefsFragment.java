@@ -17,12 +17,11 @@ import android.os.Build;
 import android.os.AsyncTask;
 import android.os.Bundle;
 import android.os.Environment;
-import androidx.preference.CheckBoxPreference;
 import androidx.preference.EditTextPreference;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
-import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.SeekBarPreference;
+import androidx.preference.TwoStatePreference;
 import android.util.SparseIntArray;
 import android.widget.BaseAdapter;
 import android.widget.Toast;
@@ -51,10 +50,10 @@ public class TimidityPrefsFragment extends StudioPreferences {
 	SettingsActivity s;
 
 	// TiMidity++ Settings
-	private CheckBoxPreference manTcfg; // Use manual timidity.cfg?
+	private TwoStatePreference manTcfg; // Use manual timidity.cfg?
 	private Preference sfPref; // Open soundfont manager
-	private CheckBoxPreference psilence; // Preserve silence and beginning of midi
-	private CheckBoxPreference unload; // Unload instruments
+	private TwoStatePreference psilence; // Preserve silence and beginning of midi
+	private TwoStatePreference unload; // Unload instruments
 	private ListPreference resampMode; // Default resampling algorithm
 	private ListPreference stereoMode; // Synth Mono, Downmixed Mono, or Stereo
 	private ListPreference rates; // Audio rates
@@ -63,19 +62,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 	private ListPreference verbosity;
 	private ListPreference synthEngine; // TiMidity++ or FluidSynth (5B seam)
 	private Preference liveMidiPref; // USB/BT MIDI keyboard (5B-1)
-
-	// TiMidity++ DSP controls (rendered into timidity.cfg on the way back)
-	private ListPreference dspPreset;
-	private ListPreference dspReverb;
-	private SeekBarPreference dspReverbLevel;
-	private SeekBarPreference dspFreeverbReturn;
-	private ListPreference dspChorus;
-	private SeekBarPreference dspChorusLevel;
-	private ListPreference dspDelay;
-	private SeekBarPreference dspDelayMs;
 	private SeekBarPreference dspPolyphony;
-	private CheckBoxPreference dspExtended;
-	private boolean applyingDspPreset = false;
 
 	// Timidity AE Data Settings
 	private Preference reinstallSoundfont;
@@ -91,11 +78,11 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		// Load the preferences from an XML resource
 		addPreferencesFromResource(R.xml.settings_tim);
 
-		manTcfg = (CheckBoxPreference) findPreference("manualConfig");
+		manTcfg = findPreference("manualConfig");
 		sfPref = findPreference("sfConfig");
 		bindSoundfontLibraryPrefs();
-		psilence = (CheckBoxPreference) findPreference("tplusSilKey");
-		unload = (CheckBoxPreference) findPreference("tplusUnload");
+		psilence = findPreference("tplusSilKey");
+		unload = findPreference("tplusUnload");
 		resampMode = (ListPreference) findPreference("tplusResamp");
 		stereoMode = (ListPreference) findPreference("sdlChanValue");
 		rates = (ListPreference) findPreference("tplusRate");
@@ -145,7 +132,6 @@ public class TimidityPrefsFragment extends StudioPreferences {
 				sfPref.setEnabled(!manual);
 				s.needRestart = true;
 				s.needUpdateSf = !manual;
-				updateDspUi(manTcfg, arg1);
 				return true;
 			}
 		});
@@ -361,281 +347,24 @@ public class TimidityPrefsFragment extends StudioPreferences {
 			}
 		});
 
-		setupDspPrefs();
+		setupPolyphonyPref();
 	}
 
-	/**
-	 * Wires the DSP page. Each control is an ordinary preference; the values are
-	 * written into the generated timidity.cfg (as "#extension opt --..." lines),
-	 * so the engine applies them the next time it reloads its configuration.
-	 */
-	private void setupDspPrefs() {
-		dspPreset = (ListPreference) findPreference(Constants.sett_dsp_preset);
-		dspReverb = (ListPreference) findPreference(Constants.sett_dsp_reverb);
-		dspReverbLevel = (SeekBarPreference) findPreference(Constants.sett_dsp_reverb_level);
-		dspFreeverbReturn = (SeekBarPreference) findPreference(Constants.sett_freeverb_return);
-		dspChorus = (ListPreference) findPreference(Constants.sett_dsp_chorus);
-		dspChorusLevel = (SeekBarPreference) findPreference(Constants.sett_dsp_chorus_level);
-		dspDelay = (ListPreference) findPreference(Constants.sett_dsp_delay);
-		dspDelayMs = (SeekBarPreference) findPreference(Constants.sett_dsp_delay_ms);
-		dspPolyphony = (SeekBarPreference) findPreference(Constants.sett_dsp_polyphony);
-		dspExtended = (CheckBoxPreference) findPreference(Constants.sett_dsp_extended);
-		if (dspPreset == null || dspReverb == null || dspReverbLevel == null
-				|| dspChorus == null || dspChorusLevel == null || dspDelay == null
-				|| dspDelayMs == null || dspPolyphony == null) {
-			return;
-		}
-
-		if (dspFreeverbReturn != null) {
-			dspFreeverbReturn.setValue(JNIHandler.freeverbReturn(requireContext()));
-			dspFreeverbReturn.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
-				@Override
-				public boolean onPreferenceChange(Preference preference, Object newValue) {
-					if (!isAdded() || getContext() == null) return false;
-					int pct = newValue instanceof Number ? ((Number) newValue).intValue() : 100;
-					pct = Math.max(0, Math.min(100, pct));
-					JNIHandler.setFreeverbReturn(requireContext(), pct);
-					updateDspUi(dspFreeverbReturn, pct);
-					return true;
-				}
-			});
-		}
-
-		Preference.OnPreferenceChangeListener markCustom = new Preference.OnPreferenceChangeListener() {
-			@Override
-			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				if (!applyingDspPreset) {
-					dspPreset.setValue("5"); // Custom
-				}
-				s.needRestart = true;
-				s.needUpdateSf = true;
-				updateDspUi(preference, newValue);
-				return true;
-			}
-		};
-		dspReverb.setOnPreferenceChangeListener(markCustom);
-		dspReverbLevel.setOnPreferenceChangeListener(markCustom);
-		dspChorus.setOnPreferenceChangeListener(markCustom);
-		dspChorusLevel.setOnPreferenceChangeListener(markCustom);
-		dspDelay.setOnPreferenceChangeListener(markCustom);
-		dspDelayMs.setOnPreferenceChangeListener(markCustom);
-		dspPolyphony.setOnPreferenceChangeListener(markCustom);
-
-		if (dspExtended != null) {
-			dspExtended.setChecked(JNIHandler.extendedDspEnabled(requireContext()));
-			dspExtended.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
-				@Override
-				public boolean onPreferenceChange(Preference preference, Object newValue) {
-					if (!isAdded() || getContext() == null) return false;
-					boolean enabled = Boolean.TRUE.equals(newValue);
-					JNIHandler.setExtendedDsp(requireContext(), enabled);
-					s.needRestart = true;
-					updateDspUi(dspExtended, enabled);
-					return true;
-				}
-			});
-		}
-
-		dspPreset.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
-			@Override
-			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				int kind;
-				try {
-					kind = Integer.parseInt(String.valueOf(newValue));
-				} catch (NumberFormatException e) {
-					return true;
-				}
-				if (kind < 0 || kind > 4) {
-					updateDspUi(dspPreset, newValue);
-					return true; // Custom: leave the sliders alone
-				}
-				// reverb, reverb level, chorus, chorus level, delay, delay ms, polyphony
-				final int[][] presets = {
-						{3, 0, 1, 0, 0, 12, 0},    // Engine default
-						{0, 0, 0, 0, 0, 12, 0},    // Dry
-						{3, 100, 1, 45, 0, 12, 0}, // Hall
-						{3, 55, 1, 20, 0, 12, 0},  // Chamber
-						{3, 80, 2, 60, 3, 12, 0},  // Wide
-				};
-				int[] v = presets[kind];
-				applyingDspPreset = true;
-				try {
-					dspReverb.setValue(Integer.toString(v[0]));
-					dspReverbLevel.setValue(v[1]);
-					dspChorus.setValue(Integer.toString(v[2]));
-					dspChorusLevel.setValue(v[3]);
-					dspDelay.setValue(Integer.toString(v[4]));
-					dspDelayMs.setValue(v[5]);
-					dspPolyphony.setValue(v[6]);
-					if (kind == 1 && dspExtended != null) {
-						dspExtended.setChecked(false);
-						JNIHandler.setExtendedDsp(requireContext(), false);
-					}
-				} finally {
-					applyingDspPreset = false;
-				}
-				s.needRestart = true;
-				s.needUpdateSf = true;
-				updateDspUi(dspPreset, newValue);
-				return true;
-			}
+	private void setupPolyphonyPref() {
+		dspPolyphony = findPreference(Constants.sett_dsp_polyphony);
+		if (dspPolyphony == null) return;
+		updatePolyphonySummary(dspPolyphony.getValue());
+		dspPolyphony.setOnPreferenceChangeListener((preference, newValue) -> {
+			s.needRestart = true;
+			s.needUpdateSf = true;
+			int val = newValue instanceof Number ? ((Number) newValue).intValue() : 0;
+			updatePolyphonySummary(val);
+			return true;
 		});
-
-		updateDspUi(null, null);
 	}
 
-	private void updateDspUi(Preference changed, Object pendingValue) {
-		if (!isAdded() || dspPreset == null || dspReverb == null || dspReverbLevel == null
-				|| dspChorus == null || dspChorusLevel == null || dspDelay == null
-				|| dspDelayMs == null || dspPolyphony == null) {
-			return;
-		}
-		boolean manualCfg = (changed == manTcfg && pendingValue instanceof Boolean)
-				? (Boolean) pendingValue
-				: (manTcfg != null && manTcfg.isChecked());
-		String engineId = (changed == synthEngine && pendingValue != null)
-				? String.valueOf(pendingValue)
-				: (synthEngine != null && synthEngine.getValue() != null
-						? synthEngine.getValue()
-						: EngineManager.ID_TIMIDITY);
-		boolean isTimidity = EngineManager.ID_TIMIDITY.equals(engineId);
-
-		String presetVal = (changed == dspPreset && pendingValue != null)
-				? String.valueOf(pendingValue)
-				: (dspPreset.getValue() != null ? dspPreset.getValue() : "0");
-		String revVal = (changed == dspReverb && pendingValue != null)
-				? String.valueOf(pendingValue)
-				: (dspReverb.getValue() != null ? dspReverb.getValue() : "3");
-		int revLvl = (changed == dspReverbLevel && pendingValue instanceof Number)
-				? ((Number) pendingValue).intValue()
-				: dspReverbLevel.getValue();
-		int freeverbPct = (changed == dspFreeverbReturn && pendingValue instanceof Number)
-				? ((Number) pendingValue).intValue()
-				: (dspFreeverbReturn != null ? dspFreeverbReturn.getValue() : 100);
-		String choVal = (changed == dspChorus && pendingValue != null)
-				? String.valueOf(pendingValue)
-				: (dspChorus.getValue() != null ? dspChorus.getValue() : "1");
-		int choLvl = (changed == dspChorusLevel && pendingValue instanceof Number)
-				? ((Number) pendingValue).intValue()
-				: dspChorusLevel.getValue();
-		String delVal = (changed == dspDelay && pendingValue != null)
-				? String.valueOf(pendingValue)
-				: (dspDelay.getValue() != null ? dspDelay.getValue() : "0");
-		int delMs = (changed == dspDelayMs && pendingValue instanceof Number)
-				? ((Number) pendingValue).intValue()
-				: dspDelayMs.getValue();
-		int polyVal = (changed == dspPolyphony && pendingValue instanceof Number)
-				? ((Number) pendingValue).intValue()
-				: dspPolyphony.getValue();
-
-		int presetRes;
-		if ("1".equals(presetVal)) {
-			presetRes = R.string.dsp_preset_desc_dry;
-		} else if ("2".equals(presetVal)) {
-			presetRes = R.string.dsp_preset_desc_hall;
-		} else if ("3".equals(presetVal)) {
-			presetRes = R.string.dsp_preset_desc_chamber;
-		} else if ("4".equals(presetVal)) {
-			presetRes = R.string.dsp_preset_desc_wide;
-		} else if ("5".equals(presetVal)) {
-			presetRes = R.string.dsp_preset_desc_custom;
-		} else {
-			presetRes = R.string.dsp_preset_desc_default;
-		}
-		String presetDesc = getString(presetRes);
-		dspPreset.setSummary(manualCfg && isTimidity
-				? getString(R.string.dsp_preset_manual_note, presetDesc)
-				: presetDesc);
-
-		int revDescRes;
-		if ("0".equals(revVal)) {
-			revDescRes = R.string.dsp_reverb_desc_off;
-		} else if ("1".equals(revVal)) {
-			revDescRes = R.string.dsp_reverb_desc_old;
-		} else if ("4".equals(revVal)) {
-			revDescRes = R.string.dsp_reverb_desc_global;
-		} else {
-			revDescRes = R.string.dsp_reverb_desc_freeverb;
-		}
-		dspReverb.setSummary(revDescRes);
-
-		boolean revOn = !"0".equals(revVal);
-		dspReverbLevel.setEnabled(revOn);
-		if (!revOn) {
-			dspReverbLevel.setSummary(R.string.dsp_level_disabled_off);
-		} else if (revLvl <= 0) {
-			dspReverbLevel.setSummary(R.string.dsp_reverb_level_auto);
-		} else {
-			dspReverbLevel.setSummary(getString(R.string.dsp_reverb_level_fixed, revLvl));
-		}
-
-		if (dspFreeverbReturn != null) {
-			boolean freeverbMode = "3".equals(revVal) || "4".equals(revVal);
-			if (!isTimidity) {
-				if (!revOn) {
-					dspFreeverbReturn.setEnabled(false);
-					dspFreeverbReturn.setSummary(R.string.dsp_level_disabled_off);
-				} else {
-					dspFreeverbReturn.setEnabled(true);
-					dspFreeverbReturn.setSummary(getString(R.string.dsp_freeverb_return_active, freeverbPct));
-				}
-			} else if (!manualCfg && !freeverbMode) {
-				dspFreeverbReturn.setEnabled(false);
-				dspFreeverbReturn.setSummary(R.string.dsp_freeverb_return_need_freeverb);
-			} else {
-				dspFreeverbReturn.setEnabled(true);
-				dspFreeverbReturn.setSummary(getString(R.string.dsp_freeverb_return_active, freeverbPct));
-			}
-		}
-
-		int choDescRes;
-		if ("0".equals(choVal)) {
-			choDescRes = R.string.dsp_chorus_desc_off;
-		} else if ("2".equals(choVal)) {
-			choDescRes = R.string.dsp_chorus_desc_surround;
-		} else {
-			choDescRes = R.string.dsp_chorus_desc_normal;
-		}
-		dspChorus.setSummary(choDescRes);
-
-		boolean choOn = !"0".equals(choVal);
-		dspChorusLevel.setEnabled(choOn);
-		if (!choOn) {
-			dspChorusLevel.setSummary(R.string.dsp_level_disabled_off);
-		} else if (choLvl <= 0) {
-			dspChorusLevel.setSummary(R.string.dsp_chorus_level_auto);
-		} else {
-			dspChorusLevel.setSummary(getString(R.string.dsp_chorus_level_fixed, choLvl));
-		}
-
-		boolean delOn = !"0".equals(delVal);
-		if (!delOn) {
-			dspDelay.setSummary(R.string.dsp_delay_desc_off);
-		} else {
-			int idx = dspDelay.findIndexOfValue(delVal);
-			CharSequence[] entries = dspDelay.getEntries();
-			String label = (idx >= 0 && entries != null && idx < entries.length)
-					? entries[idx].toString()
-					: delVal;
-			dspDelay.setSummary(getString(R.string.dsp_delay_desc_side, label));
-		}
-		dspDelayMs.setEnabled(delOn);
-		if (!delOn) {
-			dspDelayMs.setSummary(R.string.dsp_level_disabled_off);
-		} else {
-			dspDelayMs.setSummary(getString(R.string.dsp_delay_ms_active, delMs));
-		}
-
-		if (dspExtended != null) {
-			if (!isTimidity) {
-				dspExtended.setEnabled(false);
-				dspExtended.setSummary(R.string.dsp_extended_timidity_only);
-			} else {
-				dspExtended.setEnabled(true);
-				dspExtended.setSummary(R.string.dsp_extended_sum);
-			}
-		}
-
+	private void updatePolyphonySummary(int polyVal) {
+		if (!isAdded() || dspPolyphony == null) return;
 		if (polyVal <= 0) {
 			dspPolyphony.setSummary(R.string.dsp_polyphony_auto);
 		} else {
@@ -704,7 +433,6 @@ public class TimidityPrefsFragment extends StudioPreferences {
 					updateLiveMidiSummary();
 				}
 				updateSynthEngineSummary(String.valueOf(value));
-				updateDspUi(synthEngine, value);
 				s.needRestart = true;
 				return true;
 			}
@@ -836,14 +564,8 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		if (lib != null) updateLibrarySummary(lib);
 		Preference allFiles = findPreference("sfAllFiles");
 		if (allFiles != null) updateAllFilesSummary(allFiles);
-		if (dspExtended != null) {
-			dspExtended.setChecked(JNIHandler.extendedDspEnabled(requireContext()));
-		}
 		updateClearSongOverridesSummary();
-		if (dspFreeverbReturn != null) {
-			dspFreeverbReturn.setValue(JNIHandler.freeverbReturn(requireContext()));
-		}
-		updateDspUi(null, null);
+		if (dspPolyphony != null) updatePolyphonySummary(dspPolyphony.getValue());
 	}
 
 	private void bindClearSongOverridesPref() {
