@@ -76,9 +76,9 @@ public final class SoundfontInfo {
 		long left = bytes;
 		while (left >= 8) {
 			if (!readFully(in, chunk, 0, 8)) return Collections.emptyList();
+			left -= 8;
 			long size = le32(chunk, 4);
 			if (size < 0 || size > left) return Collections.emptyList();
-			left -= 8;
 			if (tag(chunk, 0, "phdr")) {
 				if (size % 38 != 0) return Collections.emptyList();
 				long records = size / 38;
@@ -98,6 +98,7 @@ public final class SoundfontInfo {
 				return out;
 			}
 			long skip = size + (size & 1);
+			if (skip > left) return Collections.emptyList();
 			skipFully(in, skip);
 			left -= skip;
 		}
@@ -140,9 +141,9 @@ public final class SoundfontInfo {
 		long left = bytes;
 		while (left >= 8) {
 			if (!readFully(in, chunk, 0, 8)) return UNKNOWN;
+			left -= 8;
 			long size = le32(chunk, 4);
 			if (size < 0 || size > left) return UNKNOWN;
-			left -= 8;
 			if (tag(chunk, 0, "phdr")) {
 				if (size % 38 != 0) return UNKNOWN;
 				long records = size / 38;
@@ -151,6 +152,7 @@ public final class SoundfontInfo {
 				return (int) (records - 1);
 			}
 			long skip = size + (size & 1);
+			if (skip > left) return UNKNOWN;
 			skipFully(in, skip);
 			left -= skip;
 		}

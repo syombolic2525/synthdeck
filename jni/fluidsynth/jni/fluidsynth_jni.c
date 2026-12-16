@@ -80,6 +80,7 @@ typedef struct
     int block_bank_select;
     int base_gain_permille;
     int ref_amp;         /* max GUS amp ceiling (100..450) */
+    int base_ref_amp;    /* base GUS map amp ceiling (100..450) */
     int transpose_semitones;
     int *gus_mel;        /* {toneBank, program, sfBank, sfPreset, sfontId, amp, pan, sfKey} */
     int gus_mel_count;
@@ -584,6 +585,31 @@ static void clear_channel_ext_override(fs_handle_t *h, int chan)
     {
         fluid_synth_set_gen(h->synth, chan, GEN_ATTENUATION, 0.0f);
         fluid_synth_set_gen(h->synth, chan, GEN_PAN, 0.0f);
+    }
+}
+
+static void recompute_ref_amp(fs_handle_t *h)
+{
+    int max_amp = h->base_ref_amp > 100 ? h->base_ref_amp : 100;
+    for (int c = 0; c < 16; c++)
+    {
+        if (h->forced_sfont[c] > 0 && h->forced_sf_amp[c] > max_amp)
+            max_amp = h->forced_sf_amp[c];
+        if (h->override_drum_map[c] != NULL)
+        {
+            for (int i = 0; i < h->override_drum_count[c]; i++)
+            {
+                int a = h->override_drum_map[c][i * GUS_ENTRY_STRIDE + 5];
+                if (a > max_amp) max_amp = a;
+            }
+        }
+    }
+    if (max_amp > GUS_REF_AMP_CAP) max_amp = GUS_REF_AMP_CAP;
+    if (max_amp != h->ref_amp)
+    {
+        h->ref_amp = max_amp;
+        apply_effective_gain(h);
+        refresh_all_melodic_attenuations(h);
     }
 }
 
@@ -1863,6 +1889,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeCreate(JNIEnv *env, jclas
     h->dither_rng = 0x12345678u;
     h->base_gain_permille = gainPermille;
     h->ref_amp = 100;
+    h->base_ref_amp = 100;
     fluid_settings_setnum(h->settings, "synth.sample-rate", (double) rate);
     fluid_settings_setnum(h->settings, "synth.gain", gainPermille / 1000.0);
     fluid_settings_setint(h->settings, "synth.polyphony", 256);
@@ -2063,6 +2090,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetGusMap(JNIEnv *env, jc
     free(h->gus_drum);
     h->gus_drum = new_drum;
     h->gus_drum_count = new_drum_count;
+    h->base_ref_amp = max_amp;
     h->ref_amp = max_amp;
     apply_effective_gain(h);
     refresh_all_melodic_attenuations(h);
@@ -2374,6 +2402,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetChannelProgramOverride
     int p = prog < 0 ? 0 : (prog > 127 ? 127 : prog);
     pthread_mutex_lock(&h->lock);
     clear_channel_ext_override(h, chan);
+    recompute_ref_amp(h);
     int target = locked ? p : (h->is_drum[chan] ? h->drum_program[chan] : h->cur_program[chan]);
     h->forced_prog[chan] = locked ? p : -1;
     if (h->synth != NULL)
@@ -2419,12 +2448,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetChannelSoundfontOverri
     h->is_drum[chan] = want_drum;
     h->forced_prog[chan] = ((int) preset) & 0x7F;
     h->drum_remapped[chan] = 0;
-    if (amp > h->ref_amp)
-    {
-        h->ref_amp = amp > GUS_REF_AMP_CAP ? GUS_REF_AMP_CAP : amp;
-        apply_effective_gain(h);
-        refresh_all_melodic_attenuations(h);
-    }
+    recompute_ref_amp(h);
     if (h->synth != NULL)
     {
         fluid_synth_all_notes_off(h->synth, chan);
@@ -2456,19 +2480,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetChannelDrumOverrideMap
     h->override_drum_map[chan] = buf;
     h->override_drum_count[chan] = n / GUS_ENTRY_STRIDE;
     h->forced_prog[chan] = h->drum_program[chan] & 0x7F;
-    int max_override_amp = h->ref_amp;
-    for (int i = 0; i < h->override_drum_count[chan]; i++)
-    {
-        int a = buf[i * GUS_ENTRY_STRIDE + 5];
-        if (a > max_override_amp) max_override_amp = a;
-    }
-    if (max_override_amp > GUS_REF_AMP_CAP) max_override_amp = GUS_REF_AMP_CAP;
-    if (max_override_amp > h->ref_amp)
-    {
-        h->ref_amp = max_override_amp;
-        apply_effective_gain(h);
-        refresh_all_melodic_attenuations(h);
-    }
+    recompute_ref_amp(h);
     if (h->synth != NULL)
     {
         fluid_synth_all_notes_off(h->synth, chan);
@@ -2704,6 +2716,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerOpen(JNIEnv *env, j
             select_base_preset(h, c, 128, 0);
         }
     }
+    recompute_ref_amp(h);
 
     h->player = new_fluid_player(h->synth);
     int ok = -1;

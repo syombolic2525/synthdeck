@@ -280,27 +280,31 @@ public final class MidiFolderVault {
             boolean showHidden, String allowedExtensions) {
         if (c == null || treeUri == null) return null;
         ArrayList<SafItem> out = new ArrayList<>();
-        String docId = (parentDocumentId == null || parentDocumentId.isEmpty())
-                ? DocumentsContract.getTreeDocumentId(treeUri)
-                : parentDocumentId;
+        String docId = parentDocumentId;
         String extFilter = allowedExtensions != null ? allowedExtensions : Globals.getSupportedExtensions();
-        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
-        try (Cursor cursor = c.getContentResolver().query(childrenUri, PROJECTION, null, null, null)) {
-            if (cursor == null || cursor.getExtras().getString(DocumentsContract.EXTRA_ERROR) != null)
-                return null;
-            while (cursor.moveToNext()) {
-                String childId = cursor.getString(0);
-                String name = cursor.getString(1);
-                String mime = cursor.getString(2);
-                if (childId == null || name == null || name.isEmpty()) continue;
-                if (!showHidden && name.startsWith(".")) continue;
-                boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
-                if (!isDir) {
-                    String ext = Globals.getFileExtension(name);
-                    if (ext == null || !extFilter.contains("*" + ext + "*")) continue;
+        try {
+            if (docId == null || docId.isEmpty()) {
+                docId = DocumentsContract.getTreeDocumentId(treeUri);
+            }
+            Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
+            try (Cursor cursor = c.getContentResolver().query(childrenUri, PROJECTION, null, null, null)) {
+                android.os.Bundle extras = cursor != null ? cursor.getExtras() : null;
+                if (cursor == null || (extras != null && extras.getString(DocumentsContract.EXTRA_ERROR) != null))
+                    return null;
+                while (cursor.moveToNext()) {
+                    String childId = cursor.getString(0);
+                    String name = cursor.getString(1);
+                    String mime = cursor.getString(2);
+                    if (childId == null || name == null || name.isEmpty()) continue;
+                    if (!showHidden && name.startsWith(".")) continue;
+                    boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                    if (!isDir) {
+                        String ext = Globals.getFileExtension(name);
+                        if (ext == null || !extFilter.contains("*" + ext + "*")) continue;
+                    }
+                    Uri childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
+                    out.add(new SafItem(childId, childUri, name, isDir));
                 }
-                Uri childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
-                out.add(new SafItem(childId, childUri, name, isDir));
             }
         } catch (Exception e) {
             Log.w(TAG, "listChildren failed for " + docId, e);
@@ -318,9 +322,14 @@ public final class MidiFolderVault {
             int maxDepth, int maxResults) {
         ArrayList<SafItem> out = new ArrayList<>();
         if (c == null || treeUri == null || needleLower == null || needleLower.isEmpty()) return out;
-        String docId = (startDocumentId == null || startDocumentId.isEmpty())
-                ? DocumentsContract.getTreeDocumentId(treeUri)
-                : startDocumentId;
+        String docId;
+        try {
+            docId = (startDocumentId == null || startDocumentId.isEmpty())
+                    ? DocumentsContract.getTreeDocumentId(treeUri)
+                    : startDocumentId;
+        } catch (IllegalArgumentException e) {
+            return out;
+        }
         String extFilter = allowedExtensions != null ? allowedExtensions : Globals.getSupportedExtensions();
         searchRecursive(c, treeUri, docId, "", needleLower, showHidden, extFilter, 0, maxDepth, maxResults, out);
         return out;

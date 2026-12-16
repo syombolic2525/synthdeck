@@ -56,25 +56,36 @@ public class StringsConsistencyTest {
 
 	@Test
 	public void japaneseStringsParseAndMatchFormatSpecifiers() throws Exception {
-		File enFile = new File("src/main/res/values/strings.xml");
-		if (!enFile.exists()) enFile = new File("app/src/main/res/values/strings.xml");
-		File jaFile = new File(enFile.getParentFile().getParentFile(), "values-ja/strings.xml");
-		assertTrue(enFile.isFile());
-		assertTrue(jaFile.isFile());
+		File resDir = new File("src/main/res");
+		if (!resDir.isDirectory()) resDir = new File("app/src/main/res");
+		assertTrue(resDir.isDirectory());
 
-		Map<String, Element> en = loadStrings(enFile);
-		Map<String, Element> ja = loadStrings(jaFile);
-		assertTrue(ja.size() > 100);
+		String[] files = { "strings.xml", "studio.xml", "library.xml" };
+		for (String fileName : files) {
+			File enFile = new File(resDir, "values/" + fileName);
+			File jaFile = new File(resDir, "values-ja/" + fileName);
+			assertTrue("Missing " + enFile.getPath(), enFile.isFile());
+			assertTrue("Missing " + jaFile.getPath(), jaFile.isFile());
 
-		for (Map.Entry<String, Element> entry : ja.entrySet()) {
-			String name = entry.getKey();
-			Element jaEl = entry.getValue();
-			if ("false".equals(jaEl.getAttribute("formatted"))) continue;
-			Element enEl = en.get(name);
-			if (enEl == null) continue;
-			String enSig = formatSignature(enEl.getTextContent());
-			String jaSig = formatSignature(jaEl.getTextContent());
-			assertEquals("Format specifier mismatch for string '" + name + "'", enSig, jaSig);
+			Map<String, Element> en = loadStrings(enFile);
+			Map<String, Element> ja = loadStrings(jaFile);
+			if ("strings.xml".equals(fileName)) {
+				assertTrue(ja.size() > 100);
+			} else {
+				assertTrue("Empty JA resource: " + fileName, !ja.isEmpty());
+				assertEquals("Key set mismatch in " + fileName, en.keySet(), ja.keySet());
+			}
+
+			for (Map.Entry<String, Element> entry : ja.entrySet()) {
+				String name = entry.getKey();
+				Element jaEl = entry.getValue();
+				if ("false".equals(jaEl.getAttribute("formatted"))) continue;
+				Element enEl = en.get(name);
+				if (enEl == null) continue;
+				String enSig = formatSignature(enEl.getTextContent());
+				String jaSig = formatSignature(jaEl.getTextContent());
+				assertEquals("Format specifier mismatch for string '" + name + "' in " + fileName, enSig, jaSig);
+			}
 		}
 	}
 }

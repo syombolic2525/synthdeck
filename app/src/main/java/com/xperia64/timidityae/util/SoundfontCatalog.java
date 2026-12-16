@@ -9,6 +9,8 @@
 package com.xperia64.timidityae.util;
 
 import android.content.Context;
+import android.database.Cursor;
+import android.provider.DocumentsContract;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
@@ -546,6 +548,7 @@ public final class SoundfontCatalog {
 		File stagedCfgFile = new File(stagedCfgPath);
 		if (!stagedCfgFile.isFile()) return false;
 		CfgSummary staged = parseCfgFile(stagedCfgFile, new HashSet<>(), 0);
+		if (staged == null) return false;
 		List<File> searchDirs = buildSearchDirs(stagedCfgFile.getParentFile(), staged.dirs);
 
 		if (cand.cfgEntryKind == 3 && cand.isDrum) {
@@ -592,7 +595,7 @@ public final class SoundfontCatalog {
 					? new File(cand.cfgTargetFile.replace('\\', '/')).getName() : "";
 			for (String ref : staged.soundfontRefs) {
 				File f = resolveInDirs(ref, searchDirs);
-				if (f != null && (wantBase.isEmpty() || f.getName().equalsIgnoreCase(wantBase))) {
+				if (f != null && (wantBase.isEmpty() || matchesStagedBaseName(f.getName(), wantBase))) {
 					resolved = f;
 					break;
 				}
@@ -617,17 +620,17 @@ public final class SoundfontCatalog {
 	}
 
 	private static List<SoundfontInfo.PresetEntry> getSf2Presets(Context context, SourceItem src) {
-		long stamp = stampOf(src);
+		long stamp = stampOf(context, src);
 		synchronized (SoundfontCatalog.class) {
 			CacheEntry<List<SoundfontInfo.PresetEntry>> cached = sf2Cache.get(src.ref);
-			if (cached != null && cached.stamp == stamp) return cached.value;
+			if (stamp != Long.MIN_VALUE && cached != null && cached.stamp == stamp) return cached.value;
 		}
-		List<SoundfontInfo.PresetEntry> parsed = Collections.emptyList();
+		List<SoundfontInfo.PresetEntry> parsed = Collections.emptyList(); boolean readOk = false;
 		if (src.ref.startsWith("content://")) {
 			try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(Uri.parse(src.ref), "r")) {
 				if (pfd != null) {
 					try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor())) {
-						parsed = SoundfontInfo.listSf2Presets(fis);
+						parsed = SoundfontInfo.listSf2Presets(fis); readOk = true;
 					}
 				}
 			} catch (Exception e) {
@@ -637,7 +640,7 @@ public final class SoundfontCatalog {
 			File f = new File(src.ref);
 			if (f.isFile()) {
 				try (FileInputStream fis = new FileInputStream(f)) {
-					parsed = SoundfontInfo.listSf2Presets(fis);
+					parsed = SoundfontInfo.listSf2Presets(fis); readOk = true;
 				} catch (Exception e) {
 					Log.w(TAG, "SF2 header scan failed for " + src.displayName, e);
 				}
@@ -645,16 +648,16 @@ public final class SoundfontCatalog {
 		}
 		synchronized (SoundfontCatalog.class) {
 			if (sf2Cache.size() > 256) sf2Cache.clear();
-			sf2Cache.put(src.ref, new CacheEntry<>(stamp, parsed));
+			if (readOk && stamp != Long.MIN_VALUE) sf2Cache.put(src.ref, new CacheEntry<>(stamp, parsed));
 		}
 		return parsed;
 	}
 
 	private static CfgSummary getCfgSummary(Context context, SourceItem src, Map<String, SourceItem> byLowerName) {
-		long stamp = stampOf(src);
+		long stamp = stampOf(context, src);
 		synchronized (SoundfontCatalog.class) {
 			CacheEntry<CfgSummary> cached = cfgCache.get(src.ref);
-			if (cached != null && cached.stamp == stamp) return cached.value;
+			if (stamp != Long.MIN_VALUE && cached != null && cached.stamp == stamp) return cached.value;
 		}
 		CfgSummary parsed = null;
 		if (src.ref.startsWith("content://")) {
@@ -668,7 +671,7 @@ public final class SoundfontCatalog {
 		if (parsed == null) return new CfgSummary();
 		synchronized (SoundfontCatalog.class) {
 			if (cfgCache.size() > 256) cfgCache.clear();
-			cfgCache.put(src.ref, new CacheEntry<>(stamp, parsed));
+			if (stamp != Long.MIN_VALUE) cfgCache.put(src.ref, new CacheEntry<>(stamp, parsed));
 		}
 		return parsed;
 	}
@@ -679,6 +682,7 @@ public final class SoundfontCatalog {
 		try {
 			String text = null;
 			try (InputStream in = context.getContentResolver().openInputStream(Uri.parse(uriStr))) {
+				if (in == null) return null;
 				if (in != null) {
 					byte[] raw = readBounded(in, MAX_CFG_BYTES);
 					text = TextDecoder.stripBom(TextDecoder.decodeAuto(raw, 0, raw.length));
@@ -975,12 +979,31 @@ public final class SoundfontCatalog {
 		return null;
 	}
 
-	private static long stampOf(SourceItem src) {
+	private static long stampOf(Context context, SourceItem src) {
 		if (!src.ref.startsWith("content://")) {
 			File f = new File(src.ref);
 			return f.lastModified() ^ (f.length() * 31L);
 		}
-		return src.sizeHint;
+		if (context == null) return Long.MIN_VALUE;
+		try (Cursor cursor = context.getContentResolver().query(
+				Uri.parse(src.ref),
+				new String[]{
+						DocumentsContract.Document.COLUMN_SIZE,
+						DocumentsContract.Document.COLUMN_LAST_MODIFIED
+				}, null, null, null)) {
+			if (cursor != null && cursor.moveToFirst()) {
+				boolean hasSize = !cursor.isNull(0);
+				boolean hasMod = !cursor.isNull(1);
+				if (hasSize || hasMod) {
+					long size = hasSize ? cursor.getLong(0) : -1L;
+					long mod = hasMod ? cursor.getLong(1) : -1L;
+					long combined = mod ^ (size * 31L);
+					return combined == Long.MIN_VALUE ? Long.MIN_VALUE + 1L : combined;
+				}
+			}
+		} catch (Exception ignored) {
+		}
+		return Long.MIN_VALUE;
 	}
 
 	private static String stripComment(String line) {
@@ -1005,6 +1028,23 @@ public final class SoundfontCatalog {
 		} catch (NumberFormatException e) {
 			return null;
 		}
+	}
+
+	private static boolean matchesStagedBaseName(String stagedName, String wantBase) {
+		if (stagedName == null || wantBase == null) return false;
+		if (stagedName.equalsIgnoreCase(wantBase)) return true;
+		if (stagedName.length() > 13 && stagedName.charAt(12) == '_') {
+			boolean hex = true;
+			for (int i = 0; i < 12; i++) {
+				char c = stagedName.charAt(i);
+				if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+					hex = false;
+					break;
+				}
+			}
+			if (hex && stagedName.substring(13).equalsIgnoreCase(wantBase)) return true;
+		}
+		return false;
 	}
 
 	private static String stripExt(String name) {

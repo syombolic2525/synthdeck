@@ -745,7 +745,7 @@ public class FileBrowserFragment extends ListFragment {
 
     private void showFiles() {
         Listing source=currentListing;
-        if(source==null || getView()==null) return;
+        if(source==null || getView()==null || mActivity==null || !isAdded()) return;
         ArrayList<Integer> order=new ArrayList<>();
         for(int i=0;i<source.names.size();i++) order.add(i);
         if(sortMode==R.string.lib_asc || sortMode==R.string.lib_desc) order.sort((x,y)->{

@@ -191,7 +191,7 @@ public final class QuickSoundfontPickerDialog {
         root.addView(listContainer);
 
         final int[] activeFilter = {FILTER_ALL};
-        final boolean[] dismissed = {false};
+        final java.util.concurrent.atomic.AtomicBoolean dismissed = new java.util.concurrent.atomic.AtomicBoolean(false);
         final boolean[] loaded = {false};
         final List<PickerRow> allItems = new ArrayList<>();
         final List<PickerRow> visibleItems = new ArrayList<>();
@@ -261,7 +261,7 @@ public final class QuickSoundfontPickerDialog {
             builder.setNeutralButton(R.string.sf_quick_manage, (d, which) -> onManageSoundfonts.run());
         }
         final AlertDialog dialog = builder.create();
-        dialog.setOnDismissListener(d -> dismissed[0] = true);
+        dialog.setOnDismissListener(d -> dismissed.set(true));
 
         listView.setOnItemClickListener((parent, view, position, id) -> {
             if (position < 0 || position >= visibleItems.size()) return;
@@ -279,10 +279,10 @@ public final class QuickSoundfontPickerDialog {
             // No-op if already the sole active SoundFont in managed mode
             if (!SettingsStorage.manualConfig && singleActiveKeyRef[0] != null
                     && singleActiveKeyRef[0].equals(chosenRow.normKey)) {
-                dialog.dismiss();
+                if (!dismissed.compareAndSet(false, true)) return; dialog.dismiss();
                 return;
             }
-            dialog.dismiss();
+            if (!dismissed.compareAndSet(false, true)) return; dialog.dismiss();
             applyQuickSelectionAsync(context, main, chosen);
         });
 
@@ -329,7 +329,7 @@ public final class QuickSoundfontPickerDialog {
                 rows.add(new PickerRow(item, normalizeKey(item.ref), problem));
             }
             main.post(() -> {
-                if (dismissed[0]) return;
+                if (dismissed.get()) return;
                 currentTv.setText(appCtx.getString(R.string.sf_quick_current, engineName,
                         activeSummary.isEmpty() ? "-" : activeSummary));
                 singleActiveKeyRef[0] = singleKey;
@@ -347,7 +347,7 @@ public final class QuickSoundfontPickerDialog {
             final List<Long> pendingSizes = new ArrayList<>();
             long lastFlush = android.os.SystemClock.uptimeMillis();
             for (PickerRow row : rows) {
-                if (dismissed[0]) break;
+                if (dismissed.get()) break;
                 String ref = row.item.ref;
                 boolean builtIn = isBuiltInRef(appCtx, ref);
                 String readable = null;
@@ -379,7 +379,7 @@ public final class QuickSoundfontPickerDialog {
                         pendingProblems.clear();
                         pendingSizes.clear();
                         main.post(() -> {
-                            if (dismissed[0]) return;
+                            if (dismissed.get()) return;
                             for (int bi = 0; bi < batchRows.size(); bi++) {
                                 PickerRow br = batchRows.get(bi);
                                 int bp = batchProblems.get(bi);
@@ -392,12 +392,12 @@ public final class QuickSoundfontPickerDialog {
                     }
                 }
             }
-            if (!pendingRows.isEmpty() && !dismissed[0]) {
+            if (!pendingRows.isEmpty() && !dismissed.get()) {
                 final List<PickerRow> batchRows = new ArrayList<>(pendingRows);
                 final List<Integer> batchProblems = new ArrayList<>(pendingProblems);
                 final List<Long> batchSizes = new ArrayList<>(pendingSizes);
                 main.post(() -> {
-                    if (dismissed[0]) return;
+                    if (dismissed.get()) return;
                     for (int bi = 0; bi < batchRows.size(); bi++) {
                         PickerRow br = batchRows.get(bi);
                         int bp = batchProblems.get(bi);

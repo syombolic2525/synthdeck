@@ -112,7 +112,6 @@
 			android:summary="@string/sett_ddir_sum"
 			android:title="@string/sett_ddir"/>
 		<EditTextPreference
-			android:defaultValue="@string/sett_def_dir"
 			android:key="dataDir"
 			android:inputType="text"
 			android:maxLines="1"

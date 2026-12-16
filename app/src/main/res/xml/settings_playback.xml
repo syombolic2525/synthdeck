@@ -43,12 +43,11 @@
 	</PreferenceCategory>
 
 	<PreferenceCategory android:title="@string/settings_library">
-		<PreferenceScreen
+		<Preference
 			android:key="defFold"
 			android:summary="@string/sett_brows4fb_sum"
 			android:title="@string/sett_brows4fb"/>
 		<EditTextPreference
-			android:defaultValue="/sdcard/"
 			android:key="defaultPath"
 			android:summary="@string/sett_fbpath"
 			android:title="@string/sett_fbpath"

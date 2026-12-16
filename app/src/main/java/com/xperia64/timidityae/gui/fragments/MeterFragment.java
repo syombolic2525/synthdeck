@@ -209,6 +209,8 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
     @Override
     public void onDestroyView() {
         presetLoadSeq++;
+        loadedPresetSongPath = null;
+        cachedSavedPreset = null;
         checkingPresetReset = false;
         if (swapDialog != null && swapDialog.isShowing()) {
             try { swapDialog.dismiss(); } catch (Exception ignored) {}

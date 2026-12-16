@@ -95,6 +95,10 @@ final class AudioClockSmoother {
 
         // Long UI pause / resume gap (> 250 ms): resync cleanly without giant leap or stall.
         if (dtNs > MAX_GAP_NS) {
+            if (rawAudibleFrame <= 0L) {
+                filteredError = 0.0;
+                return smoothFrame;
+            }
             smoothFrame = Math.abs(rawAudibleFrame - smoothFrame) > hardSnapFrames
                     ? rawAudibleFrame
                     : Math.max(smoothFrame, rawAudibleFrame);

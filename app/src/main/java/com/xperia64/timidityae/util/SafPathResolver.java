@@ -95,6 +95,8 @@ public final class SafPathResolver {
         while (s.length() > 1 && s.endsWith("/")) {
             s = s.substring(0, s.length() - 1);
         }
+        s = normalizeDotSegments(s);
+        if (s == null) return null;
 
         String[] primaryPrefixes = {
                 "/storage/emulated/0",
@@ -154,7 +156,8 @@ public final class SafPathResolver {
                     || targetRelLower.equals(scopeRelLower)
                     || targetRelLower.startsWith(scopeRelLower + "/");
             if (!covered) continue;
-            if (best == null || scopeRel.length() > best.relativePath.length()) {
+            int bestLen = (best == null || best.relativePath == null) ? -1 : best.relativePath.length();
+            if (best == null || scopeRel.length() > bestLen) {
                 best = scope;
             }
         }
@@ -213,6 +216,26 @@ public final class SafPathResolver {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static String normalizeDotSegments(String absPath) {
+        String[] parts = absPath.split("/");
+        List<String> stack = new ArrayList<>(parts.length);
+        for (String part : parts) {
+            if (part.isEmpty() || ".".equals(part)) continue;
+            if ("..".equals(part)) {
+                if (stack.isEmpty()) return null;
+                stack.remove(stack.size() - 1);
+            } else {
+                stack.add(part);
+            }
+        }
+        if (stack.isEmpty()) return "/";
+        StringBuilder sb = new StringBuilder();
+        for (String seg : stack) {
+            sb.append('/').append(seg);
+        }
+        return sb.toString();
     }
 
     private static String trimSlashes(String s) {

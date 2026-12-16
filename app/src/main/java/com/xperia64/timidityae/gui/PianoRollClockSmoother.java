@@ -65,7 +65,9 @@ public final class PianoRollClockSmoother {
 			// The renderer may miss several vsyncs during startup or a tab change.
 			// Resume on the measured audio position on the first returning frame.
 			if (dtMs > MAX_DT_MS) {
-				smoothMs = Math.max(smoothMs, targetEarMs);
+				smoothMs = Math.abs(targetEarMs - smoothMs) > HARD_SNAP_THRESHOLD_MS
+						? targetEarMs
+						: Math.max(smoothMs, targetEarMs);
 				return smoothMs;
 			}
 		}

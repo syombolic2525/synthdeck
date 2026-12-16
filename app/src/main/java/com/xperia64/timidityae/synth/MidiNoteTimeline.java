@@ -171,6 +171,29 @@ public final class MidiNoteTimeline {
 		Curve build(boolean isSmpte, double smpteTicksPerSec,
 				long[] tempoTicks, double[] tempoMs, int[] tempoUs, int ppq, float eps) {
 			if (size == 0) return null;
+			boolean sorted = true;
+			for (int i = 1; i < size; i++) {
+				if (ticks[i] < ticks[i - 1]) {
+					sorted = false;
+					break;
+				}
+			}
+			if (!sorted) {
+				Integer[] order = new Integer[size];
+				for (int i = 0; i < size; i++) order[i] = i;
+				Arrays.sort(order, (a, b) -> {
+					int c = Long.compare(ticks[a], ticks[b]);
+					return c != 0 ? c : Integer.compare(a, b);
+				});
+				long[] sTicks = new long[size];
+				float[] sVals = new float[size];
+				for (int i = 0; i < size; i++) {
+					sTicks[i] = ticks[order[i]];
+					sVals[i] = vals[order[i]];
+				}
+				ticks = sTicks;
+				vals = sVals;
+			}
 			int[] msBuf = new int[size];
 			float[] valBuf = new float[size];
 			int out = 0;
@@ -557,6 +580,7 @@ public final class MidiNoteTimeline {
 				if (status >= 0x80) {
 					p++;
 					if (status < 0xF0) runningStatus = status;
+					else runningStatus = 0;
 				} else {
 					status = runningStatus;
 					if (status < 0x80) break;
@@ -633,7 +657,21 @@ public final class MidiNoteTimeline {
 			events.add(new ChannelEvent(tick, 0, 0, 0, 0));
 		}
 		if (mergeTracks) {
-			Collections.sort(events, (a, b) -> Long.compare(a.tick, b.tick));
+			Collections.sort(events, (a, b) -> {
+				int c = Long.compare(a.tick, b.tick);
+				if (c != 0) return c;
+				int pa = (a.hi == 0x80 || (a.hi == 0x90 && a.v == 0)) ? 0
+						: (a.hi == 0xB0 && (a.n == 120 || a.n == 121 || a.n == 123)) ? 1
+						: (a.hi == 0xB0 && a.n == 64) ? 2
+						: (a.hi == 0xB0 || a.hi == 0xE0) ? 3
+						: (a.hi == 0x90 && a.v > 0) ? 4 : 5;
+				int pb = (b.hi == 0x80 || (b.hi == 0x90 && b.v == 0)) ? 0
+						: (b.hi == 0xB0 && (b.n == 120 || b.n == 121 || b.n == 123)) ? 1
+						: (b.hi == 0xB0 && b.n == 64) ? 2
+						: (b.hi == 0xB0 || b.hi == 0xE0) ? 3
+						: (b.hi == 0x90 && b.v > 0) ? 4 : 5;
+				return Integer.compare(pa, pb);
+			});
 			events.add(new ChannelEvent(maxTick, 0, 0, 0, 0));
 		}
 		int chCount = CHANNEL_COUNT;
@@ -833,6 +871,16 @@ public final class MidiNoteTimeline {
 				java.util.Arrays.fill(sustain, false);
 				java.util.Arrays.fill(sustained, null);
 				java.util.Arrays.fill(lastNoteOnCh, null);
+				Arrays.fill(rpnMsb, 127);
+				Arrays.fill(rpnLsb, 127);
+				Arrays.fill(bendRangeSemi, 2);
+				Arrays.fill(bendRangeCents, 0);
+				Arrays.fill(bendRaw, 8192);
+				Arrays.fill(modVal, 0);
+				Arrays.fill(volVal, 100);
+				Arrays.fill(exprVal, 127);
+				Arrays.fill(portamentoOn, false);
+				Arrays.fill(portamentoTime, 0);
 				if (sustainDownCount > 0) {
 					sustainDownCount = 0;
 					pedalBuilder.add(tick, 0f, 0.1f);

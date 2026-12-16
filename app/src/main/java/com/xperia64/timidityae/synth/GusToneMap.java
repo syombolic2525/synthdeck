@@ -79,6 +79,8 @@ public final class GusToneMap {
 	private static final class ParseState {
 		final List<File> searchDirs = new ArrayList<>();
 		int progbase = 0;
+		int bank = 0;
+		boolean drumSection = false;
 	}
 
 	/** Melodic mappings (tone bank, program -> SF2 preset + attributes). */
@@ -236,8 +238,6 @@ public final class GusToneMap {
 		if (text == null) return;
 		File base = cfg.getParentFile();
 		File canonicalBase = canonicalParent(cfg);
-		int bank = 0;
-		boolean drumSection = false;
 		for (String raw : text.split("\r?\n")) {
 			String extBody = stripExtensionPrefix(raw);
 			if (extBody != null) {
@@ -246,12 +246,12 @@ public final class GusToneMap {
 					if ("copydrumset".equals(extTok[0])) {
 						int src = Integer.parseInt(extTok[1]) - state.progbase;
 						if (src >= 0 && src <= 127) {
-							copySectionEntries(drums, src, drumSection ? drums : melodic, bank);
+							copySectionEntries(drums, src, state.drumSection ? drums : melodic, state.bank);
 						}
 					} else if ("copybank".equals(extTok[0])) {
 						int src = Integer.parseInt(extTok[1]);
 						if (src >= 0 && src <= 127) {
-							copySectionEntries(melodic, src, drumSection ? drums : melodic, bank);
+							copySectionEntries(melodic, src, state.drumSection ? drums : melodic, state.bank);
 						}
 					}
 				}
@@ -285,8 +285,8 @@ public final class GusToneMap {
 					if (isDrum) parsedBank -= state.progbase;
 					if (parsedBank >= 0 && parsedBank <= 127) {
 						if (argIdx + 1 == tok.length) {
-							bank = parsedBank;
-							drumSection = isDrum;
+							state.bank = parsedBank;
+							state.drumSection = isDrum;
 						} else {
 							addFontMapping(tok, argIdx + 1, parsedBank, isDrum,
 									state.progbase, state.searchDirs, base, canonicalBase);
@@ -302,7 +302,7 @@ public final class GusToneMap {
 				}
 				continue;
 			}
-			addFontMapping(tok, 0, bank, drumSection,
+			addFontMapping(tok, 0, state.bank, state.drumSection,
 					state.progbase, state.searchDirs, base, canonicalBase);
 		}
 	}

@@ -326,7 +326,7 @@ public class SoxEffectsDialog {
 				if(fromUser && !pitchFromSetter)
 				{
 					pitchFromSetter = true;
-					pitchVal.setText(context.getString(R.string.number_format, pitchVals[Math.max(0, Math.min(pitchVals.length - 1, progress))]));
+					pitchVal.setText(String.format(Locale.US, "%d", pitchVals[Math.max(0, Math.min(pitchVals.length - 1, progress))]));
 					refreshCommandTxt();
 				}else{
 					pitchFromSetter = false;
@@ -344,7 +344,7 @@ public class SoxEffectsDialog {
 
 		pitchVal.setOnEditorActionListener(focusClearer);
 
-		pitchVal.setText(context.getString(R.string.number_format, SettingsStorage.soxPitchVal));
+		pitchVal.setText(String.format(Locale.US, "%d", SettingsStorage.soxPitchVal));
 
 		pitchVal.addTextChangedListener(new TextWatcher() {
 			@Override
@@ -442,9 +442,12 @@ public class SoxEffectsDialog {
 			}
 		};
 
+		final boolean[] committed = {false};
+
 		b.setPositiveButton(c.getResources().getString(R.string.done), new DialogInterface.OnClickListener() {
 			@Override
 			public void onClick(DialogInterface dialog, int which) {
+				committed[0] = true;
 				persist(context);
 				if (onDismissed != null) onDismissed.run();
 			}
@@ -461,6 +464,7 @@ public class SoxEffectsDialog {
 		b.setNeutralButton(c.getResources().getString(R.string.sox_save), new DialogInterface.OnClickListener() {
 			@Override
 			public void onClick(DialogInterface dialog, int which) {
+				committed[0] = true;
 				persist(context);
 				Toast.makeText(context, R.string.sox_saved, Toast.LENGTH_SHORT).show();
 				if (onDismissed != null) onDismissed.run();
@@ -479,6 +483,9 @@ public class SoxEffectsDialog {
 		b.setTitle(c.getResources().getString(R.string.sett_sox));
 		b.setView(mLayout);
 		AlertDialog ddd = b.create();
+		ddd.setOnDismissListener(dialogInterface -> {
+			if (!committed[0]) restoreSnapshot.run();
+		});
 		ddd.show();
 	}
 
@@ -515,12 +522,12 @@ public class SoxEffectsDialog {
 		if(pitchChk.isChecked())
 		{
 			try{
-				int i = Integer.parseInt(pitchVal.getText().toString());
+				int i = Integer.parseInt(pitchVal.getText().toString().trim());
 				SettingsStorage.soxPitchVal = i;
 				if(i != 0)
 				{
 					cmd.append("pitch ");
-					cmd.append(pitchVal.getText().toString());
+					cmd.append(i);
 					cmd.append(';');
 				}
 			}catch(NumberFormatException ignored){}

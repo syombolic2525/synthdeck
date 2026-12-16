@@ -64,6 +64,7 @@ static inline void sd_limit(PeakLimiter *state, float *left, float *right,
         }
         base += n;
     }
+    if (gain < 1e-6) gain = 1e-6;
     state->gain = gain;
     state->hold = hold;
 }

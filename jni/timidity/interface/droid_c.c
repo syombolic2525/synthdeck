@@ -399,7 +399,7 @@ static void ctl_lyric(int lyricid)
 				lyric_buf[1] = ' ';
 				snprintf(lyric_buf + 2, sizeof (lyric_buf) - 2, "%s", lyric + 2);
 				setCurrLyric(lyric_buf);
-				lyric_col = strlen(lyric + 2) + 2;
+				lyric_col = (int)strlen(lyric_buf);
 			}
 			else if(lyric[1] == '@')
 			{
@@ -412,6 +412,7 @@ static void ctl_lyric(int lyricid)
 				else
 					snprintf(lyric_buf + 2, sizeof (lyric_buf) - 2, "%s", lyric + 1);
 				setCurrLyric(lyric_buf);
+				lyric_col = 2;
 			}
 			else
 			{
@@ -677,7 +678,7 @@ void droid_fill_active_notes(int *out)
 			ch = voice[i].channel;
 			note = voice[i].note;
 			if (ch < 0 || ch >= MAX_CHANNELS || note < 0 || note >= 128) continue;
-			out[ch * 4 + (note >> 5)] |= 1 << (note & 31);
+			out[ch * 4 + (note >> 5)] |= (int)(1u << (note & 31));
 		}
 	}
 	pthread_mutex_unlock(&droid_voice_lock);

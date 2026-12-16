@@ -162,13 +162,22 @@ public class WavWriter {
 		}
 	}
 
+	private long maxDataBytes() {
+		long blockAlign = mono ? 2L : 4L;
+		return ((0xFFFFFFFFL - 36L) / blockAlign) * blockAlign;
+	}
+
 	private void closeExistingOutput() {
 		if (outFile != null) {
 			try {
 				outFile.flush();
-				if (this.fd == null) outFile.close();
-			} catch (IOException ignored) {}
-			outFile = null;
+			} catch (IOException ignored) {
+			} finally {
+				if (this.fd == null) {
+					try { outFile.close(); } catch (IOException ignored) {}
+				}
+				outFile = null;
+			}
 		}
 	}
 
@@ -185,8 +194,9 @@ public class WavWriter {
 			e.printStackTrace();
 		}
 		outFile = null;
-		if (filesize > 0xFFFFFFFFL - 36L || filesize == 0) failed = true;
-		long myDataSize = Math.min(filesize, 0xFFFFFFFFL - 36L);
+		long maxData = maxDataBytes();
+		if (filesize > maxData || filesize == 0) failed = true;
+		long myDataSize = Math.min(filesize, maxData);
 		// filesize already counts every byte written (all channels, 16 bit),
 		// so multiplying by channels/bytes-per-sample again produced a header
 		// that claimed 2x (stereo) or 4x (mono) the real amount of PCM data
@@ -195,12 +205,14 @@ public class WavWriter {
 		long myChunkSize = 36 + myChunk2Size;
 
 		if (fd != null) {
+			FileDescriptor curFd = fd;
+			this.fd = null;
 			// SAF output: no path to reopen, so patch the two size fields with
 			// positioned writes. If the provider rejects that (rare), the file
 			// keeps zero sizes but the PCM is intact; log so it is diagnosable.
 			try {
 				byte[] h = wavHeader(mono, 0, (int) myDataSize);
-				if (Os.pwrite(fd, h, 4, 4, 4) != 4 || Os.pwrite(fd, h, 40, 4, 40) != 4)
+				if (Os.pwrite(curFd, h, 4, 4, 4) != 4 || Os.pwrite(curFd, h, 40, 4, 40) != 4)
 					throw new IOException("Short WAV header write");
 			} catch (Exception e) {
 				failed = true;
@@ -228,6 +240,11 @@ public class WavWriter {
 		if (data == null || offset < 0 || length < 0 || offset > data.length - length)
 			throw new IOException("Invalid PCM buffer bounds");
 		if (length == 0 || failed) return;
+		long maxData = maxDataBytes();
+		if (filesize >= maxData || length > maxData - filesize) {
+			failed = true;
+			throw new IOException("WAV 4GB limit exceeded");
+		}
 		try {
 			outFile.write(data, offset, length);
 			filesize += length;

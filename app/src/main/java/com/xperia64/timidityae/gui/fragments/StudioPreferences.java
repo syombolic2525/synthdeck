@@ -206,6 +206,7 @@ public abstract class StudioPreferences extends PreferenceFragmentCompat {
     }
 
     private int position(Preference p) {
+        if (!isAdded() || getView() == null || getListView() == null) return -1;
         RecyclerView.Adapter<?> a = getListView().getAdapter();
         if (a instanceof PreferenceGroup.PreferencePositionCallback)
             return ((PreferenceGroup.PreferencePositionCallback) a).getPreferenceAdapterPosition(p);
@@ -213,11 +214,13 @@ public abstract class StudioPreferences extends PreferenceFragmentCompat {
     }
 
     private void jump(Preference p) {
+        if (!isAdded() || getView() == null || getListView() == null) return;
         int index = position(p);
         if (index < 0) return;
         RecyclerView rv = getListView();
         rv.stopScroll();
-        ((LinearLayoutManager) rv.getLayoutManager()).scrollToPositionWithOffset(index, 0);
+        RecyclerView.LayoutManager lm = rv.getLayoutManager();
+        if (lm instanceof LinearLayoutManager) ((LinearLayoutManager) lm).scrollToPositionWithOffset(index, 0);
     }
 
     void focusSetting(String key) {
@@ -242,7 +245,9 @@ public abstract class StudioPreferences extends PreferenceFragmentCompat {
     }
 
     private void markSection() {
+        if (!isAdded() || getView() == null) return;
         RecyclerView rv = getListView();
+        if (rv == null || !(rv.getLayoutManager() instanceof LinearLayoutManager)) return;
         LinearLayout bar = requireActivity().findViewById(R.id.sections);
         if (bar == null || bar.getChildCount() == 0) return;
         int first = ((LinearLayoutManager) rv.getLayoutManager()).findFirstVisibleItemPosition();

@@ -34,9 +34,14 @@ public final class ThemeController {
 
 	/** Reads the stored preference without loading the whole settings model. */
 	public static int read(Context context) {
+		if (context == null) return FOLLOW_SYSTEM;
 		SharedPreferences prefs = SettingsStorage.prefs(context);
+		if (prefs == null) return FOLLOW_SYSTEM;
 		try {
 			return Integer.parseInt(prefs.getString(Constants.sett_theme, "0"));
+		} catch (ClassCastException e) {
+			prefs.edit().remove(Constants.sett_theme).apply();
+			return FOLLOW_SYSTEM;
 		} catch (NumberFormatException e) {
 			return FOLLOW_SYSTEM;
 		}
@@ -83,16 +88,24 @@ public final class ThemeController {
 	 * merged into the activity theme before the first view is inflated.
 	 */
 	public static void applyActivityTheme(android.app.Activity activity) {
-		apply(activity);
+		int pref = read(activity);
+		apply(pref);
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
             activity.getTheme().applyStyle(
                     com.xperia64.timidityae.R.style.ThemeOverlay_TimidityAE_LightNavigationBar, true);
         }
 		// Pure black only makes sense on the dark side; a black surface under
 		// the light theme would leave dark text on a black background.
-		boolean night = (activity.getResources().getConfiguration().uiMode
-				& android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-				== android.content.res.Configuration.UI_MODE_NIGHT_YES;
+		boolean night;
+		if (pref == DARK) {
+			night = true;
+		} else if (pref == LIGHT) {
+			night = false;
+		} else {
+			night = (activity.getResources().getConfiguration().uiMode
+					& android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+					== android.content.res.Configuration.UI_MODE_NIGHT_YES;
+		}
 		if (night && isAmoled(activity)) {
 			activity.getTheme().applyStyle(com.xperia64.timidityae.R.style.ThemeOverlay_TimidityAE_Amoled, true);
 		}

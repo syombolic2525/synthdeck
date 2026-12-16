@@ -40,8 +40,8 @@ An unofficial fork based on [TiMidity AE](https://github.com/xperia64/timidity-a
   Select your SoundFont folder once; huge `.sf2` / `.sf3` files and Japanese/space-containing `.cfg` setups are read in place via `fd://` staging without requesting All Files Access (`MANAGE_EXTERNAL_STORAGE`).
 - **60fps Audio-Synced Studio Piano Roll**
   Horizontal scroll or vertical falling mode, `0.2x`–`2.0x` speed adjustment + two-finger pinch zoom, live polyphony readout, and automatic Bluetooth A2DP/LE/SCO vs local speaker latency compensation + manual millisecond trim.
-  Turn off **Key press depth & release fade** for simple key lighting. Each key lights in its channel color until released, even when the note bends.
-  「鍵盤の押し込みとリリース余韻」をオフにすると、押している鍵盤だけがチャンネルの色で光り、離すとすぐに元に戻ります。
+  Turn off **Key press depth & release fade** to keep keys flat. Each held key lights in its channel color, even when the note bends. **Glow around active keys** works independently.
+  「鍵盤の押し込みとリリース余韻」をオフにすると、鍵盤は沈まず、押している間だけチャンネルの色で光ります。「鍵盤のまわりに光を広げる」は個別に切り替えられます。
 - **Refined File & Playlist Library**
   Multi-select files across folders and search results, sort and batch-edit playlists with undo, and play a folder together with all of its nested subfolders.
 - **Live Per-Channel Mixer & Cross-SoundFont Hot-Swapper**

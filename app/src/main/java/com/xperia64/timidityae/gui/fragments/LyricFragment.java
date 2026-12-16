@@ -161,6 +161,9 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		}
 		String enc = TextDecoder.getLastEncoding();
 		if (!force && text.equals(lastText) && enc.equals(lastEnc)) return;
+		if (!haveLyrics || text.length() < lastText.length()) {
+			userScrolled = false;
+		}
 		lastText = text;
 		lastEnc = enc;
 

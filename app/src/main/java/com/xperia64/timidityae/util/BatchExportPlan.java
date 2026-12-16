@@ -33,11 +33,11 @@ public final class BatchExportPlan {
 		int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
 		if (slash >= 0) base = base.substring(slash + 1);
 		int dot = base.lastIndexOf('.');
-		if (dot > 0) base = base.substring(0, dot);
+		if (dot >= 0) base = base.substring(0, dot);
 		StringBuilder sb = new StringBuilder(base.length());
 		for (int i = 0; i < base.length(); i++) {
 			char ch = base.charAt(i);
-			if (ch < 0x20 || ch == ':' || ch == '*' || ch == '?' || ch == '"'
+			if (ch < 0x20 || ch == 0x7F || ch == ':' || ch == '*' || ch == '?' || ch == '"'
 					|| ch == '<' || ch == '>' || ch == '|' || ch == '\\' || ch == '/') {
 				ch = '_';
 			}
@@ -54,7 +54,8 @@ public final class BatchExportPlan {
 			if (next > 120 || bytes > 240) break;
 			end = next;
 		}
-		clean = clean.substring(0, end);
+		clean = clean.substring(0, end).trim();
+		if (clean.isEmpty() || clean.equals(".") || clean.equals("..")) clean = "track";
 		return clean + ".wav";
 	}
 

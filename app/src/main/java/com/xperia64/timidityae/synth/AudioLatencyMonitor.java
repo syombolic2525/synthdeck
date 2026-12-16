@@ -236,7 +236,7 @@ public final class AudioLatencyMonitor {
 							if ((k == RouteKind.BLUETOOTH_LE || k == RouteKind.HEARING_AID) && btMatch == null) {
 								btMatch = dev;
 							}
-							if (fallbackMatch == null) {
+							if (fallbackMatch == null && k == RouteKind.STANDARD) {
 								fallbackMatch = dev;
 							}
 						}

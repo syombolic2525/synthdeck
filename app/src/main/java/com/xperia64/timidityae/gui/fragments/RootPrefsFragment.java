@@ -16,7 +16,7 @@ import com.xperia64.timidityae.BuildConfig;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
 import com.xperia64.timidityae.gui.dialogs.ReleaseInfoDialogs;
-import com.xperia64.timidityae.util.ObjectSerializer;
+import com.xperia64.timidityae.util.SettingsStorage;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -55,17 +55,7 @@ public class RootPrefsFragment extends StudioPreferences {
 		}
 
 		if (s.tmpSounds == null) {
-			try {
-				s.tmpSounds = (ArrayList<String>) ObjectSerializer.deserialize(
-						s.prefs.getString("tplusSoundfonts", ObjectSerializer.serialize(new ArrayList<String>())));
-				if (s.tmpSounds != null) {
-					for (int i = s.tmpSounds.size() - 1; i >= 0; i--) {
-						if (s.tmpSounds.get(i) == null) s.tmpSounds.remove(i);
-					}
-				}
-			} catch (IOException e) {
-				e.printStackTrace();
-			}
+			s.tmpSounds = SettingsStorage.getSoundfontList(s);
 		}
 		if (s.tmpSounds == null) {
 			s.tmpSounds = new ArrayList<>();

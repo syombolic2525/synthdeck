@@ -30,7 +30,7 @@ public final class AppBroadcast {
 
 	/** Addresses an internal broadcast at this app only. */
 	public static Intent prepare(Context context, Intent intent) {
-		if (context != null) {
+		if (context != null && intent != null) {
 			intent.setPackage(context.getPackageName());
 		}
 		return intent;

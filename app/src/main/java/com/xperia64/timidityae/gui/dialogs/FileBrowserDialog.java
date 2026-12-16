@@ -62,6 +62,7 @@ public class FileBrowserDialog implements OnItemClickListener {
 
 	@SuppressLint("InflateParams")
 	public void create(int type, String extensions, FileBrowserDialogListener onSelectedCallback, Activity context, LayoutInflater layoutInflater, boolean closeImmediately, String path, String msg) {
+		if (context == null || context.isFinishing() || context.isDestroyed() || layoutInflater == null) return;
 		this.onSelectedCallback = onSelectedCallback;
 		this.msg = msg;
 		this.context = context;

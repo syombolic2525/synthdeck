@@ -128,6 +128,7 @@ public class PlayerFragment extends Fragment {
 	private int lastKnownDuration = 0;
 
 	public AlertDialog midiInfoDialog;
+	private AlertDialog cfgConfirmDialog;
 	private TextView tempo;
 	private TextView pitch;
 	private TextView voices;
@@ -477,6 +478,12 @@ public class PlayerFragment extends Fragment {
 	}
 
 	@Override
+	public void onDetach() {
+		mActivity = null;
+		super.onDetach();
+	}
+
+	@Override
 	public void onStart() {
 		super.onStart();
 		if ((Globals.shouldRestore || JNIHandler.isActive()
@@ -540,6 +547,10 @@ public class PlayerFragment extends Fragment {
 			try { midiInfoDialog.dismiss(); } catch (Exception ignored) {}
 		}
 		midiInfoDialog = null;
+		if (cfgConfirmDialog != null && cfgConfirmDialog.isShowing()) {
+			try { cfgConfirmDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		cfgConfirmDialog = null;
 		if (midiContainer != null) {
 			midiContainer.setOnStageSwipeListener(null);
 		}
@@ -1158,7 +1169,7 @@ public class PlayerFragment extends Fragment {
 			freeverbBtn.setVisibility(showFreeverb ? View.VISIBLE : View.GONE);
 			freeverbBtn.setOnClickListener(v -> {
 				if (midiInfoDialog != null && midiInfoDialog.isShowing()) midiInfoDialog.dismiss();
-				new FreeverbDialog().show(getChildFragmentManager(), "freeverb");
+				if (isAdded() && !isStateSaved()) new FreeverbDialog().show(getChildFragmentManager(), "freeverb");
 			});
 		}
 		Button export = (Button) midiDialogView.findViewById(R.id.exportButton);
@@ -1349,12 +1360,17 @@ public class PlayerFragment extends Fragment {
 				final String needToRename2 = needRename2;
 				final String probRoot = probablyTheRoot;
 				if (alreadyExists) {
+					if (cfgConfirmDialog != null && cfgConfirmDialog.isShowing()) {
+						try { cfgConfirmDialog.dismiss(); } catch (Exception ignored) {}
+					}
 					AlertDialog dialog = new AlertDialog.Builder(mActivity).create();
+					cfgConfirmDialog = dialog;
 					dialog.setTitle("Warning");
 					dialog.setMessage("Overwrite default config file?");
 					dialog.setCancelable(false);
 					dialog.setButton(DialogInterface.BUTTON_POSITIVE, getResources().getString(android.R.string.yes), new DialogInterface.OnClickListener() {
 						public void onClick(DialogInterface dialog, int buttonId) {
+							if (!isAdded() || mActivity == null) return;
 							if (!canWrite) {
 								DocumentFileUtils.tryToDeleteFile(getActivity(), probRoot + needToRename1);
 								DocumentFileUtils.tryToDeleteFile(getActivity(), finalval1);
@@ -1391,24 +1407,22 @@ public class PlayerFragment extends Fragment {
 			public void onClick(View arg0) {
 
 				if (mActivity != null && mActivity.currSongName != null && (new File(mActivity.currSongName + ".def.tcf").exists() || new File(mActivity.currSongName + ".def.tzf").exists())) {
-					boolean aWrite = true;
-					try {
-						if (SettingsStorage.compressCfg)
-							new FileOutputStream(mActivity.currSongName + ".def.tzf", true).close();
-						else
-							new FileOutputStream(mActivity.currSongName + ".def.tcf", true).close();
-					} catch (FileNotFoundException e) {
-						aWrite = false;
-					} catch (IOException e) {
-						e.printStackTrace();
+					File tcf = new File(mActivity.currSongName + ".def.tcf");
+					File tzf = new File(mActivity.currSongName + ".def.tzf");
+					File existing = tzf.exists() ? tzf : tcf;
+					File parent = existing.getParentFile();
+					final boolean canWrite = existing.canWrite() && (parent == null || parent.canWrite());
+					if (cfgConfirmDialog != null && cfgConfirmDialog.isShowing()) {
+						try { cfgConfirmDialog.dismiss(); } catch (Exception ignored) {}
 					}
-					final boolean canWrite = aWrite;
 					AlertDialog dialog = new AlertDialog.Builder(mActivity).create();
+					cfgConfirmDialog = dialog;
 					dialog.setTitle("Warning");
 					dialog.setMessage("Really delete default config file?");
 					dialog.setCancelable(false);
 					dialog.setButton(DialogInterface.BUTTON_POSITIVE, getResources().getString(android.R.string.yes), new DialogInterface.OnClickListener() {
 						public void onClick(DialogInterface dialog, int buttonId) {
+							if (!isAdded() || mActivity == null) return;
 
 							if (!canWrite) {
 								DocumentFileUtils.tryToDeleteFile(getActivity(), mActivity.currSongName + ".def.tzf");

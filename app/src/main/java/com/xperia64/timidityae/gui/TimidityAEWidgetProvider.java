@@ -88,7 +88,20 @@ public class TimidityAEWidgetProvider extends AppWidgetProvider {
 	@Override
 	public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
 		if (appWidgetIds == null) return;
-		Bitmap scaledArt = (art && Globals.currArt != null) ? scaleDownBitmap(Globals.currArt) : null;
+		Bitmap scaledArt = (!setdeath && Globals.currArt != null) ? scaleDownBitmap(Globals.currArt) : null;
+		if (art) {
+			for (int appWidgetId : appWidgetIds) {
+				RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_layout);
+				if (scaledArt != null) {
+					views.setImageViewBitmap(R.id.art_widget, scaledArt);
+				} else {
+					views.setImageViewResource(R.id.art_widget, R.drawable.timidity);
+				}
+				appWidgetManager.partiallyUpdateAppWidget(appWidgetId, views);
+			}
+			super.onUpdate(context, appWidgetManager, appWidgetIds);
+			return;
+		}
 
 		// Perform this loop procedure for each App Widget that belongs to this provider
 		for (int appWidgetId : appWidgetIds) {

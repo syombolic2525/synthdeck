@@ -278,7 +278,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					if (playFrag != null) playFrag.onTransportRewind();
 					break;
 				case Constants.ta_cmd_sox_dialog:
-					new SoxEffectsDialog().create(TimidityActivity.this, getLayoutInflater());
+					if (!isFinishing() && !isDestroyed()) new SoxEffectsDialog().create(TimidityActivity.this, getLayoutInflater());
 					break;
 			}
 		}
@@ -440,6 +440,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		super.onCreate(savedInstanceState);
 		batchExport = new androidx.lifecycle.ViewModelProvider(this).get(BatchExportDialog.class);
 		batchExport.attach(this);
+		boolean resetPlayerPage = false;
 		if (savedInstanceState == null) {
 			Log.i("Timidity", "Initializing");
 			requestPermissions();
@@ -460,7 +461,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				fileFrag = (FileBrowserFragment) tmp;
 			if (needService || JNIHandler.state == JNIHandler.PlaybackState.STATE_UNINIT) {
 				SettingsStorage.reloadSettings(this, getAssets());
-				initCallback2();
+				initCallback();
+				resetPlayerPage = true;
 				if (viewPager != null) {
 					if (!twoPane && viewPager.getCurrentItem() == 1) {
 						viewPager.setCurrentItem(0);
@@ -666,6 +668,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		} else if (savedInstanceState == null && !twoPane) {
 			showPage(0, false);
 		}
+		if (resetPlayerPage && viewPager != null && !twoPane && viewPager.getCurrentItem() == 1) {
+			viewPager.setCurrentItem(0);
+		}
 		syncBottomNavToPage(pageId(viewPager.getCurrentItem()));
 		syncToolbarVisibilityForPage(pageId(viewPager.getCurrentItem()));
 
@@ -864,7 +869,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		return position;
 	}
 
-	private void finishFileIntent(String dir, ArrayList<String> files, int position) {
+	private void finishFileIntent(String dir, ArrayList<String> files, int position) { if (isFinishing() || isDestroyed()) return;
 		if (position == -2) {
 			// The folder may exist on the user's device but this app cannot
 			// list it; staying silent makes a VIEW intent look like a dead
@@ -923,24 +928,24 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			});
 			return;
 		}
-		if (name == null || name.isEmpty()) name = "shared.mid";
+		if (name == null || name.isEmpty()) name = "shared.mid"; if (!Globals.hasSupportedExtension(name)) { String ext = ".mid"; if (mime != null) { String lm = mime.toLowerCase(java.util.Locale.ROOT); if (lm.contains("mpeg") || lm.contains("mp3")) ext = ".mp3"; else if (lm.contains("ogg")) ext = ".ogg"; else if (lm.contains("flac")) ext = ".flac"; else if (lm.contains("wav")) ext = ".wav"; else if (lm.contains("mp4") || lm.contains("m4a") || lm.contains("aac")) ext = ".m4a"; } name = name + ext; }
 		final String filename = name;
 		File cacheDirFile = Globals.getExternalCacheDir(this);
 		if (cacheDirFile == null) cacheDirFile = getCacheDir();
-		final String cacheDir = cacheDirFile.getAbsolutePath();
+		if (!cacheDirFile.exists()) cacheDirFile.mkdirs(); final String cacheDir = cacheDirFile.getAbsolutePath();
 		try {
-			InputStream input = getContentResolver().openInputStream(uri);
+			try (InputStream input = getContentResolver().openInputStream(uri)) {
 			if (input == null) {
 				throw new IOException("openInputStream returned null");
 			}
 			File dest = new File(cacheDir + '/' + filename);
 			if (dest.exists()) dest.delete();
-			OutputStream output = new FileOutputStream(dest);
+			try (OutputStream output = new FileOutputStream(dest)) {
 			byte[] buffer = new byte[4096];
 			int count;
 			while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-			output.close();
-			input.close();
+			}
+			}
 		} catch (IOException e) {
 			e.printStackTrace();
 			showShareError(filename);
@@ -970,16 +975,23 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public void handleIntentData(Intent in) {
-		if (in.getData() != null) {
+		if (in != null && in.getData() != null) {
 			String data;
-			if ((data = in.getData().getPath()) != null && in.getData().getScheme() != null) {
+			String scheme = in.getData().getScheme();
+			data = in.getData().getPath();
+			if (scheme != null && (data != null || "content".equals(scheme))) {
 				System.out.println("We have data! "+data);
 				serviceStarted = isMyServiceRunning(MusicService.class);
-				if (in.getData().getScheme().equals("file")) {
+				if ("file".equals(scheme) && data != null) {
 					scanFileIntent(data);
 					in.setData(null);
 				} else if (in.getData().getScheme().equals("http") || in.getData().getScheme().equals("https")) {
-					if (!data.endsWith("/")) {
+					String lastSeg = in.getData().getLastPathSegment();
+					if (data != null && !data.endsWith("/")) {
+						if (lastSeg == null || !Globals.hasSupportedExtension(lastSeg)) {
+							Toast.makeText(this, getResources().getString(R.string.intErr2) + " (" + scheme + " " + data + ")", Toast.LENGTH_SHORT).show();
+							return;
+						}
 						File extCache = Globals.getExternalCacheDir(this);
 						if (extCache != null && !extCache.exists()) {
 							extCache.mkdirs();
@@ -1013,6 +1025,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public void downloadFinished(String data, String theFilename) {
+		if (isFinishing() || isDestroyed() || theFilename == null || theFilename.isEmpty()) return;
 		ArrayList<String> files = new ArrayList<>();
 		File cacheDirFile = Globals.getExternalCacheDir(this);
 		if (cacheDirFile == null) cacheDirFile = getCacheDir();
@@ -1064,6 +1077,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	@Override
 	public void onDestroy() {
 		if (batchExport != null) batchExport.detach();
+		if (special != null) {
+			AlertDialog specialDialog = special.getAlertDialog();
+			if (specialDialog != null && specialDialog.isShowing()) {
+				try { specialDialog.dismiss(); } catch (Exception ignored) {}
+			}
+		}
 		if (quickSfDialog != null && quickSfDialog.isShowing()) {
 			try { quickSfDialog.dismiss(); } catch (Exception ignored) {}
 		}
@@ -1075,7 +1094,10 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	private boolean isMyServiceRunning(Class<?> serviceClass) {
 		ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-		for (RunningServiceInfo service : manager.getRunningServices(Integer.MAX_VALUE)) {
+		if (manager == null) return false;
+		List<RunningServiceInfo> services = manager.getRunningServices(Integer.MAX_VALUE);
+		if (services == null) return false;
+		for (RunningServiceInfo service : services) {
 			if (serviceClass.getName().equals(service.service.getClassName())) {
 				return true;
 			}
@@ -1538,7 +1560,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public void selectedSong(ArrayList<String> files, int songNumber, boolean begin, boolean fromPlaylist, boolean copyPlist) {
-		if (!Globals.hasSupportedExtension(files.get(songNumber))) {
+		if (files == null || songNumber < 0 || songNumber >= files.size() || !Globals.hasSupportedExtension(files.get(songNumber))) {
 			Toast.makeText(this, getString(R.string.err_not_loaded), Toast.LENGTH_LONG).show();
 			return;
 		}
@@ -1862,7 +1884,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if (restored instanceof FileBrowserFragment) {
 			fileFrag = (FileBrowserFragment) restored;
 		} else if (restored == null) {
-			if (fileFrag == null) {
+			if (fileFrag == null || fileFrag.isAdded()) {
 				fileFrag = FileBrowserFragment.create(fileFragDir == null ? SettingsStorage.homeFolder : fileFragDir);
 				fileFragDir = null;
 			}
@@ -1947,7 +1969,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						playFrag = PlayerFragment.create();
 						return playFrag;
 					case 1:
-						plistFrag = PlaylistFragment.create(SettingsStorage.dataFolder + "playlists/");
+						plistFrag = PlaylistFragment.create(SettingsStorage.normalizeDir(SettingsStorage.dataFolder) + "playlists/");
 						return plistFrag;
 					default:
 						return null;
@@ -1962,7 +1984,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					playFrag = PlayerFragment.create();
 					return playFrag;
 				case 2:
-					plistFrag = PlaylistFragment.create(SettingsStorage.dataFolder + "playlists/");
+					plistFrag = PlaylistFragment.create(SettingsStorage.normalizeDir(SettingsStorage.dataFolder) + "playlists/");
 					return plistFrag;
 				default:
 					return null;

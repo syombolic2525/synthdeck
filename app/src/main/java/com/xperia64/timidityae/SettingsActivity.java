@@ -56,7 +56,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	private static final ExecutorService CFG_EXECUTOR = Executors.newSingleThreadExecutor();
 
 	public ArrayList<String> tmpSounds;
-	private boolean tmpSoundsDirty = false;
+	public boolean tmpSoundsDirty = false;
 
 	public boolean needRestart = false;
 	public boolean needUpdateSf = false;
@@ -84,7 +84,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
 		ThemeController.applyActivityTheme(this);
-		prefs = SettingsStorage.prefs(this);
+		prefs = SettingsStorage.prefs(this); SettingsStorage.reloadSettings(this, getAssets());
 		mFragmentManager = getSupportFragmentManager();
 		if (savedInstanceState != null) {
 			needRestart = savedInstanceState.getBoolean("needRestart", false);
@@ -183,8 +183,8 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	}
 
 	@Override
-	protected void onPause() {
-		super.onPause();
+	protected void onStop() {
+		super.onStop();
 		if (!isChangingConfigurations() && !flushedOnExit) {
 			if (needUpdateSf || needRestart || needBackendSwitch) {
 				flushPendingChanges();
@@ -235,7 +235,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 			final ArrayList<String> fontsSnapshot = tmpSounds != null
 					? new ArrayList<>(tmpSounds)
 					: SettingsStorage.getSoundfontList(appCtx);
-			final String cfgPath = SettingsStorage.dataFolder + "/timidity/timidity.cfg";
+			final String cfgPath = SettingsStorage.normalizeDir(SettingsStorage.dataFolder) + "timidity/timidity.cfg";
 			CFG_EXECUTOR.execute(new Runnable() {
 				@Override
 				public void run() {
@@ -304,8 +304,11 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 				} catch (SecurityException ignored) {
 				}
 				DocumentFileUtils.docFileDevice = treeUri;
+				if (prefs != null) {
+					prefs.edit().putString("doc_file_device_uri", treeUri.toString()).apply();
+				}
 			} else {
-				DocumentFileUtils.docFileDevice = null;
+				// Keep existing grant when picker is cancelled.
 			}
 		}
 	}
@@ -347,7 +350,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 			}
 			final Context appCtx = getApplicationContext();
 			final ArrayList<String> snapshot = new ArrayList<>(tmpSounds);
-			final String cfgPath = SettingsStorage.dataFolder + "/timidity/timidity.cfg";
+			final String cfgPath = SettingsStorage.normalizeDir(SettingsStorage.dataFolder) + "timidity/timidity.cfg";
 			CFG_EXECUTOR.execute(new Runnable() {
 				@Override
 				public void run() {

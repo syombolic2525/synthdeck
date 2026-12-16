@@ -37,36 +37,44 @@ public class DocumentFileUtils {
 		filename = fixRepeatedSeparator(filename);
 		if (new File(filename).exists()) {
 			if (docFileDevice != null) {
-				DocumentFile df = DocumentFile.fromTreeUri(c, docFileDevice); if (df == null) return false;
-				String split[] = filename.split("/");
-				int i;
-				for (i = 0; i < split.length; i++) {
-					// Did we find the document file?
-					if (split[i].equals(df.getName())) {
-						i++;
-						break;
+				try {
+					DocumentFile df = DocumentFile.fromTreeUri(c, docFileDevice); if (df == null) return false;
+					String[] split = filename.split("/");
+					if (split.length == 0) return false;
+					int i;
+					boolean matched = false;
+					for (i = 0; i < split.length; i++) {
+						// Did we find the document file?
+						if (split[i].equals(df.getName())) {
+							i++;
+							matched = true;
+							break;
+						}
 					}
-				}
-				while (i < split.length) {
-					df = df.findFile(split[i++]);
-					// upper.append("../");
-					if (df == null) {
+					if (!matched) return false;
+					while (i < split.length) {
+						df = df.findFile(split[i++]);
+						// upper.append("../");
+						if (df == null) {
+							Log.e("TimidityAE Globals", "Delete file error (file not found)");
+							return false;
+						}
+					}
+					// Why on earth is DocumentFile's delete method recursive by default?
+					// Seriously. I wiped my sd card twice because of this.
+					if (df != null && df.isFile() && !df.isDirectory()) {
+						return df.delete();
+					} else {
 						Log.e("TimidityAE Globals", "Delete file error (file not found)");
 						return false;
 					}
-				}
-				// Why on earth is DocumentFile's delete method recursive by default?
-				// Seriously. I wiped my sd card twice because of this.
-				if (df != null && df.isFile() && !df.isDirectory()) {
-					df.delete();
-				} else {
-					Log.e("TimidityAE Globals", "Delete file error (file not found)");
+				} catch (SecurityException | IllegalArgumentException e) {
+					Log.w("TimidityAE Globals", "Delete file error (SAF permission/URI)", e);
 					return false;
 				}
 			} else {
-				new File(filename).delete();
+				return new File(filename).delete();
 			}
-			return true;
 		}
 		return false;
 	}
@@ -75,30 +83,39 @@ public class DocumentFileUtils {
 		filename = fixRepeatedSeparator(filename);
 		if (!(new File(filename).exists())) {
 			if (docFileDevice != null) {
-				DocumentFile df = DocumentFile.fromTreeUri(context, docFileDevice); if (df == null) return false;
-				String split[] = filename.split("/");
-				int i;
-				for (i = 0; i < split.length; i++) {
-					if (split[i].equals(df.getName())) {
-						i++;
-						break;
+				try {
+					DocumentFile df = DocumentFile.fromTreeUri(context, docFileDevice); if (df == null) return false;
+					String[] split = filename.split("/");
+					if (split.length == 0) return false;
+					int i;
+					boolean matched = false;
+					for (i = 0; i < split.length; i++) {
+						if (split[i].equals(df.getName())) {
+							i++;
+							matched = true;
+							break;
+						}
 					}
-				}
-				while (i < split.length - 1) {
-					df = df.findFile(split[i++]);
-					if (df == null) {
-						Log.e("TimidityAE Globals", "Create file error.");
+					if (!matched || i >= split.length) return false;
+					while (i < split.length - 1) {
+						df = df.findFile(split[i++]);
+						if (df == null) {
+							Log.e("TimidityAE Globals", "Create file error.");
+							return false;
+						}
+					}
+					if (df != null && !split[split.length - 1].isEmpty()) {
+						return df.createFile(mimetype, split[split.length - 1]) != null;
+					} else {
 						return false;
 					}
-				}
-				if (df != null) {
-					df.createFile(mimetype, split[split.length - 1]);
-				} else {
+				} catch (SecurityException | IllegalArgumentException e) {
+					Log.w("TimidityAE Globals", "Create file error (SAF permission/URI)", e);
 					return false;
 				}
 			} else {
 				try {
-					new File(filename).createNewFile();
+					return new File(filename).createNewFile();
 				} catch (IOException e) {
 					e.printStackTrace();
 					return false;
@@ -114,46 +131,79 @@ public class DocumentFileUtils {
 			return false;
 		from = fixRepeatedSeparator(from);
 		subTo = fixRepeatedSeparator(subTo);
-		DocumentFile in = DocumentFile.fromTreeUri(context, docFileDevice); if (in == null) return false;
-		String insplit[] = from.split(File.separator);
-		int i;
-		for (i = 0; i < insplit.length; i++) {
-			if (insplit[i].equals(in.getName())) {
-				i++;
-				break;
+		DocumentFile in;
+		DocumentFile out;
+		try {
+			in = DocumentFile.fromTreeUri(context, docFileDevice); if (in == null) return false;
+			String[] insplit = from.split(File.separator);
+			if (insplit.length == 0) return false;
+			int i;
+			boolean matched = false;
+			for (i = 0; i < insplit.length; i++) {
+				if (insplit[i].equals(in.getName())) {
+					i++;
+					matched = true;
+					break;
+				}
 			}
-		}
-		while (i < insplit.length) {
-			in = in.findFile(insplit[i++]);
+			if (!matched) return false;
+			while (i < insplit.length) {
+				in = in.findFile(insplit[i++]);
 
-			if (in == null) {
-				Log.e("TimidityAE Globals", "Rename file error.");
-				return false;
+				if (in == null) {
+					Log.e("TimidityAE Globals", "Rename file error.");
+					return false;
+				}
 			}
-		}
-		String outsplit[] = subTo.split(File.separator);
-		DocumentFile out = DocumentFile.fromTreeUri(context, docFileDevice); if (out == null) return false;
-		for (i = 0; i < outsplit.length - 1; i++) {
-			if (out.findFile(outsplit[i]) != null) {
-				out = out.findFile(outsplit[i]);
-			} else {
-				out = out.createDirectory(outsplit[i]); if (out == null) return false;
+			if (!in.isFile() || in.isDirectory()) return false;
+			String[] rawOutSplit = subTo.split(File.separator);
+			java.util.ArrayList<String> outParts = new java.util.ArrayList<>();
+			for (String seg : rawOutSplit) {
+				if (seg != null && !seg.isEmpty() && !seg.equals(".") && !seg.equals("..")) {
+					outParts.add(seg);
+				}
 			}
-		}
-		out = out.createFile("application/octet-stream", outsplit[outsplit.length - 1]); if (out == null) return false;
-
-		try (java.io.InputStream rawIn = context.getContentResolver().openInputStream(in.getUri()); java.io.OutputStream rawOut = context.getContentResolver().openOutputStream(out.getUri())) { if (rawIn == null || rawOut == null) return false; DataInputStream is = new DataInputStream(new BufferedInputStream(rawIn));
-		     DataOutputStream os = new DataOutputStream(new BufferedOutputStream(rawOut));
-			while ((i = is.read()) > -1) {
-				os.write(i);
+			if (outParts.isEmpty()) return false;
+			out = DocumentFile.fromTreeUri(context, docFileDevice); if (out == null) return false;
+			for (i = 0; i < outParts.size() - 1; i++) {
+				DocumentFile child = out.findFile(outParts.get(i));
+				if (child != null) {
+					out = child;
+				} else {
+					out = out.createDirectory(outParts.get(i)); if (out == null) return false;
+				}
 			}
-			os.flush(); in.delete();
-		} catch (IOException e) {
-			// TODO Auto-generated catch block
-			e.printStackTrace();
+			out = out.createFile("application/octet-stream", outParts.get(outParts.size() - 1)); if (out == null) return false;
+		} catch (SecurityException | IllegalArgumentException e) {
+			Log.w("TimidityAE Globals", "Rename file error (SAF permission/URI)", e);
 			return false;
 		}
 
+		boolean copied = false;
+		try (java.io.InputStream rawIn = context.getContentResolver().openInputStream(in.getUri());
+		     java.io.OutputStream rawOut = context.getContentResolver().openOutputStream(out.getUri())) {
+			if (rawIn == null || rawOut == null) return false;
+			byte[] buf = new byte[65536];
+			int read;
+			while ((read = rawIn.read(buf)) != -1) {
+				rawOut.write(buf, 0, read);
+			}
+			rawOut.flush();
+			copied = true;
+		} catch (IOException | SecurityException | IllegalArgumentException e) {
+			e.printStackTrace();
+			copied = false;
+		} finally {
+			if (!copied) {
+				try { out.delete(); } catch (Exception ignored) {}
+			}
+		}
+		if (!copied) return false;
+		try {
+			in.delete();
+		} catch (SecurityException | IllegalArgumentException e) {
+			Log.w("TimidityAE Globals", "Delete source error after rename", e);
+		}
 		return true;
 	}
 

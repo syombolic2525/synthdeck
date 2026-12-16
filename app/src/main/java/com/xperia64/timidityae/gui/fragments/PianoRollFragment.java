@@ -279,7 +279,7 @@ public class PianoRollFragment extends Fragment {
 		modeBtn = null;
 		speedBtn = null;
 		latencyBtn = null;
-		super.onDestroyView();
+		mainHandler.removeCallbacksAndMessages(null); super.onDestroyView();
 	}
 
 	private void ensureTimelineLoaded() {
@@ -334,7 +334,7 @@ public class PianoRollFragment extends Fragment {
 				mainHandler.post(new Runnable() {
 					@Override
 					public void run() {
-						if (parsed != null) {
+						if (gen != loadGeneration || rollView == null || !isAdded()) return; if (parsed != null) {
 							cachedTimeline = parsed;
 							cachedSongKey = key;
 						}
@@ -853,7 +853,7 @@ public class PianoRollFragment extends Fragment {
 					.putInt(isBluetooth ? PREF_OFFSET_BT_MS : PREF_OFFSET_LOCAL_MS, clamped)
 					.apply();
 		}
-		updateLatencyChip(true);
+		updateLatencyChip(true); smoother.reset(); if (rollView != null) { if (rollView.hasTimeline()) updateScoreClock(0L); rollView.invalidate(); }
 	}
 
 	private String formatRouteLabel(Context ctx, AudioLatencyMonitor.Snapshot snap) {

@@ -276,6 +276,10 @@ public class SpectrumView extends PlaybackAnalysisView {
             ? (smoothFrame * ROWS_PER_SECOND / rate)
             : (frame * (double) ROWS_PER_SECOND / rate);
         long tick = (long) Math.floor(audioRow);
+        if (tick < historyTick) {
+            historyTick = -1;
+            displayRow = Double.NaN;
+        }
         if (historyTick < 0 || tick > historyTick) {
             int rows = (int) Math.min(ROWS, historyTick < 0 ? 1 : tick - historyTick);
             for (int i = 0; i < rows; i++) {

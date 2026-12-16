@@ -560,14 +560,31 @@ public final class SongMixPresetStore {
 
     public static int deleteAll(Context context) {
         deleteAllGeneration.incrementAndGet();
-        flushPendingIo();
-        clearAllCachedState();
-        synchronized (SKIPPED_LOCK) {
-            lastAppliedSongKey = null;
-            lastSkippedChannels.clear();
-            lastSkippedInstChannels.clear();
+        final File dir = getStoreDir(context);
+        final java.util.concurrent.Callable<Integer> work = () -> {
+            deleteAllGeneration.incrementAndGet();
+            clearAllCachedState();
+            synchronized (SKIPPED_LOCK) {
+                lastAppliedSongKey = null;
+                lastSkippedChannels.clear();
+                lastSkippedInstChannels.clear();
+            }
+            return deleteAllInDir(dir);
+        };
+        if (Boolean.TRUE.equals(ON_IO_THREAD.get())) {
+            try {
+                return work.call();
+            } catch (Exception e) {
+                Log.w(TAG, "deleteAll failed on IO thread", e);
+                return 0;
+            }
         }
-        return deleteAllInDir(getStoreDir(context));
+        try {
+            return IO_EXECUTOR.submit(work).get(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            Log.w(TAG, "deleteAll timed out or interrupted", e);
+            return 0;
+        }
     }
 
     /**
@@ -769,6 +786,13 @@ public final class SongMixPresetStore {
                     success = deleteFromDir(dir, songKey);
                     if (success) {
                         updateCachedState(path, null);
+                        synchronized (SKIPPED_LOCK) {
+                            if (songKey.equals(lastAppliedSongKey)) {
+                                lastAppliedSongKey = null;
+                                lastSkippedChannels.clear();
+                                lastSkippedInstChannels.clear();
+                            }
+                        }
                     }
                 } else {
                     String label = (name != null && !name.trim().isEmpty())
@@ -809,13 +833,6 @@ public final class SongMixPresetStore {
             boolean success = false;
             try {
                 success = delete(appCtx, path);
-                if (success) {
-                    updateCachedState(path, null);
-                    synchronized (SKIPPED_LOCK) {
-                        lastSkippedChannels.clear();
-                        lastSkippedInstChannels.clear();
-                    }
-                }
             } catch (Exception e) {
                 Log.w(TAG, "Async delete failed", e);
             } finally {

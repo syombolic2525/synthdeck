@@ -40,7 +40,7 @@ public class DisplayPrefsFragment extends StudioPreferences {
 			themePref.setEnabled(true);
 			themePref.setOnPreferenceChangeListener((preference, newValue) -> {
 				try { SettingsStorage.theme = Integer.parseInt(String.valueOf(newValue)); } catch (NumberFormatException ignored) {}
-				if (s.tmpSounds != null) {
+				if (s.tmpSoundsDirty && s.tmpSounds != null) {
 					try {
 						s.prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(s.tmpSounds)).apply();
 					} catch (IOException e) {

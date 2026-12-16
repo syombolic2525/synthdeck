@@ -122,7 +122,7 @@ public final class SettingsFinder {
         });
         dialog.show();
         input.requestFocus();
-        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                 | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
 
@@ -136,13 +136,14 @@ public final class SettingsFinder {
                 : RootPrefsFragment.class;
         androidx.fragment.app.Fragment current=fm.findFragmentById(R.id.settings_container);
         if(!type.isInstance(current) && fm.getBackStackEntryCount()>0) {
-            fm.popBackStackImmediate();
+            fm.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
             current=fm.findFragmentById(R.id.settings_container);
         }
         if(type.isInstance(current)) {
             ((StudioPreferences)current).focusSetting(e.key);
         } else {
-            StudioPreferences next = e.page == R.xml.settings_disp ? new DisplayPrefsFragment()
+            StudioPreferences next = e.page == R.xml.settings_root ? new RootPrefsFragment()
+                    : e.page == R.xml.settings_disp ? new DisplayPrefsFragment()
                     : e.page == R.xml.settings_effects ? new EffectsPrefsFragment()
                     : e.page == R.xml.settings_playback ? new PlaybackPrefsFragment()
                     : new TimidityPrefsFragment();

@@ -30,6 +30,7 @@ public class SimpleKeyboardTest {
 		view.layout(0, 0, W, H);
 		view.setVerticalFalling(vertical);
 		view.setKeyDepthEnabled(false);
+		view.setKeyLightEnabled(true);
 		Bitmap frame = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
 		Bitmap idle = keys(view, frame);
 		int[] live = new int[4];
@@ -37,6 +38,7 @@ public class SimpleKeyboardTest {
 		view.push(live);
 		Bitmap lit = keys(view, frame);
 		assertFalse(lit.sameAs(idle));
+		checkGlow(view, frame, note, true);
 		int x = vertical ? (int) (PianoRollView.continuousKeyCenterUnit(note) * 20) : 2;
 		int y = vertical ? 2 : H - (note - PianoRollView.NOTE_LOW) * 12 - 6;
 		int color = lit.getPixel(x, y);
@@ -67,12 +69,18 @@ public class SimpleKeyboardTest {
 			assertTrue(lit.sameAs(keys(view, frame)));
 			view.setPlayheadMsImmediate(320);
 			assertTrue(lit.sameAs(keys(view, frame)));
+			checkGlow(view, frame, note, true);
 			view.setKeyDepthEnabled(true);
 			assertFalse(lit.sameAs(keys(view, frame)));
+			checkGlow(view, frame, note + 1, false);
 			view.setKeyDepthEnabled(false);
 			assertTrue(lit.sameAs(keys(view, frame)));
 			view.setPlayheadMsImmediate(500);
 			assertTrue(idle.sameAs(keys(view, frame)));
+			Bitmap released = edge(view, frame, note);
+			view.setKeyLightEnabled(false);
+			assertTrue(released.sameAs(edge(view, frame, note)));
+			view.setKeyLightEnabled(true);
 		}
 
 		// Even when the roll gives a very short bar a minimum width, the key must release.
@@ -84,6 +92,28 @@ public class SimpleKeyboardTest {
 		assertTrue(lit.sameAs(keys(view, frame)));
 		view.setPlayheadMsImmediate(15);
 		assertTrue(idle.sameAs(keys(view, frame)));
+	}
+
+	private static void checkGlow(PianoRollView view, Bitmap frame, int note, boolean flat) {
+		view.setKeyLightEnabled(false);
+		Bitmap unlit = edge(view, frame, note);
+		Bitmap keyFaces = keys(view, frame);
+		view.setKeyLightEnabled(true);
+		assertFalse("Missing glow at the keyboard edge", unlit.sameAs(edge(view, frame, note)));
+		if (flat) assertTrue("Glow changed flat keys", keyFaces.sameAs(keys(view, frame)));
+	}
+
+	private static Bitmap edge(PianoRollView view, Bitmap frame, int note) {
+		view.draw(new Canvas(frame));
+		float density = view.getResources().getDisplayMetrics().density;
+		if (view.isVerticalFalling()) {
+			int center = Math.round(PianoRollView.continuousKeyCenterUnit(note) * W / 52);
+			int bottom = H - (int) Math.min(H * .20f, 48 * density);
+			return Bitmap.createBitmap(frame, center - 8, bottom - 12, 16, 8);
+		}
+		int center = H - (note - PianoRollView.NOTE_LOW) * 12 - 6;
+		int left = (int) Math.min(W * .125f, 30 * density);
+		return Bitmap.createBitmap(frame, left + 4, center - 5, 8, 10);
 	}
 
 	private static Bitmap keys(PianoRollView view, Bitmap frame) {

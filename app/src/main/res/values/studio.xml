@@ -28,7 +28,7 @@
     <string name="viz_sunset">Sunset</string>
     <string name="viz_classic">Classic</string>
     <string name="viz_glow">Glow around active keys</string>
-    <string name="viz_glow_hint">Show a soft light where notes reach the keyboard</string>
+    <string name="viz_glow_hint">Add a soft glow at the keyboard edge, even with key press depth off</string>
     <string name="settings_piano_motion">Piano roll motion</string>
     <string name="viz_roll_bend">Pitch bend slide</string>
     <string name="viz_roll_bend_hint">Smoothly slide note bars along the pitch axis with MIDI pitch bend</string>
@@ -39,7 +39,7 @@
     <string name="viz_roll_sustain">Sustain pedal tail (CC64)</string>
     <string name="viz_roll_sustain_hint">Draw pedal-sustained tails slightly narrower and translucent after key release</string>
     <string name="viz_roll_key_depth">Key press depth &amp; release fade</string>
-    <string name="viz_roll_key_depth_hint">Turn off to show only the channel color while a key is held</string>
+    <string name="viz_roll_key_depth_hint">Turn off to keep keys flat and change their color only while held</string>
     <string name="viz_roll_glide">Portamento glide line (CC65)</string>
     <string name="viz_roll_glide_hint">Connect consecutive portamento notes with a thin glide line</string>
     <string name="viz_fft">FFT display</string>

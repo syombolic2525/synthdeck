@@ -234,6 +234,12 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		}
 	}
 
+	@Override
+	public void onDetach() {
+		mCallback = null;
+		super.onDetach();
+	}
+
 	boolean getplaylisthreadrunning = false;
 
 	public void getPlaylists(final String which) {
@@ -307,7 +313,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 					act.runOnUiThread(new Runnable() {
 						@Override
 						public void run() {
-							if (generation != playlistLoadGeneration || getActivity() == null) return;
+							if (generation != playlistLoadGeneration || !isAdded() || getActivity() == null || recycler == null) return;
 							fname = names;
 							path = paths;
 							installAdapter(names, false, false);
@@ -394,6 +400,9 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
         playlistLoadGeneration++;
         gotPlaylists=false;
         if(dragHelper!=null) dragHelper.attachToRecyclerView(null);
+        dragHelper=null;
+        newBtn=null;
+        importBtn=null;
         recycler=null;
         ada=null;
         searchTxt=null;
@@ -456,26 +465,27 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
         int[] actions=savedList()?new int[]{R.string.lib_play,R.string.lib_save,R.string.lib_top,
                 R.string.lib_end,R.string.lib_remove}:new int[]{R.string.lib_play,R.string.lib_save};
         LibraryActions.menu(requireContext(),getString(R.string.lib_selected,chosen.size()),actions,id->{
-            if(adapter!=ada) return;
+            if(!isAdded() || getView()==null || adapter!=ada) return;
             if(id==R.string.lib_play) {
                 ((TimidityActivity)requireActivity()).selectedSong(chosen,0,true,true,true);
             } else if(id==R.string.lib_save) {
                 LibraryActions.choose(requireContext(),chosen,null,()->{
-                    if(isAdded()) getPlaylists(plistName);
+                    if(isAdded() && getView()!=null) getPlaylists(plistName);
                 });
             } else {
                 File target=new File(plistName);
                 if(id==R.string.lib_top) rest.addAll(0,chosen);
                 if(id==R.string.lib_end) rest.addAll(chosen);
                 LibraryActions.save(requireContext(),target,before,rest,()->{
-                    searchTxt.setText("");
+                    if(!isAdded() || getView()==null) return;
+                    if(searchTxt!=null) searchTxt.setText("");
                     getPlaylists(target.getAbsolutePath());
                     com.google.android.material.snackbar.Snackbar.make(requireView(),R.string.lib_changed,
                             com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
                         .setAction(R.string.lib_undo,v->{
-                            if(!isAdded()) return;
+                            if(!isAdded() || getView()==null) return;
                             LibraryActions.save(requireContext(),target,rest,before,()->{
-                                if(target.getAbsolutePath().equals(plistName)) getPlaylists(plistName);
+                                if(isAdded() && getView()!=null && target.getAbsolutePath().equals(plistName)) getPlaylists(plistName);
                             });
                         }).show();
                 });
@@ -583,6 +593,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 			rv.post(new Runnable() {
 				@Override
 				public void run() {
+					if (!isAdded() || getView() == null) return;
 					saveReordering();
 				}
 			});
@@ -882,7 +893,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 			// Write a sibling .part file, fsync it and rename it over the old
 			// playlist. rename() is atomic on one filesystem, so the target is
 			// always either the previous playlist or the complete new one.
-			String partName = tmpName + ".part";
+			File parentDir = new File(tmpName).getParentFile(); if (parentDir != null && !parentDir.exists()) parentDir.mkdirs(); String partName = tmpName + ".part";
 			FileOutputStream fos = null;
 			OutputStreamWriter out = null;
 			IOException failure = null;
@@ -1076,22 +1087,22 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 				}
 			});
 			if (pos != 0) {
-				if (fname == null || path == null || pos < 0 || pos >= fname.size() || pos >= path.size()) return;
+				if (fname == null || path == null || pos < 0 || pos >= fname.size() || pos >= path.size()) return; final String targetPath = path.get(pos); final String targetName = fname.get(pos);
 				final int menuPos = pos;
 				builderSingle.setNeutralButton(getResources().getString(R.string.plist_del), new DialogInterface.OnClickListener() {
 
 					@Override
 					public void onClick(DialogInterface dialog, int which) {
-						MaterialAlertDialogBuilder builderDouble = new MaterialAlertDialogBuilder(getActivity()).setIcon(R.mipmap.ic_launcher).setTitle(String.format(getActivity().getResources().getString(R.string.plist_del2), fname.get(menuPos)));
+						if (!isAdded() || getActivity() == null) return; MaterialAlertDialogBuilder builderDouble = new MaterialAlertDialogBuilder(getActivity()).setIcon(R.mipmap.ic_launcher).setTitle(String.format(getActivity().getResources().getString(R.string.plist_del2), targetName));
 						builderDouble.setPositiveButton(android.R.string.yes, new DialogInterface.OnClickListener() {
 
 							@Override
 							public void onClick(DialogInterface dialog, int which) {
-								File f = new File(path.get(menuPos));
+								if (!isAdded() || getActivity() == null) return; File f = new File(targetPath);
 								if (f.exists()) {
 									String[] x = null;
 									try {
-										new FileOutputStream(path.get(menuPos), true).close();
+										new FileOutputStream(targetPath, true).close();
 									} catch (FileNotFoundException e) {
 										x = DocumentFileUtils.getExternalFilePaths(getActivity(), f.getAbsolutePath());
 									} catch (IOException e) {
@@ -1099,7 +1110,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 									}
 
 									if (x != null) {
-										DocumentFileUtils.tryToDeleteFile(getActivity(), path.get(menuPos));
+										DocumentFileUtils.tryToDeleteFile(getActivity(), targetPath);
 									} else {
 										f.delete();
 									}
@@ -1122,27 +1133,29 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 					@Override
 					public void onClick(DialogInterface dialog, int which) {
+						if (!isAdded() || getActivity() == null) return;
 						MaterialAlertDialogBuilder alert = new MaterialAlertDialogBuilder(getActivity());
 
-						alert.setTitle(String.format(getResources().getString(R.string.plist_ren2), fname.get(menuPos)));
+						alert.setTitle(String.format(getResources().getString(R.string.plist_ren2), targetName));
 
 						final EditText input = new EditText(getActivity());
 						input.setInputType(InputType.TYPE_CLASS_TEXT);
-						if (fname != null && menuPos >= 0 && menuPos < fname.size()) {
-							input.setText(fname.get(menuPos));
+						if (targetName != null) {
+							input.setText(targetName);
 							input.setSelection(input.getText().length());
 						}
 						alert.setView(input);
 
 						alert.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
 							public void onClick(DialogInterface dialog, int whichButton) {
+								if (!isAdded() || getActivity() == null) return;
 								String value = sanitizePlaylistName(input.getText().toString());
 								if (value == null) {
 									Toast.makeText(getActivity(), R.string.plist_bad_name, Toast.LENGTH_SHORT).show();
 									return;
 								}
-								File f = new File(path.get(menuPos));
-								File f2 = new File(path.get(menuPos).substring(0, path.get(menuPos).lastIndexOf(File.separator) + 1) + value + ".tpl");
+								File f = new File(targetPath);
+								File f2 = new File(targetPath.substring(0, targetPath.lastIndexOf(File.separator) + 1) + value + ".tpl");
 								if (f.exists()) {
 									if (f2.exists()) {
 										Toast.makeText(getActivity(), getResources().getString(R.string.plist_ex), Toast.LENGTH_SHORT).show();

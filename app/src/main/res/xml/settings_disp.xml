@@ -21,7 +21,6 @@
 			android:defaultValue="studio"/>
 		<SwitchPreferenceCompat
 			android:key="studioKeyLight"
-			android:dependency="studioRollKeyDepth"
 			android:title="@string/viz_glow"
 			android:summary="@string/viz_glow_hint"
 			android:defaultValue="true"/>

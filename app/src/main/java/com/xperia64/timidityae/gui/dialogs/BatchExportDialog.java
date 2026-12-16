@@ -106,10 +106,21 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 	public void detach() {
 		if (progress != null) dismissQuietly(progress);
 		if (scan != null) dismissQuietly(scan);
-		if (selection != null) selection.dismiss();
+		if (selection != null) dismissQuietly(selection);
 		progress = scan = null;
 		selection = null;
 		owner.clear();
+	}
+
+	@Override
+	protected void onCleared() {
+		cancelled = true;
+		detach();
+		if (running) {
+			sendCancelWrite(null);
+			JNIHandler.stop();
+		}
+		super.onCleared();
 	}
 
 	public void start() {
@@ -118,6 +129,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 
 	public boolean onActivityResult(int requestCode, int resultCode, Intent data) {
 		if (requestCode == REQUEST_INPUT) {
+			if (running || scanning) return true;
 			if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
 				Uri tree = data.getData();
 				try {
@@ -229,7 +241,8 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 
 	private void showScan() {
 		Activity activity = owner.get();
-		if (activity == null || activity.isFinishing()) return;
+		if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+		if (scan != null) dismissQuietly(scan);
 		scan = new ProgressDialog(activity);
 		scan.setMessage(activity.getString(R.string.batch_export_scanning));
 		scan.setCancelable(false);
@@ -238,10 +251,13 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 
 	private void showSelection() {
 		Activity activity = owner.get();
-		if (activity == null || activity.isFinishing()) return;
+		if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
 		final boolean[] state = choices;
+		if (state == null || state.length != scanned.size() || scanned.isEmpty()) return;
+		if (selection != null) dismissQuietly(selection);
 		String[] names = new String[scanned.size()];
 		for (int i = 0; i < scanned.size(); i++) {
+			names[i] = scanned.get(i).name;
 		}
 		final AlertDialog dialog = new AlertDialog.Builder(activity)
 				.setTitle(activity.getString(R.string.batch_export_select_title))
@@ -296,7 +312,8 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 	}
 	private void showProgress() {
 		Activity activity = owner.get();
-		if (activity == null || activity.isFinishing()) return;
+		if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+		if (progress != null) dismissQuietly(progress);
 		progress = new ProgressDialog(activity);
 		progress.setTitle(activity.getString(R.string.batch_export_title));
 		progress.setMessage(lastMessage);
@@ -316,10 +333,11 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 	}
 
 	private void runQueue(final List<Entry> queue) {
+		int ok = 0;
+		try {
 		final List<String> names = new ArrayList<>(queue.size());
 		for (Entry e : queue) names.add(e.name);
 		final List<String> wavNames = BatchExportPlan.wavNamesFor(names);
-		int ok = 0;
 		for (int i = 0; i < queue.size(); i++) {
 			if (cancelled) break;
 			final Entry e = queue.get(i);
@@ -389,6 +407,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 			}
 			DocStage.release(e.uri);
 		}
+		} finally {
 		DocStage.releaseAll();
 
 		final int exported = ok;
@@ -405,6 +424,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 				toast(msg);
 			}
 		});
+		}
 	}
 
 	private void sendWrite(String staged, Uri doc) {
@@ -413,15 +433,25 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 		intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_write_new);
 		intent.putExtra(Constants.msrv_infile, staged);
 		intent.putExtra(Constants.msrv_outuri, doc.toString());
+		final java.util.concurrent.CountDownLatch dispatched = new java.util.concurrent.CountDownLatch(1);
 		ui.post(() -> {
-			if (cancelled) return;
-			Activity activity = owner.get();
-			if (activity instanceof com.xperia64.timidityae.TimidityActivity) {
-				((com.xperia64.timidityae.TimidityActivity) activity).sendServiceCommand(intent);
-			} else {
-				AppBroadcast.send(app, intent);
+			try {
+				if (cancelled) return;
+				Activity activity = owner.get();
+				if (activity instanceof com.xperia64.timidityae.TimidityActivity) {
+					((com.xperia64.timidityae.TimidityActivity) activity).sendServiceCommand(intent);
+				} else {
+					AppBroadcast.send(app, intent);
+				}
+			} finally {
+				dispatched.countDown();
 			}
 		});
+		try {
+			dispatched.await(2, java.util.concurrent.TimeUnit.SECONDS);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	private void sendCancelWrite(Uri doc) {
@@ -548,7 +578,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 		});
 	}
 
-	private void dismissQuietly(ProgressDialog d) {
+	private void dismissQuietly(android.app.Dialog d) {
 		try {
 			d.dismiss();
 		} catch (Exception ignored) {

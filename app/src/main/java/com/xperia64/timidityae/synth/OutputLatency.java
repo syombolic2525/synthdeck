@@ -102,8 +102,6 @@ public final class OutputLatency {
 		if (routeChecked && now - lastRouteCheckMs >= 0L && now - lastRouteCheckMs < ROUTE_CHECK_INTERVAL_MS) {
 			return bluetoothRouted;
 		}
-		lastRouteCheckMs = now;
-		routeChecked = true;
 		boolean bt = false;
 		try {
 			AudioTrack track = JNIHandler.mAudioTrack;
@@ -115,6 +113,8 @@ public final class OutputLatency {
 			// A released or not-yet-initialised track is simply not Bluetooth.
 		}
 		bluetoothRouted = bt;
+		lastRouteCheckMs = now;
+		routeChecked = true;
 		return bt;
 	}
 

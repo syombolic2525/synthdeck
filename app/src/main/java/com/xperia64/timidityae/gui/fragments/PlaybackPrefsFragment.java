@@ -117,4 +117,19 @@ public class PlaybackPrefsFragment extends StudioPreferences {
 	@Override
 	public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
 	}
+
+	@Override
+	public void onDestroyView() {
+		if (s != null) {
+			s.tmpItemScreen = null;
+			s.tmpItemEdit = null;
+		}
+		super.onDestroyView();
+	}
+
+	@Override
+	public void onDetach() {
+		s = null;
+		super.onDetach();
+	}
 }

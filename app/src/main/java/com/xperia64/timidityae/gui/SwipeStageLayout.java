@@ -18,6 +18,7 @@ public class SwipeStageLayout extends FrameLayout {
     private float downX;
     private float downY;
     private boolean swiping;
+    private boolean multiTouchCancelled;
 
     public SwipeStageLayout(Context context) {
         this(context, null);
@@ -40,7 +41,7 @@ public class SwipeStageLayout extends FrameLayout {
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
         if (swipeListener == null) return super.onInterceptTouchEvent(ev);
-        if (ev.getPointerCount() > 1) {
+        if (ev.getPointerCount() > 1) { multiTouchCancelled = true;
             swiping = false;
             return false;
         }
@@ -49,10 +50,12 @@ public class SwipeStageLayout extends FrameLayout {
                 downX = ev.getX();
                 downY = ev.getY();
                 swiping = false;
+                multiTouchCancelled = false;
                 return false;
             case MotionEvent.ACTION_MOVE: {
                 float dx = ev.getX() - downX;
                 float dy = ev.getY() - downY;
+                if (multiTouchCancelled) return false;
                 if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                     swiping = true;
                     return true;
@@ -62,6 +65,7 @@ public class SwipeStageLayout extends FrameLayout {
             case MotionEvent.ACTION_CANCEL:
             case MotionEvent.ACTION_UP:
                 swiping = false;
+                multiTouchCancelled = false;
                 return false;
             default:
                 return super.onInterceptTouchEvent(ev);
@@ -71,16 +75,18 @@ public class SwipeStageLayout extends FrameLayout {
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         if (swipeListener == null) return super.onTouchEvent(ev);
-        if (ev.getPointerCount() > 1) { swiping = false; return true; }
+        if (ev.getPointerCount() > 1) { multiTouchCancelled = true; swiping = false; return true; }
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = ev.getX();
                 downY = ev.getY();
                 swiping = false;
+                multiTouchCancelled = false;
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 float dx = ev.getX() - downX;
                 float dy = ev.getY() - downY;
+                if (multiTouchCancelled) return true;
                 if (!swiping && Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                     swiping = true;
                 }
@@ -90,6 +96,7 @@ public class SwipeStageLayout extends FrameLayout {
                 float dx = ev.getX() - downX;
                 boolean wasSwiping = swiping;
                 swiping = false;
+                multiTouchCancelled = false;
                 if (wasSwiping && Math.abs(dx) >= swipeThresholdPx) {
                     // Swipe left (dx < 0) -> next visualizer (+1); swipe right (dx > 0) -> previous (-1)
                     swipeListener.onStageSwipe(dx < 0 ? 1 : -1);
@@ -102,6 +109,7 @@ public class SwipeStageLayout extends FrameLayout {
             }
             case MotionEvent.ACTION_CANCEL:
                 swiping = false;
+                multiTouchCancelled = false;
                 return true;
             default:
                 return super.onTouchEvent(ev);

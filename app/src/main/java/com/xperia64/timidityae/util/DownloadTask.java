@@ -49,9 +49,10 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 	private final WeakReference<Context> contextRef;
 	private PowerManager.WakeLock mWakeLock;
 	private ProgressDialog prog;
-	private String theUrl = "";
-	private String theFilename = "";
-	private File targetFile;
+	private volatile String theUrl = "";
+	private volatile String theFilename = "";
+	private volatile String savedFilename = "";
+	private volatile File targetFile;
 
 	public DownloadTask(Context context) {
 		this.contextRef = new WeakReference<>(context);
@@ -77,24 +78,26 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 			mWakeLock.acquire(WAKELOCK_TIMEOUT_MS);
 		}
 
-		prog = new ProgressDialog(context);
-		prog.setButton(DialogInterface.BUTTON_NEGATIVE, "Cancel", new DialogInterface.OnClickListener() {
-			@Override
-			public void onClick(DialogInterface dialog, int which) {
-				cancel(true);
-			}
-		});
-		prog.setOnCancelListener(new DialogInterface.OnCancelListener() {
-			@Override
-			public void onCancel(DialogInterface dialog) {
-				cancel(true);
-			}
-		});
-		prog.setTitle("Downloading file...");
-		prog.setMessage("Downloading...");
-		prog.setCancelable(true);
-		if (!(context instanceof android.app.Activity)
-				|| (!((android.app.Activity) context).isFinishing() && !((android.app.Activity) context).isDestroyed())) {
+		Context uiCtx = contextRef.get();
+		if (uiCtx instanceof android.app.Activity
+				&& !((android.app.Activity) uiCtx).isFinishing()
+				&& !((android.app.Activity) uiCtx).isDestroyed()) {
+			prog = new ProgressDialog(uiCtx);
+			prog.setButton(DialogInterface.BUTTON_NEGATIVE, "Cancel", new DialogInterface.OnClickListener() {
+				@Override
+				public void onClick(DialogInterface dialog, int which) {
+					cancel(true);
+				}
+			});
+			prog.setOnCancelListener(new DialogInterface.OnCancelListener() {
+				@Override
+				public void onCancel(DialogInterface dialog) {
+					cancel(true);
+				}
+			});
+			prog.setTitle("Downloading file...");
+			prog.setMessage("Downloading...");
+			prog.setCancelable(true);
 			prog.show();
 		}
 	}
@@ -158,7 +161,11 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 			deletePartialFile();
 			if (context != null) Toast.makeText(context, context.getString(R.string.err_download, result), Toast.LENGTH_LONG).show();
 		} else if (context instanceof TimidityActivity) {
-			((TimidityActivity) context).downloadFinished(theUrl, theFilename);
+			TimidityActivity act = (TimidityActivity) context;
+			if (!act.isFinishing() && !act.isDestroyed()) {
+				String name = (savedFilename != null && !savedFilename.isEmpty()) ? savedFilename : theFilename;
+				act.downloadFinished(theUrl, name);
+			}
 		}
 	}
 
@@ -178,6 +185,7 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 		HttpURLConnection connection = null;
 		InputStream input = null;
 		OutputStream output = null;
+		boolean completed = false;
 		try {
 			URL url = new URL(theUrl);
 			connection = (HttpURLConnection) url.openConnection();
@@ -198,6 +206,10 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 			File cacheDir = Globals.getExternalCacheDir(context);
 			if (cacheDir == null) cacheDir = context.getCacheDir();
 			String safeName = (theFilename == null || theFilename.trim().isEmpty()) ? "download.mid" : new File(theFilename).getName();
+			if (safeName == null || safeName.trim().isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {
+				safeName = "download.mid";
+			}
+			savedFilename = safeName;
 			targetFile = new File(cacheDir, safeName);
 			output = new FileOutputStream(targetFile);
 
@@ -215,6 +227,7 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 				output.write(data, 0, count);
 			}
 			output.flush();
+			completed = !isCancelled();
 		} catch (Exception e) {
 			return e.toString();
 		} finally {
@@ -227,6 +240,7 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 			} catch (IOException ignored) {
 			}
 			if (connection != null) connection.disconnect();
+			if (!completed) deletePartialFile();
 		}
 		return null;
 	}

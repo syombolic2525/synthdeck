@@ -88,7 +88,6 @@ public class PianoRollView extends View {
     public void refreshStyle() {
         android.content.SharedPreferences prefs=com.xperia64.timidityae.util.SettingsStorage.prefs(getContext());
         String palette=prefs.getString("studioPianoPalette","studio");
-        keyLight=prefs.getBoolean("studioKeyLight",true);
         motionBend=prefs.getBoolean(PREF_MOTION_BEND,true);
         motionVibrato=prefs.getBoolean(PREF_MOTION_VIBRATO,true);
         motionDynamics=prefs.getBoolean(PREF_MOTION_DYNAMICS,true);
@@ -96,9 +95,17 @@ public class PianoRollView extends View {
         setKeyDepthEnabled(prefs.getBoolean(PREF_MOTION_KEY_DEPTH,true));
         motionGlide=prefs.getBoolean(PREF_MOTION_GLIDE,true);
         channelColors="classic".equals(palette)?CLASSIC:"sunset".equals(palette)?SUNSET:"ocean".equals(palette)?OCEAN:STUDIO;
-        for(int i=0;i<16;i++){
-            int rgb=channelColors[i]&0xffffff;
-            lights[i]=new android.graphics.RadialGradient(0,0,1,rgb|0x99000000,rgb,android.graphics.Shader.TileMode.CLAMP);
+        setKeyLightEnabled(prefs.getBoolean("studioKeyLight",true));
+    }
+
+    void setKeyLightEnabled(boolean enabled) {
+        keyLight = enabled;
+        if (enabled) {
+            for (int i = 0; i < lights.length; i++) {
+                int rgb = channelColors[i] & 0xffffff;
+                lights[i] = new android.graphics.RadialGradient(0, 0, 1, rgb | 0x99000000, rgb,
+                        android.graphics.Shader.TileMode.CLAMP);
+            }
         }
         invalidate();
     }
@@ -512,12 +519,11 @@ public class PianoRollView extends View {
 
 	// In simple mode a bend moves the note bar, never the key the player struck.
 	private void markKey(int note, float pitch, int ch, byte velocity) {
-		int key = motionKeyDepth ? Math.round(pitch) : note;
+		if (!motionKeyDepth) pitch = note;
+		int key = Math.round(pitch);
 		activeKeyChannel[key] = (byte) ch;
-		if (!motionKeyDepth) return;
 		activeKeyVel[key] = velocity;
-		if (!keyLight) return;
-		if (glowPtCount >= MAX_GLOW_PTS) return;
+		if (!keyLight || glowPtCount >= MAX_GLOW_PTS) return;
 		byte bch = (byte) ch;
 		for (int i = 0; i < glowPtCount; i++) {
 			if (glowChBuf[i] == bch && Math.abs(glowPitchBuf[i] - pitch) < 0.15f) return;
@@ -962,9 +968,17 @@ public class PianoRollView extends View {
 				}
 			}
 		}
-		for (int g = 0; g < glowPtCount; g++) {
-			float gy = h - (glowPitchBuf[g] - NOTE_LOW + 0.5f) * rowH;
-			light(canvas, glowChBuf[g], keyW, gy, 25 * density, rowH * 1.7f);
+		if (glowPtCount > 0) {
+			// Keep flat key faces a solid color, just as in the vertical layout.
+			if (!motionKeyDepth) {
+				canvas.save();
+				canvas.clipRect(keyW, 0, w, h);
+			}
+			for (int g = 0; g < glowPtCount; g++) {
+				float gy = h - (glowPitchBuf[g] - NOTE_LOW + 0.5f) * rowH;
+				light(canvas, glowChBuf[g], keyW, gy, 25 * density, rowH * 1.7f);
+			}
+			if (!motionKeyDepth) canvas.restore();
 		}
 		// Crisp restrained strike line at keyboard edge (+ subtle sustain pedal shimmer)
 		if (motionKeyDepth && !playbackStopped && motionSustain && anySustainTailActive && tl != null && !timelinePending && tl.isSustainPedalDownAt((int) playheadMs)) {

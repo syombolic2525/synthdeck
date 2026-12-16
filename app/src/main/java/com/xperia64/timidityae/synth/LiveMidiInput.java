@@ -135,7 +135,7 @@ public final class LiveMidiInput {
 		return name + " (" + transport + ")";
 	}
 
-	public static LiveMidiInput open(Context context, MidiDeviceInfo info, final Listener listener,
+	public static synchronized LiveMidiInput open(Context context, MidiDeviceInfo info, final Listener listener,
 									 final OpenCallback callback) {
 		closeCurrent();
 		if (context == null || info == null) return null;
@@ -217,19 +217,26 @@ public final class LiveMidiInput {
 						return;
 					}
 					SynthesisEngine active = EngineManager.active(appCtx);
-					synchronized (stream) {
-						if (stream.closed) {
-							try { openedPort.close(); } catch (Exception ignored) {}
-							try { opened.close(); } catch (Exception ignored) {}
-							return;
+					try {
+						synchronized (stream) {
+							if (stream.closed) {
+								try { openedPort.close(); } catch (Exception ignored) {}
+								try { opened.close(); } catch (Exception ignored) {}
+								return;
+							}
+							stream.device = opened;
+							stream.port = openedPort;
+							openedPort.connect(receiver);
+							if (active != null && active.supportsLiveMidi()) {
+								stream.openedEngine = active;
+								active.setLiveMidiActive(true);
+							}
 						}
-						openedPort.connect(receiver);
-						stream.device = opened;
-						stream.port = openedPort;
-						if (active != null && active.supportsLiveMidi()) {
-							stream.openedEngine = active;
-							active.setLiveMidiActive(true);
-						}
+					} catch (Throwable t) {
+						Log.w(TAG, "failed to attach receiver on " + stream.deviceName, t);
+						stream.close();
+						if (callback != null) callback.onOpened(stream, false);
+						return;
 					}
 					Log.i(TAG, "listening on " + stream.deviceName);
 					if (callback != null) callback.onOpened(stream, true);
@@ -243,7 +250,7 @@ public final class LiveMidiInput {
 		return stream;
 	}
 
-	public static void closeCurrent() {
+	public static synchronized void closeCurrent() {
 		LiveMidiInput old = current;
 		current = null;
 		if (old != null) old.close();
@@ -258,7 +265,6 @@ public final class LiveMidiInput {
 			if (closed) return;
 			closed = true;
 			closedFlag.set(true);
-			if (current == this) current = null;
 			p = port;
 			port = null;
 			d = device;
@@ -267,6 +273,9 @@ public final class LiveMidiInput {
 			openedEngine = null;
 			cb = deviceCallback;
 			deviceCallback = null;
+		}
+		synchronized (LiveMidiInput.class) {
+			if (current == this) current = null;
 		}
 		if (cb != null && manager != null) {
 			try {
@@ -287,14 +296,8 @@ public final class LiveMidiInput {
 			Log.w(TAG, "device close failed", e);
 		}
 		if (eng != null && eng.supportsLiveMidi()) {
-			eng.setLiveMidiActive(false);
-		} else {
-			android.content.Context ctx = com.xperia64.timidityae.TimidityApplication.appContext();
-			if (ctx != null) {
-				SynthesisEngine active = EngineManager.active(ctx);
-				if (active != null && active.supportsLiveMidi()) {
-					active.setLiveMidiActive(false);
-				}
+			synchronized (LiveMidiInput.class) {
+				if (current == null) eng.setLiveMidiActive(false);
 			}
 		}
 		thread.quitSafely();

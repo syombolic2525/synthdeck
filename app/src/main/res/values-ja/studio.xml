@@ -28,7 +28,7 @@
     <string name="viz_sunset">夕映え</string>
     <string name="viz_classic">クラシック</string>
     <string name="viz_glow">鍵盤のまわりに光を広げる</string>
-    <string name="viz_glow_hint">ノートが鍵盤に触れる位置を淡く照らします</string>
+    <string name="viz_glow_hint">鍵盤のふちを淡く照らします。押し込みがオフでも使えます</string>
     <string name="settings_piano_motion">ピアノロールのモーション</string>
     <string name="viz_roll_bend">ピッチベンド連動スライド</string>
     <string name="viz_roll_bend_hint">音程変化に合わせてノーツバー自体が滑らかにスライドします</string>
@@ -39,7 +39,7 @@
     <string name="viz_roll_sustain">サステインペダル余韻の描き分け (CC64)</string>
     <string name="viz_roll_sustain_hint">離鍵後にペダルで伸びている区間を細く半透明に描き分けます</string>
     <string name="viz_roll_key_depth">鍵盤の押し込みとリリース余韻</string>
-    <string name="viz_roll_key_depth_hint">オフにすると、押している鍵盤だけがチャンネルの色で光ります</string>
+    <string name="viz_roll_key_depth_hint">オフにすると鍵盤は沈まず、押している間だけ色が変わります</string>
     <string name="viz_roll_glide">ポルタメント・グライド線 (CC65)</string>
     <string name="viz_roll_glide_hint">ポルタメントで滑らかにつながる音同士を細い線で結びます</string>
     <string name="viz_fft">FFTの表示</string>

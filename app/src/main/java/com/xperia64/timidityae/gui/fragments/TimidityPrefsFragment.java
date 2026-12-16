@@ -47,7 +47,7 @@ import java.util.List;
  */
 
 public class TimidityPrefsFragment extends StudioPreferences {
-	SettingsActivity s;
+	private volatile SettingsActivity s;
 
 	// TiMidity++ Settings
 	private TwoStatePreference manTcfg; // Use manual timidity.cfg?
@@ -69,6 +69,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 	private Preference clearSongOverridesPref;
 	private Preference dataFoldPreference;
 	private EditTextPreference manDataFolder;
+	private ProgressDialog extractDialog;
 
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
@@ -302,12 +303,15 @@ public class TimidityPrefsFragment extends StudioPreferences {
 						pd.setMessage(getResources().getString(R.string.extract_sum));
 						pd.setCancelable(false);
 						pd.setIndeterminate(true);
+						if (extractDialog != null && extractDialog.isShowing()) { try { extractDialog.dismiss(); } catch (Exception ignored) {} }
+						extractDialog = pd;
 						pd.show();
 						arg0.setEnabled(false);
 						final android.content.Context app = s.getApplicationContext();
 						DefaultSoundfontInstaller.installAsync(app.getFilesDir(), app.getAssets()::open, s::runOnUiThread, res -> {
 							arg0.setEnabled(true);
 							try { pd.dismiss(); } catch (IllegalArgumentException ignored) {}
+							if (extractDialog == pd) extractDialog = null;
 							if (!isAdded() || s == null || s.isFinishing() || s.isDestroyed()) return;
 							if (!res.isSuccess()) {
 								Toast.makeText(s, getResources().getString(R.string.sett_resf_err), Toast.LENGTH_SHORT).show();
@@ -340,7 +344,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		manDataFolder.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference preference, Object newValue) {
-				if (!String.valueOf(manDataFolder.getText()).equals(String.valueOf(newValue))) {
+				String nextDir = newValue != null ? String.valueOf(newValue).trim() : ""; if (nextDir.isEmpty()) { Toast.makeText(s, getResources().getString(R.string.invalidfold), Toast.LENGTH_SHORT).show(); return false; } if (!String.valueOf(manDataFolder.getText()).equals(nextDir)) { if (!SettingsStorage.manualConfig) s.needUpdateSf = true;
 					s.needRestart = true;
 				}
 				return true;
@@ -384,6 +388,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 						@Override
 						public void run() {
 							// The vault saved the grant before this runs.
+							if (!isAdded() || s == null) return;
 							s.needRestart = true;
 							s.needUpdateSf = true;
 							updateLibrarySummary(lib);
@@ -522,7 +527,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 							@Override
 							public void onOpened(final LiveMidiInput input, final boolean ok) {
 								if (s == null || s.isFinishing() || s.isDestroyed()) return;
-								s.runOnUiThread(new Runnable() {
+								final SettingsActivity host = s; if (host == null || host.isFinishing() || host.isDestroyed()) return; host.runOnUiThread(new Runnable() {
 									@Override
 									public void run() {
 										if (!isAdded() || s == null) return;
@@ -577,7 +582,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 			new Thread(() -> {
 				final int count = com.xperia64.timidityae.util.SongMixPresetStore.countSavedSongs(appCtx);
 				if (s == null || s.isFinishing() || s.isDestroyed()) return;
-				s.runOnUiThread(() -> {
+				final SettingsActivity host = s; if (host == null || host.isFinishing() || host.isDestroyed()) return; host.runOnUiThread(() -> {
 					if (!isAdded() || s == null || s.isFinishing() || s.isDestroyed()) return;
 					if (count <= 0) {
 						applyClearSongOverridesCount(0);
@@ -591,7 +596,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 								new Thread(() -> {
 									com.xperia64.timidityae.util.SongMixPresetStore.deleteAll(appCtx);
 									if (s == null || s.isFinishing() || s.isDestroyed()) return;
-									s.runOnUiThread(() -> {
+									final SettingsActivity host2 = s; if (host2 == null || host2.isFinishing() || host2.isDestroyed()) return; host2.runOnUiThread(() -> {
 										if (!isAdded() || s == null) return;
 										if (com.xperia64.timidityae.JNIHandler.isActive()
 												&& com.xperia64.timidityae.JNIHandler.mediaBackendFormat == com.xperia64.timidityae.JNIHandler.MediaFormat.FMT_TIMIDITY) {
@@ -619,7 +624,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		new Thread(() -> {
 			final int count = com.xperia64.timidityae.util.SongMixPresetStore.countSavedSongs(appCtx);
 			if (s == null || s.isFinishing() || s.isDestroyed()) return;
-			s.runOnUiThread(() -> applyClearSongOverridesCount(count));
+			final SettingsActivity host = s; if (host == null || host.isFinishing() || host.isDestroyed()) return; host.runOnUiThread(() -> applyClearSongOverridesCount(count));
 		}, "count-song-overrides").start();
 	}
 
@@ -646,6 +651,25 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		}
 		boolean granted = Environment.isExternalStorageManager();
 		p.setSummary(getString(granted ? R.string.sf_allfiles_on : R.string.sf_allfiles_off));
+	}
+
+	@Override
+	public void onDestroyView() {
+		if (extractDialog != null) {
+			try { if (extractDialog.isShowing()) extractDialog.dismiss(); } catch (Exception ignored) {}
+			extractDialog = null;
+		}
+		if (s != null) {
+			s.tmpItemScreen = null;
+			s.tmpItemEdit = null;
+		}
+		super.onDestroyView();
+	}
+
+	@Override
+	public void onDetach() {
+		s = null;
+		super.onDetach();
 	}
 
 	private void requestAllFilesAccess() {

@@ -142,6 +142,7 @@ public final class ChannelSwapDialog {
         final boolean[] extLoaded = {false};
         final boolean[] ignoreSeek = {false};
         final java.util.concurrent.atomic.AtomicInteger extLoadGen = new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicInteger applyGen = new java.util.concurrent.atomic.AtomicInteger(0);
         final SongMixPresetStore.SongMixPreset[] savedPresetRef = {null};
 
         final List<SoundfontCatalog.SourceItem> allSources = new ArrayList<>();
@@ -493,6 +494,10 @@ public final class ChannelSwapDialog {
             applyTab.run();
         });
 
+        final java.util.function.BooleanSupplier isHostDestroyed = () ->
+                context instanceof android.app.Activity
+                        && (((android.app.Activity) context).isFinishing()
+                        || ((android.app.Activity) context).isDestroyed());
         final java.util.function.BooleanSupplier isSameSong = () ->
                 openingSongPath != null && openingSongPath.equals(JNIHandler.currentSongPath);
 
@@ -521,6 +526,7 @@ public final class ChannelSwapDialog {
                 if (dialogRef[0] != null) dialogRef[0].dismiss();
                 return;
             }
+            applyGen.incrementAndGet();
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             boolean hadOverride = JNIHandler.isChannelInstOverridden(ch) || JNIHandler.isChannelVolOverridden(ch);
             if (JNIHandler.isChannelUserMuted(ch)) JNIHandler.toggleChannelMute(ch);
@@ -589,27 +595,32 @@ public final class ChannelSwapDialog {
             if (activeTab[0] == MODE_EXTERNAL) {
                 if (position < 0 || position >= visibleExtCandidates.size()) return;
                 final SoundfontCatalog.SwapCandidate chosen = visibleExtCandidates.get(position);
+                final int myGen = applyGen.incrementAndGet();
                 statusText.setText(context.getString(R.string.mixer_sf2_applying, chosen.shortSource));
                 statusText.setVisibility(View.VISIBLE);
                 WORKER.execute(() -> {
+                    if (myGen != applyGen.get()) return;
                     if (!isSameSong.getAsBoolean()) {
                         main.post(() -> {
-                            if (!dismissed[0] && dialogRef[0] != null) dialogRef[0].dismiss();
+                            if (!dismissed[0] && !isHostDestroyed.getAsBoolean() && dialogRef[0] != null) dialogRef[0].dismiss();
                         });
                         return;
                     }
                     boolean ok = SoundfontCatalog.applyCandidate(appCtx, ch, chosen);
                     main.post(() -> {
-                        if (dismissed[0]) return;
-                        statusText.setVisibility(View.GONE);
-                        if (!ok) {
-                            Toast.makeText(context, R.string.mixer_sf2_apply_failed, Toast.LENGTH_SHORT).show();
+                        if (dismissed[0] || isHostDestroyed.getAsBoolean() || !isSameSong.getAsBoolean()) return;
+                        if (myGen == applyGen.get()) {
+                            statusText.setVisibility(View.GONE);
+                            if (!ok) {
+                                Toast.makeText(context, R.string.mixer_sf2_apply_failed, Toast.LENGTH_SHORT).show();
+                            }
                         }
                         refreshHeader.run();
                     });
                 });
             } else {
                 if (position < 0 || position >= visibleGmPrograms.size()) return;
+                applyGen.incrementAndGet();
                 int chosenProg = visibleGmPrograms.get(position);
                 JNIHandler.setChannelProgramOverride(ch, chosenProg);
                 refreshHeader.run();
@@ -630,44 +641,53 @@ public final class ChannelSwapDialog {
                     dialog.dismiss();
                     return;
                 }
+                applyGen.incrementAndGet();
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 JNIHandler.clearChannelProgramOverride(ch);
                 refreshHeader.run();
             });
         }
+        final boolean[] saving = {false};
         if (footerSaveBtn != null) {
             footerSaveBtn.setOnClickListener(v -> {
+                if (saving[0]) return;
                 if (!isSameSong.getAsBoolean()) {
                     dialog.dismiss();
                     return;
                 }
+                saving[0] = true;
+                footerSaveBtn.setEnabled(false);
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 boolean hasAny = JNIHandler.hasAnyChannelOverride();
                 boolean hasSaved = savedPresetRef[0] != null && !savedPresetRef[0].isEmpty();
                 if (!hasAny && hasSaved) {
                     SongMixPresetStore.deleteAsync(appCtx, openingSongPath, (SongMixPresetStore.DeleteCallback) ok -> main.post(() -> {
+                        saving[0] = false;
                         if (ok) {
                             savedPresetRef[0] = null;
                         }
+                        Toast.makeText(appCtx, ok ? R.string.mixer_clear_saved_done : R.string.mixer_clear_saved_failed, Toast.LENGTH_SHORT).show();
+                        if (isHostDestroyed.getAsBoolean()) return;
                         if (!dismissed[0]) {
                             refreshHeader.run();
                         } else if (onStateChanged != null) {
                             onStateChanged.run();
                         }
-                        Toast.makeText(appCtx, ok ? R.string.mixer_clear_saved_done : R.string.mixer_clear_saved_failed, Toast.LENGTH_SHORT).show();
                     }));
                     return;
                 }
                 SongMixPresetStore.saveCurrentRuntimeAsync(appCtx, openingSongPath, null, (SongMixPresetStore.SaveCallback) (ok, saved) -> main.post(() -> {
+                    saving[0] = false;
                     if (ok) {
                         savedPresetRef[0] = saved;
                     }
+                    Toast.makeText(appCtx, ok ? R.string.mixer_save_done : R.string.mixer_save_failed, Toast.LENGTH_SHORT).show();
+                    if (isHostDestroyed.getAsBoolean()) return;
                     if (!dismissed[0]) {
                         refreshHeader.run();
                     } else if (onStateChanged != null) {
                         onStateChanged.run();
                     }
-                    Toast.makeText(appCtx, ok ? R.string.mixer_save_done : R.string.mixer_save_failed, Toast.LENGTH_SHORT).show();
                 }));
             });
         }
@@ -690,7 +710,7 @@ public final class ChannelSwapDialog {
         }
 
         SongMixPresetStore.loadAsync(appCtx, openingSongPath, preset -> main.post(() -> {
-            if (dismissed[0] || !isSameSong.getAsBoolean()) return;
+            if (dismissed[0] || isHostDestroyed.getAsBoolean() || !isSameSong.getAsBoolean()) return;
             savedPresetRef[0] = preset;
             refreshHeader.run();
         }));
@@ -708,7 +728,7 @@ public final class ChannelSwapDialog {
             }
             final int sameMatchCount = sameCount;
             main.post(() -> {
-                if (dismissed[0] || loadGen != extLoadGen.get() || !isSameSong.getAsBoolean()) return;
+                if (dismissed[0] || isHostDestroyed.getAsBoolean() || loadGen != extLoadGen.get() || !isSameSong.getAsBoolean()) return;
                 allSources.clear();
                 allSources.addAll(sources);
                 rawExtCandidates.clear();

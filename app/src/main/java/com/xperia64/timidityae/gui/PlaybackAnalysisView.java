@@ -58,7 +58,7 @@ public abstract class PlaybackAnalysisView extends View {
 
     @Override
     protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
+        super.onAttachedToWindow(); if (running) { onRunningChanged(true); postInvalidateOnAnimation(); }
         syncConsumer();
     }
 
@@ -80,7 +80,7 @@ public abstract class PlaybackAnalysisView extends View {
             AudioTap.releaseConsumer();
             consumerHeld = false;
         }
-        if (running) { running = false; onRunningChanged(false); }
+        if (running) { onRunningChanged(false); }
         super.onDetachedFromWindow();
     }
 
@@ -130,13 +130,13 @@ public abstract class PlaybackAnalysisView extends View {
             rate = JNIHandler.getRate();
             if (rate <= 0) rate = 44100;
             long rawAudible = AudioTap.audibleFrame(JNIHandler.getAudioTrackPlayedFrames(), rate, delayMs);
-            if (lastRawAudible != Long.MIN_VALUE && rawAudible < lastRawAudible - (long) rate / 2) {
+            if (rawAudible > 0L && lastRawAudible != Long.MIN_VALUE && rawAudible < lastRawAudible - (long) rate / 2) {
                 // Only clear waterfall/meters on a real backward seek (>500 ms), not minor BT latency jitter.
                 clearAnalysis();
                 previousFrame = -1;
                 clockSmoother.reset();
             }
-            lastRawAudible = rawAudible;
+            if (rawAudible > 0L) lastRawAudible = rawAudible;
             if (followDisplayRefresh()) {
                 smoothFrame = clockSmoother.update(
                     rawAudible, AudioTap.written(), rate, isPlaying, System.nanoTime());

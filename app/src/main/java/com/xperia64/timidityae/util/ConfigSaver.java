@@ -117,10 +117,10 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 				needRename = parent.substring(rootIdx + probablyTheRoot.length()) + configFileName;
 				configFileName = probablyTheDirectory + '/' + configFileName;
 			} else {
-				configFileName = SettingsStorage.dataFolder + configFileName;
+				configFileName = SettingsStorage.normalizeDir(SettingsStorage.dataFolder) + configFileName; canReallyWrite = true;
 			}
 		} else {
-			configFileName = SettingsStorage.dataFolder + configFileName;
+			configFileName = SettingsStorage.normalizeDir(SettingsStorage.dataFolder) + configFileName; canReallyWrite = true;
 		}
 		final String finalval = configFileName;
 		final boolean canWrite = canReallyWrite;
@@ -182,7 +182,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
-				while (!localfinished && !context.isFinishing() && !context.isDestroyed()) {
+				long deadline = android.os.SystemClock.uptimeMillis() + 15000L; while (!localfinished && !context.isFinishing() && !context.isDestroyed() && android.os.SystemClock.uptimeMillis() < deadline) {
 					try {
 
 						Thread.sleep(25);
@@ -191,7 +191,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 
 				context.runOnUiThread(new Runnable() {
 					public void run() {
-						if (context.isFinishing() || context.isDestroyed() || cancelled) return;
+						if (context.isFinishing() || context.isDestroyed() || cancelled || !localfinished) { try { if (prog.isShowing()) prog.dismiss(); } catch (IllegalArgumentException ignored) {} return; }
 						String trueName = finalval;
 						if (DocumentFileUtils.docFileDevice != null && needToRename != null) {
 							if (DocumentFileUtils.renameDocumentFile(context, finalval, needToRename)) {

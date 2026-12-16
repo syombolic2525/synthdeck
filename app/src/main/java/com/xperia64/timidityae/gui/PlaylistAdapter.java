@@ -142,7 +142,7 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 		if (isFiltering() || from == to || from < 0 || to < 0 || from >= all.size() || to >= all.size()) return;
 		all.add(to, all.remove(from));
 		rebuild();
-		notifyItemMoved(from, to);
+		notifyItemMoved(from, to); notifyItemRangeChanged(Math.min(from, to), Math.abs(from - to) + 1, Boolean.TRUE);
 	}
 
 	@NonNull

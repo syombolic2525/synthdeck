@@ -55,8 +55,8 @@ public class SettingsXmlIntegrityTest {
 						// Inflating a default here overwrites the legacy all-effects preference.
 						assertFalse(key, el.hasAttributeNS(androidNs, "defaultValue"));
 					}
-					if ("studioKeyLight".equals(key)) {
-						assertEquals("studioRollKeyDepth", el.getAttributeNS(androidNs, "dependency"));
+					if ("studioKeyLight".equals(key) || "studioRollKeyDepth".equals(key)) {
+						assertFalse(key, el.hasAttributeNS(androidNs, "dependency"));
 					}
 				}
 			}
@@ -68,7 +68,7 @@ public class SettingsXmlIntegrityTest {
 				"dspPreset", "dspReverb", "freeverbReturnPercent", "soxKey",
 				"dspExtDelay", "dspExtEq", "dspExtInsertion", "dspExtTva",
 				"studioRollBend", "studioRollVibrato", "studioRollDynamics",
-				"studioRollSustain", "studioRollKeyDepth", "studioRollGlide",
+				"studioRollSustain", "studioRollKeyDepth", "studioKeyLight", "studioRollGlide",
 				"fbTheme", "dynColor", "amoledTheme",
 				"btStartPauseGuard", "btLatencyMs", "reShuffle", "defFold"
 		)) {

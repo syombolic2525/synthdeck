@@ -18,7 +18,6 @@
 
 package com.xperia64.timidityae.util;
 
-import android.os.Build;
 import android.util.Log;
 
 import java.io.ByteArrayInputStream;
@@ -56,6 +55,7 @@ public class ObjectSerializer {
 	/** Legacy payloads are tiny; anything bigger is treated as hostile. */
 	private static final int MAX_ENCODED = 4 * 1024 * 1024;
 	private static final int MAX_ITEMS = 100000;
+	private static final int MAX_RESOLVED_CLASSES = 64;
 
 	private static final Set<String> ALLOWED_CLASSES = new HashSet<>(Arrays.asList(
 			"java.util.ArrayList",
@@ -116,15 +116,22 @@ public class ObjectSerializer {
 			throw new IOException("Serialized payload too large: " + str.length());
 		}
 		byte[] data = decodeBytes(str);
+		if (data.length > MAX_ENCODED) {
+			throw new IOException("Decoded serialized payload too large: " + data.length);
+		}
 		try {
 			ByteArrayInputStream serialObj = new ByteArrayInputStream(data);
-			// Enforce class allow-list inside resolveClass() instead of scanning
-			// raw payload bytes (which rejected valid legacy lists containing
-			// filenames with '.' such as 8Rock11e.sf2).
+			// Enforce class allow-list and descriptor cap inside resolveClass()
+			// on all API levels (java.io.ObjectInputFilter is not in android.jar).
 			ObjectInputStream objStream = new ObjectInputStream(serialObj) {
+				private int resolvedClasses = 0;
+
 				@Override
 				protected Class<?> resolveClass(java.io.ObjectStreamClass desc)
 						throws IOException, ClassNotFoundException {
+					if (++resolvedClasses > MAX_RESOLVED_CLASSES) {
+						throw new IOException("Too many serialized class descriptors");
+					}
 					String name = desc.getName();
 					if (!ALLOWED_CLASSES.contains(name)) {
 						Log.w(TAG, "Rejecting disallowed serialized class: " + name);

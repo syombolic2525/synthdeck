@@ -149,13 +149,13 @@ public final class MidiPartScore {
             return (i < 0 || i >= length) ? -1 : lastHit[i];
         }
         public int time(int i) {
-            return times[i];
+            return (i < 0 || i >= length) ? 0 : times[i];
         }
         public int strike(int i) {
-            return strikes[i];
+            return (i < 0 || i >= length) ? 0 : strikes[i];
         }
         public int strikeKey(int i) {
-            return attackKey[i];
+            return (i < 0 || i >= length) ? -1 : attackKey[i];
         }
         public int size() {
             return length;

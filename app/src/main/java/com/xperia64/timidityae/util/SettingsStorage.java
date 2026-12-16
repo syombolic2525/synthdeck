@@ -297,7 +297,19 @@ public class SettingsStorage {
 	/** Manual override: compensate even when no Bluetooth route is detected. */
 	public static boolean btLatencyForce = false;
 
+	public static void ensureLoaded(Context c) {
+		if (c == null) return;
+		if (prefs == null || dataFolder == null || dataFolder.isEmpty()) {
+			reloadSettings(c);
+		}
+	}
+
 	public static void reloadSettings(Activity c, AssetManager assets) {
+		reloadSettings((Context) c);
+	}
+
+	public static void reloadSettings(Context c) {
+		if (c == null) return;
 
 		prefs = prefs(c);
 		firstRun = prefs.getBoolean(Constants.sett_first_run, true);
@@ -399,6 +411,7 @@ public class SettingsStorage {
 	}
 
 	public static int[] updateRates() {
+		if (prefs == null) prefs = cachedPrefs;
 		if (prefs != null) {
 			int[] values = validRates(prefs.getString(Constants.sett_channel_mode, "2").equals("2"), true);
 			CharSequence[] hzItems = new CharSequence[values.length];
@@ -421,6 +434,7 @@ public class SettingsStorage {
 	}
 
 	public static boolean updateBuffers(int[] rata) {
+		if (prefs == null) prefs = cachedPrefs;
 		if (rata != null && prefs != null) {
 			SparseIntArray buffMap = validBuffers(rata, prefs.getString(Constants.sett_channel_mode, "2").equals("2"), true);
 			int realMin = buffMap.get(parseIntPref(Constants.sett_audio_rate, AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC)));
@@ -519,12 +533,14 @@ public class SettingsStorage {
 
 					@Override
 					protected void onPreExecute() {
-						pd = new ProgressDialog(a);
-						pd.setTitle(a.getResources().getString(R.string.extract));
-						pd.setMessage(a.getResources().getString(R.string.extract_sum));
-						pd.setCancelable(false);
-						pd.setIndeterminate(true);
-						pd.show();
+						if (a != null && !a.isFinishing() && !a.isDestroyed()) {
+							pd = new ProgressDialog(a);
+							pd.setTitle(a.getResources().getString(R.string.extract));
+							pd.setMessage(a.getResources().getString(R.string.extract_sum));
+							pd.setCancelable(false);
+							pd.setIndeterminate(true);
+							pd.show();
+						}
 					}
 
 					@Override
@@ -534,7 +550,7 @@ public class SettingsStorage {
 
 					@Override
 					protected void onPostExecute(Integer result) {
-						boolean alive = !a.isFinishing() && !a.isDestroyed();
+						boolean alive = a != null && !a.isFinishing() && !a.isDestroyed();
 						if (pd != null) {
 							try {
 								pd.dismiss();
@@ -542,12 +558,13 @@ public class SettingsStorage {
 								// The activity that owned the dialog was recreated (for
 								// example after a display size change) mid-extraction.
 							}
-							if (result != 777) {
-								if (alive) {
-									Toast.makeText(a, a.getResources().getString(R.string.sett_resf_err), Toast.LENGTH_SHORT).show();
-								}
-								return;
+						}
+						if (result == null || result != 777) {
+							firstRun = true;
+							if (alive) {
+								Toast.makeText(a, a.getResources().getString(R.string.sett_resf_err), Toast.LENGTH_SHORT).show();
 							}
+							return;
 						}
 						ArrayList<String> tmpConfig = new ArrayList<String>();
 						tmpConfig.add(Globals.getDefaultSoundfontFile(a).getAbsolutePath());
@@ -676,13 +693,18 @@ public class SettingsStorage {
 			}
 
 			if (needLol != null) {
-				if (DocumentFileUtils.docFileDevice != null) {
+				if (DocumentFileUtils.docFileDevice != null && needLol.length >= 2) {
 					String probablyTheDirectory = needLol[0];
 					String probablyTheRoot = needLol[1];
 					String needRename;
 					String value;
-					if (probablyTheDirectory.length() > 1) {
-						needRename = path.substring(path.indexOf(probablyTheRoot) + probablyTheRoot.length());
+					if (probablyTheDirectory != null && probablyTheDirectory.length() > 1
+							&& probablyTheRoot != null && !probablyTheRoot.isEmpty()) {
+						int rootIdx = path.indexOf(probablyTheRoot);
+						if (rootIdx < 0) {
+							return;
+						}
+						needRename = path.substring(rootIdx + probablyTheRoot.length());
 						int lastSlash = path.lastIndexOf('/');
 						value = probablyTheDirectory + (lastSlash >= 0 ? path.substring(lastSlash) : "/" + path);
 					} else {
@@ -887,7 +909,9 @@ public class SettingsStorage {
 	 * Manual configs are never touched.
 	 */
 	public static void refreshCfg(Context c) {
-		if (c == null || manualConfig) return;
+		if (c == null) return;
+		ensureLoaded(c);
+		if (manualConfig) return;
 		ArrayList<String> list = getSoundfontList(c);
 		String path = dataFolder + "/timidity/timidity.cfg";
 		path = path.replaceAll(Globals.repeatedSeparatorString, "/");

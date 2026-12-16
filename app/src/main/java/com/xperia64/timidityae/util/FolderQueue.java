@@ -20,17 +20,21 @@ public final class FolderQueue {
         ArrayDeque<String> pending = new ArrayDeque<>();
         HashSet<String> visited = new HashSet<>();
         ArrayList<String> tracks = new ArrayList<>();
+        if (root == null || directory == null) return tracks;
         ArrayList<String> children = new ArrayList<>();
         pending.push(root);
         while (!pending.isEmpty()) {
-            if (cancelled.getAsBoolean()) return null;
+            if (cancelled != null && cancelled.getAsBoolean()) return null;
             String id = pending.pop();
             if (!visited.add(id)) continue;
             children.clear();
             directory.read(id, tracks, children);
-            if (cancelled.getAsBoolean()) return null;
-            progress.accept(tracks.size());
-            for (int i = children.size() - 1; i >= 0; i--) pending.push(children.get(i));
+            if (cancelled != null && cancelled.getAsBoolean()) return null;
+            if (progress != null) progress.accept(tracks.size());
+            for (int i = children.size() - 1; i >= 0; i--) {
+                String child = children.get(i);
+                if (child != null) pending.push(child);
+            }
         }
         return tracks;
     }

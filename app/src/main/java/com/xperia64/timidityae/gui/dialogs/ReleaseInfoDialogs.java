@@ -25,12 +25,14 @@ public final class ReleaseInfoDialogs {
     private ReleaseInfoDialogs() {}
 
     private static boolean canShowDialog(Context context) {
-        if (context == null) return false;
-        if (context instanceof android.app.Activity) {
-            android.app.Activity a = (android.app.Activity) context;
-            return !a.isFinishing() && !a.isDestroyed();
+        while (context instanceof android.content.ContextWrapper) {
+            if (context instanceof android.app.Activity) {
+                android.app.Activity a = (android.app.Activity) context;
+                return !a.isFinishing() && !a.isDestroyed();
+            }
+            context = ((android.content.ContextWrapper) context).getBaseContext();
         }
-        return true;
+        return false;
     }
 
     public static void showAbout(Context context) {

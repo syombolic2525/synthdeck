@@ -159,7 +159,7 @@ final class MidiPartLanes {
         }
     }
 
-    void detach() {
+    void detach() { view.removeCallbacks(requestLayoutRunnable); layoutPending = false; main.removeCallbacksAndMessages(null);
         version++;
         if (pending != null)
             pending.cancel(false);

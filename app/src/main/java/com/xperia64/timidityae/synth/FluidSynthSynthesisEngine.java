@@ -60,6 +60,7 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	private volatile boolean livePumpRunning;
 	private final java.util.concurrent.atomic.AtomicInteger seekEpoch = new java.util.concurrent.atomic.AtomicInteger();
 	private Thread liveAudioThread;
+	private volatile AudioTrack liveAudioTrack;
 
 	private GusToneMap toneMap = GusToneMap.parse(null);
 
@@ -388,12 +389,12 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 			bpm = 120;
 			baseBpm = 120;
 			division = 480;
-			tempoFactor = 1.0;
-			prevTempoFactor = 1.0;
-			synchronized (tempoSegments) { tempoSegments.clear(); }
-			renderedFramesSinceFlush = 0L;
+			// tempoFactor reset inside synchronized (tempoSegments) below
+			// prevTempoFactor reset inside synchronized (tempoSegments) below
+			synchronized (tempoSegments) { tempoFactor = 1.0; prevTempoFactor = 1.0; tempoSegments.clear(); renderedFramesSinceFlush = 0L; anchorSongMs = 0L; anchorPlayedFrames = 0L; }
+			// renderedFramesSinceFlush reset synchronized below
 			transpose = 0;
-			anchorSongMs = 0L;
+			// anchorSongMs reset inside synchronized (tempoSegments) above
 			anchorPlayedFrames = 0L;
 			for (int i = 0; i < channelVolume.length; i++) channelVolume[i] = 100;
 			if (stopping || JNIHandler.state == JNIHandler.PlaybackState.STATE_REQSTOP) {
@@ -695,9 +696,9 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 			if (ticks > totalTicks) ticks = totalTicks;
 			FluidSynthJNI.nativePlayerSeek(h, ticks);
 			JNIHandler.flushTrack();
-			renderedFramesSinceFlush = 0L;
+			// renderedFramesSinceFlush reset synchronized below
 			synchronized (tempoSegments) {
-				anchorSongMs = Math.max(0L, (long) clamped * 1000L);
+				renderedFramesSinceFlush = 0L; anchorSongMs = Math.max(0L, (long) clamped * 1000L);
 				anchorPlayedFrames = 0L;
 				prevTempoFactor = tempoFactor;
 				tempoSegments.clear();
@@ -719,10 +720,13 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 		long h = acquireHandle();
 		if (h == 0) return;
 		try {
-			double next = tempoFactor * Math.pow(2.0, steps / 24.0);
-			if (next < 0.25) next = 0.25;
-			if (next > 4.0) next = 4.0;
+			double next;
+
+
 			synchronized (tempoSegments) {
+				next = tempoFactor * Math.pow(2.0, steps / 24.0);
+				if (next < 0.25) next = 0.25;
+				if (next > 4.0) next = 4.0;
 				long played = JNIHandler.getAudioTrackPlayedFrames();
 				long switchFrame = Math.max(played, renderedFramesSinceFlush);
 				long cur = getPlaybackTimeMs();
@@ -747,9 +751,9 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 					tailFactor = last.factor;
 				}
 				long swMs = tailBaseMs + Math.round((Math.max(0L, switchFrame - tailBaseFrame) * 1000.0 / Math.max(8000, sampleRate)) * tailFactor);
-				tempoSegments.add(new TempoSegment(switchFrame, next, swMs));
+				if (!tempoSegments.isEmpty() && tempoSegments.get(tempoSegments.size() - 1).switchFrame == switchFrame) { tempoSegments.set(tempoSegments.size() - 1, new TempoSegment(switchFrame, next, swMs)); } else { tempoSegments.add(new TempoSegment(switchFrame, next, swMs)); }
 				while (tempoSegments.size() > 16 && tempoSegments.get(0).switchFrame <= played) { TempoSegment dropped = tempoSegments.remove(0); anchorSongMs = dropped.songMs; anchorPlayedFrames = dropped.switchFrame; prevTempoFactor = dropped.factor; }
-				if (tempoSegments.size() > 64) { tempoSegments.remove(tempoSegments.size() - 2); }
+				while (tempoSegments.size() > 64) { if (tempoSegments.get(0).switchFrame <= played) { TempoSegment dropped = tempoSegments.remove(0); anchorSongMs = dropped.songMs; anchorPlayedFrames = dropped.switchFrame; prevTempoFactor = dropped.factor; } else { tempoSegments.remove(tempoSegments.size() - 2); } }
 				tempoFactor = next;
 				// Preserve all in-song MIDI Set Tempo events by scaling relative factor.
 				FluidSynthJNI.nativePlayerSetTempoFactor(h, next);
@@ -990,6 +994,7 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	}
 
 	private synchronized void startLiveAudioPump() {
+		if (!liveMidiActive || songPlaying || JNIHandler.isActive()) return;
 		if (liveAudioThread != null && liveAudioThread.isAlive()) return;
 		final long h;
 		synchronized (nativeCallLock) {
@@ -1026,6 +1031,7 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 					if (track.getState() != AudioTrack.STATE_INITIALIZED) {
 						return;
 					}
+					liveAudioTrack = track;
 					track.play();
 					float[] block = new float[LIVE_BLOCK_FRAMES * 2];
 					while (livePumpRunning && liveMidiActive && handle == h && !songPlaying && !JNIHandler.isActive()) {
@@ -1056,6 +1062,7 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 				} catch (Throwable t) {
 					Log.w(TAG, "live MIDI audio pump stopped", t);
 				} finally {
+					if (liveAudioTrack == track) liveAudioTrack = null;
 					if (track != null) {
 						try {
 							track.stop();
@@ -1070,12 +1077,18 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 
 	private synchronized void stopLiveAudioPump() {
 		livePumpRunning = false;
+		AudioTrack tr = liveAudioTrack;
+		if (tr != null) {
+			try { tr.pause(); } catch (Exception ignored) {}
+			try { tr.flush(); } catch (Exception ignored) {}
+			try { tr.stop(); } catch (Exception ignored) {}
+		}
 		Thread t = liveAudioThread;
-		liveAudioThread = null;
-		if (t != null && t.isAlive()) {
+		// Keep reference until thread exits so no duplicate live pump can spawn concurrently
+		if (t == null || !t.isAlive()) { liveAudioThread = null; } else {
 			t.interrupt();
 			try {
-				t.join(2000);
+				try { t.join(2000); } finally { if (!t.isAlive()) liveAudioThread = null; }
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 			}

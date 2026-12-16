@@ -154,11 +154,15 @@ public class TrackFragment extends Fragment {
 	private static int channelCount() { return JNIHandler.isUsingFluidSynth() ? 16 : Math.min(64, JNIHandler.MAX_CHANNELS); }
 
 	private static int valueAt(ArrayList<Integer> list, int index) {
-		return index >= 0 && index < list.size() ? list.get(index) : 0;
+		synchronized (JNIHandler.channelStateLock) {
+			return index >= 0 && index < list.size() ? list.get(index) : 0;
+		}
 	}
 
 	private boolean isDrum(int ch) {
-		return ch >= 0 && ch < JNIHandler.drums.size() && JNIHandler.drums.get(ch);
+		synchronized (JNIHandler.channelStateLock) {
+			return ch >= 0 && ch < JNIHandler.drums.size() && JNIHandler.drums.get(ch);
+		}
 	}
 
 	private int programOf(int ch) {
@@ -348,10 +352,12 @@ public class TrackFragment extends Fragment {
 			public void onClick(DialogInterface dialog, int which) {
 				boolean customInst = !inst.isChecked();
 				boolean customVol = !vol.isChecked();
-				ensureSize(JNIHandler.custInst, ch + 1, false);
-				ensureSize(JNIHandler.custVol, ch + 1, false);
-				JNIHandler.custInst.set(ch, customInst);
-				JNIHandler.custVol.set(ch, customVol);
+				synchronized (JNIHandler.channelStateLock) {
+					ensureSize(JNIHandler.custInst, ch + 1, false);
+					ensureSize(JNIHandler.custVol, ch + 1, false);
+					JNIHandler.custInst.set(ch, customInst);
+					JNIHandler.custVol.set(ch, customVol);
+				}
 				int selectedProg = instSpin.getSelectedItemPosition();
 				if (selectedProg < 0) selectedProg = programOf(ch);
 				JNIHandler.setChannelVolumeTimidity(ch | (customVol ? Constants.jni_tim_holdmask : Constants.jni_tim_unholdmask), volSeek.getProgress());
@@ -369,7 +375,9 @@ public class TrackFragment extends Fragment {
 	}
 
 	private static boolean isOverride(ArrayList<Boolean> list, int ch) {
-		return ch < list.size() && list.get(ch);
+		synchronized (JNIHandler.channelStateLock) {
+			return ch >= 0 && ch < list.size() && list.get(ch);
+		}
 	}
 
 	private static void ensureSize(ArrayList<Boolean> list, int size, boolean value) {

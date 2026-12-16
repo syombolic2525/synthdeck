@@ -150,13 +150,14 @@ public final class SoundfontVault {
 
 	/** Persists the tree grant. Returns false when the grant could not be kept. */
 	public static boolean setLibraryTree(Context c, Uri tree) {
-		if (tree == null) return false;
+		if (c == null || tree == null || !DocumentsContract.isTreeUri(tree)) return false;
 		try {
 			c.getContentResolver().takePersistableUriPermission(tree,
 					Intent.FLAG_GRANT_READ_URI_PERMISSION);
 		} catch (SecurityException e) {
 			Log.w(TAG, "takePersistableUriPermission failed", e);
 		}
+		if (!hasReadPermission(c, tree)) return false;
 		String label = null;
 		try {
 			DocumentFile df = DocumentFile.fromTreeUri(c, tree);
@@ -699,9 +700,9 @@ public final class SoundfontVault {
 	}
 
 	private static String linkDirectFile(Context c, File direct) {
-		String ext = extensionOf(direct.getName());
+		String ext = extensionOf(direct.getName()).replaceAll("[^a-z0-9]", "");
 		File link = new File(linkDir(c), sha1(direct.getAbsolutePath()) + (ext.isEmpty() ? "" : "." + ext));
-		if (link.exists()) {
+		if (true) {
 			try {
 				Os.remove(link.getAbsolutePath());
 			} catch (ErrnoException ignored) {
@@ -802,7 +803,8 @@ public final class SoundfontVault {
 			}
 		}
 
-		String ext = extensionOf(displayName(c, doc));
+		String ext = extensionOf(displayName(c, doc)).replaceAll("[^a-z0-9]", "");
+		if (ext.length() > 16) ext = ext.substring(0, 16);
 		String id = sha1(key);
 		File link = new File(linkDir(c), id + (ext.isEmpty() ? "" : "." + ext));
 
@@ -921,16 +923,27 @@ public final class SoundfontVault {
 		File dir = new File(c.getFilesDir(), "sf-cache");
 		if (!dir.isDirectory() && !dir.mkdirs()) return null;
 		File out = new File(dir, id + (ext.isEmpty() ? "" : "." + ext));
+		File tmp = null;
+		boolean committed = false;
 		InputStream in = null;
 		FileOutputStream fos = null;
 		try {
 			in = c.getContentResolver().openInputStream(doc);
 			if (in == null) return null;
-			fos = new FileOutputStream(out);
+			tmp = File.createTempFile(id + "-", ".tmp", dir);
+			fos = new FileOutputStream(tmp);
 			byte[] buf = new byte[1 << 16];
 			int n;
 			while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
 			fos.flush();
+			fos.close();
+			fos = null;
+			try {
+				Os.rename(tmp.getAbsolutePath(), out.getAbsolutePath());
+			} catch (ErrnoException re) {
+				if (!tmp.renameTo(out)) throw new IOException("Rename failed for " + out, re);
+			}
+			committed = true;
 			Log.i(TAG, "Copied non-seekable document to " + out);
 			return out;
 		} catch (Exception e) {
@@ -944,6 +957,9 @@ public final class SoundfontVault {
 			try {
 				if (fos != null) fos.close();
 			} catch (IOException ignored) {
+			}
+			if (!committed && tmp != null) {
+				tmp.delete();
 			}
 		}
 	}
@@ -1357,7 +1373,7 @@ public final class SoundfontVault {
 			activeStack.remove(sourceKey);
 			return null;
 		}
-		stagedCfgRelPaths.put(sourceKey, stagedCfgRel);
+		// Defer caching stagedCfgRelPaths until write succeeds.
 
 		String text = TextDecoder.stripBom(TextDecoder.decodeAuto(raw, 0, raw.length));
 		String cfgStagedDir = parentRelDir(stagedCfgRel);
@@ -1437,6 +1453,11 @@ public final class SoundfontVault {
 						} else {
 							String rel = target.stagedRelPath;
 							String stagedKey = stagedFileKeys.get(rel);
+							if (stagedKey != null && !target.key.equals(stagedKey)) {
+								String h = sha1(target.key);
+								rel = "_ext/" + h.substring(0, Math.min(12, h.length())) + "_" + sanitizeFileName(rel);
+								stagedKey = stagedFileKeys.get(rel);
+							}
 							if (stagedKey == null && backend.placeTarget(rootDir, rel, target)) {
 								stagedKey = target.key;
 								stagedFileKeys.put(rel, stagedKey);
@@ -1476,6 +1497,7 @@ public final class SoundfontVault {
 			} catch (IOException ignored) {
 			}
 		}
+		stagedCfgRelPaths.put(sourceKey, stagedCfgRel);
 		keepRelPaths.add(stagedCfgRel);
 		activeStack.remove(sourceKey);
 		return stagedCfgRel;
@@ -2035,8 +2057,18 @@ public final class SoundfontVault {
 		return slash >= 0 ? s.substring(slash + 1) : s;
 	}
 
-	private static volatile String cachedSummaryRaw = null;
-	private static volatile String cachedSummaryValue = "";
+	private static final class SummaryCache {
+		final String raw;
+		final String value;
+
+		SummaryCache(String raw, String value) {
+			this.raw = raw;
+			this.value = value;
+		}
+	}
+
+	private static volatile SummaryCache cachedSummary = null;
+
 
 	/** Short summary of the currently enabled SoundFont(s) for the Studio Deck subtitle. */
 	@SuppressWarnings("unchecked")
@@ -2045,12 +2077,13 @@ public final class SoundfontVault {
 		try {
 			String raw = SettingsStorage.prefs(c).getString("tplusSoundfonts", "");
 			if (raw == null || raw.isEmpty()) {
-				cachedSummaryRaw = "";
-				cachedSummaryValue = "";
+				cachedSummary = new SummaryCache("", "");
+
 				return "";
 			}
-			if (raw.equals(cachedSummaryRaw)) {
-				return cachedSummaryValue;
+			SummaryCache snap = cachedSummary;
+			if (snap != null && raw.equals(snap.raw)) {
+				return snap.value;
 			}
 			Object obj = ObjectSerializer.deserialize(raw);
 			if (!(obj instanceof java.util.List)) return "";
@@ -2065,8 +2098,8 @@ public final class SoundfontVault {
 				activeCount++;
 			}
 			String summary = first == null ? "" : (activeCount > 1 ? first + " +" + (activeCount - 1) : first);
-			cachedSummaryRaw = raw;
-			cachedSummaryValue = summary;
+			cachedSummary = new SummaryCache(raw, summary);
+
 			return summary;
 		} catch (Exception ignored) {
 			return "";

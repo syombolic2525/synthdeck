@@ -88,8 +88,12 @@ int pushSoxFloat(const float *buf, int samples)
 {
 	JNIEnv *env = playEnv;
 	if (!env || !pushClazz || !pushBuffit || !buf || samples <= 0) return 0;
-	if (samples > outputCapacity) {
-		if (outputBlock) (*env)->DeleteLocalRef(env, outputBlock);
+	if (!outputBlock || samples > outputCapacity) {
+		if (outputBlock) {
+			(*env)->DeleteLocalRef(env, outputBlock);
+			outputBlock = NULL;
+			outputCapacity = 0;
+		}
 		outputBlock = (*env)->NewFloatArray(env, samples);
 		if (!outputBlock) goto failed;
 		outputCapacity = samples;
