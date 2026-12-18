@@ -154,7 +154,7 @@ XM_Test (void)
 BOOL 
 XM_Init (void)
 {
-  if (!(mh = (XMHEADER *) _mm_malloc (sizeof (XMHEADER))))
+  if (!(mh = (XMHEADER *) tim_mm_malloc (sizeof (XMHEADER))))
     return 0;
   return 1;
 }
@@ -163,6 +163,8 @@ void
 XM_Cleanup (void)
 {
   _mm_free (mh);
+  _mm_free (wh);
+  _mm_free (nextwav);
 }
 
 static int 
@@ -522,7 +524,7 @@ LoadInstruments (void)
 
 	      /* read the remainder of the header
 	         (2 bytes for 1.03, 22 for 1.04) */
-	      for (u = headend - _mm_ftell (modreader); u; u--)
+	      for (u = headend - _mm_ftell (modreader); u > 0; u--)
 		_mm_read_UBYTE (modreader);
 
 	      /* #@!$&% fix for K_OSPACE.XM and possibly others */
@@ -587,24 +589,29 @@ LoadInstruments (void)
 		  /* Allocate more room for sample information if necessary */
 		  if (of.numsmp + u == wavcnt)
 		    {
+		      ULONG *tmp_next;
+		      XMWAVHEADER *tmp_wh;
 		      wavcnt += XM_SMPINCR;
-		      if (!(nextwav = realloc (nextwav, wavcnt * sizeof (ULONG))))
-			{
-			  if (wh)
-			    {
-			      free (wh);
-			      wh = NULL;
-			    }
-			  _mm_errno = MMERR_OUT_OF_MEMORY;
-			  return 0;
-			}
-		      if (!(wh = realloc (wh, wavcnt * sizeof (XMWAVHEADER))))
+		      if (!(tmp_next = realloc (nextwav, wavcnt * sizeof (ULONG))))
 			{
 			  free (nextwav);
 			  nextwav = NULL;
+			  free (wh);
+			  wh = NULL;
 			  _mm_errno = MMERR_OUT_OF_MEMORY;
 			  return 0;
 			}
+		      nextwav = tmp_next;
+		      if (!(tmp_wh = realloc (wh, wavcnt * sizeof (XMWAVHEADER))))
+			{
+			  free (nextwav);
+			  nextwav = NULL;
+			  free (wh);
+			  wh = NULL;
+			  _mm_errno = MMERR_OUT_OF_MEMORY;
+			  return 0;
+			}
+		      wh = tmp_wh;
 		      s = wh + (wavcnt - XM_SMPINCR);
 		    }
 
@@ -649,7 +656,7 @@ LoadInstruments (void)
 	  else
 	    {
 	      /* read the remainder of the header */
-	      for (u = headend - _mm_ftell (modreader); u; u--)
+	      for (u = headend - _mm_ftell (modreader); u > 0; u--)
 		_mm_read_UBYTE (modreader);
 
 	      if (_mm_eof (modreader))
@@ -748,9 +755,14 @@ XM_Load (BOOL curious)
   of.modtype = safe_strdup (modtype);
   of.numchn = mh->numchn;
   of.numpat = mh->numpat;
+  of.numpos = mh->songlength;	/* copy the songlength */
+  if (of.numchn > 64 || of.numpos > 256 || (ULONG) (of.numpat + 1) * of.numchn > 0xffff)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
   of.numtrk = (UWORD) of.numpat * of.numchn;	/* get number of channels */
   of.songname = DupStr (mh->songname, 20, 1);
-  of.numpos = mh->songlength;	/* copy the songlength */
   of.reppos = mh->restart < mh->songlength ? mh->restart : 0;
   of.numins = mh->numins;
   of.flags |= UF_XMPERIODS | UF_INST | UF_BGSLIDES | UF_NOWRAP | UF_FT2QUIRKS;

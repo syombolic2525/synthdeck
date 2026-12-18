@@ -282,13 +282,17 @@ public final class LiveMidiInput {
 				manager.unregisterDeviceCallback(cb);
 			} catch (Exception ignored) {}
 		}
-		try {
-			if (p != null) {
+		if (p != null) {
+			try {
 				p.disconnect(receiver);
-				p.close();
+			} catch (Exception e) {
+				Log.w(TAG, "port disconnect failed", e);
 			}
-		} catch (Exception e) {
-			Log.w(TAG, "port close failed", e);
+			try {
+				p.close();
+			} catch (Exception e) {
+				Log.w(TAG, "port close failed", e);
+			}
 		}
 		try {
 			if (d != null) d.close();

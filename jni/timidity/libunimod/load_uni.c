@@ -94,7 +94,9 @@ readstring (void)
   len = _mm_read_I_UWORD (modreader);
   if (len)
     {
-      s = _mm_malloc (len + 1);
+      s = tim_mm_malloc (len + 1);
+      if (!s)
+	return NULL;
       _mm_read_UBYTES (s, len, modreader);
       s[len] = 0;
     }
@@ -151,7 +153,7 @@ readtrack (void)
 
   if (!len)
     return NULL;
-  if (!(t = _mm_malloc (len)))
+  if (!(t = tim_mm_malloc (len)))
     return NULL;
   _mm_read_UBYTES (t, len, modreader);
 
@@ -345,6 +347,10 @@ loadinstr6 (void)
 		i->name##susend=_mm_read_UBYTE(modreader);						\
 		i->name##beg=_mm_read_UBYTE(modreader);							\
 		i->name##end=_mm_read_UBYTE(modreader);							\
+		if (i->name##pts > ENVPOINTS) {									\
+			_mm_errno = MMERR_LOADING_SAMPLEINFO;						\
+			return 0;													\
+		}																\
 		for(w=0;w<(universion>=0x100?32:i->name##pts);w++) {				\
 			i->name##env[w].pos=_mm_read_M_SWORD(modreader);				\
 			i->name##env[w].val=_mm_read_M_SWORD(modreader);				\
@@ -419,15 +425,19 @@ loadinstr5 (void)
       for (u = 0; u < numsmp; u++, s++, of.numsmp++)
 	{
 	  /* Allocate more room for sample information if necessary */
-	  if (of.numsmp + u == wavcnt)
+	  if (of.numsmp >= wavcnt)
 	    {
+	      UNISMP05 *tmp;
 	      wavcnt += UNI_SMPINCR;
-	      if (!(wh = realloc (wh, wavcnt * sizeof (UNISMP05))))
+	      if (!(tmp = realloc (wh, wavcnt * sizeof (UNISMP05))))
 		{
+		  free (wh);
+		  wh = NULL;
 		  _mm_errno = MMERR_OUT_OF_MEMORY;
 		  return 0;
 		}
-	      s = wh + (wavcnt - UNI_SMPINCR);
+	      wh = tmp;
+	      s = wh + of.numsmp;
 	    }
 
 	  s->c2spd = _mm_read_I_UWORD (modreader);
@@ -584,6 +594,11 @@ UNI_Load (BOOL curious)
   /* set module parameters */
   of.flags = mh.flags;
   of.numchn = mh.numchn;
+  if (of.numchn > 64)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
   of.numpos = mh.numpos;
   of.numpat = mh.numpat;
   of.numtrk = mh.numtrk;
@@ -598,7 +613,7 @@ UNI_Load (BOOL curious)
   if (oldtype)
     {
       int len = strlen (oldtype) + 20;
-      if (!(modtype = _mm_malloc (len)))
+      if (!(modtype = tim_mm_malloc (len)))
 	return 0;
 #ifdef HAVE_SNPRINTF
       snprintf (modtype, len, "%s (was %s)", (universion >= 0x100) ? "APlayer" : "MikCvt2", oldtype);
@@ -608,7 +623,7 @@ UNI_Load (BOOL curious)
     }
   else
     {
-      if (!(modtype = _mm_malloc (10)))
+      if (!(modtype = tim_mm_malloc (10)))
 	return 0;
 #ifdef HAVE_SNPRINTF
       snprintf (modtype, 10, "%s", (universion >= 0x100) ? "APlayer" : "MikCvt3");
@@ -760,6 +775,8 @@ UNI_LoadTitle (void)
   ver = _mm_read_UBYTE (modreader);
   if (ver == 'N')
     ver = '6';
+  if (ver < '4' || ver > '6')
+    return NULL;
 
   _mm_fseek (modreader, posit[ver - '4'], SEEK_SET);
   return readstring ();

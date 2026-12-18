@@ -48,11 +48,7 @@
 
 */
 #ifndef DEFAULT_AUDIO_BUFFER_BITS
-# ifdef __W32__
-#  define DEFAULT_AUDIO_BUFFER_BITS 12
-# else
-#  define DEFAULT_AUDIO_BUFFER_BITS 11
-# endif
+# define DEFAULT_AUDIO_BUFFER_BITS 11
 #endif
 
 #define SAMPLE_LENGTH_BITS 32
@@ -150,7 +146,7 @@ typedef UInt64 uint64;
 #endif /* C99 */
 
 /*  pointer size is not long in   WIN64 */
-#if defined(WIN32)  && defined(_AMD64_) 
+#if defined(_WIN64) || (defined(WIN32) && defined(_AMD64_))
 typedef long long  ptr_size_t;
 typedef unsigned long long  u_ptr_size_t; 
 #else

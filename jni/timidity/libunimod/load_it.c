@@ -193,15 +193,15 @@ IT_Test (void)
 BOOL 
 IT_Init (void)
 {
-  if (!(mh = (ITHEADER *) _mm_malloc (sizeof (ITHEADER))))
+  if (!(mh = (ITHEADER *) tim_mm_malloc (sizeof (ITHEADER))))
     return 0;
-  if (!(poslookup = (UBYTE *) _mm_malloc (256 * sizeof (UBYTE))))
+  if (!(poslookup = (UBYTE *) tim_mm_malloc (256 * sizeof (UBYTE))))
     return 0;
-  if (!(itpat = (ITNOTE *) _mm_malloc (200 * 64 * sizeof (ITNOTE))))
+  if (!(itpat = (ITNOTE *) tim_mm_malloc (256 * 64 * sizeof (ITNOTE))))
     return 0;
-  if (!(mask = (UBYTE *) _mm_malloc (64 * sizeof (UBYTE))))
+  if (!(mask = (UBYTE *) tim_mm_malloc (64 * sizeof (UBYTE))))
     return 0;
-  if (!(last = (ITNOTE *) _mm_malloc (64 * sizeof (ITNOTE))))
+  if (!(last = (ITNOTE *) tim_mm_malloc (64 * sizeof (ITNOTE))))
     return 0;
 
   return 1;
@@ -237,7 +237,8 @@ IT_GetNumChannels (UWORD patrows)
 
   do
     {
-      if ((flag = _mm_read_UBYTE (modreader)) == EOF)
+      flag = _mm_read_UBYTE (modreader);
+      if (_mm_eof (modreader))
 	{
 	  _mm_errno = MMERR_LOADING_PATTERN;
 	  return 1;
@@ -351,12 +352,14 @@ IT_ReadPattern (UWORD patrows)
 {
   int row = 0, flag, ch, blah;
   ITNOTE *itt = itpat, dummy, *n, *l;
+  UBYTE dummymask = 0, *m;
 
-  memset (itt, 255, 200 * 64 * sizeof (ITNOTE));
+  memset (itt, 255, 256 * 64 * sizeof (ITNOTE));
 
   do
     {
-      if ((flag = _mm_read_UBYTE (modreader)) == EOF)
+      flag = _mm_read_UBYTE (modreader);
+      if (_mm_eof (modreader))
 	{
 	  _mm_errno = MMERR_LOADING_PATTERN;
 	  return 0;
@@ -373,32 +376,37 @@ IT_ReadPattern (UWORD patrows)
 	    {
 	      n = &itt[ch];
 	      l = &last[ch];
+	      m = &mask[ch];
 	    }
 	  else
-	    n = l = &dummy;
+	    {
+	      n = l = &dummy;
+	      dummymask = 0;
+	      m = &dummymask;
+	    }
 
 	  if (flag & 128)
-	    mask[ch] = _mm_read_UBYTE (modreader);
-	  if (mask[ch] & 1)
+	    *m = _mm_read_UBYTE (modreader);
+	  if (*m & 1)
 	    /* convert IT note off to internal note off */
 	    if ((l->note = n->note = _mm_read_UBYTE (modreader)) == 255)
 	      l->note = n->note = 253;
-	  if (mask[ch] & 2)
+	  if (*m & 2)
 	    l->ins = n->ins = _mm_read_UBYTE (modreader);
-	  if (mask[ch] & 4)
+	  if (*m & 4)
 	    l->volpan = n->volpan = _mm_read_UBYTE (modreader);
-	  if (mask[ch] & 8)
+	  if (*m & 8)
 	    {
 	      l->cmd = n->cmd = _mm_read_UBYTE (modreader);
 	      l->inf = n->inf = _mm_read_UBYTE (modreader);
 	    }
-	  if (mask[ch] & 16)
+	  if (*m & 16)
 	    n->note = l->note;
-	  if (mask[ch] & 32)
+	  if (*m & 32)
 	    n->ins = l->ins;
-	  if (mask[ch] & 64)
+	  if (*m & 64)
 	    n->volpan = l->volpan;
-	  if (mask[ch] & 128)
+	  if (*m & 128)
 	    {
 	      n->cmd = l->cmd;
 	      n->inf = l->inf;
@@ -422,6 +430,7 @@ LoadMidiString (URL modreader, CHAR * dest)
   CHAR *cur, *last;
 
   _mm_read_UBYTES (dest, 32, modreader);
+  dest[32] = 0;
   cur = last = dest;
   /* remove blanks and uppercase all */
   while (*last)
@@ -618,7 +627,7 @@ IT_Load (BOOL curious)
   poslookupcnt = mh->ordnum;
   S3MIT_CreateOrders (curious);
 
-  if (!(paraptr = (ULONG *) _mm_malloc ((mh->insnum + mh->smpnum + of.numpat) *
+  if (!(paraptr = (ULONG *) tim_mm_malloc ((mh->insnum + mh->smpnum + of.numpat) *
 					sizeof (ULONG))))
     return 0;
 
@@ -925,6 +934,11 @@ IT_Load (BOOL curious)
 				if((d->name##flg&EF_ON)&&(d->name##pts<2))				\
 					d->name##flg&=~EF_ON;
 
+	      if (ih.volpts > ITENVCNT || ih.panpts > ITENVCNT || ih.pitpts > ITENVCNT)
+		{
+		  _mm_errno = MMERR_LOADING_SAMPLEINFO;
+		  return 0;
+		}
 	      IT_ProcessEnvelope (vol);
 	      for (u = 0; u < ih.volpts; u++)
 		d->volenv[u].val = (ih.volnode[u] << 2);

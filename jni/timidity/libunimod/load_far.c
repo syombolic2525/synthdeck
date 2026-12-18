@@ -108,11 +108,11 @@ FAR_Test (void)
 BOOL 
 FAR_Init (void)
 {
-  if (!(mh1 = (FARHEADER1 *) _mm_malloc (sizeof (FARHEADER1))))
+  if (!(mh1 = (FARHEADER1 *) tim_mm_malloc (sizeof (FARHEADER1))))
     return 0;
-  if (!(mh2 = (FARHEADER2 *) _mm_malloc (sizeof (FARHEADER2))))
+  if (!(mh2 = (FARHEADER2 *) tim_mm_malloc (sizeof (FARHEADER2))))
     return 0;
-  if (!(pat = (FARNOTE *) _mm_malloc (256 * 16 * 4 * sizeof (FARNOTE))))
+  if (!(pat = (FARNOTE *) tim_mm_malloc (256 * 16 * 4 * sizeof (FARNOTE))))
     return 0;
 
   return 1;

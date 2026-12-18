@@ -1,6 +1,6 @@
 # SynthDeck
 
-**Open-source Android MIDI / SoundFont (`.sf2` / `.sf3` / `.cfg`) player — built for people who still love customizing how their local MIDI library sounds.**
+**An open-source Android MIDI player for people who love customizing how their music sounds with SoundFonts (`.sf2` / `.sf3`) and TiMidity++ settings (`.cfg`).**
 
 手元の MIDI ファイル（`.mid` / `.kar` / `.rmi`）や MOD・音声ファイルを、お気に入りの SoundFont（`.sf2` / `.sf3`）や TiMidity++ の `.cfg` 設定でじっくり鳴らせる Android 音楽プレーヤーです。
 
@@ -50,6 +50,23 @@ An unofficial fork based on [TiMidity AE](https://github.com/xperia64/timidity-a
   Real-time Freeverb output trim (`%`), clarified DSP presets, refreshed visualizer palettes, searchable settings with section shortcuts, tempo & transpose, A–B repeat, synced lyrics, SAF WAV/batch export, and USB/Bluetooth MIDI keyboard input.
 - **Default Built-in SoundFont / 既定の同梱音源**
   Bundles unmodified `TimGM6mb.sf2` (GNU GPLv2) so you can play immediately out of the box, then point SynthDeck to any `.sf2`, `.sf3`, or TiMidity `.cfg` folder on your device via SAF.
+
+### Balancing SoundFonts / 音源ごとの音量差が気になるときは
+
+A `.cfg` file tells SynthDeck which sounds to use and how loud to play them. SynthDeck includes the TiMidity++ precision CFG Studio on Android as well as in the optional Windows tool [SynthDeck CFG Studio](tools/cfg-studio/README.md). Both adjust instrument, drum, and overall levels toward the SC-88Pro balance so volume jumps are reduced when you switch SoundFonts.
+
+`.cfg` は、楽器ごとの音色や音量を指定する設定ファイルです。音源を替えるとドラムだけが大きく聴こえる、といったときに役立つのが [SynthDeck CFG Studio](tools/cfg-studio/README.md) です。Android 版にも同じ TiMidity++ 精密測定を組み込み、楽器・ドラム・全体音量を SC-88Pro のバランスへ近づけます。
+
+<details>
+<summary>Creating and using a CFG on Android / スマホで CFG を作って使うには</summary>
+
+Open **SoundFont manager → CFG Studio**, load `data030403.zip` (or `vol8p.csv`) once, choose one or more SoundFonts, and tap **Adjust and save CFG**. SynthDeck runs the same TiMidity++ precision measurement as the desktop tool, then lets you switch to the saved CFG immediately. Several selected SF2s are combined into one CFG: entries lower in the list take priority and override the same tone, and you can reorder them before saving. The selected SoundFonts stay referenced by SynthDeck on that device. If you move the CFG to another device, keep the SF2 files it names in the same relative position.
+
+「サウンドフォント管理」右上の「CFG Studio」を開き、先に「SC-88Pro音量データを読み込む…」から `data030403.zip`（または `vol8p.csv`）を読み込みます。SoundFont を1つ以上選んで「精密調整して保存」を押すと、Windows 版と同じ TiMidity++ 精密測定を端末内で実行します。SF2 を複数選ぶと1つの CFG にまとめて保存します。上にある SF2 が基本となり、下の SF2 ほど優先されて同じ音色を上書きします（TiMidity++ の重ね読みと同じ）。並び順は上下ボタンで変更できます。保存後にそのまま CFG へ切り替えられ、次回以降も選んだ SoundFont を参照して再生できます。別の端末へ CFG を移すときは、CFG と参照先の SF2 を同じ相対位置に置いてください。
+
+![SynthDeck CFG Studio の「おまかせ」画面。音量表とエンジンを設定し、SF2 または CFG を選んで保存します。](tools/cfg-studio/quick-start.png)
+
+</details>
 
 ---
 

@@ -217,7 +217,7 @@ public class PianoRollFragment extends Fragment {
 			});
 		}
 
-		ensureTimelineLoaded();
+		// timeline loaded in onResume()/tickFrame()
 	}
 
 	private void updateModeButtonLabel() {
@@ -236,9 +236,9 @@ public class PianoRollFragment extends Fragment {
 		refreshLatencySnapshot(true);
 		if (rollView != null) {
 			rollView.removeCallbacks(frameLoop);
-			if (rollView.isTimelinePending()) {
-				loadedSongKey = null;
+			{
 				ensureTimelineLoaded();
+				// onResume timeline load
 			}
 			if (rollView.hasTimeline()) updateScoreClock(0L);
 			rollView.refreshStyle();
@@ -378,8 +378,8 @@ public class PianoRollFragment extends Fragment {
 	}
 
 	private void tickFrame() {
-		if (rollView == null || !isAdded()) return;
-		ensureTimelineLoaded();
+		if (rollView == null || !isAdded()) return; ensureTimelineLoaded();
+		// timeline loaded in onResume()/tickFrame()
 
 		final long nowUptime = SystemClock.uptimeMillis();
 		final long dt = Math.max(0L, nowUptime - lastFrameUptimeMs);

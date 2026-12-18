@@ -242,7 +242,7 @@ public final class GusToneMap {
 			String extBody = stripExtensionPrefix(raw);
 			if (extBody != null) {
 				String[] extTok = tokenize(stripComment(extBody));
-				if (extTok.length > 1 && isNumber(extTok[1])) {
+				if (state.bank >= 0 && state.bank <= 127 && extTok.length > 1 && isNumber(extTok[1])) {
 					if ("copydrumset".equals(extTok[0])) {
 						int src = Integer.parseInt(extTok[1]) - state.progbase;
 						if (src >= 0 && src <= 127) {
@@ -283,15 +283,16 @@ public final class GusToneMap {
 				if (argIdx < tok.length && isNumber(tok[argIdx])) {
 					int parsedBank = Integer.parseInt(tok[argIdx]);
 					if (isDrum) parsedBank -= state.progbase;
-					if (parsedBank >= 0 && parsedBank <= 127) {
-						if (argIdx + 1 == tok.length) {
-							state.bank = parsedBank;
-							state.drumSection = isDrum;
-						} else {
-							addFontMapping(tok, argIdx + 1, parsedBank, isDrum,
-									state.progbase, state.searchDirs, base, canonicalBase);
-						}
+					if (argIdx + 1 == tok.length) {
+						state.bank = (parsedBank >= 0 && parsedBank <= 127) ? parsedBank : -1;
+						state.drumSection = isDrum;
+					} else if (parsedBank >= 0 && parsedBank <= 127) {
+						addFontMapping(tok, argIdx + 1, parsedBank, isDrum,
+								state.progbase, state.searchDirs, base, canonicalBase);
 					}
+				} else {
+					state.bank = -1;
+					state.drumSection = isDrum;
 				}
 				continue;
 			}
@@ -323,6 +324,7 @@ public final class GusToneMap {
 
 	private void addFontMapping(String[] tok, int elemIdx, int targetBank, boolean targetIsDrum,
 								int progbase, List<File> searchDirs, File base, File canonicalBase) {
+		if (targetBank < 0 || targetBank > 127) return;
 		if (elemIdx + 4 >= tok.length) return;
 		if (!"%font".equals(tok[elemIdx + 1])) return;
 		if (!isNumber(tok[elemIdx]) || !isNumber(tok[elemIdx + 3]) || !isNumber(tok[elemIdx + 4])) return;

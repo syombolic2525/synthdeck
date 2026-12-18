@@ -117,7 +117,7 @@ extern PlayMode nas_play_mode;
 #ifdef AU_AO
 extern PlayMode ao_play_mode;
 #endif /* AU_AO */
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 extern PlayMode droid_play_mode;
 //extern PlayMode sles_play_mode;
 #endif /* __ANDROID_API__ */
@@ -179,7 +179,7 @@ PlayMode *play_mode_list[] = {
 #endif
 #endif /* AU_PORTAUDIO */
 
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 &droid_play_mode,
 //&sles_play_mode,
 #endif /* __ANDROID_API__ */
@@ -618,8 +618,10 @@ char *create_auto_output_name(const char *input_filename, char *ext_str, char *o
   char *ext, *p;
   int32 dir_len = 0;
   char ext_str_tmp[65];
+  size_t ext_len = ext_str != NULL ? strlen(ext_str) : 0;
+  if (ext_len > 64) ext_len = 64;
 
-  output_filename = (char *)safe_malloc((output_dir!=NULL?strlen(output_dir):0) + strlen(input_filename) + 6);
+  output_filename = (char *)safe_malloc((output_dir!=NULL?strlen(output_dir):0) + strlen(input_filename) + ext_len + 6);
   if(output_filename==NULL)
     return NULL;
   output_filename[0] = '\0';
@@ -723,7 +725,7 @@ char *create_auto_output_name(const char *input_filename, char *ext_str, char *o
 
     if((ext = strrchr(output_filename, '.')) == NULL)
       ext = output_filename + strlen(output_filename);
-    if(*ext){
+    if(*ext && ext_str != NULL){
       strncpy(ext_str_tmp,ext_str,64);
       ext_str_tmp[64]=0;
       if(isupper(*(ext + 1))){

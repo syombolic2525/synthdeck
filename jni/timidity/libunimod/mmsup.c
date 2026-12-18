@@ -68,14 +68,14 @@ char *
 ML_strerror (int code)
 {
   if ((code < 0) || (code > MMERR_MAX))
-    code = MMERR_MAX + 1;
+    code = MMERR_MAX;
   return _mm_errmsg[code];
 }
 
 
 /* Same as malloc, but sets error variable _mm_error when fails */
 void *
-_mm_malloc (size_t size)
+tim_mm_malloc (size_t size)
 {
   void *d;
 

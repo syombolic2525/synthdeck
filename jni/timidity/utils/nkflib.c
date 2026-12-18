@@ -386,7 +386,6 @@ static char            kanji_intro = DEFAULT_J,
 
 /* Folding */
 
-int line_fold();
 #define FOLD_MARGIN  10
 #define DEFAULT_FOLD 60
 
@@ -508,7 +507,7 @@ ssopen(SFILE *sf, char *string, signed int maxsize, char *md)
   strcpy(sf->mode,md);
   if (strstr(sf->mode,"newstr"))
   {
-      if(maxsize <= sizeof(sfile_buffer))
+      if(maxsize > 0 && (size_t)maxsize <= sizeof(sfile_buffer))
 	  st = sfile_buffer;
       else
 	  st = (char *)safe_malloc(maxsize);
@@ -586,9 +585,11 @@ nkf_convert(char *si, char *so, int maxsize, char *in_mode, char *out_mode)
 
   reinit(); /* 使用？ */
 
+  if(si == NULL)
+    return so;
   if(maxsize == -1)
     maxsize = SAFE_CONVERT_LENGTH(strlen(si));
-  else if(maxsize == 0)
+  else if(maxsize <= 0)
     return si;
 
   fi = &xfi;
@@ -636,7 +637,9 @@ nkf_convert(char *si, char *so, int maxsize, char *in_mode, char *out_mode)
 
 /* オプション mode 解析 */
   oconv=e_oconv;
-  if (strstr(out_mode,"EUCK")||strstr(out_mode,"euck")||strstr(out_mode,"ujisk")){
+  if (out_mode == NULL)
+    ;
+  else if (strstr(out_mode,"EUCK")||strstr(out_mode,"euck")||strstr(out_mode,"ujisk")){
     /*Hankaku Enable (For WRD File )*/
     oconv=e_oconv; 
     /* No X0201->X0208 conversion 半角カナを有効に*/
@@ -688,6 +691,8 @@ nkf_convert(char *si, char *so, int maxsize, char *in_mode, char *out_mode)
 
 /* 後処理 */
   sputchar('\0');
+  if (fo->pointer >= fo->tail && fo->tail > fo->head)
+    fo->tail[-1] = '\0';
   if (so==NULL) {
     /* Copy `fo' buffer to `si' */
 
@@ -2102,7 +2107,7 @@ mime_begin(SFILE *f)
 	}
     }
     if(!mime_mode || c1==EOF || i==MAXRECOVER) {
-	sungetc(c1,f);
+	if(c1!=EOF) sungetc(c1,f);
 	for(j=0;j<i;j++) {
 	    (*oconv)(0,r[j]);
 	}

@@ -35,12 +35,10 @@ public class DocumentFileUtils {
 
 	public static boolean tryToDeleteFile(Context c, String filename) { if (c == null || filename == null) return false;
 		filename = fixRepeatedSeparator(filename);
-		if (new File(filename).exists()) {
-			if (docFileDevice != null) {
+		if (docFileDevice != null) {
 				try {
-					DocumentFile df = DocumentFile.fromTreeUri(c, docFileDevice); if (df == null) return false;
-					String[] split = filename.split("/");
-					if (split.length == 0) return false;
+				DocumentFile df = DocumentFile.fromTreeUri(c, docFileDevice);
+				String[] split = df != null ? filename.split("/") : new String[0];
 					int i;
 					boolean matched = false;
 					for (i = 0; i < split.length; i++) {
@@ -51,30 +49,25 @@ public class DocumentFileUtils {
 							break;
 						}
 					}
-					if (!matched) return false;
-					while (i < split.length) {
+				if (matched) {
+					while (i < split.length && df != null) {
 						df = df.findFile(split[i++]);
-						// upper.append("../");
-						if (df == null) {
-							Log.e("TimidityAE Globals", "Delete file error (file not found)");
-							return false;
-						}
 					}
 					// Why on earth is DocumentFile's delete method recursive by default?
 					// Seriously. I wiped my sd card twice because of this.
-					if (df != null && df.isFile() && !df.isDirectory()) {
-						return df.delete();
+					if (df != null && df.isFile() && !df.isDirectory() && df.delete()) {
+						return true;
 					} else {
 						Log.e("TimidityAE Globals", "Delete file error (file not found)");
-						return false;
 					}
-				} catch (SecurityException | IllegalArgumentException e) {
-					Log.w("TimidityAE Globals", "Delete file error (SAF permission/URI)", e);
-					return false;
 				}
-			} else {
-				return new File(filename).delete();
+			} catch (SecurityException | IllegalArgumentException e) {
+				Log.w("TimidityAE Globals", "Delete file error (SAF permission/URI)", e);
 			}
+		}
+		File direct = new File(filename);
+		if (direct.exists()) {
+			return direct.delete();
 		}
 		return false;
 	}
@@ -159,7 +152,8 @@ public class DocumentFileUtils {
 			String[] rawOutSplit = subTo.split(File.separator);
 			java.util.ArrayList<String> outParts = new java.util.ArrayList<>();
 			for (String seg : rawOutSplit) {
-				if (seg != null && !seg.isEmpty() && !seg.equals(".") && !seg.equals("..")) {
+				if ("..".equals(seg)) return false;
+				if (seg != null && !seg.isEmpty() && !seg.equals(".")) {
 					outParts.add(seg);
 				}
 			}

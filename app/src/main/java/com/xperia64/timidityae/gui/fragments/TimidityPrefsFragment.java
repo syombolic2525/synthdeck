@@ -468,7 +468,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 	}
 
 	private void updateLiveMidiSummary() {
-		if (liveMidiPref == null) return;
+		if (liveMidiPref == null || !isAdded()) return;
 		LiveMidiInput live = LiveMidiInput.current();
 		liveMidiPref.setSummary(live == null ? getString(R.string.live_midi_sum)
 				: getString(R.string.live_midi_listening, live.deviceName()));
@@ -526,7 +526,6 @@ public class TimidityPrefsFragment extends StudioPreferences {
 						}, new LiveMidiInput.OpenCallback() {
 							@Override
 							public void onOpened(final LiveMidiInput input, final boolean ok) {
-								if (s == null || s.isFinishing() || s.isDestroyed()) return;
 								final SettingsActivity host = s; if (host == null || host.isFinishing() || host.isDestroyed()) return; host.runOnUiThread(new Runnable() {
 									@Override
 									public void run() {
@@ -581,7 +580,6 @@ public class TimidityPrefsFragment extends StudioPreferences {
 			final android.content.Context appCtx = s.getApplicationContext();
 			new Thread(() -> {
 				final int count = com.xperia64.timidityae.util.SongMixPresetStore.countSavedSongs(appCtx);
-				if (s == null || s.isFinishing() || s.isDestroyed()) return;
 				final SettingsActivity host = s; if (host == null || host.isFinishing() || host.isDestroyed()) return; host.runOnUiThread(() -> {
 					if (!isAdded() || s == null || s.isFinishing() || s.isDestroyed()) return;
 					if (count <= 0) {
@@ -595,7 +593,6 @@ public class TimidityPrefsFragment extends StudioPreferences {
 								if (s == null) return;
 								new Thread(() -> {
 									com.xperia64.timidityae.util.SongMixPresetStore.deleteAll(appCtx);
-									if (s == null || s.isFinishing() || s.isDestroyed()) return;
 									final SettingsActivity host2 = s; if (host2 == null || host2.isFinishing() || host2.isDestroyed()) return; host2.runOnUiThread(() -> {
 										if (!isAdded() || s == null) return;
 										if (com.xperia64.timidityae.JNIHandler.isActive()
@@ -623,7 +620,6 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		final android.content.Context appCtx = requireContext().getApplicationContext();
 		new Thread(() -> {
 			final int count = com.xperia64.timidityae.util.SongMixPresetStore.countSavedSongs(appCtx);
-			if (s == null || s.isFinishing() || s.isDestroyed()) return;
 			final SettingsActivity host = s; if (host == null || host.isFinishing() || host.isDestroyed()) return; host.runOnUiThread(() -> applyClearSongOverridesCount(count));
 		}, "count-song-overrides").start();
 	}

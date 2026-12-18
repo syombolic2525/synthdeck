@@ -65,7 +65,7 @@ public final class SettingsFinder {
         return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).trim();
     }
 
-    public void show() {
+    public androidx.appcompat.app.AlertDialog show() {
         read(R.xml.settings_root,R.string.action_settings);
         read(R.xml.settings_tim,R.string.settings_audio);
         read(R.xml.settings_effects,R.string.settings_effects);
@@ -123,7 +123,7 @@ public final class SettingsFinder {
         dialog.show();
         input.requestFocus();
         if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); return dialog;
     }
 
     private void open(Entry e) {

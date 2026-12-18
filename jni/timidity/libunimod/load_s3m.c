@@ -128,11 +128,11 @@ S3M_Test (void)
 BOOL 
 S3M_Init (void)
 {
-  if (!(s3mbuf = (S3MNOTE *) _mm_malloc (32 * 64 * sizeof (S3MNOTE))))
+  if (!(s3mbuf = (S3MNOTE *) tim_mm_malloc (32 * 64 * sizeof (S3MNOTE))))
     return 0;
-  if (!(mh = (S3MHEADER *) _mm_malloc (sizeof (S3MHEADER))))
+  if (!(mh = (S3MHEADER *) tim_mm_malloc (sizeof (S3MHEADER))))
     return 0;
-  if (!(poslookup = (UBYTE *) _mm_malloc (sizeof (UBYTE) * 256)))
+  if (!(poslookup = (UBYTE *) tim_mm_malloc (sizeof (UBYTE) * 256)))
     return 0;
   memset (poslookup, -1, 256);
 
@@ -329,6 +329,11 @@ S3M_Load (BOOL curious)
     of.flags |= UF_S3MSLIDES;
 
   /* read the order data */
+  if (mh->ordnum > 255)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
   if (!AllocPositions (mh->ordnum))
     return 0;
   if (!(origpositions = _mm_calloc (mh->ordnum, sizeof (UWORD))))
@@ -350,7 +355,7 @@ S3M_Load (BOOL curious)
   poslookupcnt = mh->ordnum;
   S3MIT_CreateOrders (curious);
 
-  if (!(paraptr = (UWORD *) _mm_malloc ((of.numins + of.numpat) * sizeof (UWORD))))
+  if (!(paraptr = (UWORD *) tim_mm_malloc ((of.numins + of.numpat) * sizeof (UWORD))))
     return 0;
 
   /* read the instrument+pattern parapointers */
@@ -474,6 +479,12 @@ S3M_Load (BOOL curious)
     for (t = 0; t < 32; t++)
       if ((pan[t] & 0x20) && (mh->channels[t] < 32) && (remap[t] != -1))
 	of.panning[remap[t]] = (pan[t] & 0xf) << 4;
+
+  if ((ULONG) of.numpat * of.numchn > 0xffff)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
 
   /* load pattern info */
   of.numtrk = of.numpat * of.numchn;

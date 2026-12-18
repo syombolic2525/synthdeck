@@ -180,11 +180,11 @@ MED_Test (void)
 BOOL 
 MED_Init (void)
 {
-  if (!(me = (MEDEXP *) _mm_malloc (sizeof (MEDEXP))))
+  if (!(me = (MEDEXP *) tim_mm_malloc (sizeof (MEDEXP))))
     return 0;
-  if (!(mh = (MEDHEADER *) _mm_malloc (sizeof (MEDHEADER))))
+  if (!(mh = (MEDHEADER *) tim_mm_malloc (sizeof (MEDHEADER))))
     return 0;
-  if (!(ms = (MEDSONG *) _mm_malloc (sizeof (MEDSONG))))
+  if (!(ms = (MEDSONG *) tim_mm_malloc (sizeof (MEDSONG))))
     return 0;
   return 1;
 }
@@ -357,6 +357,8 @@ LoadMMD0Patterns (void)
       _mm_fseek (modreader, ba[t], SEEK_SET);
       numtracks = _mm_read_UBYTE (modreader);
       numlines = _mm_read_UBYTE (modreader);
+      if (_mm_eof (modreader) || numtracks > 64 || numlines >= 65535)
+	return 0;
 
       if (numtracks > of.numchn)
 	of.numchn = numtracks;
@@ -411,6 +413,8 @@ LoadMMD1Patterns (void)
       _mm_fseek (modreader, ba[t], SEEK_SET);
       numtracks = _mm_read_M_UWORD (modreader);
       numlines = _mm_read_M_UWORD (modreader);
+      if (_mm_eof (modreader) || numtracks > 64 || numlines >= 65535)
+	return 0;
       if (numtracks > of.numchn)
 	of.numchn = numtracks;
       if (numlines > maxlines)
@@ -539,6 +543,12 @@ MED_Load (BOOL curious)
       me->dumps = _mm_read_M_ULONG (modreader);
     }
 
+  if (ms->numsamples > 63 || ms->songlen > 256)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
+
   /* seek to and read the samplepointer array */
   _mm_fseek (modreader, mh->ppMedInstrHdr, SEEK_SET);
   if (!_mm_read_M_ULONGS (sa, ms->numsamples, modreader))
@@ -619,12 +629,13 @@ MED_Load (BOOL curious)
   of.numins = ms->numsamples;
   of.numsmp = of.numins;
   of.reppos = 0;
-  if ((mh->pMEDEXP) && (me->songname) && (me->songnamelen))
+  if ((mh->pMEDEXP) && (me->songname) && (me->songnamelen) && (me->songnamelen <= 65536))
     {
       char *name;
 
       _mm_fseek (modreader, me->songname, SEEK_SET);
-      name = _mm_malloc (me->songnamelen);
+      if (!(name = tim_mm_malloc (me->songnamelen)))
+	return 0;
       _mm_read_UBYTES (name, me->songnamelen, modreader);
       of.songname = DupStr (name, me->songnamelen, 1);
       free (name);

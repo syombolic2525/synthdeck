@@ -147,8 +147,8 @@ struct {
     int winleft, winright;
     int wintop, winbottom;
 } text_info = {
-  1,25,
   1,80,
+  1,25,
 };
 #endif
 
@@ -381,7 +381,7 @@ void esc_cursorforward(int n)
 {
 	int x;
 	if(n < 1) n = 1;
-	x = wherex() - n;
+	x = wherex() + n;
 	CANNOC_X(x);
 	gotoxy(x,wherey());
 }
@@ -390,7 +390,7 @@ void esc_cursorbackward(int n)
 {
 	int x;
 	if(n < 1) n = 1;
-	x = wherex() + n;
+	x = wherex() - n;
 	CANNOC_X(x);
 	gotoxy(x,wherey());
 }
@@ -540,13 +540,16 @@ static void putstring_with_esc(char *str)
 		if(*p == '['){
 			p++;
 			for(;;){
-				res = getdigit(p,&(n[n_max+1]));
+				int val;
+				res = getdigit(p,&val);
 				if(res>0){
-					n_max++;
+					if(n_max + 1 < 1024)
+						n[++n_max] = val;
 					p += res;
 				}
 				if(*p != ';')
 					break;
+				p++;
 			}
 		} else if(*p == 'D'){
 			esc_index();
@@ -714,6 +717,11 @@ static void putstring_with_esc(char *str)
 		p++;
 		str = p;
 		break;
+	  } else {
+		putstringn(p,1);
+		p++;
+		str = p;
+		break;
 	  }
 	}
   }
@@ -814,7 +822,7 @@ static void wrdt_apply(int cmd, int wrd_argc, int wrd_args[])
     char *p;
     char *text;
     int i, len;
-    static txtclr_preserve=0;
+    static int txtclr_preserve=0;
 
     switch(cmd)
     {
@@ -902,7 +910,7 @@ to be ignored in kterm)*/
 	break;
       case WRD_GMOVE:
 	ctl->cmsg(CMSG_INFO, VERB_VERBOSE,
-		  "@GMOVE(%d,%d,%d,%d,%d,%d,%d)",
+		  "@GMOVE(%d,%d,%d,%d,%d,%d,%d,%d,%d)",
 	       wrd_args[0], wrd_args[1], wrd_args[2], wrd_args[3], wrd_args[4],
 	       wrd_args[5], wrd_args[6], wrd_args[7], wrd_args[8]);
 	break;
@@ -940,20 +948,25 @@ to be ignored in kterm)*/
       case WRD_LOOP: /* Never call */
 	break;
       case WRD_MAG:
-	p = (char *)new_segment(&tmpbuffer, MIN_MBLOCK_SIZE);
-	strcpy(p, "@MAG(");
-	strcat(p, wrd_event2string(wrd_args[0]));
-	strcat(p, ",");
-	for(i = 1; i < 3; i++)
 	{
-	    if(wrd_args[i] == WRD_NOARG)
-		strcat(p, "*,");
-	    else
-		sprintf(p + strlen(p), "%d,", wrd_args[i]);
+	    const char *mag = wrd_event2string(wrd_args[0]);
+	    size_t cap = strlen(mag) + 96;
+	    int off = 0, w;
+	    p = (char *)new_segment(&tmpbuffer, cap);
+	    w = snprintf(p, cap, "@MAG(%s,", mag);
+	    if(w > 0) off = (size_t)w < cap ? w : (int)cap - 1;
+	    for(i = 1; i < 3; i++)
+	    {
+		if(wrd_args[i] == WRD_NOARG)
+		    w = snprintf(p + off, cap - (size_t)off, "*,");
+		else
+		    w = snprintf(p + off, cap - (size_t)off, "%d,", wrd_args[i]);
+		if(w > 0) off += ((size_t)w < cap - (size_t)off) ? w : (int)(cap - (size_t)off - 1);
+	    }
+	    snprintf(p + off, cap - (size_t)off, "%d,%d)", wrd_args[3], wrd_args[4]);
+	    ctl->cmsg(CMSG_INFO, VERB_VERBOSE, "%s", p);
+	    reuse_mblock(&tmpbuffer);
 	}
-	sprintf(p + strlen(p), "%d,%d)", wrd_args[3], wrd_args[4]);
-	ctl->cmsg(CMSG_INFO, VERB_VERBOSE, "%s", p);
-	reuse_mblock(&tmpbuffer);
 	break;
       case WRD_MIDI: /* Never call */
 	break;
@@ -1036,8 +1049,13 @@ to be ignored in kterm)*/
 #ifdef DEBUG1
 	printf("[wrd_tcls_1]");
 #endif
-	  memset(fillbuf,wrd_args[5],wrd_args[2]-wrd_args[0]);/*X2-X1*/
-	  fillbuf[wrd_args[2]-wrd_args[0]]=0;
+	  {
+	    int fill_len = wrd_args[2] - wrd_args[0];
+	    if(fill_len < 0) fill_len = 0;
+	    if(fill_len >= (int)sizeof(fillbuf)) fill_len = (int)sizeof(fillbuf) - 1;
+	    memset(fillbuf,wrd_args[5],fill_len);/*X2-X1*/
+	    fillbuf[fill_len]=0;
+	  }
 	  for(i=wrd_args[1];i<=wrd_args[3];i++)/*Y1 to Y2*/
 	    printf("\033[%d;%dH%s",i,wrd_args[0],fillbuf);/*X1to....*/
 #ifdef DEBUG1
@@ -1061,8 +1079,13 @@ to be ignored in kterm)*/
 	CANNOC_Y(bottom);
 	if(left>right) right = left;
 	if(top>bottom) bottom = top;
-	memset(fillbuf,wrd_args[5],right-left);/*X2-X1*/
-	fillbuf[right-left]=0;
+	{
+	  int fill_len = right - left;
+	  if(fill_len < 0) fill_len = 0;
+	  if(fill_len >= (int)sizeof(fillbuf)) fill_len = (int)sizeof(fillbuf) - 1;
+	  memset(fillbuf,wrd_args[5],fill_len);/*X2-X1*/
+	  fillbuf[fill_len]=0;
+	}
 	borlandc_con_save_attr();
 	esc_characterattribute(wrd_args[4]);
 	for(i=top;i<=bottom;i++)/*Y1 to Y2*/ {

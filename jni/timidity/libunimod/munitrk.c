@@ -216,6 +216,8 @@ UniExpand (int wanted)
     {
       UBYTE *newbuf;
 
+      if ((ULONG) unimax + BUFPAGE > 0xffff)
+	return 0;
       /* Expand the buffer by BUFPAGE bytes */
       newbuf = (UBYTE *) realloc (unibuf, (unimax + BUFPAGE) * sizeof (UBYTE));
 
@@ -283,7 +285,7 @@ UniNewline (void)
     }
   else
     {
-      if (UniExpand (unitt - unipc))
+      if (UniExpand (1))
 	{
 	  /* current and previous row aren't equal... update the pointers */
 	  unibuf[unitt] = len;
@@ -300,11 +302,11 @@ UniDup (void)
 {
   UBYTE *d;
 
-  if (!UniExpand (unitt - unipc))
+  if (!UniExpand (1))
     return NULL;
   unibuf[unitt] = 0;
 
-  if (!(d = (UBYTE *) _mm_malloc (unipc)))
+  if (!(d = (UBYTE *) tim_mm_malloc (unipc)))
     return NULL;
   memcpy (d, unibuf, unipc);
 
@@ -316,7 +318,7 @@ UniInit (void)
 {
   unimax = BUFPAGE;
 
-  if (!(unibuf = (UBYTE *) _mm_malloc (unimax * sizeof (UBYTE))))
+  if (!(unibuf = (UBYTE *) tim_mm_malloc (unimax * sizeof (UBYTE))))
     return 0;
   return 1;
 }

@@ -115,14 +115,14 @@ static int acntl(int request, void *arg)
 		__atomic_store_n(&position, 0, __ATOMIC_RELAXED);
 		__atomic_store_n(&samples_flush_base, 0, __ATOMIC_RELAXED);
 		break;
-	case PM_REQ_GETQSIZ:
+	case PM_REQ_GETQSIZ: if (!arg) return -1;
 		{
 			int bps = ((dpm.encoding & PE_FLOAT) ? 4 : ((dpm.encoding & PE_16BIT) ? 2 : 1)) * ((dpm.encoding & PE_MONO) ? 1 : 2);
 			*((int *)arg) = dpm.rate * bps;
 		} 
 		return 0;
 		break;
-	case PM_REQ_GETFRAGSIZ:
+	case PM_REQ_GETFRAGSIZ: if (!arg) return -1;
 		{
 			int bps = ((dpm.encoding & PE_FLOAT) ? 4 : ((dpm.encoding & PE_16BIT) ? 2 : 1)) * ((dpm.encoding & PE_MONO) ? 1 : 2);
 			int frag = (dpm.rate * bps) / 2;
@@ -133,10 +133,10 @@ static int acntl(int request, void *arg)
 			*((int *)arg) = frag;
 		}
 		break;
-	case PM_REQ_GETFILLABLE:
+	case PM_REQ_GETFILLABLE: if (!arg) return -1;
 		*((int *)arg) = dpm.rate;
 		break;
-	case PM_REQ_GETSAMPLES:
+	case PM_REQ_GETSAMPLES: if (!arg) return -1;
 		{
 			int64_t bps = (int64_t)(((dpm.encoding & PE_FLOAT) ? 4 : ((dpm.encoding & PE_16BIT) ? 2 : 1)) * ((dpm.encoding & PE_MONO) ? 1 : 2));
 			int64_t sampBytes = __atomic_load_n(&samples, __ATOMIC_RELAXED);
@@ -169,7 +169,7 @@ static int acntl(int request, void *arg)
 			__atomic_store_n(&samples_flush_base, playedFrames > 0 ? playedFrames : 0, __ATOMIC_RELAXED);
 		}
 		break;
-	case PM_REQ_GETFILLED:
+	case PM_REQ_GETFILLED: if (!arg) return -1;
 		{
 			/* aq.c expects PM_REQ_GETFILLED in sample frames, not raw bytes.
 			 * getPlayedFrames() returns AudioTrack played frames (compensated

@@ -262,7 +262,7 @@ static void apply_effective_gain(fs_handle_t *h)
         fluid_synth_set_gain(h->synth, 0.0f);
         return;
     }
-    int ref = (!h->block_bank_select && h->ref_amp > 100) ? h->ref_amp : 100;
+    int ref = (h->ref_amp > 100) ? h->ref_amp : 100;
     double mvol = h->sysex_master_vol;
     if (mvol < 0.0) mvol = 0.0;
     if (mvol > 1.0) mvol = 1.0;
@@ -481,7 +481,7 @@ static void refresh_all_melodic_attenuations(fs_handle_t *h)
         }
         else
         {
-            h->cur_mel_att[c] = h->block_bank_select ? 0.0f : gus_amp_to_att_cb(100, h->ref_amp);
+            h->cur_mel_att[c] = gus_amp_to_att_cb(100, h->ref_amp);
             h->cur_mel_pan[c] = 0.0f;
         }
         fluid_synth_set_gen(h->synth, c, GEN_ATTENUATION, h->cur_mel_att[c]);
@@ -590,7 +590,7 @@ static void clear_channel_ext_override(fs_handle_t *h, int chan)
 
 static void recompute_ref_amp(fs_handle_t *h)
 {
-    int max_amp = h->base_ref_amp > 100 ? h->base_ref_amp : 100;
+    int max_amp = (!h->block_bank_select && h->base_ref_amp > 100) ? h->base_ref_amp : 100;
     for (int c = 0; c < 16; c++)
     {
         if (h->forced_sfont[c] > 0 && h->forced_sf_amp[c] > max_amp)
@@ -658,7 +658,7 @@ static int apply_melodic_program(fs_handle_t *h, int chan, int program, int fall
         fluid_synth_set_gen(h->synth, chan, GEN_PAN, h->cur_mel_pan[chan]);
         return 1;
     }
-    h->cur_mel_att[chan] = h->block_bank_select ? 0.0f : gus_amp_to_att_cb(100, h->ref_amp);
+    h->cur_mel_att[chan] = gus_amp_to_att_cb(100, h->ref_amp);
     h->cur_mel_pan[chan] = 0.0f;
     fluid_synth_set_gen(h->synth, chan, GEN_ATTENUATION, h->cur_mel_att[chan]);
     fluid_synth_set_gen(h->synth, chan, GEN_PAN, 0.0f);
@@ -760,7 +760,7 @@ static int handle_drum_note_on(fs_handle_t *h, int chan, int key, fluid_midi_eve
     }
 
     int skip_att = (h->forced_sfont[chan] > 0 && h->override_drum_map[chan] == NULL);
-    int need_voice_patch = ((!skip_att && !h->block_bank_select && h->ref_amp > 100) || (found && ((!skip_att && amp != 100) || pan >= 0)));
+    int need_voice_patch = ((!skip_att && h->ref_amp > 100) || (found && ((!skip_att && amp != 100) || pan >= 0)));
     int prev_count = 0;
     if (need_voice_patch)
     {
@@ -1351,7 +1351,7 @@ static int gus_midi_cb(void *data, fluid_midi_event_t *evt)
                         {
                             h->cur_program[c] = p & 0x7F;
                         }
-                        if (reset_occurred && !switched_from_drum && b == 0 && p == 0)
+                        if (is_sys_reset_sx || (reset_occurred && !switched_from_drum && b == 0 && p == 0))
                         {
                             h->bank_msb[c] = 0;
                             h->bank_lsb[c] = 0;
@@ -1808,6 +1808,9 @@ static inline uint32_t xorshift32(uint32_t *state)
 
 static inline int16_t float_to_s16_tpdf(float x, uint32_t *rng)
 {
+    if (!isfinite(x)) x = 0.0f;
+    else if (x > 1.0f) x = 1.0f;
+    else if (x < -1.0f) x = -1.0f;
     float r1 = (float) (xorshift32(rng) >> 8) * (1.0f / 16777216.0f);
     float r2 = (float) (xorshift32(rng) >> 8) * (1.0f / 16777216.0f);
     int v = (int) lrintf(x * 32767.0f + (r1 - r2));
@@ -2091,9 +2094,8 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetGusMap(JNIEnv *env, jc
     h->gus_drum = new_drum;
     h->gus_drum_count = new_drum_count;
     h->base_ref_amp = max_amp;
-    h->ref_amp = max_amp;
-    apply_effective_gain(h);
-    refresh_all_melodic_attenuations(h);
+    h->ref_amp = 0;
+    recompute_ref_amp(h);
     LOGI("gus map: %d melodic, %d drum elements, ref_amp=%d, bank select %s",
          h->gus_mel_count, h->gus_drum_count, h->ref_amp,
          h->block_bank_select ? "ignored" : "from config");
@@ -2873,6 +2875,8 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerSeek(JNIEnv *env, j
         if (ensure_render_buffers(h, 64))
         {
             fluid_synth_write_float(h->synth, 64, h->fleft, 0, 1, h->fright, 0, 1);
+            cur_tick = fluid_player_get_current_tick(h->player);
+            backward = (ticks <= cur_tick);
             silence_all_channels(h);
             if (backward)
             {
@@ -3125,7 +3129,8 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerMsToTick(JNIEnv *en
         }
         const tempo_point_t *pt = &h->tempo_map[lo];
         double remMs = (double) ms - pt->cum_ms;
-        double dt = remMs * 1000.0 * (double) h->smf_division / (double) pt->tempo_us;
+        double tempoUs = pt->tempo_us > 0 ? (double) pt->tempo_us : 500000.0;
+        double dt = remMs * 1000.0 * (double) h->smf_division / tempoUs;
         double t = (double) pt->tick + dt;
         if (t > (double) INT_MAX) outTick = INT_MAX;
         else if (t > 0.0) outTick = (jint) llround(t);

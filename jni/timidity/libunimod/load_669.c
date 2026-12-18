@@ -132,9 +132,9 @@ S69_Test (void)
 BOOL 
 S69_Init (void)
 {
-  if (!(s69pat = (S69NOTE *) _mm_malloc (64 * 8 * sizeof (S69NOTE))))
+  if (!(s69pat = (S69NOTE *) tim_mm_malloc (64 * 8 * sizeof (S69NOTE))))
     return 0;
-  if (!(mh = (S69HEADER *) _mm_malloc (sizeof (S69HEADER))))
+  if (!(mh = (S69HEADER *) tim_mm_malloc (sizeof (S69HEADER))))
     return 0;
 
   return 1;
@@ -283,26 +283,31 @@ S69_Load (BOOL curious)
   mh->nos = _mm_read_UBYTE (modreader);
   mh->nop = _mm_read_UBYTE (modreader);
   mh->looporder = _mm_read_UBYTE (modreader);
+  if (mh->nop > 0x80 || mh->nos > 64)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
   _mm_read_UBYTES (mh->orders, 0x80, modreader);
   for (i = 0; i < 0x80; i++)
     if ((mh->orders[i] >= 0x80) && (mh->orders[i] != 0xff))
       {
 	_mm_errno = MMERR_NOT_A_MODULE;
-	return 1;
+	return 0;
       }
   _mm_read_UBYTES (mh->tempos, 0x80, modreader);
   for (i = 0; i < 0x80; i++)
     if ((!mh->tempos[i]) || (mh->tempos[i] > 32))
       {
 	_mm_errno = MMERR_NOT_A_MODULE;
-	return 1;
+	return 0;
       }
   _mm_read_UBYTES (mh->breaks, 0x80, modreader);
   for (i = 0; i < 0x80; i++)
     if (mh->breaks[i] > 0x3f)
       {
 	_mm_errno = MMERR_NOT_A_MODULE;
-	return 1;
+	return 0;
       }
 
   /* set module variables */
@@ -323,9 +328,10 @@ S69_Load (BOOL curious)
   for (i = 72 + 35; (i >= 72 + 0) && (mh->message[i] == ' '); i--)
     mh->message[i] = 0;
   if ((mh->message[0]) || (mh->message[36]) || (mh->message[72]))
-    if ((of.comment = (CHAR *) _mm_malloc (3 * (36 + 1) + 1)))
+    if ((of.comment = (CHAR *) _mm_calloc (1, 3 * (36 + 1) + 1)))
       {
 	strncpy (of.comment, mh->message, 36);
+	of.comment[36] = 0;
 	strcat (of.comment, "\r");
 	if (mh->message[36])
 	  strncat (of.comment, mh->message + 36, 36);

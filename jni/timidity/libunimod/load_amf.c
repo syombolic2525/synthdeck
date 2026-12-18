@@ -101,7 +101,7 @@ AMF_Test (void)
 BOOL 
 AMF_Init (void)
 {
-  if (!(mh = (AMFHEADER *) _mm_malloc (sizeof (AMFHEADER))))
+  if (!(mh = (AMFHEADER *) tim_mm_malloc (sizeof (AMFHEADER))))
     return 0;
   if (!(track = (AMFNOTE *) _mm_calloc (64, sizeof (AMFNOTE))))
     return 0;
@@ -428,9 +428,15 @@ AMF_Load (BOOL curious)
   AMF_Version[AMFTEXTLEN - 1] = '0' + (mh->version % 10);
   of.modtype = strdup (AMF_Version);
   of.numchn = mh->numchannels;
+  if (mh->numtracks >= 0xffff || mh->numorders * mh->numchannels >= 0xffff)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
   of.numtrk = mh->numorders * mh->numchannels;
   if (mh->numtracks > of.numtrk)
     of.numtrk = mh->numtracks;
+  of.numtrk++;
   of.songname = DupStr (mh->songname, 32, 1);
   of.numpos = mh->numorders;
   of.numpat = mh->numorders;
@@ -537,8 +543,14 @@ AMF_Load (BOOL curious)
   for (realtrackcnt = t = 0; t <= mh->numtracks; t++)
     if (realtrackcnt < track_remap[t])
       realtrackcnt = track_remap[t];
+  if (realtrackcnt >= of.numtrk)
+    {
+      free (track_remap);
+      _mm_errno = MMERR_LOADING_TRACK;
+      return 0;
+    }
   for (t = 0; t < of.numpat * of.numchn; t++)
-    of.patterns[t] = (of.patterns[t] <= mh->numtracks) ?
+    of.patterns[t] = (of.patterns[t] <= mh->numtracks && track_remap[of.patterns[t]] > 0) ?
       track_remap[of.patterns[t]] - 1 : realtrackcnt;
 
   free (track_remap);
@@ -575,10 +587,13 @@ AMF_Load (BOOL curious)
   for (t = 1; t <= realsmpcnt; t++)
     {
       q = of.samples;
-      while (q->seekpos != t)
-	q++;
-      q->seekpos = samplepos;
-      samplepos += q->length;
+      for (u = 0; u < of.numsmp; u++, q++)
+	if (q->seekpos == (ULONG) t)
+	  {
+	    q->seekpos = samplepos;
+	    samplepos += q->length;
+	    break;
+	  }
     }
 
   return 1;

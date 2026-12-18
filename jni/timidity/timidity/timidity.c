@@ -93,7 +93,10 @@
 #include "mix.h"
 #include "unimod.h"
 #include "quantity.h"
-#ifndef __ANDROID_API__
+#ifdef SYNTHDECK_CFG_CLI
+#define andro_timidity_log_print(...) ((void)0)
+#endif
+#if !defined(__ANDROID_API__) || defined(SYNTHDECK_CFG_CLI)
 #include "rtsyn.h"
 #else
 extern char* getConfig2();
@@ -593,7 +596,7 @@ static char *dynamic_lib_root = NULL;
 #define MAXPATHLEN 1024
 #endif /* MAXPATHLEN */
 
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 int free_instruments_afterwards=1;
 #else
 int free_instruments_afterwards=0;
@@ -2677,7 +2680,7 @@ static int read_user_config_file(void)
 {
     char *home;
     char path[BUFSIZ];
-    int status;
+    int status, n;
 
     home = getenv("HOME");
 #ifdef __W32__
@@ -2694,18 +2697,24 @@ static int read_user_config_file(void)
 
 #ifdef __W32__
 /* timidity.cfg or _timidity.cfg or .timidity.cfg*/
-    sprintf(path, "%s" PATH_STRING "timidity.cfg", home);
+    n = snprintf(path, sizeof(path), "%s" PATH_STRING "timidity.cfg", home);
+    if (n < 0 || n >= (int)sizeof(path))
+        return 0;
     status = read_config_file(path, 0, 1);
     if (status != READ_CONFIG_FILE_NOT_FOUND)
         return status;
 
-    sprintf(path, "%s" PATH_STRING "_timidity.cfg", home);
+    n = snprintf(path, sizeof(path), "%s" PATH_STRING "_timidity.cfg", home);
+    if (n < 0 || n >= (int)sizeof(path))
+        return 0;
     status = read_config_file(path, 0, 1);
     if (status != READ_CONFIG_FILE_NOT_FOUND)
         return status;
 #endif
 
-    sprintf(path, "%s" PATH_STRING ".timidity.cfg", home);
+    n = snprintf(path, sizeof(path), "%s" PATH_STRING ".timidity.cfg", home);
+    if (n < 0 || n >= (int)sizeof(path))
+        return 0;
     status = read_config_file(path, 0, 1);
     if (status != READ_CONFIG_FILE_NOT_FOUND)
         return status;
@@ -3140,6 +3149,7 @@ MAIN_INTERFACE int set_tim_opt_long_cfg(int c, char *optarg, int index)
 	case TIM_OPT_CONFIG_FILE:
 		return parse_opt_c(arg);
 	}
+	return 0;
 }
 #endif
 
@@ -4574,10 +4584,10 @@ static inline int parse_opt_O(const char *arg)
 	PlayMode *pmp, **pmpp;
 	int found = 0;
 	const char* myArg = 
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 		"d"
 #else
-		*arg
+		arg
 #endif
 		;
 	for (pmpp = play_mode_list; (pmp = *pmpp) != NULL; pmpp++)
@@ -4591,6 +4601,8 @@ static inline int parse_opt_O(const char *arg)
 				"Playmode `%c' is not compiled in.", *arg);
 		return 1;
 	}
+	if (!*arg)
+		return 0;
 	while (*(++arg))
 		switch (*arg) {
 		case 'S':	/* stereo */
@@ -4971,7 +4983,7 @@ static inline int parse_opt_t(const char *arg)
 
 static inline int parse_opt_U(const char *arg)
 {
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 	free_instruments_afterwards = getFreeInsts();
 #else
 	free_instruments_afterwards = y_or_n_p(arg);
@@ -5503,7 +5515,7 @@ MAIN_INTERFACE void timidity_reset_options(void)
 	if (output_text_code)
 		free(output_text_code);
 	output_text_code = safe_strdup(OUTPUT_TEXT_CODE);
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 	free_instruments_afterwards = 1;
 #else
 	free_instruments_afterwards = 0;
@@ -5732,12 +5744,12 @@ MAIN_INTERFACE int timidity_pre_load_configuration(void)
 
 #else
     /* UNIX */
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
     free_instruments_afterwards = getFreeInsts();
 #endif
 
     if(!read_config_file(
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 		getConfig2()
 #else
 		CONFIG_FILE
@@ -5793,7 +5805,7 @@ MAIN_INTERFACE int timidity_post_load_configuration(void)
     if(play_mode == &null_play_mode)
     {
 	char *output_id;
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 	output_id = "d";
 #else
 	output_id = getenv("TIMIDITY_OUTPUT_ID");
@@ -5830,7 +5842,7 @@ MAIN_INTERFACE int timidity_post_load_configuration(void)
     }
 
     if (play_mode == &null_play_mode) {
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 	andro_timidity_log_print("TIMIDITY", "Couldn't find a TiMidity++ output device");
 	return 1;
 #else
@@ -5851,7 +5863,7 @@ MAIN_INTERFACE int timidity_post_load_configuration(void)
     if(!got_a_configuration)
     {
 	if(try_config_again && !read_config_file(
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 		getConfig2()
 #else
 		CONFIG_FILE
@@ -5884,7 +5896,7 @@ MAIN_INTERFACE int timidity_post_load_configuration(void)
     return cmderr;
 }
 
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 extern void droid_lock_voice_table(void);
 extern void droid_unlock_voice_table(void);
 #endif
@@ -5894,13 +5906,13 @@ MAIN_INTERFACE void timidity_init_player(void)
     initialize_resampler_coeffs();
 
     /* Allocate voice[] */
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
     droid_lock_voice_table();
 #endif
     upper_voices = 0;
     voice = (Voice *) safe_realloc(voice, max_voices * sizeof(Voice));
 	memset(voice, 0, max_voices * sizeof(Voice));
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
     droid_unlock_voice_table();
 #endif
 
@@ -5962,7 +5974,7 @@ MAIN_INTERFACE int timidity_play_main(int nfiles, char **files)
     int output_fail = 0;
     int retval;
 
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
     if (play_mode == NULL || play_mode == &null_play_mode)
     {
 	andro_timidity_log_print("TIMIDITY", "TiMidity++ output mode has not been selected");
@@ -6354,13 +6366,14 @@ int main(int argc, char **argv)
 #else
 			ctl->cmsg(CMSG_FATAL, VERB_NORMAL,
 					"%s: Can't read any configuration file.\n"
-					"Please check " ,
-#ifdef __ANDROID_API__ 
+					"Please check %s",
+					program_name,
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 					getConfig2()
 #else
-					CONFIG_FILE			
+					CONFIG_FILE
 #endif
-					, program_name);
+					);
 #endif /* __W32__ */
 		} else
 			ctl->cmsg(CMSG_ERROR, VERB_NORMAL,

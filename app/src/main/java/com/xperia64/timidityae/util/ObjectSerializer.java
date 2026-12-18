@@ -109,11 +109,11 @@ public class ObjectSerializer {
 	public static Object deserialize(String str) throws IOException {
 		if (str == null || str.length() == 0)
 			return null;
-		if (str.startsWith(V2)) {
-			return deserializeV2(str);
-		}
 		if (str.length() > MAX_ENCODED * 2) {
 			throw new IOException("Serialized payload too large: " + str.length());
+		}
+		if (str.startsWith(V2)) {
+			return deserializeV2(str);
 		}
 		byte[] data = decodeBytes(str);
 		if (data.length > MAX_ENCODED) {
@@ -154,7 +154,7 @@ public class ObjectSerializer {
 			}
 		} catch (IOException e) {
 			throw e;
-		} catch (Exception e) {
+		} catch (Exception | OutOfMemoryError | StackOverflowError e) {
 			throw new IOException("Cannot deserialize payload", e);
 		}
 	}

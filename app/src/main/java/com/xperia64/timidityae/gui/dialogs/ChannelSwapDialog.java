@@ -142,7 +142,7 @@ public final class ChannelSwapDialog {
         final boolean[] extLoaded = {false};
         final boolean[] ignoreSeek = {false};
         final java.util.concurrent.atomic.AtomicInteger extLoadGen = new java.util.concurrent.atomic.AtomicInteger(0);
-        final java.util.concurrent.atomic.AtomicInteger applyGen = new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicInteger applyGen = new java.util.concurrent.atomic.AtomicInteger(0); final java.util.concurrent.atomic.AtomicBoolean instCleared = new java.util.concurrent.atomic.AtomicBoolean(false);
         final SongMixPresetStore.SongMixPreset[] savedPresetRef = {null};
 
         final List<SoundfontCatalog.SourceItem> allSources = new ArrayList<>();
@@ -528,7 +528,7 @@ public final class ChannelSwapDialog {
             }
             applyGen.incrementAndGet();
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            boolean hadOverride = JNIHandler.isChannelInstOverridden(ch) || JNIHandler.isChannelVolOverridden(ch);
+            instCleared.set(true); applyGen.incrementAndGet(); if (activeTab[0] == MODE_EXTERNAL) filterExternalList.run(); else statusText.setVisibility(View.GONE); boolean hadOverride = JNIHandler.isChannelInstOverridden(ch) || JNIHandler.isChannelVolOverridden(ch);
             if (JNIHandler.isChannelUserMuted(ch)) JNIHandler.toggleChannelMute(ch);
             if (JNIHandler.isChannelSoloed(ch)) JNIHandler.toggleChannelSolo(ch);
             if (JNIHandler.isChannelInstOverridden(ch)) JNIHandler.clearChannelProgramOverride(ch);
@@ -595,7 +595,7 @@ public final class ChannelSwapDialog {
             if (activeTab[0] == MODE_EXTERNAL) {
                 if (position < 0 || position >= visibleExtCandidates.size()) return;
                 final SoundfontCatalog.SwapCandidate chosen = visibleExtCandidates.get(position);
-                final int myGen = applyGen.incrementAndGet();
+                instCleared.set(false); final int myGen = applyGen.incrementAndGet();
                 statusText.setText(context.getString(R.string.mixer_sf2_applying, chosen.shortSource));
                 statusText.setVisibility(View.VISIBLE);
                 WORKER.execute(() -> {
@@ -606,7 +606,7 @@ public final class ChannelSwapDialog {
                         });
                         return;
                     }
-                    boolean ok = SoundfontCatalog.applyCandidate(appCtx, ch, chosen);
+                    boolean ok = SoundfontCatalog.applyCandidate(appCtx, ch, chosen); if (myGen != applyGen.get() && instCleared.get() && isSameSong.getAsBoolean()) { JNIHandler.clearChannelProgramOverride(ch); }
                     main.post(() -> {
                         if (dismissed[0] || isHostDestroyed.getAsBoolean() || !isSameSong.getAsBoolean()) return;
                         if (myGen == applyGen.get()) {
@@ -621,7 +621,7 @@ public final class ChannelSwapDialog {
             } else {
                 if (position < 0 || position >= visibleGmPrograms.size()) return;
                 applyGen.incrementAndGet();
-                int chosenProg = visibleGmPrograms.get(position);
+                instCleared.set(false); int chosenProg = visibleGmPrograms.get(position);
                 JNIHandler.setChannelProgramOverride(ch, chosenProg);
                 refreshHeader.run();
             }
@@ -643,7 +643,7 @@ public final class ChannelSwapDialog {
                 }
                 applyGen.incrementAndGet();
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                JNIHandler.clearChannelProgramOverride(ch);
+                instCleared.set(true); applyGen.incrementAndGet(); if (activeTab[0] == MODE_EXTERNAL) filterExternalList.run(); else statusText.setVisibility(View.GONE); JNIHandler.clearChannelProgramOverride(ch);
                 refreshHeader.run();
             });
         }

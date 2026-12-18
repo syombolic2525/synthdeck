@@ -1,0 +1,4 @@
+TiMidity++ 2.15.0 command-line renderer (unmodified audio engine).
+Source archive and Android build files: jni/timidity-cli/ in the SynthDeck repository.
+Upstream: https://timidity.sourceforge.net/
+License: GNU General Public License version 2.

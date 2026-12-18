@@ -741,7 +741,7 @@
 	<string name="freeverb_percent">%1$d%%</string>
 	<string name="freeverb_hint" formatted="false">Scales FreeVerb reverb output in real time while preserving each instrument’s original MIDI balance (100% = full reverb, 0% = dry). Saved across songs.</string>
 	<string name="freeverb_reset">Reset to 100%</string>
-	<string name="freeverb_inactive_warning">Reverb is currently set to "%1$s", so this slider has no effect. Select FreeVerb under Settings → TiMidity++ Settings → Reverb to enable it.</string>
+	<string name="freeverb_inactive_warning">Reverb is currently set to \"%1$s\", so this slider has no effect. Select FreeVerb under Settings → TiMidity++ Settings → Reverb to enable it.</string>
 	<string name="freeverb_manual_cfg_note">Manual timidity.cfg is active (applies only when your cfg enables FreeVerb).</string>
 	<string name="freeverb_dsp_override_note">DSP Reverb: %1$s (MIDI send fixed at %2$d/127)</string>
 	<string name="analyzer_fft">Spectrum · dBFS / Hz</string>
@@ -867,7 +867,7 @@
 	<string name="mixer_chip_all_presets">All Presets</string>
 	<string name="mixer_sf2_scanning">Scanning SoundFonts &amp; .cfg…</string>
 	<string name="mixer_sf2_none_found">No other SoundFonts or .cfg files found. Add a SoundFont folder in Settings.</string>
-	<string name="mixer_sf2_no_match">No matching preset in scanned SoundFonts. Tap "All Presets" or switch to "GM / Kits".</string>
+	<string name="mixer_sf2_no_match">No matching preset in scanned SoundFonts. Tap \"All Presets\" or switch to \"GM / Kits\".</string>
 	<string name="mixer_sf2_applying">Loading from %1$s…</string>
 	<string name="mixer_sf2_apply_failed">Could not load that preset from the selected SoundFont / .cfg.</string>
 	<string name="sett_about_category">About</string>

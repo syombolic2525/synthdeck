@@ -278,8 +278,8 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		final boolean root = which == null;
 		if (root) // Root playlist dir.
 		{
-			isPlaylist = false;
-			plistName = null;
+			// isPlaylist / plistName updated after scan completes on UI thread
+			// deferred plistName reset
 
 			if (mCallback != null) mCallback.needPlaylistBackCallback(false, false);
 			final ArrayList<String> names = new ArrayList<>();
@@ -313,7 +313,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 					act.runOnUiThread(new Runnable() {
 						@Override
 						public void run() {
-							if (generation != playlistLoadGeneration || !isAdded() || getActivity() == null || recycler == null) return;
+							if (generation != playlistLoadGeneration || !isAdded() || getActivity() == null || recycler == null) return; isPlaylist = false; plistName = null;
 							fname = names;
 							path = paths;
 							installAdapter(names, false, false);
@@ -458,7 +458,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
     }
 
     private void batch() {
-        PlaylistAdapter adapter=ada;
+        if (ada == null || path == null) return; PlaylistAdapter adapter=ada;
         ArrayList<String> before=shouldUseDragNDrop()?Globals.uuidToNormal(path):new ArrayList<>(path);
         ArrayList<String> chosen=new ArrayList<>(),rest=new ArrayList<>();
         for(int i=0;i<before.size();i++) (ada.selected.contains(i)?chosen:rest).add(before.get(i));
@@ -519,7 +519,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 		@Override
 		public void onRowMenu(int position) {
-			if(ada.editing) onRowClick(position); else openMenu(position);
+			if (ada == null) return; if(ada.editing) onRowClick(position); else openMenu(position);
 		}
 
 		@Override
@@ -589,11 +589,11 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 			if (!dragMoved)
 				return;
 			dragMoved = false;
-			// Leave the touch callback before touching the .tpl.
+			final String targetPlist = plistName; final PlaylistAdapter targetAda = ada; // Leave the touch callback before touching the .tpl.
 			rv.post(new Runnable() {
 				@Override
 				public void run() {
-					if (!isAdded() || getView() == null) return;
+					if (!isAdded() || getView() == null || ada != targetAda || !savedList() || targetPlist == null || !targetPlist.equals(plistName)) return;
 					saveReordering();
 				}
 			});
@@ -765,10 +765,10 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 				@Override
 				public void onClick(DialogInterface dialog, int which) {
-					vola = parsePlist(plistName);
+					if (!isAdded() || getActivity() == null) return; vola = parsePlist(plistName);
 					switch (which) {
 						case 0:
-							if (((TimidityActivity) getActivity()).currSongName != null) {
+							if (getActivity() instanceof TimidityActivity && ((TimidityActivity) getActivity()).currSongName != null) {
 								setItem(((TimidityActivity) getActivity()).currSongName, 0);
 								write();
 							}
@@ -804,7 +804,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 			});
 			alert.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
 				public void onClick(DialogInterface dialog, int whichButton) {
-					String value = sanitizePlaylistName(input.getText().toString());
+					if (!isAdded() || getActivity() == null) return; String value = sanitizePlaylistName(input.getText().toString());
 					if (value == null) {
 						Toast.makeText(getActivity(), R.string.plist_bad_name, Toast.LENGTH_SHORT).show();
 						return;
@@ -977,7 +977,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	}
 
 	public void saveReordering() {
-		vola = Globals.uuidToNormal(path);
+		if (!savedList()) return; vola = Globals.uuidToNormal(path);
 		tmpName = plistName;
 		refreshAfterWrite = false;
 		write();
@@ -1014,7 +1014,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 				.setAdapter(picker, new DialogInterface.OnClickListener() {
 					@Override
 					public void onClick(DialogInterface dialog, int which) {
-						if (which < 0 || which >= paths.size()) return;
+						if (!isAdded() || getActivity() == null) return; if (which < 0 || which >= paths.size()) return;
 						String destPath = paths.get(which);
 						String destName = names.get(which);
 						vola = parsePlist(destPath);
@@ -1043,7 +1043,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 				.setPositiveButton(R.string.plist_save, new DialogInterface.OnClickListener() {
 					@Override
 					public void onClick(DialogInterface dialog, int which) {
-						String value = sanitizePlaylistName(input.getText().toString());
+						if (!isAdded() || getActivity() == null) return; String value = sanitizePlaylistName(input.getText().toString());
 						if (value == null) {
 							Toast.makeText(getActivity(), R.string.plist_bad_name, Toast.LENGTH_SHORT).show();
 							return;
@@ -1070,7 +1070,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 				builderSingle.setTitle(R.string.plist_history);
 				builderSingle.setNegativeButton(android.R.string.cancel, (dialog, which) -> dialog.dismiss());
 				builderSingle.setNeutralButton(R.string.plist_history_clear, (dialog, which) -> {
-					com.xperia64.timidityae.util.PlayHistoryStore.clear(getContext());
+					if (!isAdded() || getActivity() == null) return; com.xperia64.timidityae.util.PlayHistoryStore.clear(getContext());
 					Toast.makeText(getActivity(), R.string.plist_history_cleared, Toast.LENGTH_SHORT).show();
 					dialog.dismiss();
 				});
@@ -1149,7 +1149,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 						alert.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
 							public void onClick(DialogInterface dialog, int whichButton) {
 								if (!isAdded() || getActivity() == null) return;
-								String value = sanitizePlaylistName(input.getText().toString());
+								if (!isAdded() || getActivity() == null) return; String value = sanitizePlaylistName(input.getText().toString());
 								if (value == null) {
 									Toast.makeText(getActivity(), R.string.plist_bad_name, Toast.LENGTH_SHORT).show();
 									return;
@@ -1202,7 +1202,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 					@Override
 					public void onClick(DialogInterface dialog, int which) {
-						String value = sanitizePlaylistName(input2.getText().toString());
+						if (!isAdded() || getActivity() == null) return; String value = sanitizePlaylistName(input2.getText().toString());
 						if (value == null) {
 							Toast.makeText(getActivity(), R.string.plist_bad_name, Toast.LENGTH_SHORT).show();
 							return;
@@ -1222,10 +1222,10 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 					.setIcon(R.mipmap.ic_launcher)
 					.setTitle(PlaylistAdapter.displayName(targetPath))
 					.setPositiveButton(R.string.plist_history_remove, (dialog, which) -> {
-						com.xperia64.timidityae.util.PlayHistoryStore.remove(getContext(), targetPath);
+						if (!isAdded() || getActivity() == null) return; com.xperia64.timidityae.util.PlayHistoryStore.remove(getContext(), targetPath);
 						getPlaylists("HISTORY");
 					})
-					.setNeutralButton(R.string.plist_add_to_saved, (dialog, which) -> showAddToSavedPlaylistDialog(targetPath))
+					.setNeutralButton(R.string.plist_add_to_saved, (dialog, which) -> { if (!isAdded() || getActivity() == null) return; showAddToSavedPlaylistDialog(targetPath); })
 					.setNegativeButton(android.R.string.cancel, (dialog, which) -> dialog.dismiss())
 					.show();
 		} else if ("CURRENT".equals(plistName)) {
@@ -1245,7 +1245,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 					.setAdapter(arrayAdapter, new DialogInterface.OnClickListener() {
 						@Override
 						public void onClick(DialogInterface dialog, int which) {
-							switch (which) {
+							if (!isAdded() || getActivity() == null) return; switch (which) {
 								case 0:
 									Intent removeIntent = new Intent();
 									removeIntent.setAction(Constants.msrv_rec);
@@ -1294,7 +1294,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 				@Override
 				public void onClick(DialogInterface dialog, int which) {
-					vola = parsePlist(tmpName = plistName);
+					if (!isAdded() || getActivity() == null) return; vola = parsePlist(tmpName = plistName);
 					loki = menuPos;
 					switch (which) {
 						case 0:
@@ -1302,7 +1302,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 							write();
 							break;
 						case 1:
-							if (((TimidityActivity) getActivity()).currSongName != null) {
+							if (getActivity() instanceof TimidityActivity && ((TimidityActivity) getActivity()).currSongName != null) {
 								setItem(((TimidityActivity) getActivity()).currSongName, 0);
 								write();
 							}

@@ -136,9 +136,9 @@ GDM_Test (void)
 BOOL 
 GDM_Init (void)
 {
-  if (!(gdmbuf = (GDMNOTE *) _mm_malloc (32 * 64 * sizeof (GDMNOTE))))
+  if (!(gdmbuf = (GDMNOTE *) tim_mm_malloc (32 * 64 * sizeof (GDMNOTE))))
     return 0;
-  if (!(mh = (GDMHEADER *) _mm_malloc (sizeof (GDMHEADER))))
+  if (!(mh = (GDMHEADER *) tim_mm_malloc (sizeof (GDMHEADER))))
     return 0;
 
   return 1;
@@ -159,7 +159,13 @@ GDM_ReadPattern (void)
   UWORD length, x = 0;
 
   /* get pattern length */
-  length = _mm_read_I_UWORD (modreader) - 2;
+  length = _mm_read_I_UWORD (modreader);
+  if (length < 2)
+    {
+      _mm_errno = MMERR_LOADING_PATTERN;
+      return 0;
+    }
+  length -= 2;
 
   /* clear pattern data */
   memset (gdmbuf, 255, 32 * 64 * sizeof (GDMNOTE));
@@ -186,6 +192,11 @@ GDM_ReadPattern (void)
 	  pos++;
 	  continue;
 	}
+      if (pos >= 64)
+	{
+	  _mm_errno = MMERR_LOADING_PATTERN;
+	  return 0;
+	}
       if (flag & 0x60)
 	{
 	  if (flag & 0x20)
@@ -201,8 +212,18 @@ GDM_ReadPattern (void)
 		{
 		  /* effect channel set */
 		  i = _mm_read_UBYTE (modreader);
+		  if (_mm_eof (modreader))
+		    {
+		      _mm_errno = MMERR_LOADING_PATTERN;
+		      return 0;
+		    }
 		  n.effect[i >> 6].effect = i & 31;
 		  n.effect[i >> 6].param = _mm_read_UBYTE (modreader);
+		  if (_mm_eof (modreader))
+		    {
+		      _mm_errno = MMERR_LOADING_PATTERN;
+		      return 0;
+		    }
 		  x += 2;
 		}
 	      while (i & 32);

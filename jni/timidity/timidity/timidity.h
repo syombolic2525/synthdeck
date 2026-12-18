@@ -42,7 +42,10 @@
 /* You could specify a complete path, e.g. "/etc/timidity.cfg", and
    then specify the library directory in the configuration file. */
 /* #define CONFIG_FILE "/etc/timidity.cfg" */
-#ifndef __ANDROID_API__
+#ifndef DEFAULT_PATH
+#define DEFAULT_PATH "."
+#endif
+#if !defined(__ANDROID_API__) || defined(SYNTHDECK_CFG_CLI)
 #ifndef CONFIG_FILE
 #  ifdef DEFAULT_PATH
 #    define CONFIG_FILE DEFAULT_PATH "/timidity.cfg"
@@ -50,7 +53,7 @@
 #    define CONFIG_FILE PKGDATADIR "/timidity.cfg"
 #  endif /* DEFAULT_PATH */
 #endif /* CONFIG_FILE */
-#endif /* __ANDROID_API__ */
+#endif /* !__ANDROID_API__ || SYNTHDECK_CFG_CLI */
 
 /* Filename extension, followed by command to run decompressor so that
    output is written to stdout. Terminate the list with a 0.

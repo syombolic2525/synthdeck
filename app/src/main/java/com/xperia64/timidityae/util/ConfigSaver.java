@@ -92,10 +92,8 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 		// File.canWrite() lies with Lollipop's storage handling.
 		try {
 			new FileOutputStream(parent + configFileName, true).close();
-		} catch (FileNotFoundException e) {
+		} catch (IOException | SecurityException e) {
 			canReallyWrite = false;
-		} catch (IOException e) {
-			e.printStackTrace();
 		}
 		// Delete the test file if it was created and didn't actually exist.
 		if (!alreadyExists && canReallyWrite) {
@@ -157,6 +155,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 	}
 
 	public void writeConfig(final String finalval, final String needToRename) {
+		if (context == null || context.isFinishing() || context.isDestroyed() || finalval == null) return;
 		localfinished = false;
 		cancelled = false;
 		Intent new_intent = new Intent();
@@ -172,6 +171,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 				cancelled = true;
 				localfinished = true;
 				dialog.dismiss();
+				if (alerty == prog) alerty = null;
 			}
 		});
 		prog.setTitle("Saving CFG");
@@ -179,6 +179,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 		prog.setIndeterminate(true);
 		prog.setCancelable(false);
 		prog.show();
+		alerty = prog;
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
@@ -191,7 +192,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 
 				context.runOnUiThread(new Runnable() {
 					public void run() {
-						if (context.isFinishing() || context.isDestroyed() || cancelled || !localfinished) { try { if (prog.isShowing()) prog.dismiss(); } catch (IllegalArgumentException ignored) {} return; }
+						if (context.isFinishing() || context.isDestroyed() || cancelled || !localfinished) { try { if (prog.isShowing()) prog.dismiss(); } catch (IllegalArgumentException ignored) {} if (alerty == prog) alerty = null; return; }
 						String trueName = finalval;
 						if (DocumentFileUtils.docFileDevice != null && needToRename != null) {
 							if (DocumentFileUtils.renameDocumentFile(context, finalval, needToRename)) {
@@ -202,6 +203,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 						}
 						Toast.makeText(context, context.getString(R.string.saver_wrote, trueName), Toast.LENGTH_SHORT).show();
 						try { if (prog.isShowing()) prog.dismiss(); } catch (IllegalArgumentException ignored) {}
+						if (alerty == prog) alerty = null;
 						Intent outgoingIntent = new Intent();
 						outgoingIntent.setAction(Constants.ta_rec);
 						outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_refresh_filebrowser);

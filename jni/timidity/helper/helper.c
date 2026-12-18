@@ -304,12 +304,16 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 		if (pushClazz == NULL)
 		{
 			jclass localClazz = (*env)->FindClass(env, "com/xperia64/timidityae/JNIHandler");
-			if (localClazz == NULL)
+			if (localClazz == NULL) {
+				if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 				return set_prepare_result(-200);
+			}
 			pushClazz = (*env)->NewGlobalRef(env, localClazz);
 			(*env)->DeleteLocalRef(env, localClazz);
-			if (pushClazz == NULL)
+			if (pushClazz == NULL) {
+				if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 				return set_prepare_result(-200);
+			}
 		}
 #define RESOLVE_TIM_METHOD(var, name, sig) do { \
 			var = (*env)->GetStaticMethodID(env, pushClazz, name, sig); \
@@ -528,13 +532,22 @@ Java_com_xperia64_timidityae_JNIHandler_setChannelExternalDrumTimidityNative(JNI
 	else for (int i = 0; i < n; i++) pans[i] = -1;
 	if (jnotes && (*env)->GetArrayLength(env, jnotes) >= n) (*env)->GetIntArrayRegion(env, jnotes, 0, n, (jint *)notes);
 	else for (int i = 0; i < n; i++) notes[i] = -1;
+	if ((*env)->EnsureLocalCapacity(env, n + 4) < 0) {
+		if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+		return;
+	}
 	int failed = 0;
 	for (int i = 0; i < n; i++) {
 		jstrs[i] = (jstring)(*env)->GetObjectArrayElement(env, jpaths, i);
 		if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); failed = 1; break; }
 		if (jstrs[i] != NULL) {
 			paths[i] = (*env)->GetStringUTFChars(env, jstrs[i], NULL);
-			if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); paths[i] = NULL; failed = 1; break; }
+			if ((*env)->ExceptionCheck(env) || paths[i] == NULL) {
+				if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+				paths[i] = NULL;
+				failed = 1;
+				break;
+			}
 		}
 	}
 	if (!failed) {
@@ -756,9 +769,9 @@ int getBuffer()
 int64_t getPlayedFrames(void)
 {
 	JNIEnv* theGoodEnv = Android_JNI_GetEnv();
-	if (theGoodEnv == NULL || pushClazz == NULL || playedFramesId == NULL) return 0;
+	if (theGoodEnv == NULL || pushClazz == NULL || playedFramesId == NULL) return -1;
 	int64_t r = (int64_t)(*theGoodEnv)->CallStaticLongMethod(theGoodEnv, pushClazz, playedFramesId);
-	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) { (*theGoodEnv)->ExceptionClear(theGoodEnv); return 0; }
+	if ((*theGoodEnv)->ExceptionCheck(theGoodEnv)) { (*theGoodEnv)->ExceptionClear(theGoodEnv); return -1; }
 	return r;
 }
 int getMono()

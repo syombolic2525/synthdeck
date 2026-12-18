@@ -22,6 +22,8 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.LifecycleOwner;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -53,17 +55,19 @@ import java.util.Locale;
  * entries can be reordered/enabled without a crash.</p>
  */
 public class SoundfontDialog implements FileBrowserDialogListener,
-		SoundfontAdapter.Listener {
+		SoundfontAdapter.Listener, DefaultLifecycleObserver {
 
 	private ArrayList<String> sfList;
 	private ArrayList<String> tmpList = new ArrayList<>();
 	private Context context;
 	private Activity activity;
+	private LifecycleOwner lifecycleOwner;
 	private RecyclerView mList;
 	private SoundfontAdapter sfAdapter;
 	private ItemTouchHelper dragHelper;
 	private SoundfontDialogListener mCallback;
 	private AlertDialog dialog;
+	private AlertDialog childDialog;
 	private ProgressDialog scanDialog;
 
 	public interface SoundfontDialogListener {
@@ -96,7 +100,17 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		dragHelper.attachToRecyclerView(mList);
 		b.setView(mLayout);
 		b.setCancelable(false);
-		b.setTitle(c.getResources().getString(R.string.sf_man));
+		View title = f.inflate(R.layout.sf_manager_title, null);
+		b.setCustomTitle(title);
+		title.findViewById(R.id.openCfgStudio).setOnClickListener(v -> {
+			if (c.isFinishing() || c.isDestroyed() || dialog == null || !dialog.isShowing()) return;
+			if (c instanceof androidx.appcompat.app.AppCompatActivity) {
+				v.setEnabled(false);
+				v.postDelayed(() -> v.setEnabled(true), 500);
+				new CfgStudioDialog((androidx.appcompat.app.AppCompatActivity)c,
+						new ArrayList<>(sfList), this::addStudioResult).show();
+			}
+		});
 		b.setPositiveButton(c.getResources().getString(R.string.done), new DialogInterface.OnClickListener() {
 			@Override
 			public void onClick(DialogInterface dialog, int which) {
@@ -115,7 +129,18 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 			}
 		});
 		dialog = b.create();
-		dialog.setOnDismissListener(d -> dismissScanDialog());
+		if (c instanceof LifecycleOwner) {
+			lifecycleOwner = (LifecycleOwner) c;
+			lifecycleOwner.getLifecycle().addObserver(this);
+		}
+		dialog.setOnDismissListener(d -> {
+			dismissScanDialog();
+			dismissChildDialog();
+			if (lifecycleOwner != null) {
+				lifecycleOwner.getLifecycle().removeObserver(this);
+				lifecycleOwner = null;
+			}
+		});
 		dialog.show();
 		if (isLand && dialog.getWindow() != null) {
 			android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
@@ -131,8 +156,54 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		});
 	}
 
+	@Override
+	public void onDestroy(@NonNull LifecycleOwner owner) {
+		dismissScanDialog();
+		dismissChildDialog();
+		if (dialog != null) {
+			try {
+				if (dialog.isShowing()) dialog.dismiss();
+			} catch (Exception ignored) {
+			}
+		}
+	}
+
+	private void dismissChildDialog() {
+		if (childDialog != null) {
+			try {
+				if (childDialog.isShowing()) childDialog.dismiss();
+			} catch (Exception ignored) {
+			}
+			childDialog = null;
+		}
+	}
+
+	private void showChildDialog(AlertDialog d) {
+		dismissChildDialog();
+		childDialog = d;
+		d.setOnDismissListener(x -> {
+			if (childDialog == d) childDialog = null;
+		});
+		d.show();
+	}
+
 	private void refreshList() {
 		if (sfAdapter != null) sfAdapter.notifyDataSetChanged();
+	}
+
+	private void addStudioResult(String uri, boolean use) {
+		if (!dialog.isShowing()) return;
+		if (use) {
+			ArrayList<String> updated = QuickSoundfontPickerDialog.buildSingleActiveList(sfList, uri);
+			sfList.clear();
+			sfList.addAll(updated);
+		} else if (findEntryIndex(uri) < 0) {
+			sfList.add("#" + uri);
+		}
+		refreshList();
+		int index = findEntryIndex(uri);
+		if (index >= 0) mList.scrollToPosition(index);
+		Toast.makeText(context, R.string.cfg_studio_confirm, Toast.LENGTH_LONG).show();
 	}
 
 	private void showAddChooser() {
@@ -142,7 +213,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 				context.getString(R.string.sf_browse_files),
 				context.getString(R.string.sf_factory_choice)
 		};
-		new AlertDialog.Builder(context)
+		AlertDialog chooser = new AlertDialog.Builder(context)
 				.setTitle(context.getString(R.string.addcon))
 				.setItems(items, new DialogInterface.OnClickListener() {
 					@Override
@@ -157,7 +228,8 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 					}
 				})
 				.setNegativeButton(android.R.string.cancel, null)
-				.show();
+				.create();
+		showChildDialog(chooser);
 	}
 
 	private void addBuiltIn() {
@@ -264,7 +336,8 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 	}
 
 	private void showLibraryContents() {
-		if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+		if (activity == null || activity.isFinishing() || activity.isDestroyed()
+				|| dialog == null || !dialog.isShowing()) return;
 		dismissScanDialog();
 		final java.util.concurrent.atomic.AtomicBoolean scanCancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
 		final ProgressDialog pd = new ProgressDialog(context);
@@ -282,8 +355,14 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
-				final List<SoundfontVault.Entry> entries = SoundfontVault.listLibrary(appContext);
-				if (scanCancelled.get() || activity.isFinishing() || activity.isDestroyed()) return;
+				List<SoundfontVault.Entry> scanned;
+				try {
+					scanned = SoundfontVault.listLibrary(appContext);
+				} catch (RuntimeException e) {
+					scanned = new ArrayList<>();
+				}
+				final List<SoundfontVault.Entry> entries = scanned;
+				if (activity.isDestroyed()) return;
 				activity.runOnUiThread(new Runnable() {
 					@Override
 					public void run() {
@@ -344,7 +423,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 					: context.getString(R.string.sf_entry_details, e.relativePath, extra.toString());
 			checked[i] = findEntryIndex(e.uri) >= 0;
 		}
-		new AlertDialog.Builder(context)
+		AlertDialog chooser = new AlertDialog.Builder(context)
 				.setTitle(context.getString(R.string.sf_library))
 				.setMultiChoiceItems(labels, checked, new DialogInterface.OnMultiChoiceClickListener() {
 					@Override
@@ -386,7 +465,8 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 					}
 				})
 				.setNegativeButton(android.R.string.cancel, null)
-				.show();
+				.create();
+		showChildDialog(chooser);
 	}
 
 	@Override
@@ -435,7 +515,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		if (position < 0 || position >= sfList.size()) return;
 		final String targetEntry = sfList.get(position);
 		final String name = SoundfontVault.prettyName(context, targetEntry);
-		new AlertDialog.Builder(context)
+		AlertDialog confirm = new AlertDialog.Builder(context)
 				.setIcon(R.mipmap.ic_launcher)
 				.setTitle(R.string.sf_rem)
 				.setMessage(context.getString(R.string.sf_com, name))
@@ -451,7 +531,8 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 					}
 				})
 				.setNegativeButton(android.R.string.cancel, null)
-				.show();
+				.create();
+		showChildDialog(confirm);
 	}
 
 	@Override

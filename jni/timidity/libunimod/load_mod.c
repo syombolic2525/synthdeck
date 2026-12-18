@@ -140,7 +140,7 @@ MOD_Test (void)
 static BOOL 
 MOD_Init (void)
 {
-  if (!(mh = (MODULEHEADER *) _mm_malloc (sizeof (MODULEHEADER))))
+  if (!(mh = (MODULEHEADER *) tim_mm_malloc (sizeof (MODULEHEADER))))
     return 0;
   return 1;
 }
@@ -359,6 +359,8 @@ MOD_Load (BOOL curious)
   of.inittempo = 125;
   of.numchn = modtypes[modtype].channels;
   of.songname = DupStr (mh->songname, 21, 1);
+  if (mh->songlength > 128)
+    mh->songlength = 128;
   of.numpos = mh->songlength;
   of.reppos = 0;
 

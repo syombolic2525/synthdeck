@@ -413,13 +413,13 @@ public class SettingsStorage {
 	public static int[] updateRates() {
 		if (prefs == null) prefs = cachedPrefs;
 		if (prefs != null) {
-			int[] values = validRates(prefs.getString(Constants.sett_channel_mode, "2").equals("2"), true);
+			int[] values = validRates(parseIntPref(Constants.sett_channel_mode, 2) == 2, true);
 			CharSequence[] hzItems = new CharSequence[values.length];
 			boolean validRate = false;
 			int nativeMusicRate = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);
 			for (int i = 0; i < values.length; i++) {
 				hzItems[i] = Integer.toString(values[i]);
-				if (prefs.getString("tplusRate", Integer.toString(nativeMusicRate)).equals(hzItems[i])) {
+				if (Integer.toString(parseIntPref("tplusRate", nativeMusicRate)).equals(hzItems[i])) {
 					validRate = true;
 					break;
 				}
@@ -436,7 +436,7 @@ public class SettingsStorage {
 	public static boolean updateBuffers(int[] rata) {
 		if (prefs == null) prefs = cachedPrefs;
 		if (rata != null && prefs != null) {
-			SparseIntArray buffMap = validBuffers(rata, prefs.getString(Constants.sett_channel_mode, "2").equals("2"), true);
+			SparseIntArray buffMap = validBuffers(rata, parseIntPref(Constants.sett_channel_mode, 2) == 2, true);
 			int realMin = buffMap.get(parseIntPref(Constants.sett_audio_rate, AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC)));
 			if (bufferSize < realMin) {
 				prefs.edit().putString(Constants.sett_buffer_size, Integer.toString(bufferSize = realMin)).apply();
@@ -728,7 +728,10 @@ public class SettingsStorage {
 							DocumentFileUtils.renameDocumentFile(c, path, needRename + ".manualTimidityCfg." + Long.toString(System.currentTimeMillis()));
 						}
 					}
-					DocumentFileUtils.renameDocumentFile(c, value, needRename);
+					if (!DocumentFileUtils.renameDocumentFile(c, value, needRename)) {
+						new File(value).delete();
+						postToast(c, "Could not write configuration file. Does SynthDeck have write access to the data folder? (3)");
+					}
 				} else {
 					postToast(c, "Could not write configuration file. Does SynthDeck have write access to the data folder? (1)");
 				}

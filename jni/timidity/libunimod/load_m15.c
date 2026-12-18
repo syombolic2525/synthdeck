@@ -271,7 +271,7 @@ M15_Test (void)
 static BOOL 
 M15_Init (void)
 {
-  if (!(mh = (MODULEHEADER *) _mm_malloc (sizeof (MODULEHEADER))))
+  if (!(mh = (MODULEHEADER *) tim_mm_malloc (sizeof (MODULEHEADER))))
     return 0;
   return 1;
 }

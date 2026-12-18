@@ -1,0 +1,515 @@
+package com.xperia64.timidityae.synth;
+
+import com.xperia64.timidityae.synth.CfgStudio.CfgDoc;
+import com.xperia64.timidityae.synth.CfgStudio.Inputs;
+import com.xperia64.timidityae.synth.CfgStudio.Reading;
+import com.xperia64.timidityae.synth.CfgStudio.Row;
+import com.xperia64.timidityae.synth.CfgStudio.Table;
+import com.xperia64.timidityae.synth.CfgRenderSession.CfgCancelledException;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Port of the Windows CFG Studio precision measurement and LUFS alignment. */
+public final class CfgPrecisionFit {
+    private CfgPrecisionFit() {}
+
+    public static final double SHARED_ANCHOR_DB = -9.516;
+    public static final double SHARED_LUFS = -23.68;
+
+    public interface Progress {
+        void update(String phase, int done, int total);
+    }
+
+    public static final class Result {
+        public final byte[] cfg;
+        public final int measured;
+        public final int totalRows;
+        public final int changed;
+        public final boolean peakLimited;
+        public final String levelMode;
+        public final Double mixLufs;
+        public final double masterShift;
+
+        Result(byte[] cfg, int measured, int totalRows, int changed, boolean peakLimited,
+               String levelMode, Double mixLufs, double masterShift) {
+            this.cfg = cfg;
+            this.measured = measured;
+            this.totalRows = totalRows;
+            this.changed = changed;
+            this.peakLimited = peakLimited;
+            this.levelMode = levelMode;
+            this.mixLufs = mixLufs;
+            this.masterShift = masterShift;
+        }
+    }
+
+    private static final class Probe {
+        final Row row;
+        final List<CfgAcoustics.Hit> phrase;
+        final double reference;
+        Double before;
+        Double after;
+        Integer finalAmp;
+        String status = "測定済み";
+
+        Probe(Row row, List<CfgAcoustics.Hit> phrase, double reference) {
+            this.row = row;
+            this.phrase = phrase;
+            this.reference = reference;
+            this.finalAmp = row.original;
+        }
+    }
+
+    private static final class RenderKey {
+        final String mapping;
+        final String fontKey;
+        final int note, targetBank, targetNumber;
+        RenderKey(String mapping, String fontKey, int note, int targetBank, int targetNumber) {
+            this.mapping = mapping; this.fontKey = fontKey; this.note = note; this.targetBank = targetBank; this.targetNumber = targetNumber;
+        }
+        @Override public boolean equals(Object o) {
+            if (!(o instanceof RenderKey)) return false;
+            RenderKey k = (RenderKey) o;
+            return note == k.note && targetBank == k.targetBank && targetNumber == k.targetNumber
+                    && mapping.equals(k.mapping) && fontKey.equals(k.fontKey);
+        }
+        @Override public int hashCode() {
+            int h = mapping.hashCode();
+            h = 31 * h + fontKey.hashCode();
+            h = 31 * h + note;
+            h = 31 * h + targetBank;
+            return 31 * h + targetNumber;
+        }
+    }
+
+    private static final class ImplicitKey {
+        final String mapping;
+        final String fontKey;
+        final boolean drum;
+        final int number;
+        ImplicitKey(String mapping, String fontKey, boolean drum, int number) {
+            this.mapping = mapping; this.fontKey = fontKey; this.drum = drum; this.number = number;
+        }
+        @Override public boolean equals(Object o) {
+            if (!(o instanceof ImplicitKey)) return false;
+            ImplicitKey k = (ImplicitKey) o;
+            return drum == k.drum && number == k.number && mapping.equals(k.mapping)
+                    && fontKey.equals(k.fontKey);
+        }
+        @Override public int hashCode() {
+            int h = mapping.hashCode();
+            h = 31 * h + fontKey.hashCode();
+            h = 31 * h + (drum ? 1 : 0);
+            return 31 * h + number;
+        }
+    }
+
+    private static String fontKey(Row row) {
+        return row.font != null && row.font.file != null ? row.font.file.getAbsolutePath() : "";
+    }
+
+    public static Result export(Inputs inputs, String fontName, String cliPath,
+                                File workBase, Progress progress, AtomicBoolean cancelled) throws IOException {
+        final CfgDoc doc = CfgDoc.fromFonts(inputs.fonts);
+        final File fallbackFont = inputs.fonts.get(0).file;
+        final Table table = inputs.table;
+        final Set<Integer> nativeAddresses = inputs.nativeAddresses;
+        final Map<RenderKey, Probe> unique = new LinkedHashMap<>();
+        final Map<Row, Probe> selected = new LinkedHashMap<>();
+        for (Row row : doc.rows) {
+            if (row.original != null && row.original == 0) continue;
+            Integer bank = referenceBank(row, nativeAddresses);
+            if (bank == null || !table.has(bank, row.number)) continue;
+            RenderKey key = new RenderKey(row.mapping("", row.original), fontKey(row), row.number, bank, row.number);
+            Probe probe = unique.get(key);
+            if (probe == null) {
+                probe = new Probe(row, CfgAcoustics.phrase(row),
+                        -20.0 * Math.log10(table.inverse(bank, row.number)));
+                unique.put(key, probe);
+            }
+            selected.put(row, probe);
+        }
+        final Probe[] jobs = unique.values().toArray(new Probe[0]);
+        final int workerCount = Math.max(1, Math.min(6, Math.min(Runtime.getRuntime().availableProcessors(),
+                Math.max(1, jobs.length))));
+
+        pass(false, 0, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected);
+        List<Double> baseline = new ArrayList<>();
+        for (Probe p : jobs) {
+            if (!p.row.drum && p.row.bank == 0 && p.before != null) {
+                baseline.add(p.before - p.reference);
+            }
+        }
+        double sourceAnchor;
+        if (baseline.size() >= 2) sourceAnchor = CfgAcoustics.median(baseline);
+        else if (baseline.size() == 1) sourceAnchor = baseline.get(0);
+        else sourceAnchor = SHARED_ANCHOR_DB;
+        double requestedAnchor = SHARED_ANCHOR_DB;
+        pass(true, requestedAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected);
+        for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
+            if (entry.getValue().finalAmp != null) entry.getKey().manual = entry.getValue().finalAmp;
+        }
+        double masterDelta = requestedAnchor - sourceAnchor;
+        List<Row> masterRows = new ArrayList<>();
+        for (Row row : doc.rows) {
+            if (!selected.containsKey(row) && (row.finalAmp() == null || row.finalAmp() != 0)) masterRows.add(row);
+        }
+        if (Math.abs(masterDelta) > 1e-9 && !masterRows.isEmpty()) {
+            scaleRows(fallbackFont, cliPath, workBase, masterRows, masterDelta, cancelled, progress);
+        }
+        File referenceMidi = new File(workBase, "reference-mix.mid");
+        CfgAcoustics.writeReferenceMix(referenceMidi);
+        double totalMasterShift = masterDelta;
+        String levelMode = "dB";
+        Double mixLufs = null;
+        boolean peakLimited = false;
+        if (isFullMix(doc)) {
+            CfgRenderSession mixSession = new CfgRenderSession(cliPath, fallbackFont,
+                    CfgRenderSession.createWorkerDir(workBase, "mix"), cancelled);
+            try {
+                CfgAcoustics.MixResult mix = mixSession.renderMix(doc, referenceMidi);
+                if (!Double.isFinite(mix.lufs)) throw new IOException("基準曲のラウドネスを測定できません。");
+                double loudnessTotal = 0;
+                for (int iteration = 0; iteration < 5; iteration++) {
+                    double loudnessDelta = SHARED_LUFS - mix.lufs;
+                    if (Math.abs(loudnessDelta) <= 0.03) break;
+                    if (loudnessDelta > 0 && Double.isFinite(mix.peakDb)) {
+                        double headroom = -3.0 - mix.peakDb;
+                        if (loudnessDelta > headroom) {
+                            loudnessDelta = Math.max(0, headroom);
+                            peakLimited = true;
+                        }
+                    }
+                    if (Math.abs(loudnessDelta) <= 1e-9) break;
+                    List<Row> lufsRows = new ArrayList<>();
+                    for (Row row : doc.rows) {
+                        if (row.finalAmp() == null || row.finalAmp() != 0) lufsRows.add(row);
+                    }
+                    scaleRows(fallbackFont, cliPath, workBase, lufsRows, loudnessDelta, cancelled, progress);
+                    for (Probe p : jobs) {
+                        if (p.after != null) p.after += loudnessDelta;
+                    }
+                    loudnessTotal += loudnessDelta;
+                    if (progress != null) progress.update("lufs", iteration + 1, 5);
+                    mix = mixSession.renderMix(doc, referenceMidi);
+                    if (!Double.isFinite(mix.lufs)) throw new IOException("補正後の全体音量を確認できません。");
+                }
+                mixLufs = mix.lufs;
+                totalMasterShift += loudnessTotal;
+                levelMode = "LUFS";
+            } finally {
+                mixSession.close();
+            }
+        }
+        int measured = 0;
+        int changed = 0;
+        for (Row row : doc.rows) {
+            Probe p = selected.get(row);
+            if (p != null && p.before != null) measured++;
+            if (row.original == null ? row.finalAmp() != null : !row.original.equals(row.finalAmp())) changed++;
+        }
+        if (measured == 0) throw new IOException("測定できる基準音色がありません。");
+        if (progress != null) progress.update("verify", 1, 1);
+        byte[] cfg = doc.saveCfg(inputs.fonts.size() > 1 ? null : fontName);
+        return new Result(cfg, measured, doc.rows.size(), changed, peakLimited, levelMode, mixLufs, totalMasterShift);
+    }
+
+    private static void pass(final boolean fitting, final double anchor, final CfgDoc doc,
+                             final Probe[] jobs, final File fallbackFont, final String cliPath,
+                             final File workBase, final AtomicBoolean cancelled,
+                             final Progress progress, int workers, final Map<Row, Probe> selected) throws IOException {
+        if (jobs.length == 0) return;
+        ExecutorService pool = Executors.newFixedThreadPool(workers);
+        final AtomicInteger completed = new AtomicInteger();
+        List<Future<Void>> futures = new ArrayList<>();
+        final String phase = fitting ? "fit" : "measure";
+        for (int worker = 0; worker < workers; worker++) {
+            final int workerIndex = worker;
+            futures.add(pool.submit(new Callable<Void>() {
+                @Override public Void call() throws Exception {
+                    CfgRenderSession session = new CfgRenderSession(cliPath, fallbackFont,
+                            CfgRenderSession.createWorkerDir(workBase, workerIndex), cancelled);
+                    try {
+                        for (int i = workerIndex; i < jobs.length; i += workers) {
+                            if (cancelled.get()) throw new CfgCancelledException();
+                            Probe p = jobs[i];
+                            try {
+                                if (!fitting) {
+                                    if (p.phrase.isEmpty()) throw new IOException("発音鍵域なし");
+                                    Reading r = session.render(p.row, p.row.original, p.phrase);
+                                    p.before = r.peakDb;
+                                    p.after = r.peakDb;
+                                } else if (p.before != null) {
+                                    fitOne(p, Math.min(-3.0, anchor + p.reference), session, cancelled);
+                                }
+                            } catch (CfgCancelledException e) {
+                                throw e;
+                            } catch (IOException e) {
+                                if (!isMeasurementError(e)) throw e;
+                                p.status = e.getMessage();
+                            }
+                            int done = completed.incrementAndGet();
+                            if (progress != null) progress.update(phase, done, jobs.length);
+                        }
+                    } finally {
+                        session.close();
+                    }
+                    return null;
+                }
+            }));
+        }
+        pool.shutdown();
+        try {
+            for (Future<Void> future : futures) {
+                try {
+                    future.get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    cancelled.set(true);
+                    throw new CfgCancelledException();
+                } catch (ExecutionException e) {
+                    cancelled.set(true);
+                    Throwable cause = e.getCause();
+                    if (cause instanceof CfgCancelledException) throw (CfgCancelledException) cause;
+                    if (cause instanceof IOException) throw (IOException) cause;
+                    if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+                    throw new IOException(cause);
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+            boolean interrupted = Thread.interrupted();
+            try {
+                pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                interrupted = true;
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static boolean isMeasurementError(IOException e) {
+        String m = e.getMessage();
+        return m == null || m.contains("無音") || m.contains("発音鍵域なし")
+                || m.startsWith("TiMidity++:");
+    }
+
+    private static void fitOne(final Probe p, final double target, final CfgRenderSession session,
+                               final AtomicBoolean cancelled) throws IOException {
+        final Map<Integer, Double> peaks = new LinkedHashMap<>();
+        double bestError = Math.abs(p.before - target);
+        if (p.row.original != null) peaks.put(p.row.original, p.before);
+        int amp = p.row.original != null ? p.row.original : 100;
+        for (int step = 0; step < 8; step++) {
+            double pk;
+            try {
+                pk = measurePeak(p, amp, peaks, session, cancelled);
+            } catch (CfgCancelledException e) {
+                throw e;
+            } catch (IOException e) {
+                if (isMeasurementError(e) && !peaks.isEmpty()) break;
+                throw e;
+            }
+            int next = clamp((int) Math.rint(amp * Math.pow(10.0, (target - pk) / 20.0)), 1, 800);
+            if (peaks.containsKey(next)) break;
+            amp = next;
+        }
+        int center = closestAmp(peaks, target);
+        for (int direction : new int[]{-1, 1}) {
+            for (int j = 1; j <= 8; j++) {
+                int a = center + j * direction;
+                if (a < 1 || a > 800) break;
+                double pk;
+                try {
+                    pk = measurePeak(p, a, peaks, session, cancelled);
+                } catch (CfgCancelledException e) {
+                    throw e;
+                } catch (IOException e) {
+                    if (isMeasurementError(e)) break;
+                    throw e;
+                }
+                if (Math.abs(pk - peaks.get(center)) > 0.001) break;
+            }
+        }
+        int best = closestAmp(peaks, target);
+        double bestValue = peaks.get(best);
+        if (Math.abs(bestValue - target) + 1e-8 < bestError) {
+            p.finalAmp = best;
+            p.after = bestValue;
+        }
+    }
+
+    private static double measurePeak(Probe p, int amp, Map<Integer, Double> peaks,
+                                      CfgRenderSession session, AtomicBoolean cancelled) throws IOException {
+        Double known = peaks.get(amp);
+        if (known != null) return known;
+        Reading reading = session.render(p.row, amp, p.phrase);
+        peaks.put(amp, reading.peakDb);
+        return reading.peakDb;
+    }
+
+    private static int closestAmp(Map<Integer, Double> peaks, double target) {
+        int bestKey = 0;
+        double bestDiff = Double.POSITIVE_INFINITY;
+        for (Map.Entry<Integer, Double> e : peaks.entrySet()) {
+            double diff = Math.abs(e.getValue() - target);
+            if (diff < bestDiff) { bestDiff = diff; bestKey = e.getKey(); }
+        }
+        return bestKey;
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    private static void scaleRows(final File fallbackFont, final String cliPath, final File workBase,
+                                  List<Row> rows, double delta, final AtomicBoolean cancelled,
+                                  final Progress progress) throws IOException {
+        if (rows.isEmpty() || !Double.isFinite(delta) || Math.abs(delta) < 1e-9) return;
+        double factor = Math.pow(10.0, delta / 20.0);
+        int shifted = 0, held = 0;
+        Map<ImplicitKey, List<Row>> pending = new LinkedHashMap<>();
+        Map<ImplicitKey, Row> samples = new LinkedHashMap<>();
+        for (Row row : rows) {
+            Integer amp = row.finalAmp();
+            if (amp != null && amp == 0) continue;
+            if (amp != null) {
+                int current = amp;
+                int next = clamp((int) Math.rint(current * factor), 1, 800);
+                if (next != current) { row.manual = next; shifted++; }
+            } else if (row.original != null && row.original == 0) {
+                continue;
+            } else if (row.input != null && row.at100 != null) {
+                double baseline = 100.0 * Math.pow(10.0, (row.input.level - row.at100.level) / 20.0);
+                if (Double.isFinite(baseline) && baseline > 0) {
+                    row.manual = clamp((int) Math.rint(baseline * factor), 1, 800);
+                    shifted++;
+                } else held++;
+            } else {
+                ImplicitKey key = new ImplicitKey(row.mapping("", null), fontKey(row), row.drum, row.number);
+                List<Row> group = pending.get(key);
+                if (group == null) { group = new ArrayList<>(); pending.put(key, group); samples.put(key, row); }
+                group.add(row);
+            }
+        }
+        if (pending.isEmpty()) return;
+        final List<Map.Entry<ImplicitKey, List<Row>>> work = new ArrayList<>(pending.entrySet());
+        final int workers = Math.max(1, Math.min(6, Math.min(Runtime.getRuntime().availableProcessors(), work.size())));
+        ExecutorService pool = Executors.newFixedThreadPool(workers);
+        final AtomicInteger done = new AtomicInteger();
+        List<Future<int[]>> futures = new ArrayList<>();
+        for (int w = 0; w < workers; w++) {
+            final int wi = w;
+            futures.add(pool.submit(new Callable<int[]>() {
+                @Override public int[] call() throws Exception {
+                    CfgRenderSession session = new CfgRenderSession(cliPath, fallbackFont,
+                            CfgRenderSession.createWorkerDir(workBase, "s" + wi), cancelled);
+                    int localShifted = 0, localHeld = 0;
+                    try {
+                        for (int i = wi; i < work.size(); i += workers) {
+                            if (cancelled.get()) throw new CfgCancelledException();
+                            Map.Entry<ImplicitKey, List<Row>> entry = work.get(i);
+                            Row sample = samples.get(entry.getKey());
+                            try {
+                                List<CfgAcoustics.Hit> phrase = CfgAcoustics.phrase(sample);
+                                if (phrase.isEmpty()) throw new IOException("発音鍵域なし");
+                                Reading original = session.render(sample, null, phrase);
+                                Reading at100 = session.render(sample, 100, phrase);
+                                double baseline = 100.0 * Math.pow(10.0, (original.level - at100.level) / 20.0);
+                                if (!Double.isFinite(baseline) || baseline <= 0) throw new IOException("音量を測定できません");
+                                int next = clamp((int) Math.rint(baseline * factor), 1, 800);
+                                for (Row row : entry.getValue()) row.manual = next;
+                                localShifted += entry.getValue().size();
+                            } catch (CfgCancelledException e) {
+                                throw e;
+                            } catch (IOException e) {
+                                String message = e.getMessage();
+                                if (!isMeasurementError(e) && (message == null || !message.contains("音量"))) throw e;
+                                localHeld += entry.getValue().size();
+                            }
+                            int count = done.incrementAndGet();
+                            if (progress != null) progress.update("master", count, work.size());
+                        }
+                    } finally {
+                        session.close();
+                    }
+                    return new int[]{localShifted, localHeld};
+                }
+            }));
+        }
+        pool.shutdown();
+        try {
+            for (Future<int[]> future : futures) {
+                try {
+                    future.get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    cancelled.set(true);
+                    throw new CfgCancelledException();
+                } catch (ExecutionException e) {
+                    cancelled.set(true);
+                    Throwable cause = e.getCause();
+                    if (cause instanceof CfgCancelledException) throw (CfgCancelledException) cause;
+                    if (cause instanceof IOException) throw (IOException) cause;
+                    if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+                    throw new IOException(cause);
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+            boolean interrupted = Thread.interrupted();
+            try {
+                pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                interrupted = true;
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    public static Integer referenceBank(Row row, Set<Integer> nativeAddresses) {
+        if (!row.drum) {
+            if (row.bank == 0 || nativeAddresses.contains(row.bank * 128 + row.number)) return row.bank;
+            return null;
+        }
+        if (row.number < 35 || row.number > 81 || row.sourceKey == null || row.sourceKey != row.number) return null;
+        int program = row.preset.program;
+        if (program == 9 && row.preset.name.toLowerCase(java.util.Locale.ROOT).contains("room")) program = 8;
+        if (program == 0 || program == 1 || program == 2 || program == 8 || program == 9
+                || program == 10 || program == 11 || program == 16 || program == 24 || program == 25
+                || program == 26 || program == 27 || program == 28 || program == 29 || program == 30
+                || program == 32 || program == 40 || program == 48 || program == 56) {
+            return 128 + program;
+        }
+        return null;
+    }
+
+    public static boolean isFullMix(CfgDoc doc) {
+        Set<Integer> melodic = new HashSet<>();
+        Set<Integer> drums = new HashSet<>();
+        for (Row row : doc.rows) {
+            Integer amp = row.finalAmp();
+            boolean nonZero = amp == null || amp != 0;
+            if (!row.drum && row.bank == 0 && nonZero) melodic.add(row.number);
+            if (row.drum && row.bank == 0 && nonZero && row.number >= 35 && row.number <= 81) drums.add(row.number);
+        }
+        return melodic.size() >= 120 && drums.size() >= 35;
+    }
+}

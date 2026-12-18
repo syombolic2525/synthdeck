@@ -116,7 +116,7 @@ DSM_Test (void)
 BOOL 
 DSM_Init (void)
 {
-  if (!(dsmbuf = (DSMNOTE *) _mm_malloc (DSM_MAXCHAN * 64 * sizeof (DSMNOTE))))
+  if (!(dsmbuf = (DSMNOTE *) tim_mm_malloc (DSM_MAXCHAN * 64 * sizeof (DSMNOTE))))
     return 0;
   if (!(mh = (DSMSONG *) _mm_calloc (1, sizeof (DSMSONG))))
     return 0;
@@ -291,6 +291,11 @@ DSM_Load (BOOL curious)
   mh->bpm = _mm_read_UBYTE (modreader);
   _mm_read_UBYTES (mh->panpos, DSM_MAXCHAN, modreader);
   _mm_read_UBYTES (mh->orders, DSM_MAXORDERS, modreader);
+  if (mh->numord > DSM_MAXORDERS || mh->numtrk > DSM_MAXCHAN)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
 
   /* set module variables */
   of.initspeed = mh->speed;
@@ -363,7 +368,8 @@ DSM_Load (BOOL curious)
 	}
       else if (!memcmp (blockid, PATTID, 4) && curpat < of.numpat)
 	{
-	  DSM_ReadPattern ();
+	  if (!DSM_ReadPattern ())
+	    return 0;
 	  for (t = 0; t < of.numchn; t++)
 	    if (!(of.tracks[track++] = DSM_ConvertTrack (&dsmbuf[t * 64])))
 	      return 0;

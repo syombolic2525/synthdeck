@@ -104,7 +104,7 @@ BOOL
 SL_Init (SAMPLOAD * s)
 {
   if (!sl_buffer)
-    if (!(sl_buffer = _mm_malloc (SLBUFSIZE * sizeof (SWORD))))
+    if (!(sl_buffer = tim_mm_malloc (SLBUFSIZE * sizeof (SWORD))))
       return 0;
 
   sl_rlength = s->length;
@@ -449,7 +449,13 @@ SL_Load (struct SAMPLOAD *sload)
   loopstart = s->loopstart;
   loopend = s->loopend;
 
-  if (!(data = (SWORD *) _mm_malloc ((length + 20) << 1)))
+  if (length > 0x7fffffebu)
+    {
+      _mm_errno = MMERR_SAMPLE_TOO_BIG;
+      return NULL;
+    }
+
+  if (!(data = (SWORD *) tim_mm_malloc ((length + 20) << 1)))
     {
       _mm_errno = MMERR_SAMPLE_TOO_BIG;
       return NULL;
@@ -458,17 +464,26 @@ SL_Load (struct SAMPLOAD *sload)
   /* read sample into buffer */
   if (SL_LoadInternal (data, sload->infmt, sload->outfmt,
 		       sload->scalefactor, length, sload->reader))
-    return NULL;
+    {
+      free (data);
+      return NULL;
+    }
 
   /* Unclick sample */
   if (s->flags & SF_LOOP)
     {
-      if (s->flags & SF_BIDI)
-	for (t = 0; t < 16; t++)
-	  data[loopend + t] = data[(loopend - t) - 1];
-      else
-	for (t = 0; t < 16; t++)
-	  data[loopend + t] = data[t + loopstart];
+      if (loopend <= length && loopstart <= length + 4)
+	{
+	  if (s->flags & SF_BIDI)
+	    {
+	      if (loopend >= 16)
+		for (t = 0; t < 16; t++)
+		  data[loopend + t] = data[(loopend - t) - 1];
+	    }
+	  else
+	    for (t = 0; t < 16; t++)
+	      data[loopend + t] = data[t + loopstart];
+	}
     }
   else
     for (t = 0; t < 16; t++)
@@ -486,7 +501,7 @@ SL_RegisterSample (SAMPLE * s, URL reader)
   cruise = musiclist;
 
   /* Allocate and add structure to the END of the list */
-  if (!(news = (SAMPLOAD *) _mm_malloc (sizeof (SAMPLOAD))))
+  if (!(news = (SAMPLOAD *) tim_mm_malloc (sizeof (SAMPLOAD))))
     return NULL;
 
   if (cruise)
@@ -700,7 +715,7 @@ ML_InfoLoader (void)
     len += 1 + (l->next ? 1 : 0) + strlen (l->version);
 
   if (len)
-    if ((list = _mm_malloc (len * sizeof (CHAR))))
+    if ((list = tim_mm_malloc (len * sizeof (CHAR))))
       {
 	list[0] = 0;
 	/* list all registered module loders */
@@ -717,7 +732,7 @@ ReadComment (UWORD len)
     {
       int i;
 
-      if (!(of.comment = (CHAR *) _mm_malloc (len + 1)))
+      if (!(of.comment = (CHAR *) tim_mm_malloc (len + 1)))
 	return 0;
       _mm_read_UBYTES (of.comment, len, modreader);
 
@@ -728,7 +743,7 @@ ReadComment (UWORD len)
 
       of.comment[len] = 0;	/* just in case */
     }
-  if (!of.comment[0])
+  if (of.comment && !of.comment[0])
     {
       free (of.comment);
       of.comment = NULL;
@@ -740,14 +755,15 @@ BOOL
 ReadLinedComment (UWORD lines, UWORD linelen)
 {
   CHAR *tempcomment, *line, *storage;
-  UWORD total = 0, t, len = lines * linelen;
+  UWORD total = 0, t;
+  ULONG len = (ULONG) lines * linelen;
   int i;
 
   if (lines)
     {
-      if (!(tempcomment = (CHAR *) _mm_malloc (len + 1)))
+      if (!(tempcomment = (CHAR *) tim_mm_malloc (len + 1)))
 	return 0;
-      if (!(storage = (CHAR *) _mm_malloc (linelen + 1)))
+      if (!(storage = (CHAR *) tim_mm_malloc (linelen + 1)))
 	{
 	  free (tempcomment);
 	  return 0;
@@ -757,7 +773,7 @@ ReadLinedComment (UWORD lines, UWORD linelen)
       /* compute message length */
       for (line = tempcomment, total = t = 0; t < lines; t++, line += linelen)
 	{
-	  for (i = linelen; (i >= 0) && (line[i] == ' '); i--)
+	  for (i = (int) linelen - 1; (i >= 0) && (line[i] == ' '); i--)
 	    line[i] = 0;
 	  for (i = 0; i < linelen; i++)
 	    if (!line[i])
@@ -767,7 +783,7 @@ ReadLinedComment (UWORD lines, UWORD linelen)
 
       if (total > lines)
 	{
-	  if (!(of.comment = (CHAR *) _mm_malloc (total + 1)))
+	  if (!(of.comment = (CHAR *) tim_mm_malloc (total + 1)))
 	    {
 	      free (storage);
 	      free (tempcomment);
@@ -784,9 +800,9 @@ ReadLinedComment (UWORD lines, UWORD linelen)
 	      strcat (of.comment, storage);
 	      strcat (of.comment, "\r");
 	    }
-	  free (storage);
-	  free (tempcomment);
 	}
+      free (storage);
+      free (tempcomment);
     }
   return 1;
 }
@@ -933,7 +949,7 @@ DupStr (CHAR * s, UWORD len, BOOL strict)
 
   /* When the buffer wasn't completely empty, allocate a cstring and copy the
      buffer into that string, except for any control-chars */
-  if ((d = (CHAR *) _mm_malloc (sizeof (CHAR) * (len + 1))))
+  if ((d = (CHAR *) tim_mm_malloc (sizeof (CHAR) * (len + 1))))
     {
       for (t = 0; t < len; t++)
 	d[t] = (s[t] < 32) ? '.' : s[t];
@@ -996,8 +1012,7 @@ ML_Free (MODULE * mf)
   if (mf->samples)
     {
       for (t = 0; t < mf->numsmp; t++)
-	if (mf->samples[t].length)
-	  ML_XFreeSample (&mf->samples[t]);
+	ML_XFreeSample (&mf->samples[t]);
       free (mf->samples);
     }
   memset (mf, 0, sizeof (MODULE));
@@ -1008,7 +1023,7 @@ ML_Free (MODULE * mf)
 static MODULE *
 ML_AllocUniMod (void)
 {
-  return (_mm_malloc (sizeof (MODULE)));
+  return (tim_mm_malloc (sizeof (MODULE)));
 }
 
 CHAR *
@@ -1100,7 +1115,7 @@ ML_Load (URL reader, int maxchan, BOOL curious)
     of.chanvol[t] = 64;
 
   /* init module loader and load the header / patterns */
-  if (l->Init ())
+  if (!l->Init || l->Init ())
     {
       _mm_rewind (modreader);
       ok = l->Load (curious);
@@ -1109,7 +1124,8 @@ ML_Load (URL reader, int maxchan, BOOL curious)
     ok = 0;
 
   /* free loader and unitrk allocations */
-  l->Cleanup ();
+  if (l->Cleanup)
+    l->Cleanup ();
   UniCleanup ();
 
   if (!ok)

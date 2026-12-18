@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <math.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include "sox.h"
@@ -213,7 +214,8 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 		ret = -101;
 		goto done;
 	}
-	if (in->signal.rate <= 0 || in->signal.channels <= 0)
+	if (!(in->signal.rate > 0.0) || !isfinite(in->signal.rate) || in->signal.rate > 1000000.0
+			|| in->signal.channels == 0 || in->signal.channels > 64)
 	{
 		ret = -102;
 		goto done;
@@ -395,7 +397,9 @@ Java_com_xperia64_timidityae_JNIHandler_soxPlay(JNIEnv * env, jobject this, jstr
 		double newDuration = (is_valid_sox_length(interm.length) && interm.rate > 0 && interm.channels > 0)
 				? (double)interm.length / ((double)interm.rate * (double)interm.channels)
 				: 0.0;
-		timescale = (origDuration > 0.0 && newDuration > 0.0) ? (float)(newDuration / origDuration) : 1.0f;
+		timescale = (origDuration > 0.0 && newDuration > 0.0 && isfinite(newDuration / origDuration))
+				? (float)(newDuration / origDuration) : 1.0f;
+		if (!isfinite(timescale) || timescale <= 0.0f) timescale = 1.0f;
 	}
 
 	e = sox_create_effect(sox_find_effect("output"));

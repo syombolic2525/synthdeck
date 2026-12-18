@@ -902,7 +902,7 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 			List<Integer> packed = new ArrayList<>();
 			for (int i = 0; i < keys.length; i++) {
 				if (packed.size() >= 128 * 8) break;
-				if (i >= kinds.length || i >= paths.length || kinds[i] != 1 || paths[i] == null || paths[i].isEmpty()) continue;
+				if (keys[i] < 0 || keys[i] > 127 || i >= kinds.length || i >= paths.length || kinds[i] != 1 || paths[i] == null || paths[i].isEmpty()) continue;
 				int sfId = ensureOverrideSoundfontLoaded(h, paths[i]);
 				if (sfId <= 0) continue;
 				packed.add(0);

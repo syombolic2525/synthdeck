@@ -98,7 +98,7 @@ MTM_Init (void)
 {
   if (!(mtmtrk = (MTMNOTE *) _mm_calloc (64, sizeof (MTMNOTE))))
     return 0;
-  if (!(mh = (MTMHEADER *) _mm_malloc (sizeof (MTMHEADER))))
+  if (!(mh = (MTMHEADER *) tim_mm_malloc (sizeof (MTMHEADER))))
     return 0;
 
   return 1;
@@ -173,6 +173,12 @@ MTM_Load (BOOL curious)
       return 0;
     }
 
+  if (mh->numchannels > 32)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
+
   /* set module variables */
   of.initspeed = 6;
   of.inittempo = 125;
@@ -209,7 +215,7 @@ MTM_Load (BOOL curious)
 
       q->samplename = DupStr (s.samplename, 22, 1);
       q->seekpos = 0;
-      q->speed = finetune[s.finetune];
+      q->speed = finetune[s.finetune & 0xf];
       q->length = s.length;
       q->loopstart = s.reppos;
       q->loopend = s.repend;

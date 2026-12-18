@@ -30,7 +30,14 @@
   - `libtimidityplusplus.so`: TiMidity++ 本体と補助モジュール（`arc`, `unimod`, `utils`, `interface`, `timidityhelperstatic`）を静的リンク。
   - `libfluidsynth_jni.so`: FluidSynth 2.6.3（LGPL-2.1）、libsndfile 1.2.2（LGPL-2.1）、Ogg/Vorbis 系ライブラリを静的ライブラリとしてビルドし、JNI ラッパーに静的リンク。
   - `libsoxhelper.so`: SoX および各コーデック（`flac`, `opus`, `vorbis`, `ogg`, `lame`, `mad`, `faad2`, `mp4ff`, `wavpack`, `gsm`, `lpc10` 等）を静的リンク。
+  - `libtimiditycli.so`（`app/src/main/jniLibs/<abi>/`）: CFG Studio の精密測定用に、未改造の TiMidity++ 2.15.0 コマンドライン実行ファイルを Android 向けにビルドしたもの（48 kHz オフライン描画用）。上流ソースアーカイブ（SHA-256 付き）、生成済み `config.h` / `interface.h`、`Android.cli.mk`、再現用 `build-cli.ps1` を `jni/timidity-cli/` に同梱。`app/src/main/assets/licenses/native/timidity-cli/` に対応ライセンスを収録している。
   - これらすべてのネイティブソースおよびビルド定義（`jni/**/Android.mk`、`jni/Application.mk`、`app/build.gradle`）は本リポジトリに含まれており、リポジトリ単体から完全な再ビルド・再リンクが可能。
+
+CFG Studio 用の TiMidity++ CLI だけを作り直す場合:
+
+```powershell
+pwsh -File jni/timidity-cli/build-cli.ps1 -InstallToApp
+```
 - **権利表示・依存一覧**: アプリ内の設定「SynthDeck について・ライセンス」から `app/src/main/assets/licenses/` 配下の同梱通知（`00-SynthDeck.txt`、`TiMidityAE-COPYING.txt`、`TimGM6mb-*`、`native/*`、`android/*`）を確認できる。`app/src/main/assets/licenses/Android-dependencies.txt` は `releaseRuntimeClasspath` の実解決結果。
 
 ## リリース前チェックリスト

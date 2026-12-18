@@ -198,7 +198,7 @@ public final class MidiNoteTimeline {
 			float[] valBuf = new float[size];
 			int out = 0;
 			for (int i = 0; i < size; i++) {
-				int t = isSmpte ? (int) (ticks[i] * 1000.0 / smpteTicksPerSec)
+				int t = isSmpte ? smpteTickToMs(ticks[i], smpteTicksPerSec)
 						: tickToMs(ticks[i], tempoTicks, tempoMs, tempoUs, ppq);
 				float v = vals[i];
 				if (out > 0 && msBuf[out - 1] == t) {
@@ -933,7 +933,7 @@ public final class MidiNoteTimeline {
 
 		if (programs != null) {
 			for (MidiPartScore.Program change : programs.changes)
-				change.ms = isSmpte ? (int)(change.tick * 1000.0 / smpteTicksPerSec)
+				change.ms = isSmpte ? smpteTickToMs(change.tick, smpteTicksPerSec)
 						: tickToMs(change.tick, tempoTicks, tempoMs, tempoUs, ppq);
 		}
 
@@ -952,12 +952,12 @@ public final class MidiNoteTimeline {
 		int durMs = 0;
 		for (int i = 0; i < n; i++) {
 			RawNote rn = rawNotes.get(i);
-			int sm = isSmpte ? (int) (rn.startTick * 1000.0 / smpteTicksPerSec)
+			int sm = isSmpte ? smpteTickToMs(rn.startTick, smpteTicksPerSec)
 					: tickToMs(rn.startTick, tempoTicks, tempoMs, tempoUs, ppq);
-			int em = isSmpte ? (int) (rn.endTick * 1000.0 / smpteTicksPerSec)
+			int em = isSmpte ? smpteTickToMs(rn.endTick, smpteTicksPerSec)
 					: tickToMs(rn.endTick, tempoTicks, tempoMs, tempoUs, ppq);
 			long relTick = rn.releaseTick >= 0 ? rn.releaseTick : rn.endTick;
-			int rm = isSmpte ? (int) (relTick * 1000.0 / smpteTicksPerSec)
+			int rm = isSmpte ? smpteTickToMs(relTick, smpteTicksPerSec)
 					: tickToMs(relTick, tempoTicks, tempoMs, tempoUs, ppq);
 			int minimum = programs == null ? 35 : 1;
 			sm = Math.min(sm, Integer.MAX_VALUE - minimum);
@@ -977,9 +977,9 @@ public final class MidiNoteTimeline {
 			vels[i] = rn.velocity;
 			if (rn.glidePrev != null) {
 				RawNote prev = rn.glidePrev;
-				int prevStart = isSmpte ? (int) (prev.startTick * 1000.0 / smpteTicksPerSec)
+				int prevStart = isSmpte ? smpteTickToMs(prev.startTick, smpteTicksPerSec)
 						: tickToMs(prev.startTick, tempoTicks, tempoMs, tempoUs, ppq);
-				int prevEnd = isSmpte ? (int) (prev.endTick * 1000.0 / smpteTicksPerSec)
+				int prevEnd = isSmpte ? smpteTickToMs(prev.endTick, smpteTicksPerSec)
 						: tickToMs(prev.endTick, tempoTicks, tempoMs, tempoUs, ppq);
 				if (sm - prevEnd <= 280) {
 					int span = 55 + (rn.glideTimeCc * 165) / 127;
@@ -1067,6 +1067,13 @@ public final class MidiNoteTimeline {
 				hasAnyMod ? modCurves : null,
 				hasAnyDyn ? dynCurves : null,
 				pedalCurve);
+	}
+
+	private static int smpteTickToMs(long tick, double smpteTicksPerSec) {
+		if (tick <= 0L || !(smpteTicksPerSec > 0.0)) return 0;
+		double ms = tick * 1000.0 / smpteTicksPerSec;
+		if (Double.isNaN(ms) || ms <= 0.0) return 0;
+		return (int) Math.min(Integer.MAX_VALUE, Math.round(ms));
 	}
 
 	private static int tickToMs(long tick, long[] tempoTicks, double[] tempoMs, int[] tempoUs, int ppq) {

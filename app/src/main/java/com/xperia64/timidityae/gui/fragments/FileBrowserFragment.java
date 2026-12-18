@@ -134,7 +134,7 @@ public class FileBrowserFragment extends ListFragment {
 		folderSwitchBtn = view.findViewById(R.id.fbFolderBtn);
 		safEmptyState = view.findViewById(R.id.fbSafEmptyState);
 		safPickBtn = view.findViewById(R.id.fbSafPickBtn);
-		safMode = com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode();
+		safMode = com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode() || com.xperia64.timidityae.util.MidiFolderVault.hasFolder(mActivity);
 		if (folderSwitchBtn != null) {
 			folderSwitchBtn.setVisibility(safMode ? View.VISIBLE : View.GONE);
 			folderSwitchBtn.setOnClickListener(v -> pickMidiFolder());
@@ -281,27 +281,27 @@ public class FileBrowserFragment extends ListFragment {
 		loadSafCurrentDir(false);
 	}
 
-	private String buildSafBreadcrumb() {
+	private String buildSafBreadcrumb() { return buildSafBreadcrumb(safNameStack); } private static String buildSafBreadcrumb(List<String> nameStack) {
 		StringBuilder sb = new StringBuilder();
-		for (int i = 0; i < safNameStack.size(); i++) {
+		for (int i = 0; i < nameStack.size(); i++) {
 			if (i > 0) sb.append('/');
-			sb.append(safNameStack.get(i));
+			sb.append(nameStack.get(i));
 		}
 		return sb.toString();
 	}
 
-	private void loadSafCurrentDir(boolean clearSearch) {
+	private void loadSafCurrentDir(boolean clearSearch) { loadSafCurrentDir(clearSearch, null, null); } private void loadSafCurrentDir(boolean clearSearch, final ArrayList<String> targetDocIdStack, final ArrayList<String> targetNameStack) {
 		if (clearSearch && !searchQuery.isEmpty()) clearSearchBox();
 		final Activity activity = mActivity;
 		if (activity == null) return;
-		if (safTreeUri == null || safDocIdStack.isEmpty()) {
+		final List<String> docStack = targetDocIdStack != null ? targetDocIdStack : safDocIdStack; final List<String> nameStack = targetNameStack != null ? targetNameStack : safNameStack; if (safTreeUri == null || docStack.isEmpty()) {
 			initSafBrowser();
 			return;
 		}
 		final android.net.Uri tree = safTreeUri;
-		final String docId = safDocIdStack.get(safDocIdStack.size() - 1);
-		final boolean hasParent = safDocIdStack.size() > 1;
-		final String breadcrumb = buildSafBreadcrumb();
+		final String docId = docStack.get(docStack.size() - 1);
+		final boolean hasParent = docStack.size() > 1;
+		final String breadcrumb = buildSafBreadcrumb(nameStack);
 		final int generation = ++loadGeneration;
 		final Context appCtx = activity.getApplicationContext();
 		new Thread(() -> {
@@ -338,6 +338,7 @@ public class FileBrowserFragment extends ListFragment {
 				if (!isAdded() || mActivity == null || getView() == null) return;
 				showSafEmptyPrompt(false);
 				applyListing(out, breadcrumb);
+				if (targetDocIdStack != null && targetNameStack != null) { safDocIdStack.clear(); safDocIdStack.addAll(targetDocIdStack); safNameStack.clear(); safNameStack.addAll(targetNameStack); }
 			});
 		}, "timidity-saf-browser").start();
 	}
@@ -691,7 +692,7 @@ public class FileBrowserFragment extends ListFragment {
             LibraryActions.button(bar,R.string.lib_done,false,this::finishSelection);
             LibraryActions.label(bar,getString(R.string.lib_selected,picked.size()));
             LibraryActions.button(bar,R.string.lib_all,false,()->{
-                for(int i=0;i<path.size();i++) if(!isDir.get(i)) picked.put(path.get(i),safDisplayNames.get(i));
+                if (path == null || isDir == null || safDisplayNames == null) return; int n = Math.min(path.size(), Math.min(isDir.size(), safDisplayNames.size())); for(int i=0;i<n;i++) if(!isDir.get(i)) picked.put(path.get(i),safDisplayNames.get(i));
                 updateTools();
             });
             if(!picked.isEmpty()) LibraryActions.button(bar,R.string.lib_more,true,this::selectionMenu);
@@ -709,7 +710,7 @@ public class FileBrowserFragment extends ListFragment {
     private void selectionMenu() {
         LibraryActions.menu(requireContext(),getString(R.string.lib_selected,picked.size()),
             new int[]{R.string.lib_save,R.string.lib_review,R.string.lib_play},id->{
-                if(id==R.string.lib_review) {
+                if (!isAdded() || !(mActivity instanceof TimidityActivity)) return; if(id==R.string.lib_review) {
                     ArrayList<String> keys=new ArrayList<>(picked.keySet());
                     boolean[] checked=new boolean[keys.size()];
                     java.util.Arrays.fill(checked,true);
@@ -717,7 +718,7 @@ public class FileBrowserFragment extends ListFragment {
                         .setTitle(R.string.lib_review).setMultiChoiceItems(picked.values().toArray(new String[0]),checked,
                             (d,i,b)->checked[i]=b)
                         .setPositiveButton(android.R.string.ok,(d,n)->{
-                            for(int i=0;i<keys.size();i++) if(!checked[i]) picked.remove(keys.get(i));
+                            if (!isAdded() || !(mActivity instanceof TimidityActivity)) return; for(int i=0;i<keys.size();i++) if(!checked[i]) picked.remove(keys.get(i));
                             updateTools();
                         }).setNegativeButton(android.R.string.cancel,null).show();
                     return;
@@ -730,14 +731,14 @@ public class FileBrowserFragment extends ListFragment {
                 ed.apply();
                 if(id==R.string.lib_play) ((TimidityActivity)requireActivity()).selectedSong(songs,0,true,false,true);
                 else LibraryActions.choose(requireContext(),songs,destination,()->{
-                    finishSelection();
+                    if (!isAdded() || !(mActivity instanceof TimidityActivity)) return; finishSelection();
                     if(isAdded()) ((TimidityActivity)requireActivity()).libraryChanged();
                 });
             });
     }
 
     private void toggleFile(int i) {
-        String key=path.get(i);
+        if (path == null || safDisplayNames == null || i < 0 || i >= path.size() || i >= safDisplayNames.size()) return; String key=path.get(i);
         if(picked.remove(key)==null) picked.put(key,safDisplayNames.get(i));
         choosing=true;
         updateTools();
@@ -788,7 +789,7 @@ public class FileBrowserFragment extends ListFragment {
                 android.widget.ImageButton more=row.findViewById(R.id.libMore);
                 more.setVisibility(dir||choosing?View.GONE:View.VISIBLE);
                 more.setImageResource(R.drawable.ic_menu_add);
-                more.setContentDescription(getString(R.string.lib_pick)+" "+title.getText());
+                more.setContentDescription(getContext().getString(R.string.lib_pick)+" "+title.getText());
                 more.setOnClickListener(v->toggleFile(i));
                 // A focusable child suppresses ListView item clicks on Android.
                 // Keep the separate add action touchable without taking row focus.
@@ -867,7 +868,7 @@ public class FileBrowserFragment extends ListFragment {
 							out.names.add(file.getName() + File.separator);
 							out.dirs.add(false);
 						}
-					} else {
+					} else if (file.isDirectory()) {
 						out.paths.add(file.getAbsolutePath() + File.separator);
 						out.names.add(file.getName() + File.separator);
 						out.dirs.add(true);
@@ -913,9 +914,9 @@ public class FileBrowserFragment extends ListFragment {
 					if (folderName.endsWith(File.separator)) {
 						folderName = folderName.substring(0, folderName.length() - 1);
 					}
-					safDocIdStack.add(safDocIds.get(position));
-					safNameStack.add(folderName);
-					loadSafCurrentDir(true);
+					ArrayList<String> targetDocIdStack = new ArrayList<>(safDocIdStack); ArrayList<String> targetNameStack = new ArrayList<>(safNameStack); targetDocIdStack.add(safDocIds.get(position));
+					targetNameStack.add(folderName);
+					loadSafCurrentDir(true, targetDocIdStack, targetNameStack);
 				}
 			} else if (mActivity instanceof TimidityActivity) {
 				Context appCtx = mActivity.getApplicationContext();
@@ -956,16 +957,14 @@ public class FileBrowserFragment extends ListFragment {
 			}
 		} else {
 			ArrayList<String> files = new ArrayList<>();
-			int firstFile = -1;
+			int clickedIdx = -1;
 			for (int i = 0; i < path.size(); i++) {
 				if (i < isDir.size() && !isDir.get(i)) {
-					files.add(path.get(i));
-					if (firstFile == -1) {
-						firstFile = i;
-					}
+					if (i == position) clickedIdx = files.size(); files.add(path.get(i));
+					// clickedIdx tracked directly above
 				}
 			}
-			if (firstFile >= 0 && position >= firstFile && mActivity instanceof TimidityActivity) ((TimidityActivity) mActivity).selectedSong(files, position - firstFile, true, false, true);
+			if (clickedIdx >= 0 && mActivity instanceof TimidityActivity) ((TimidityActivity) mActivity).selectedSong(files, clickedIdx, true, false, true);
 		}
 		fixLongClick();
 	}

@@ -128,7 +128,7 @@ public class PlayerFragment extends Fragment {
 	private int lastKnownDuration = 0;
 
 	public AlertDialog midiInfoDialog;
-	private AlertDialog cfgConfirmDialog;
+	private AlertDialog cfgConfirmDialog; private AlertDialog soxDialog;
 	private TextView tempo;
 	private TextView pitch;
 	private TextView voices;
@@ -290,9 +290,9 @@ public class PlayerFragment extends Fragment {
 			}
 			// MeterFragment refreshes its summary on resume, song change, and user interaction.
 			if (midiInfoDialog != null && midiInfoDialog.isShowing()) {
-				if (tempo != null)
+				if (tempo != null && (tempoSeek == null || !tempoSeek.isPressed()))
 					tempo.setText(String.format(getResources().getString(R.string.mop_tempo), JNIHandler.playbackPercentage, displayBpm()));
-				if (pitch != null)
+				if (pitch != null && (pitchSeek == null || !pitchSeek.isPressed()))
 					pitch.setText(String.format(getResources().getString(R.string.mop_pitch), ((JNIHandler.keyOffset > 0) ? "+" : "") + Integer.toString(JNIHandler.keyOffset)));
 				if (tempoSeek != null && !tempoSeek.isPressed())
 					tempoSeek.setProgress(Math.max(0, Math.min(150, JNIHandler.playbackPercentage - 50)));
@@ -550,7 +550,7 @@ public class PlayerFragment extends Fragment {
 		if (cfgConfirmDialog != null && cfgConfirmDialog.isShowing()) {
 			try { cfgConfirmDialog.dismiss(); } catch (Exception ignored) {}
 		}
-		cfgConfirmDialog = null;
+		cfgConfirmDialog = null; if (soxDialog != null && soxDialog.isShowing()) { try { soxDialog.dismiss(); } catch (Exception ignored) {} } soxDialog = null;
 		if (midiContainer != null) {
 			midiContainer.setOnStageSwipeListener(null);
 		}
@@ -596,7 +596,7 @@ public class PlayerFragment extends Fragment {
 		super.onDestroyView();
 	}
 
-	public void pauseStop(boolean cmd, final boolean arg) {
+	public void pauseStop(boolean cmd, final boolean arg) { if (!cmd) cancelActiveScrub();
 		if (getActivity() == null) return;
 		if (cmd) {
 			if (arg) seekHandler.removeCallbacks(seekbarUpdater);
@@ -1003,7 +1003,7 @@ public class PlayerFragment extends Fragment {
 		}
 	}
 
-	public void play(final int seekBarTime, final String title) {
+	public void play(final int seekBarTime, final String title) { cancelActiveScrub();
 		seekHandler.removeCallbacks(seekbarUpdater);
 		if (title != null) lastKnownTitle = title;
 		lastKnownDuration = seekBarTime;
@@ -1338,7 +1338,7 @@ public class PlayerFragment extends Fragment {
 					// Write the file to getExternalFilesDir, then move it with the Uri
 					// We need to tell JNIHandler that movement is needed.
 					// This is pretty much done now?
-					String[] tmp = DocumentFileUtils.getExternalFilePaths(getActivity(), mActivity.currSongName);
+					String[] tmp = DocumentFileUtils.getExternalFilePaths(getActivity(), mActivity.currSongName); if (tmp == null || tmp.length < 2) { Toast.makeText(getActivity(), "Could not write config file.", Toast.LENGTH_SHORT).show(); return; }
 					probablyTheDirectory = tmp[0];
 					probablyTheRoot = tmp[1];
 					if (probablyTheDirectory.length() > 1) {
@@ -1556,6 +1556,6 @@ public class PlayerFragment extends Fragment {
 		soxInfoDialogBuilder.setTitle("SoX Effects");
 		midiInfoDialog = soxInfoDialogBuilder.create();
 		midiInfoDialog.show();*/
-		new SoxEffectsDialog().create(getActivity(), getActivity().getLayoutInflater());
+		if (soxDialog != null && soxDialog.isShowing()) { try { soxDialog.dismiss(); } catch (Exception ignored) {} } soxDialog = new SoxEffectsDialog().create(getActivity(), getActivity().getLayoutInflater());
 	}
 }

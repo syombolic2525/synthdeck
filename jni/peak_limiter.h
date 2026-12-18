@@ -22,6 +22,7 @@ static inline float sd_peak_gain(float l, float r, float ceiling)
 static inline void sd_limit(PeakLimiter *state, float *left, float *right,
                             int stride, int frames, int rate, float ceiling)
 {
+    if (!state || !left || frames <= 0 || stride <= 0 || !(ceiling > 0.0f) || !isfinite(ceiling)) return;
     enum { BLOCK = 128 };
     float target[BLOCK];
     double gain = state->gain > 0.0 ? state->gain : 1.0;

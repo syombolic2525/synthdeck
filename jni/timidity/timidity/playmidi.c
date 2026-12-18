@@ -121,7 +121,7 @@ int volatile stream_max_compute = 500; /* compute time limit (in msec) when stre
 static int prescanning_flag;
 static int32 midi_restart_time = 0;
 static int paused_seek_pending = 0;
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 #include "helper.h"
 extern int droid_desired_pause;
 #endif
@@ -6982,7 +6982,7 @@ static int apply_controls(void)
     /* ASCII renditions of CD player pictograms indicate approximate effect */
     do
     {
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 	droid_apply_pending_overrides();
 	{
 	    int want_pause = __atomic_load_n(&droid_desired_pause, __ATOMIC_ACQUIRE);
@@ -7139,7 +7139,7 @@ static int apply_controls(void)
 	    return RC_JUMP;
 
 	  case RC_TOGGLE_PAUSE:
-	#ifndef __ANDROID_API__ // This is derpy on android
+	#if !defined(__ANDROID_API__) || defined(SYNTHDECK_CFG_CLI)
 		  if(play_pause_flag)
 	    {
 		play_pause_flag = 0;
@@ -7239,6 +7239,8 @@ static int apply_controls(void)
 	    continue;
 
 	  case RC_TOGGLE_DRUMCHAN:
+	    if (val < 0 || val >= MAX_CHANNELS)
+		continue;
 		jumping=1;
 	    midi_restart_time = current_trace_samples();
 	    if(midi_restart_time == -1)
@@ -7305,6 +7307,8 @@ static int apply_controls(void)
 	    return RC_RELOAD;
 
 	case RC_TOGGLE_MUTE:
+		if (val < 0 || val >= MAX_CHANNELS)
+			continue;
 		TOGGLE_CHANNELMASK(channel_mute, val);
 		sync_restart(0);
 		jump_flag = 1;
@@ -7313,6 +7317,8 @@ static int apply_controls(void)
 		continue;
 
 	case RC_SOLO_PLAY:
+		if (val < 0 || val >= MAX_CHANNELS)
+			continue;
 		COPY_CHANNELMASK(tmp_chbitmask, channel_mute);
 		FILL_CHANNELMASK(channel_mute);
 		UNSET_CHANNELMASK(channel_mute, val);
@@ -7531,6 +7537,7 @@ static void do_compute_data_midi(int32 count)
 					}
 					for (j = 0; j < channel[i].drum_effect_num; j++) {
 						de = &(channel[i].drum_effect[j]);
+						if (de->buf == NULL) { continue; }
 						if (channel_reverb && de->reverb_send > 0) {
 							set_ch_reverb(de->buf, cnt, de->reverb_send);
 						}
@@ -7586,6 +7593,7 @@ static void do_compute_data_midi(int32 count)
 					if (vpblist[i] == insertion_effect_buffer && ISDRUMCHANNEL(i)) {
 						for (j = 0; j < channel[i].drum_effect_num; j++) {
 							de = &(channel[i].drum_effect[j]);
+							if (de->buf == NULL) { continue; }
 							if (channel_reverb && de->reverb_send > 0) {
 								set_ch_reverb(de->buf, cnt, de->reverb_send);
 							}
@@ -7633,6 +7641,7 @@ static void do_compute_data_midi(int32 count)
 					}
 					for (j = 0; j < channel[i].drum_effect_num; j++) {
 						de = &(channel[i].drum_effect[j]);
+						if (de->buf == NULL) { continue; }
 						if (channel_reverb && de->reverb_send > 0) {
 							set_ch_reverb(de->buf, cnt, de->reverb_send);
 						}
@@ -7973,7 +7982,7 @@ static int compute_data(int32 count)
     {
       int i;
       int realtime_queue = play_mode->flag & PF_CAN_TRACE;
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
       /* AudioTrack uses blocking writes. Its playback head and the legacy
        * software queue do not measure CPU headroom: a healthy 200 ms
        * track can stay below the legacy 75% threshold for a whole song.
@@ -8823,8 +8832,8 @@ int play_event(MidiEvent *ev)
 		channel[ch].temper_type = current_event->a;
 		ctl_mode_event(CTLE_TEMPER_TYPE, 1, ch, channel[ch].temper_type);
 		if (temper_type_mute) {
-			if (temper_type_mute & (1 << (current_event->a
-					- ((current_event->a >= 0x40) ? 0x3c : 0)))) {
+			int shift = current_event->a - ((current_event->a >= 0x40) ? 0x3c : 0);
+			if (shift >= 0 && shift < 32 && (temper_type_mute & (1U << shift))) {
 				SET_CHANNELMASK(channel_mute, ch);
 				ctl_mode_event(CTLE_MUTE, 1, ch, 1);
 			} else {
@@ -8846,8 +8855,8 @@ int play_event(MidiEvent *ev)
 			ctl_mode_event(CTLE_TEMPER_TYPE, 1, i, channel[i].temper_type);
 		}
 		if (temper_type_mute) {
-			if (temper_type_mute & (1 << (current_event->a
-					- ((current_event->a >= 0x40) ? 0x3c : 0)))) {
+			int shift = current_event->a - ((current_event->a >= 0x40) ? 0x3c : 0);
+			if (shift >= 0 && shift < 32 && (temper_type_mute & (1U << shift))) {
 				FILL_CHANNELMASK(channel_mute);
 				for (i = 0; i < MAX_CHANNELS; i++)
 					ctl_mode_event(CTLE_MUTE, 1, i, 1);
@@ -9100,7 +9109,7 @@ static int play_midi(MidiEvent *eventlist, int32 samples)
     skip_to(midi_restart_time);
     if (midi_restart_time > 0)
 	ctl_updatetime(midi_restart_time);
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
     /* Keep handling preset, pause and stop commands with the MIDI clock at the
        start. Do not render/discard a speculative first pass while the Java
        worker reads a sidecar; doing so can drop attacks or finish a short song. */
@@ -9265,7 +9274,7 @@ static int play_midi_load_file(char *fn,
     else
 	file_from_stdin = 0;
 
-    ctl_mode_event(CTLE_NOW_LOADING, 0, (long)fn, 0);
+    ctl_mode_event(CTLE_NOW_LOADING, 0, (ptr_size_t)fn, 0);
     ctl->cmsg(CMSG_INFO, VERB_VERBOSE, "MIDI file: %s", fn);
     if((tf = open_midi_file(fn, 1, OF_VERBOSE)) == NULL)
     {
@@ -9343,7 +9352,7 @@ int play_midi_file(char *fn)
     /* Set current file information */
     current_file_info = get_midi_file_info(fn, 1);
     rc = check_apply_control();
-#ifndef __ANDROID_API__
+#if !defined(__ANDROID_API__) || defined(SYNTHDECK_CFG_CLI)
     if(RC_IS_SKIP_FILE(rc) && rc != RC_RELOAD)
 	{
 	return rc;
@@ -9366,7 +9375,7 @@ int play_midi_file(char *fn)
 		channel[i].orig_bank = ISDRUMCHANNEL(i) ? 0 : ((special_tonebank >= 0) ? special_tonebank : default_tonebank);
 		channel[i].orig_volume = 75;
 	}
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 	droid_clear_pending_overrides();
 #endif
     CLEAR_CHANNELMASK(channel_mute);
@@ -9422,7 +9431,7 @@ int play_midi_file(char *fn)
 	memset(channel[i].drums, 0, sizeof(channel[i].drums));
 
   play_end:
-#ifdef __ANDROID_API__
+	#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
     {
         extern void droid_lock_voice_table(void);
         extern void droid_unlock_voice_table(void);
@@ -9513,7 +9522,7 @@ void default_ctl_lyric(int lyricid)
 	ctl->cmsg(CMSG_TEXT, VERB_VERBOSE, "%s", lyric + 1);
 }
 
-void ctl_mode_event(int type, int trace, long arg1, long arg2)
+void ctl_mode_event(int type, int trace, ptr_size_t arg1, ptr_size_t arg2)
 {
     CtlEvent ce;
     ce.type = type;
@@ -9611,7 +9620,7 @@ char *channel_instrum_name(int ch)
 
     if(ISDRUMCHANNEL(ch)) {
 	bank = channel[ch].bank;
-	if (drumset[bank] == NULL) return "";
+	if (bank < 0 || bank >= 128 || drumset[bank] == NULL) return "";
 	prog = 0;
 	comm = drumset[bank]->tone[prog].comment;
 	if (comm == NULL) return "";
@@ -9636,13 +9645,16 @@ char *channel_instrum_name(int ch)
     prog = channel[ch].program;
     instrument_map(channel[ch].mapID, &bank, &prog);
 
+	if (bank < 0 || bank >= 128 || prog < 0 || prog >= 128) return "";
 	if (tonebank[bank] == NULL) {alloc_instrument_bank(0, bank);}
-	if (tonebank[bank]->tone[prog].name) {
+	if (tonebank[bank] != NULL && tonebank[bank]->tone[prog].name) {
 	    comm = tonebank[bank]->tone[prog].comment;
 		if (comm == NULL) {comm = tonebank[bank]->tone[prog].name;}
-	} else {
+	} else if (tonebank[0] != NULL) {
 	    comm = tonebank[0]->tone[prog].comment;
 		if (comm == NULL) {comm = tonebank[0]->tone[prog].name;}
+	} else {
+	    comm = "";
 	}
 	
     return comm;
@@ -9848,5 +9860,6 @@ static int32 get_rx_drum(struct DrumParts *p, int32 rx)
 void free_reverb_buffer(void)
 {
 	free(reverb_buffer);
+	reverb_buffer = NULL;
 }
 

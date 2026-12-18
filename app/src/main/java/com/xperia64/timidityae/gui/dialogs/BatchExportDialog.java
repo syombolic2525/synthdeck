@@ -53,7 +53,7 @@ import java.util.Locale;
 public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 	private void pickFolder(int requestCode) {
 		Activity activity = owner.get();
-		if (activity != null) activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), requestCode);
+		if (activity != null) { try { activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), requestCode); } catch (android.content.ActivityNotFoundException e) { toast(activity.getString(R.string.fb_no_picker)); } }
 	}
 
 	public static final int REQUEST_INPUT = 4301;

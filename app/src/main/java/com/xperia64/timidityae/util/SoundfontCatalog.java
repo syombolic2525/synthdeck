@@ -385,6 +385,7 @@ public final class SoundfontCatalog {
 		int indexed = 0;
 		Set<String> seenGlobal = new HashSet<>();
 		for (SourceItem src : sources) {
+			if (src == null) continue;
 			if (sourceFilterRef != null && !sourceFilterRef.equals(src.ref)) continue;
 			if (++indexed > MAX_SF_INDEX) break;
 
@@ -925,7 +926,10 @@ public final class SoundfontCatalog {
 				else if ("center".equalsIgnoreCase(v)) pan = 64;
 				else {
 					Integer n = tryInt(v);
-					if (n != null) pan = Math.max(0, Math.min(127, ((n + 100) * 127) / 200));
+					if (n != null) {
+						int clamped = Math.max(-100, Math.min(100, n));
+						pan = ((clamped + 100) * 127) / 200;
+					}
 				}
 			} else if ("note".equals(k)) {
 				Integer n = tryInt(v);
@@ -969,14 +973,30 @@ public final class SoundfontCatalog {
 		File direct = new File(norm);
 		if (direct.isAbsolute() && direct.isFile()) return direct;
 		for (File d : dirs) {
+			if (d == null) continue;
+			String dirCanon;
+			try {
+				dirCanon = d.getCanonicalPath();
+			} catch (IOException e) {
+				continue;
+			}
+			String dirPrefix = dirCanon.endsWith(File.separator) ? dirCanon : (dirCanon + File.separator);
 			File candidate = new File(d, norm);
-			if (candidate.isFile()) return candidate;
+			if (candidate.isFile() && isUnderCanonicalDir(candidate, dirPrefix)) return candidate;
 			if (!norm.toLowerCase(Locale.ROOT).endsWith(".pat")) {
 				File withPat = new File(d, norm + ".pat");
-				if (withPat.isFile()) return withPat;
+				if (withPat.isFile() && isUnderCanonicalDir(withPat, dirPrefix)) return withPat;
 			}
 		}
 		return null;
+	}
+
+	private static boolean isUnderCanonicalDir(File file, String dirPrefix) {
+		try {
+			return file.getCanonicalPath().startsWith(dirPrefix);
+		} catch (IOException e) {
+			return false;
+		}
 	}
 
 	private static long stampOf(Context context, SourceItem src) {

@@ -305,7 +305,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	@Override
 	protected void onNewIntent(Intent intent) {
-		super.onNewIntent(intent);
+		super.onNewIntent(intent); setIntent(intent);
 		if (!engineReady) {
 			pendingIntentData = intent;
 			return;
@@ -397,7 +397,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				SettingsStorage.reloadSettings(this, getAssets());
 			}
 		}
-		Bundle extras = getIntent().getExtras();
+		Bundle extras = getIntent().getExtras(); if (extras != null) { needService = extras.getBoolean("needservice", needService) || !MusicService.isRunning(); }
 		if (extras != null) {
 			if (!extras.getBoolean("justtheme", false) || SettingsStorage.theme == 0) {
 				SettingsStorage.reloadSettings(this, getAssets());
@@ -557,10 +557,10 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if (needService) {
 			needService = false;
 			Globals.probablyFresh = 0;
-			startService(new Intent(this, MusicService.class));
+			try { startService(new Intent(this, MusicService.class)); } catch (IllegalStateException e) { Log.w("Timidity", "startService(MusicService) deferred: " + e.getMessage()); }
 		}
 
-		viewPager = findViewById(R.id.vp_main);
+		viewPager = findViewById(R.id.vp_main); { Fragment old = twoPane ? getSupportFragmentManager().findFragmentByTag("android:switcher:" + R.id.vp_main + ":0") : getSupportFragmentManager().findFragmentById(R.id.browse_pane); if (old != null) { if (old instanceof FileBrowserFragment && fileFragDir == null && ((FileBrowserFragment) old).currPath != null) { fileFragDir = ((FileBrowserFragment) old).currPath; } getSupportFragmentManager().beginTransaction().remove(old).commitNowAllowingStateLoss(); if (fileFrag == old) fileFrag = null; } }
 		if (twoPane) {
 			hostFileBrowserPane();
 		}
@@ -693,12 +693,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		// worker already probed them (TimidityApplication.prewarm()).
 		int trueExt = SettingsStorage.getExternalVolumeCount(this);
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && permissions.isEmpty() && SettingsStorage.shouldExtStorageNag && trueExt > 1) {
-			new AlertDialog.Builder(this).setTitle("SD Card Access").setCancelable(false).setMessage("Would you like to give SynthDeck write access to your external sd card? This is recommended if you're converting files or would like to place SynthDeck's data directory there. Problems may occur if a directory other than the root of your SD card is selected.").setPositiveButton("Yes", new OnClickListener() {
+			if (extStorageDialog != null && extStorageDialog.isShowing()) { try { extStorageDialog.dismiss(); } catch (Exception ignored) {} } extStorageDialog = new AlertDialog.Builder(this).setTitle("SD Card Access").setCancelable(false).setMessage("Would you like to give SynthDeck write access to your external sd card? This is recommended if you're converting files or would like to place SynthDeck's data directory there. Problems may occur if a directory other than the root of your SD card is selected.").setPositiveButton("Yes", new OnClickListener() {
 
 				@Override
 				public void onClick(DialogInterface dialog, int which) {
 					Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-					startActivityForResult(intent, 42);
+					intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION); try { startActivityForResult(intent, 42); } catch (android.content.ActivityNotFoundException e) { initCallback2(); }
 				}
 
 			}).setNegativeButton("No, do not ask again", new OnClickListener() {
@@ -908,7 +908,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		try {
 			cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null);
 			if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
-		} catch (SecurityException e) {
+		} catch (RuntimeException e) {
 			// Providers may refuse metadata and streaming alike; report below.
 		} finally {
 			if (cursor != null) cursor.close();
@@ -950,7 +950,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			e.printStackTrace();
 			showShareError(filename);
 			return;
-		} catch (SecurityException e) {
+		} catch (RuntimeException e) {
 			e.printStackTrace();
 			showShareError(filename);
 			return;
@@ -1086,7 +1086,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if (quickSfDialog != null && quickSfDialog.isShowing()) {
 			try { quickSfDialog.dismiss(); } catch (Exception ignored) {}
 		}
-		quickSfDialog = null;
+		quickSfDialog = null; if (extStorageDialog != null && extStorageDialog.isShowing()) { try { extStorageDialog.dismiss(); } catch (Exception ignored) {} } extStorageDialog = null;
 		pendingServiceCommands.clear();
 		unregisterActivityReceiver();
 		super.onDestroy();
@@ -1204,7 +1204,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				Toast.makeText(this, R.string.batch_export_busy, Toast.LENGTH_SHORT).show();
 				return true;
 			}
-			batchExport.start();
+			if (batchExport != null) batchExport.start();
 			return true;
 		}
 		if (item.getItemId() == R.id.abRepeat) {
@@ -1313,7 +1313,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						}
 
 					}).show();
-					((TextView)d.findViewById(android.R.id.message)).setMovementMethod(LinkMovementMethod.getInstance());
+					TextView msgView = d.findViewById(android.R.id.message); if (msgView != null) msgView.setMovementMethod(LinkMovementMethod.getInstance());
 				}
 			}).show();
 
@@ -1438,7 +1438,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 	}
 
-	private androidx.appcompat.app.AlertDialog quickSfDialog;
+	private androidx.appcompat.app.AlertDialog quickSfDialog; private AlertDialog extStorageDialog;
 
 	public void showQuickSoundfontPicker() {
 		if (quickSfDialog != null && quickSfDialog.isShowing()) {
@@ -1629,7 +1629,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		fixResume = true;
 		Globals.probablyFresh = 0;
 		try {
-			startService(new Intent(this, MusicService.class));
+			try { startService(new Intent(this, MusicService.class)); } catch (IllegalStateException e) { Log.w("Timidity", "startService(MusicService) deferred: " + e.getMessage()); }
 		} catch (IllegalStateException e) {
 			Log.w("Timidity", "startService(MusicService) deferred: " + e.getMessage());
 		}
@@ -1783,12 +1783,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
 				}
 				try {
-					getContentResolver().takePersistableUriPermission(treeUri, takeFlags);
-				} catch (SecurityException e) {
-					Log.w("Timidity", "Failed to persist tree permission: " + treeUri, e);
+					getContentResolver().takePersistableUriPermission(treeUri, takeFlags); DocumentFileUtils.docFileDevice = treeUri; SettingsStorage.prefs(this).edit().putString("doc_file_device_uri", treeUri.toString()).apply();
+				} catch (SecurityException se) {
+					Log.w("Timidity", "Failed to persist tree permission: " + treeUri, se);
 				}
-				DocumentFileUtils.docFileDevice = treeUri;
-				SettingsStorage.prefs(this).edit().putString("doc_file_device_uri", treeUri.toString()).apply();
+				// Persisted inside try block above only when takePersistableUriPermission succeeds.
+				// (doc_file_device_uri persisted inside try block above)
 			}
 			initCallback2();
 		}
@@ -1853,7 +1853,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		int dot = name.lastIndexOf('.');
 		Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type);
 		picker.putExtra(Intent.EXTRA_TITLE, (dot > 0 ? name.substring(0, dot) : name) + ext);
-		startActivityForResult(picker, request);
+		try { startActivityForResult(picker, request); } catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, R.string.fb_no_picker, Toast.LENGTH_LONG).show(); }
 	}
 	public void dynExport(boolean whilePlaying) { dynExport(currSongName, whilePlaying); }
 	public void dynExport(String filename, boolean whilePlaying) {

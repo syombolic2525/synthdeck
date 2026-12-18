@@ -9,4 +9,6 @@ SynthDeck は、手元の MIDI ファイル（.mid / .kar / .rmi 等）や MOD �
 • 64 バンドの高精細 FFT スペクトラム＆リアルタイムチャンネルメーター
 • Freeverb 出力のライブ微調整、DSP プリセット、テンポ・移調（ピッチ変更）、A-B リピート、歌詞表示、WAV 書き出し、USB/Bluetooth MIDI 入力対応
 
+Android 版にも「CFG Studio」を組み込みました。Windows 版と同じ TiMidity++ 精密測定で楽器・ドラム・全体音量を調整した .cfg を作れるので、音源を切り替えたときの音量差も抑えられます。
+
 xperia64 氏の TiMidity AE をもとに、TiMidity++（unko 版）の改良を取り入れた非公式フォークです。土台を築いてくださった作者の皆様に感謝いたします。

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:gravity="center_vertical" android:paddingStart="20dp"
+    android:paddingEnd="12dp" android:paddingTop="12dp" android:paddingBottom="4dp">
+    <TextView android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:layout_marginEnd="6dp"
+        android:text="@string/sf_man" android:textSize="18sp" android:textStyle="bold"
+        android:textColor="?android:attr/textColorPrimary" />
+    <Button android:id="@+id/openCfgStudio" style="?android:attr/borderlessButtonStyle"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:minHeight="48dp" android:textAllCaps="false" android:textStyle="bold"
+        android:textColor="?attr/colorPrimary" android:text="@string/cfg_studio_name" />
+</LinearLayout>

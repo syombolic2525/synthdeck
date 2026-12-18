@@ -190,6 +190,11 @@ ULT_Load (BOOL curious)
 	  _mm_errno = MMERR_LOADING_SAMPLEINFO;
 	  return 0;
 	}
+      if (s.sizeend < s.sizestart)
+	{
+	  _mm_errno = MMERR_LOADING_SAMPLEINFO;
+	  return 0;
+	}
 
       q->samplename = DupStr (s.samplename, 32, 1);
       /* The correct formula for the coefficient would be
@@ -229,6 +234,11 @@ ULT_Load (BOOL curious)
 
   of.numchn = ++noc;
   of.numpat = ++nop;
+  if (of.numchn > 64)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
   of.numtrk = of.numchn * of.numpat;
   if (!AllocTracks ())
     return 0;

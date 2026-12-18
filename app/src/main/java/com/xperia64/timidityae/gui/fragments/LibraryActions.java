@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class LibraryActions {
-    private LibraryActions() {}
+    private LibraryActions() {} private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper()); private static android.app.Activity findActivity(Context c) { Context cur = c; while (cur instanceof android.content.ContextWrapper) { if (cur instanceof android.app.Activity) return (android.app.Activity) cur; cur = ((android.content.ContextWrapper) cur).getBaseContext(); } return null; } private static boolean isUiAlive(Context c) { android.app.Activity activity = findActivity(c); return activity == null || (!activity.isFinishing() && !activity.isDestroyed()); } private static void postUi(Context c, Runnable task) { MAIN.post(() -> { if (!isUiAlive(c)) return; task.run(); }); }
 
     static TextView label(LinearLayout bar, String text) {
         TextView v = new TextView(bar.getContext());
@@ -50,20 +50,20 @@ final class LibraryActions {
 
     static void choose(Context c, List<String> songs, File suggested, Runnable success) {
         if (songs.isEmpty()) return;
-        File dir = new File(SettingsStorage.dataFolder,"playlists");
+        final ArrayList<String> songList = new ArrayList<>(songs); final File dir = new File(SettingsStorage.dataFolder,"playlists"); final String newLabel = c.getString(R.string.lib_new); final String chooseTitle = c.getString(R.string.lib_choose)+" · "+songList.size(); new Thread(() -> {
         File[] files = dir.listFiles(f -> f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".tpl"));
         ArrayList<File> targets = new ArrayList<>();
         if (files != null) targets.addAll(Arrays.asList(files));
         targets.sort((x,y)->x.getName().compareToIgnoreCase(y.getName()));
         if (suggested != null && targets.remove(suggested)) targets.add(0,suggested);
         ArrayList<String> labels = new ArrayList<>();
-        labels.add(c.getString(R.string.lib_new));
+        labels.add(newLabel);
         for (File file:targets) labels.add((file.equals(suggested) ? "★  " : "") + title(file));
-        new MaterialAlertDialogBuilder(c).setTitle(c.getString(R.string.lib_choose)+" · "+songs.size())
-            .setItems(labels.toArray(new String[0]),(d,i)->{
-                if (i>0) append(c,targets.get(i-1),songs,success);
-                else create(c,dir,songs,success);
-            }).setNegativeButton(android.R.string.cancel,null).show();
+        final String[] labelArray = labels.toArray(new String[0]); postUi(c, () -> new MaterialAlertDialogBuilder(c).setTitle(chooseTitle)
+            .setItems(labelArray,(d,i)->{
+                if (i>0) append(c,targets.get(i-1),songList,success);
+                else create(c,dir,songList,success);
+            }).setNegativeButton(android.R.string.cancel,null).show()); }, "timidity-library-io").start();
     }
 
     static String title(File file) {
@@ -98,13 +98,13 @@ final class LibraryActions {
         return rows;
     }
 
-    private static void append(Context c, File target, List<String> songs, Runnable success) {
+    private static void append(Context c, File target, List<String> songs, Runnable success) { final ArrayList<String> songList = new ArrayList<>(songs); new Thread(() -> {
         try {
             ArrayList<String> before = read(target);
             Set<String> seen = new HashSet<>(before);
             ArrayList<String> unique = new ArrayList<>();
-            for (String s:songs) if (seen.add(s)) unique.add(s);
-            int dup = songs.size()-unique.size();
+            for (String s:songList) if (seen.add(s)) unique.add(s);
+            int dup = songList.size()-unique.size();
             java.util.function.Consumer<List<String>> add = batch -> {
                 ArrayList<String> after = new ArrayList<>(before);
                 after.addAll(batch);
@@ -113,17 +113,17 @@ final class LibraryActions {
                     success.run();
                 });
             };
-            if (dup==0) add.accept(songs);
-            else new MaterialAlertDialogBuilder(c).setMessage(c.getString(R.string.lib_dup,dup))
+            if (dup==0) add.accept(songList);
+            else postUi(c, () -> new MaterialAlertDialogBuilder(c).setMessage(c.getString(R.string.lib_dup,dup))
                     .setPositiveButton(R.string.lib_skip,(d,i)->add.accept(unique))
-                    .setNeutralButton(R.string.lib_keep,(d,i)->add.accept(songs))
-                    .setNegativeButton(android.R.string.cancel,null).show();
-        } catch (IOException e) { toast(c,c.getString(R.string.plist_save_failed)); }
+                    .setNeutralButton(R.string.lib_keep,(d,i)->add.accept(songList))
+                    .setNegativeButton(android.R.string.cancel,null).show());
+        } catch (IOException e) { postUi(c, () -> toast(c,c.getString(R.string.plist_save_failed))); } }, "timidity-library-io").start();
     }
 
     static void toast(Context c,String text) { Toast.makeText(c,text,Toast.LENGTH_SHORT).show(); }
 
-    static void save(Context c, File file, List<String> expected, List<String> rows, Runnable success) {
+    static void save(Context c, File file, List<String> expected, List<String> rows, Runnable success) { final List<String> expectedCopy = expected == null ? null : new ArrayList<>(expected); final List<String> rowsCopy = new ArrayList<>(rows); new Thread(() -> {
         File part = null;
         try {
             File dir = file.getParentFile();
@@ -131,7 +131,7 @@ final class LibraryActions {
             part = File.createTempFile("playlist-", ".part",dir);
             try (FileOutputStream out = new FileOutputStream(part);
                  Writer writer = new BufferedWriter(new OutputStreamWriter(out,StandardCharsets.UTF_8))) {
-                for (String row:rows) {
+                for (String row:rowsCopy) {
                     if (row.contains("\n") || row.contains("\r")) throw new IOException();
                     writer.write(row);
                     writer.write('\n');
@@ -139,17 +139,17 @@ final class LibraryActions {
                 writer.flush();
                 out.getFD().sync();
             }
-            if (expected==null ? file.exists() : !read(file).equals(expected)) {
-                toast(c,c.getString(R.string.lib_refresh));
+            if (expectedCopy==null ? file.exists() : !read(file).equals(expectedCopy)) {
+                postUi(c, () -> toast(c,c.getString(R.string.lib_refresh)));
                 return;
             }
             if (!part.renameTo(file)) throw new IOException();
         } catch (IOException | SecurityException e) {
-            toast(c,c.getString(R.string.plist_save_failed));
+            postUi(c, () -> toast(c,c.getString(R.string.plist_save_failed)));
             return;
         } finally {
             if (part!=null && part.exists()) part.delete();
         }
-        success.run();
+        if (success != null) postUi(c, success); }, "timidity-library-io").start();
     }
 }

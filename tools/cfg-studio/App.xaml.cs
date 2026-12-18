@@ -1,0 +1,157 @@
+using System.IO;
+using System.Windows;
+using System.Text.Json;
+using System.Globalization;
+namespace CfgStudio;
+
+sealed class Preferences {
+    public string Engine {get;set;}="";
+    public string Last {get;set;}="";
+    public double Strength {get;set;}=.6;
+    public int Mode {get;set;}=3;
+    public bool UseCapture {get;set;}=true;
+    public static string FilePath=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SynthDeck CFG Studio","settings.json");
+    public static Preferences Load(){try{return JsonSerializer.Deserialize<Preferences>(File.ReadAllText(FilePath))??new();}catch{return new();}}
+    public void Save(){
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        string temp=FilePath+"."+Guid.NewGuid().ToString("N");try{File.WriteAllText(temp,JsonSerializer.Serialize(this));File.Move(temp,FilePath,true);}finally{File.Delete(temp);}
+    }
+}
+public partial class App:Application {
+    internal static Cfg OpenDoc(string path,string? sf=null) {
+        path=Path.GetFullPath(path);
+        if(path.EndsWith(".sf2",StringComparison.OrdinalIgnoreCase))return Cfg.FromFont(SoundFont.Open(path));
+        if(!path.EndsWith(".cfg",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("SF2 または CFG を選んでください。");
+        if(sf!=null)return Cfg.Import(SoundFont.Open(sf),path);
+        var files=Cfg.NearbyFonts(path);
+        if(files.Count==0)throw new FileNotFoundException("参照先の SF2 を CFG と同じフォルダーに置いてください。source でまとめた CFG は参照先の子 CFG を選んでください。");
+        return Cfg.Import(files.Select(SoundFont.Open).ToList(),path);
+    }
+    protected override async void OnStartup(StartupEventArgs e) {
+        base.OnStartup(e);
+        if(!e.Args.Contains("--batch")){
+            // Partial hardware redraws leave stale control surfaces on some Windows desktops.
+            // Set this before creating any HWND, so drop-downs use the same renderer.
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+            var win=new MainWindow(e.Args.Where(File.Exists).ToArray());MainWindow=win;win.Show();return;
+        }
+        ShutdownMode=ShutdownMode.OnExplicitShutdown;
+        string? Arg(string n){int i=Array.IndexOf(e.Args,n);return i>=0&&i+1<e.Args.Length?e.Args[i+1]:null;}
+        string? report=Arg("--report");
+        static void WriteReportText(string path,string text){
+            string full=Path.GetFullPath(path);
+            if(Path.GetDirectoryName(full) is string dir)Directory.CreateDirectory(dir);
+            File.WriteAllText(full,text);
+        }
+        try{
+            await Task.Run(async()=>{
+                if(Arg("--export-calibration") is string midi){
+                    if(File.Exists(midi))throw new IOException("出力先が存在します。");
+                    Sc88Calibration.WriteMidi(midi);return;
+                }
+                if(Arg("--analyze-calibration") is string wav){
+                    string dest=Arg("--out")??throw new ArgumentException("基準の保存先 --out を指定してください。");
+                    if(File.Exists(dest))throw new IOException("出力先が存在します。");
+                    Sc88Calibration.Analyze(wav,Arg("--source-label")??Path.GetFileName(wav),CancellationToken.None).Save(dest);return;
+                }
+                if(Arg("--export-reference-mix") is string referenceMidi){
+                    if(File.Exists(referenceMidi))throw new IOException("出力先が存在します。");
+                    ReferenceMix.WriteMidi(referenceMidi);return;
+                }
+                var doc=OpenDoc(Arg("--input")!,Arg("--sf"));string engine=Arg("--engine")??Preferences.Load().Engine;
+                if(!File.Exists(engine))throw new FileNotFoundException("測定用の timidity.exe を --engine で指定してください。",engine);
+                engine=Path.GetFullPath(engine);
+                double? RequestedAnchor(){
+                    int idx=Array.IndexOf(e.Args,"--anchor");
+                    if(idx<0)return null;
+                    string? s=idx+1<e.Args.Length?e.Args[idx+1]:null;
+                    if(s==null||!double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out double value)||!double.IsFinite(value))
+                        throw new ArgumentException("--anchor の値が不正です。");
+                    return value;
+                }
+                double? RequestedLufs(){
+                    int idx=Array.IndexOf(e.Args,"--lufs");
+                    if(idx<0)return null;
+                    string? s=idx+1<e.Args.Length?e.Args[idx+1]:null;
+                    if(s==null||!double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out double value)||!double.IsFinite(value))
+                        throw new ArgumentException("--lufs の値が不正です。");
+                    return value;
+                }
+                if(e.Args.Contains("--measure-anchor")){
+                    var info=await CfgLevel.Measure(doc,engine,CancellationToken.None);
+                    if(report!=null)WriteReportText(report,JsonSerializer.Serialize(info));
+                    return;
+                }
+                if(e.Args.Contains("--measure-loudness")){
+                    bool full=CfgLevel.IsFullMix(doc);
+                    (double Lufs,double PeakDb)? mix=full?await CfgLevel.MeasureMixLoudness(doc,engine,CancellationToken.None):null;
+                    double? peakAnchor=full?null:(await CfgLevel.Measure(doc,engine,CancellationToken.None)).Anchor;
+                    if(report!=null)WriteReportText(report,JsonSerializer.Serialize(new{
+                        FullMix=full,Lufs=mix?.Lufs,MixPeakDb=mix?.PeakDb,PeakAnchor=peakAnchor}));
+                    return;
+                }
+                if(e.Args.Contains("--align-level")){
+                    string outputPath=Path.GetFullPath(Arg("--out")??throw new ArgumentException("--out が必要です。"));
+                    if(File.Exists(outputPath))throw new IOException("出力先が存在します。");
+                    var result=await CfgLevel.Align(doc,engine,outputPath,null,CancellationToken.None,
+                        RequestedAnchor()??CfgLevel.SharedAnchorDb,RequestedLufs());
+                    if(report!=null)WriteReportText(report,JsonSerializer.Serialize(result));
+                    return;
+                }
+                if(e.Args.Contains("--precise")){
+                    string outputPath=Path.GetFullPath(Arg("--out")??throw new ArgumentException("--out が必要です。"));
+                    if(File.Exists(outputPath))throw new IOException("出力先が存在します。");
+                    var result=await PrecisionFit.Export(doc,engine,outputPath,null,CancellationToken.None,RequestedAnchor());
+                    if(report!=null)WriteReportText(report,JsonSerializer.Serialize(result));
+                    return;
+                }
+                var b=new Balance(engine);
+                if(Arg("--sc88-recording") is string captured)b.SetRecording(Sc88Recording.Load(captured)??throw new FileNotFoundException("指定の録音基準がありません。",captured));
+                Cfg? reference=Arg("--reference") is string f?OpenDoc(f,Arg("--reference-sf")):null;
+                var profile=Enum.Parse<Profile>(Arg("--profile")??"Family",true);
+                if(profile==Profile.Reference&&reference==null)throw new ArgumentException("基準音源が必要です。");
+                if((profile==Profile.Legacy||profile==Profile.Sc88Pro&&b.Recording==null)&&b.Table.Count==0)
+                    throw new ArgumentException(b.TableError);
+                using var session=new RenderSession(engine);
+                if(Arg("--reuse-session") is string stored){
+                    if(!MeasurementSession.Restore(stored,engine,doc,out var storedRef)||storedRef?.Font.Path!=reference?.Font.Path||storedRef?.Template!=reference?.Template)
+                        throw new InvalidDataException("入力または基準音源が前回の測定と一致しません。");
+                }else await Balance.Scan(doc,reference,session,null,CancellationToken.None);
+                var choices=new Dictionary<Profile,int?[]>();
+                foreach(var mode in Enum.GetValues<Profile>()){b.Suggest(doc.Rows,mode,.6,6);choices[mode]=doc.Rows.Select(x=>x.Final).ToArray();}
+                b.Suggest(doc.Rows,profile,.6,6);
+                string output=Path.GetFullPath(Arg("--out")!);
+                if(File.Exists(output))throw new IOException("出力先が存在します: "+output);
+                if(!doc.Rows.Any(r=>r.Input!=null))throw new InvalidDataException("測定成功が0件です。");
+                string staging=Path.Combine(Path.GetDirectoryName(output)!,".cfgstudio-verify-"+Guid.NewGuid().ToString("N")+".cfg");
+                try{
+                doc.Save(staging);
+                var exported=doc.Reimport(staging);
+                if(exported.Rows.Count!=doc.Rows.Count)throw new InvalidDataException("CFG の行数を再確認してください。");
+                List<object> results=[];
+                for(int i=0;i<doc.Rows.Count;i++){
+                    Row r=doc.Rows[i],actual=exported.Rows[i];
+                    if(r.Addr!=actual.Addr||r.Preset!=actual.Preset||doc.FontFor(r)!=exported.FontFor(actual)||r.Final!=actual.Original)throw new InvalidDataException("CFG round-trip mismatch");
+                    Reading? after=null;
+                    if(e.Args.Contains("--verify")&&r.Input!=null)
+                        after=(await session.Render(doc.FontFor(actual),actual,actual.Original,Acoustics.Phrase(actual),false,CancellationToken.None)).Reading;
+                    if(after!=null){r.Verified=after;r.VerifiedAmp=actual.Original;}
+                    results.Add(new{r.AddressLabel,r.Name,r.Family,r.Original,r.Final,r.Status,r.Basis,r.Detail,r.Input,r.At100,r.Reference,After=after,
+                        FamilyAmp=choices[Profile.Family][i],ReferenceAmp=choices[Profile.Reference][i],CsvAmp=choices[Profile.Legacy][i]});
+                }
+                if(Arg("--song") is string song&&Arg("--clips") is string clips){
+                    Directory.CreateDirectory(clips);
+                    foreach(bool corrected in new[]{false,true}){
+                        byte[] clip=await session.SongClip(corrected?exported:doc,false,song,int.Parse(Arg("--start")??"0"),CancellationToken.None);
+                        File.WriteAllBytes(Path.Combine(clips,corrected?"after.wav":"before.wav"),clip);
+                    }
+                }
+                if(report!=null)WriteReportText(report,JsonSerializer.Serialize(new{Source=doc.Font.Path,Profile=profile.ToString(),
+                    Sc88Source=profile==Profile.Sc88Pro?b.Recording?.Source??"vol8p.csv (peak estimate)":null,Rows=results},new JsonSerializerOptions{WriteIndented=true}));
+                File.Move(staging,output);
+                if(Arg("--session") is string cache)MeasurementSession.Save(cache,engine,doc,reference);
+                }finally{File.Delete(staging);}
+            });Shutdown(0);
+        }catch(Exception ex){if(report!=null){try{WriteReportText(report+".error.txt",ex.ToString());}catch{}}Shutdown(1);}
+    }
+}

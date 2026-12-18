@@ -25,6 +25,7 @@
 #endif /* for off_t */
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #ifndef NO_STRING_H
 #include <string.h>
 #else
@@ -152,8 +153,13 @@ static char *try_mmap(char *path, long *size)
 	errno = save_errno;
 	return NULL;
     }
+    if(st.st_size <= 0 || st.st_size > LONG_MAX)
+    {
+	close(fd);
+	return NULL;
+    }
 
-    p = (char *)mmap(0, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    p = (char *)mmap(0, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     if(p == (char *)MAP_FAILED)
     {
 	int save_errno = errno;
@@ -174,11 +180,15 @@ static void *w32_mmap(char *fname, long *size_ret, HANDLE *hFilePtr, HANDLE *hMa
 			   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if(*hFilePtr == INVALID_HANDLE_VALUE)
 	return NULL;
-    *size_ret = GetFileSize(*hFilePtr, NULL);
-    if(*size_ret == 0xffffffff)
     {
-	CloseHandle(*hFilePtr);
-	return NULL;
+	DWORD hi = 0, lo = GetFileSize(*hFilePtr, &hi);
+	if((lo == INVALID_FILE_SIZE && GetLastError() != NO_ERROR) ||
+	   hi != 0 || lo > (DWORD)LONG_MAX)
+	{
+	    CloseHandle(*hFilePtr);
+	    return NULL;
+	}
+	*size_ret = (long)lo;
     }
     *hMapPtr = CreateFileMapping(*hFilePtr, NULL, PAGE_READONLY,
 				 0, 0, NULL);
@@ -204,7 +214,7 @@ static void w32_munmap(void *ptr, long size, HANDLE hFile, HANDLE hMap)
 }
 #endif /* HAVE_MMAP */
 
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 /* Returns the descriptor number named by an "fd://N" reference, or -1.
    Two forms are accepted:
      - the name itself is "fd://N"
@@ -248,7 +258,7 @@ static int url_android_fd_ref(char *fname)
 	return -1;
     return (v >= 0 && v < 65536) ? (int)v : -1;
 }
-#endif /* __ANDROID_API__ */
+#endif /* __ANDROID_API__ && !SYNTHDECK_CFG_CLI */
 
 URL url_file_open(char *fname)
 {
@@ -257,7 +267,7 @@ URL url_file_open(char *fname)
     long mapsize;
     FILE *fp;			/* Non NULL if mmap is failure */
 #ifdef __W32__
-    HANDLE hFile, hMap;
+    HANDLE hFile = INVALID_HANDLE_VALUE, hMap = NULL;
 #endif /* __W32__ */
 
 #ifdef DEBUG
@@ -272,7 +282,7 @@ URL url_file_open(char *fname)
 	goto done;
     }
 
-#ifdef __ANDROID_API__
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
     {
 	int saf_fd = url_android_fd_ref(fname);
 
@@ -290,7 +300,8 @@ URL url_file_open(char *fname)
 		return NULL;
 	    }
 	    errno = 0;
-	    if(fstat(dfd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
+	    if(fstat(dfd, &st) == 0 && S_ISREG(st.st_mode) &&
+	       st.st_size > 0 && st.st_size <= LONG_MAX)
 	    {
 		void *p = mmap(0, (size_t)st.st_size, PROT_READ,
 			       MAP_PRIVATE, dfd, 0);
@@ -320,7 +331,7 @@ URL url_file_open(char *fname)
 	    goto done;
 	}
     }
-#endif /* __ANDROID_API__ */
+#endif /* __ANDROID_API__ && !SYNTHDECK_CFG_CLI */
 
     if(strncasecmp(fname, "file:", 5) == 0)
 	fname += 5;
@@ -423,9 +434,11 @@ static long url_file_read(URL url, void *buff, long n)
 
     if(urlp->mapptr != NULL)
     {
-	if(urlp->pos + n > urlp->mapsize)
+	if(n <= 0)
+	    return 0;
+	if(n > urlp->mapsize - urlp->pos)
 	    n = urlp->mapsize - urlp->pos;
-	memcpy(buff, urlp->mapptr + urlp->pos, n);
+	memcpy(buff, urlp->mapptr + urlp->pos, (size_t)n);
 	urlp->pos += n;
     }
     else

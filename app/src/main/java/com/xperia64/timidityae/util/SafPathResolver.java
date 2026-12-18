@@ -17,6 +17,8 @@ import android.provider.DocumentsContract;
 import android.util.Log;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -141,12 +143,15 @@ public final class SafPathResolver {
     }
 
     /**
-     * Finds the deepest (longest-prefix) persisted tree scope covering {@code target}.
+     * Finds all persisted tree scopes covering {@code target}, ordered from deepest
+     * (longest-prefix) to shallowest.
      */
-    public static Match findBestTreeMatch(VolumePath target, List<TreeScope> scopes) {
-        if (target == null || scopes == null || scopes.isEmpty()) return null;
-        TreeScope best = null;
-        String targetRelLower = target.relativePath.toLowerCase(Locale.ROOT);
+    public static List<Match> findAllTreeMatches(VolumePath target, List<TreeScope> scopes) {
+        List<Match> matches = new ArrayList<>();
+        if (target == null || scopes == null || scopes.isEmpty()) return matches;
+        List<TreeScope> covering = new ArrayList<>();
+        String targetRel = target.relativePath == null ? "" : target.relativePath;
+        String targetRelLower = targetRel.toLowerCase(Locale.ROOT);
         for (TreeScope scope : scopes) {
             if (scope == null || scope.volumeId == null) continue;
             if (!scope.volumeId.equalsIgnoreCase(target.volumeId)) continue;
@@ -155,15 +160,33 @@ public final class SafPathResolver {
             boolean covered = scopeRelLower.isEmpty()
                     || targetRelLower.equals(scopeRelLower)
                     || targetRelLower.startsWith(scopeRelLower + "/");
-            if (!covered) continue;
-            int bestLen = (best == null || best.relativePath == null) ? -1 : best.relativePath.length();
-            if (best == null || scopeRel.length() > bestLen) {
-                best = scope;
+            if (covered) {
+                covering.add(scope);
             }
         }
-        if (best == null) return null;
-        String docId = best.volumeId + ":" + target.relativePath;
-        return new Match(best.treeUriString, docId);
+        Collections.sort(covering, new Comparator<TreeScope>() {
+            @Override
+            public int compare(TreeScope a, TreeScope b) {
+                int lenA = a.relativePath == null ? 0 : a.relativePath.length();
+                int lenB = b.relativePath == null ? 0 : b.relativePath.length();
+                return Integer.compare(lenB, lenA);
+            }
+        });
+        for (TreeScope best : covering) {
+            String bestRel = best.relativePath == null ? "" : best.relativePath;
+            String suffix = bestRel.isEmpty() ? targetRel : targetRel.substring(bestRel.length());
+            String docId = best.volumeId + ":" + bestRel + suffix;
+            matches.add(new Match(best.treeUriString, docId));
+        }
+        return matches;
+    }
+
+    /**
+     * Finds the deepest (longest-prefix) persisted tree scope covering {@code target}.
+     */
+    public static Match findBestTreeMatch(VolumePath target, List<TreeScope> scopes) {
+        List<Match> matches = findAllTreeMatches(target, scopes);
+        return matches.isEmpty() ? null : matches.get(0);
     }
 
     /**
@@ -193,16 +216,17 @@ public final class SafPathResolver {
             return null;
         }
 
-        Match match = findBestTreeMatch(target, scopes);
-        if (match == null) return null;
-        try {
-            Uri treeUri = Uri.parse(match.treeUriString);
-            Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, match.documentId);
-            if (isDocumentPresent(ctx, docUri)) {
-                return docUri;
+        List<Match> matches = findAllTreeMatches(target, scopes);
+        for (Match match : matches) {
+            try {
+                Uri treeUri = Uri.parse(match.treeUriString);
+                Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, match.documentId);
+                if (isDocumentPresent(ctx, docUri)) {
+                    return docUri;
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to build/verify SAF document URI for " + rawPath, e);
             }
-        } catch (Exception e) {
-            Log.w(TAG, "Failed to build/verify SAF document URI for " + rawPath, e);
         }
         return null;
     }

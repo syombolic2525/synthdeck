@@ -79,7 +79,7 @@ public class SafPathResolverTest {
         SafPathResolver.Match sdMatch = SafPathResolver.findBestTreeMatch(sdTarget, scopes);
         assertNotNull(sdMatch);
         assertEquals("content://tree/sd", sdMatch.treeUriString);
-        assertEquals("1234-ABCD:songs/track.mid", sdMatch.documentId);
+        assertEquals("1234-ABCD:Songs/track.mid", sdMatch.documentId);
 
         // Non-covered path returns null
         List<SafPathResolver.TreeScope> narrowOnly = Collections.singletonList(

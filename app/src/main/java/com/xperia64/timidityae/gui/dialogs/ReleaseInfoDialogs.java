@@ -35,8 +35,8 @@ public final class ReleaseInfoDialogs {
         return false;
     }
 
-    public static void showAbout(Context context) {
-        if (!canShowDialog(context)) return;
+    public static AlertDialog showAbout(Context context) {
+        if (!canShowDialog(context)) return null;
         View root = LayoutInflater.from(context).inflate(R.layout.about_dialog, null);
         final String tipUrl = safeHttpsUrl(context.getString(R.string.about_tip_url));
         TextView tipBtn = root.findViewById(R.id.aboutTipButton);
@@ -65,28 +65,28 @@ public final class ReleaseInfoDialogs {
             licensesBtn.setOnClickListener(v -> showNotices(context));
         }
 
-        new AlertDialog.Builder(context)
+        return new AlertDialog.Builder(context)
                 .setTitle(context.getString(R.string.about_title_with_version, BuildConfig.VERSION_NAME))
                 .setView(root)
                 .setPositiveButton(android.R.string.ok, null)
                 .show();
     }
 
-    public static void showNotices(Context context) {
-        if (!canShowDialog(context)) return;
+    public static AlertDialog showNotices(Context context) {
+        if (!canShowDialog(context)) return null;
         try {
             ArrayList<String> names = new ArrayList<>();
             collect(context, "licenses", names);
-            if (names.isEmpty()) return;
+            if (names.isEmpty()) return null;
             Collections.sort(names);
             String[] labels = new String[names.size()];
             for (int i = 0; i < labels.length; i++) labels[i] = noticeLabel(names.get(i));
-            new AlertDialog.Builder(context)
+            return new AlertDialog.Builder(context)
                     .setTitle("SynthDeck " + BuildConfig.VERSION_NAME)
                     .setItems(labels, (d, index) -> showFile(context, names.get(index), labels[index]))
                     .setNegativeButton(android.R.string.ok, null).show();
         } catch (IOException ex) {
-            Log.e("ReleaseInfo", "Cannot list packaged notices", ex);
+            Log.e("ReleaseInfo", "Cannot list packaged notices", ex); return null;
         }
     }
 
@@ -136,15 +136,15 @@ public final class ReleaseInfoDialogs {
         for (String child : children) collect(c, path + "/" + child, out);
     }
 
-    private static void showFile(Context c, String path, String label) {
-        if (!canShowDialog(c)) return;
+    private static AlertDialog showFile(Context c, String path, String label) {
+        if (!canShowDialog(c)) return null;
         try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getAssets().open(path), StandardCharsets.UTF_8))) {
             StringBuilder text = new StringBuilder();
             for (String line; (line = r.readLine()) != null;) text.append(line).append('\n');
-            new AlertDialog.Builder(c).setTitle(label).setMessage(text)
+            return new AlertDialog.Builder(c).setTitle(label).setMessage(text)
                     .setPositiveButton(android.R.string.ok, null).show();
         } catch (IOException ex) {
-            Log.e("ReleaseInfo", "Cannot read " + path, ex);
+            Log.e("ReleaseInfo", "Cannot read " + path, ex); return null;
         }
     }
 }

@@ -1,0 +1,24 @@
+# User assets, measurement results and local builds
+bin/
+obj/
+publish/
+verification/
+*.sf2
+*.sf3
+*.cfg
+*.csv
+*.imd
+*.mid
+*.midi
+*.wav
+*.zip
+*.json
+!global.json
+*.bak
+*.tmp
+*.user
+*.dll
+*.pdb
+*.exe
+*.csproj.user
+*.error.txt

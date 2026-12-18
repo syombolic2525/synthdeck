@@ -57,7 +57,7 @@ extern "C"
 
 /*========== Memory allocation */
 
-extern void *_mm_malloc (size_t);
+extern void *tim_mm_malloc (size_t);
 extern void *_mm_calloc (size_t, size_t);
 #define _mm_free(p) do { if (p) free(p); p = NULL; } while(0)
 

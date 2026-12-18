@@ -139,9 +139,9 @@ IMF_Test (void)
 BOOL 
 IMF_Init (void)
 {
-  if (!(imfpat = (IMFNOTE *) _mm_malloc (32 * 256 * sizeof (IMFNOTE))))
+  if (!(imfpat = (IMFNOTE *) tim_mm_malloc (32 * 256 * sizeof (IMFNOTE))))
     return 0;
-  if (!(mh = (IMFHEADER *) _mm_malloc (sizeof (IMFHEADER))))
+  if (!(mh = (IMFHEADER *) tim_mm_malloc (sizeof (IMFHEADER))))
     return 0;
 
   return 1;
@@ -504,7 +504,7 @@ IMF_Load (BOOL curious)
 
   /* read order list */
   _mm_read_UBYTES (mh->orders, 256, modreader);
-  if (_mm_eof (modreader))
+  if (_mm_eof (modreader) || mh->ordnum > 256)
     {
       _mm_errno = MMERR_LOADING_HEADER;
       return 0;
@@ -596,7 +596,8 @@ IMF_Load (BOOL curious)
 	  return 0;
 	}
       if ((ih.numsmp > 16) || (ih.volpts > IMFENVCNT / 2) || (ih.panpts > IMFENVCNT / 2) ||
-	  (ih.pitpts > IMFENVCNT / 2) || (_mm_eof (modreader)))
+	  (ih.pitpts > IMFENVCNT / 2) || (_mm_eof (modreader)) ||
+	  ((ULONG) of.numsmp + ih.numsmp > 0xffff))
 	{
 	  if (nextwav)
 	    free (nextwav);
@@ -645,20 +646,37 @@ IMF_Load (BOOL curious)
 	  /* allocate more room for sample information if necessary */
 	  if (of.numsmp + u == wavcnt)
 	    {
-	      wavcnt += IMF_SMPINCR;
-	      if (!(nextwav = realloc (nextwav, wavcnt * sizeof (ULONG))))
+	      ULONG *new_nextwav;
+	      IMFWAVHEADER *new_wh;
+	      if ((ULONG) wavcnt + IMF_SMPINCR > 0xffff)
 		{
+		  if (nextwav)
+		    free (nextwav);
 		  if (wh)
 		    free (wh);
 		  _mm_errno = MMERR_OUT_OF_MEMORY;
 		  return 0;
 		}
-	      if (!(wh = realloc (wh, wavcnt * sizeof (IMFWAVHEADER))))
+	      wavcnt += IMF_SMPINCR;
+	      if (!(new_nextwav = realloc (nextwav, wavcnt * sizeof (ULONG))))
 		{
-		  free (nextwav);
+		  if (nextwav)
+		    free (nextwav);
+		  if (wh)
+		    free (wh);
 		  _mm_errno = MMERR_OUT_OF_MEMORY;
 		  return 0;
 		}
+	      nextwav = new_nextwav;
+	      if (!(new_wh = realloc (wh, wavcnt * sizeof (IMFWAVHEADER))))
+		{
+		  free (nextwav);
+		  if (wh)
+		    free (wh);
+		  _mm_errno = MMERR_OUT_OF_MEMORY;
+		  return 0;
+		}
+	      wh = new_wh;
 	      s = wh + (wavcnt - IMF_SMPINCR);
 	    }
 
@@ -757,8 +775,8 @@ IMF_Load (BOOL curious)
 	    d->samplenote[t] = 255;
 	  else if (of.flags & UF_LINEAR)
 	    {
-	      int note = (int) d->samplenote[u] + noteindex[d->samplenumber[u]];
-	      d->samplenote[u] = (note < 0) ? 0 : (note > 255 ? 255 : note);
+	      int note = (int) d->samplenote[t] + noteindex[d->samplenumber[t]];
+	      d->samplenote[t] = (note < 0) ? 0 : (note > 255 ? 255 : note);
 	    }
 	  else
 	    d->samplenote[t] = t;

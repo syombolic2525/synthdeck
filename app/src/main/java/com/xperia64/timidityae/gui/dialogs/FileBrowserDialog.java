@@ -61,8 +61,8 @@ public class FileBrowserDialog implements OnItemClickListener {
 	private boolean closeImmediately; // Should the dialog be closed immediately after selecting the file?
 
 	@SuppressLint("InflateParams")
-	public void create(int type, String extensions, FileBrowserDialogListener onSelectedCallback, Activity context, LayoutInflater layoutInflater, boolean closeImmediately, String path, String msg) {
-		if (context == null || context.isFinishing() || context.isDestroyed() || layoutInflater == null) return;
+	public AlertDialog create(int type, String extensions, FileBrowserDialogListener onSelectedCallback, Activity context, LayoutInflater layoutInflater, boolean closeImmediately, String path, String msg) {
+		if (context == null || context.isFinishing() || context.isDestroyed() || layoutInflater == null) return null;
 		this.onSelectedCallback = onSelectedCallback;
 		this.msg = msg;
 		this.context = context;
@@ -98,7 +98,8 @@ public class FileBrowserDialog implements OnItemClickListener {
 				}
 			});
 		}
-		if (type == 0 && com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode()
+		if (type == 0 && Globals.getSupportedExtensions().equals(extensions)
+				&& com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode()
 				&& com.xperia64.timidityae.util.MidiFolderVault.hasFolder(context)) {
 			safMode = true;
 			safTreeUri = com.xperia64.timidityae.util.MidiFolderVault.getTreeUri(context);
@@ -125,6 +126,16 @@ public class FileBrowserDialog implements OnItemClickListener {
 					}
 				}
 			});
+		return ddd;
+	}
+
+	public void dismiss() {
+		if (ddd != null) {
+			try {
+				if (ddd.isShowing()) ddd.dismiss();
+			} catch (IllegalArgumentException ignored) {
+			}
+		}
 	}
 
 	private void getDir(String dirPath) {

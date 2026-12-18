@@ -1,0 +1,2 @@
+• Added CFG Studio on Android: precisely balance volume toward SC-88Pro and combine multiple SF2 SoundFonts into one CFG.
+• Fixed playback, audio processing, SAF/file access, playlist, and settings issues.

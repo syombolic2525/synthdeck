@@ -677,6 +677,7 @@ public class JNIHandler {
 
 	private static volatile boolean audioDucked = false;
 	private static final java.util.concurrent.atomic.AtomicLong playbackSerial = new java.util.concurrent.atomic.AtomicLong();
+	private static long audioTrackOwnerSerial = 0L;
 
 	public static void setAudioDucked(boolean ducked) {
 		float gain = ducked ? 0.2f : 1.0f;
@@ -951,7 +952,7 @@ public class JNIHandler {
 	}
 
 	public static boolean setupOutputFile(String filename) {
-		closeOutputPfd();
+		abortOutputFile();
 		WavWriter w = new WavWriter();
 		if (!w.setupOutputFile(filename, (channelMode < 2), rate)) {
 			currentWavWriter = null;
@@ -962,7 +963,7 @@ public class JNIHandler {
 	}
 
 	public static boolean setupOutputFile(android.os.ParcelFileDescriptor pfd) {
-		closeOutputPfd();
+		abortOutputFile();
 		outputPfd = pfd;
 		WavWriter w = new WavWriter();
 		if (pfd == null || !w.setupOutputFile(pfd.getFileDescriptor(), (channelMode < 2), rate)) {
@@ -1045,6 +1046,7 @@ public class JNIHandler {
 			old = mAudioTrack;
 			mAudioTrack = null;
 			headTrack = null;
+			audioTrackOwnerSerial = 0L;
 		}
 		if (old != null) {
 			try {
@@ -1537,7 +1539,7 @@ public class JNIHandler {
 		if (exists) {
 			final long serial;
 			synchronized (JNIHandler.class) {
-				if (state != STATE_IDLE && state != STATE_ERROR) {
+				if ((state != STATE_IDLE && state != STATE_ERROR) || playbackWorkerAlive()) {
 					return -9;
 				}
 				if (targetFmt == MediaFormat.FMT_TIMIDITY && !synthPrepared) return -10;
@@ -1591,7 +1593,10 @@ public class JNIHandler {
 							});
 							mMediaPlayer.prepare();
 							synchronized (JNIHandler.class) {
-								if (serial != playbackSerial.get() || state == STATE_REQSTOP || state == STATE_IDLE) {
+								if (serial != playbackSerial.get()) {
+									return 0;
+								}
+								if (state == STATE_REQSTOP || state == STATE_IDLE) {
 									try { mMediaPlayer.reset(); } catch (Exception ignored) {}
 									return 0;
 								}
@@ -1612,9 +1617,12 @@ public class JNIHandler {
 							notifyStateSignal();
 						} catch (Exception e) {
 							Log.e(TAG, "MediaPlayer failed for " + songTitle, e);
-							try { if (mMediaPlayer != null) mMediaPlayer.reset(); } catch (Exception ignored) {}
-							errorReason = e.getMessage() != null ? e.getMessage() : "MediaPlayer error";
-							state = STATE_ERROR;
+							synchronized (JNIHandler.class) {
+								if (serial != playbackSerial.get()) return -2;
+								try { if (mMediaPlayer != null) mMediaPlayer.reset(); } catch (Exception ignored) {}
+								errorReason = e.getMessage() != null ? e.getMessage() : "MediaPlayer error";
+								state = STATE_ERROR;
+							}
 							notifyStateSignal();
 							return -2;
 						}
@@ -1657,6 +1665,7 @@ public class JNIHandler {
 									synchronized (audioTrackLock) {
 										if (audioDucked) track.setVolume(0.2f);
 										mAudioTrack = track;
+										audioTrackOwnerSerial = serial;
 									}
 									rememberOutput(rate, soxChan, buffer);
 									if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
@@ -1704,8 +1713,12 @@ public class JNIHandler {
 										state = STATE_ERROR;
 									}
 								} finally {
-									if (serial == playbackSerial.get()) {
-										boolean normalEnd = (state == STATE_PLAYING || state == STATE_STOPPING);
+									boolean ownsTrack;
+									synchronized (audioTrackLock) {
+										ownsTrack = (audioTrackOwnerSerial == serial);
+									}
+									if (ownsTrack) {
+										boolean normalEnd = (serial == playbackSerial.get()) && (state == STATE_PLAYING || state == STATE_STOPPING);
 										releaseAudioTrack(normalEnd);
 									} else if (ownedTrack != null) {
 										boolean isCurrent;
@@ -1781,6 +1794,7 @@ public class JNIHandler {
 										synchronized (audioTrackLock) {
 											if (audioDucked) track.setVolume(0.2f);
 											mAudioTrack = track;
+											audioTrackOwnerSerial = serial;
 										}
 										rememberOutput(rate, outCh, buffer);
 										if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
@@ -1825,8 +1839,12 @@ public class JNIHandler {
 										state = STATE_ERROR;
 									}
 
-									if (serial == playbackSerial.get()) {
-										boolean drain = !exportingWav && !switchedToWav && (state == STATE_PLAYING || state == STATE_STOPPING);
+									boolean ownsTrack;
+									synchronized (audioTrackLock) {
+										ownsTrack = (audioTrackOwnerSerial == serial);
+									}
+									if (ownsTrack) {
+										boolean drain = (serial == playbackSerial.get()) && !exportingWav && !switchedToWav && (state == STATE_PLAYING || state == STATE_STOPPING);
 										releaseAudioTrack(drain);
 									} else if (ownedTrack != null) {
 										boolean isCurrent;
@@ -1974,9 +1992,10 @@ public class JNIHandler {
 	static volatile Runnable onDurationChanged;
 
 	@SuppressWarnings({"unused", "WeakerAccess"})
-	public static void initSeekBar(int seeker) { int safe = Math.max(0, seeker); if (maxTime == safe) return; maxTime = safe; Runnable listener = onDurationChanged; if (listener != null) listener.run(); } private static void _unusedInitSeekBar(int seeker) {
-		if (maxTime == seeker) return;
-		maxTime = seeker;
+	public static void initSeekBar(int seeker) {
+		int safe = Math.max(0, seeker);
+		if (maxTime == safe) return;
+		maxTime = safe;
 		Runnable listener = onDurationChanged;
 		if (listener != null) listener.run();
 	}

@@ -74,7 +74,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	public static String TIM_PREFS = "TimPreferences";
 	public static String SOX_PREFS = "SoXPreferences";
 
-	public boolean loadDispSettings = false;
+	public boolean loadDispSettings = false; private androidx.appcompat.app.AlertDialog settingsFinderDialog;
 
 	@Override
 	protected void attachBaseContext(Context newBase) {
@@ -167,7 +167,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	public boolean onCreateOptionsMenu(android.view.Menu menu) {
         menu.add(R.string.settings_find).setIcon(R.drawable.ic_studio_find)
                 .setOnMenuItemClickListener(item -> {
-                    new com.xperia64.timidityae.gui.fragments.SettingsFinder(this).show();
+                    if (settingsFinderDialog != null && settingsFinderDialog.isShowing()) { try { settingsFinderDialog.dismiss(); } catch (Exception ignored) {} } settingsFinderDialog = new com.xperia64.timidityae.gui.fragments.SettingsFinder(this).show();
                     return true;
                 }).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
         return true;
@@ -194,7 +194,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		}
 	}
 
-	public void handleBackNavigation() {
+	@Override protected void onDestroy() { if (settingsFinderDialog != null && settingsFinderDialog.isShowing()) { try { settingsFinderDialog.dismiss(); } catch (Exception ignored) {} } settingsFinderDialog = null; super.onDestroy(); } public void handleBackNavigation() {
 		if (mFragmentManager.getBackStackEntryCount() > 0) {
 			mFragmentManager.popBackStack();
 			return;
@@ -273,7 +273,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 					SettingsStorage.homeFolder = path;
 					break;
 				case 4:
-					prefs.edit().putString("dataDir", path).apply();
+					prefs.edit().putString("dataDir", path).apply(); SettingsStorage.dataFolder = SettingsStorage.normalizeDir(path);
 					if (tmpItemEdit != null) tmpItemEdit.setText(path);
 					needRestart = true;
 					if (!SettingsStorage.manualConfig) needUpdateSf = true;

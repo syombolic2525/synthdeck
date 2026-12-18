@@ -699,21 +699,30 @@ public final class SoundfontVault {
 		}
 	}
 
-	private static String linkDirectFile(Context c, File direct) {
+	private static synchronized String linkDirectFile(Context c, File direct) {
 		String ext = extensionOf(direct.getName()).replaceAll("[^a-z0-9]", "");
-		File link = new File(linkDir(c), sha1(direct.getAbsolutePath()) + (ext.isEmpty() ? "" : "." + ext));
-		if (true) {
-			try {
-				Os.remove(link.getAbsolutePath());
-			} catch (ErrnoException ignored) {
-			}
-		}
+		if (ext.length() > 16) ext = ext.substring(0, 16);
+		File dir = linkDir(c);
+		File link = new File(dir, sha1(direct.getAbsolutePath()) + (ext.isEmpty() ? "" : "." + ext));
+		String target = direct.getAbsolutePath();
+		String linkPath = link.getAbsolutePath();
 		try {
-			Os.symlink(direct.getAbsolutePath(), link.getAbsolutePath());
-			return link.getAbsolutePath();
-		} catch (ErrnoException e) {
+			if (target.equals(Os.readlink(linkPath))) return linkPath;
+		} catch (ErrnoException | RuntimeException ignored) {
+		}
+		File tmp = null;
+		try {
+			tmp = File.createTempFile(".link-", ".tmp", dir);
+			String tmpPath = tmp.getAbsolutePath();
+			Os.remove(tmpPath);
+			Os.symlink(target, tmpPath);
+			Os.rename(tmpPath, linkPath);
+			return linkPath;
+		} catch (IOException | ErrnoException | RuntimeException e) {
 			Log.w(TAG, "Cannot symlink direct file " + direct, e);
 			return null;
+		} finally {
+			if (tmp != null) tmp.delete();
 		}
 	}
 
@@ -856,9 +865,6 @@ public final class SoundfontVault {
 			return null;
 		}
 
-		if (link.exists() && !link.delete()) {
-			Log.w(TAG, "Cannot refresh link " + link);
-		}
 		// A plain-ASCII stand-in keeps the engine on its normal file path and
 		// also makes the path safe for the generated timidity.cfg, whatever
 		// characters the real folder name contains.
@@ -895,27 +901,46 @@ public final class SoundfontVault {
 		materialized.put(key, new MaterializedEntry(link, meta[0], meta[1], false));
 		return link.getAbsolutePath();
 	}
+	private static void replaceFileAtomically(File tmp, File dst) throws IOException {
+		Throwable renameErr = null;
+		try {
+			Os.rename(tmp.getAbsolutePath(), dst.getAbsolutePath());
+			if (!tmp.exists()) return;
+		} catch (ErrnoException | RuntimeException e) {
+			renameErr = e;
+		}
+		if (tmp.renameTo(dst)) return;
+		if (android.os.Build.VERSION.SDK_INT >= 26) {
+			replaceWithNio(tmp, dst);
+			return;
+		}
+		if (dst.exists() && dst.delete() && tmp.renameTo(dst)) return;
+		throw new IOException("Rename failed for " + dst, renameErr);
+	}
+
+	@android.annotation.TargetApi(android.os.Build.VERSION_CODES.O)
+	private static void replaceWithNio(File tmp, File dst) throws IOException {
+		java.nio.file.Files.move(tmp.toPath(), dst.toPath(),
+				java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+	}
+
 	/** Writes the tiny {@code fd://N} stand-in the native file layer understands. */
 	private static boolean writeFdRef(File ref, int fd) {
-		FileOutputStream fos = null;
+		File parent = ref.getParentFile();
+		if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return false;
+		File tmp = null;
 		try {
-			// Replace whatever is there (including a stale symlink) rather than
-			// writing through it into the file it points at.
-			Os.remove(ref.getAbsolutePath());
-		} catch (Exception ignored) {
-		}
-		try {
-			fos = new FileOutputStream(ref);
-			fos.write(("fd://" + fd + "\n").getBytes("US-ASCII"));
+			tmp = File.createTempFile(".fdref-", ".tmp", parent);
+			try (FileOutputStream fos = new FileOutputStream(tmp)) {
+				fos.write(("fd://" + fd + "\n").getBytes(StandardCharsets.US_ASCII));
+			}
+			replaceFileAtomically(tmp, ref);
 			return true;
 		} catch (IOException e) {
 			Log.w(TAG, "Cannot write descriptor reference " + ref, e);
 			return false;
 		} finally {
-			try {
-				if (fos != null) fos.close();
-			} catch (IOException ignored) {
-			}
+			if (tmp != null) tmp.delete();
 		}
 	}
 
@@ -938,11 +963,7 @@ public final class SoundfontVault {
 			fos.flush();
 			fos.close();
 			fos = null;
-			try {
-				Os.rename(tmp.getAbsolutePath(), out.getAbsolutePath());
-			} catch (ErrnoException re) {
-				if (!tmp.renameTo(out)) throw new IOException("Rename failed for " + out, re);
-			}
+			replaceFileAtomically(tmp, out);
 			committed = true;
 			Log.i(TAG, "Copied non-seekable document to " + out);
 			return out;
@@ -992,6 +1013,32 @@ public final class SoundfontVault {
 		return stageCfgWithLazyLibrary(c, stored, libCache);
 	}
 
+	// SAF may grant only two individual documents, without a readable parent.
+	// Remember the source privately, leaving the exported CFG portable.
+	public static boolean rememberStudioSource(Context context, String cfg, byte[] contents,
+			String name, String font) {
+		return rememberStudioSources(context, cfg, contents,
+				java.util.Collections.singletonList(name), java.util.Collections.singletonList(font));
+	}
+
+	/** Remembers every font name used by a combined CFG and its original document URI. */
+	public static boolean rememberStudioSources(Context context, String cfg, byte[] contents,
+			List<String> names, List<String> fonts) {
+		if (context == null || cfg == null || contents == null || names == null || fonts == null
+				|| names.isEmpty() || names.size() != fonts.size()) return false;
+		StringBuilder binding = new StringBuilder(sha1(new String(contents,
+				java.nio.charset.StandardCharsets.UTF_8)));
+		for (int i = 0; i < names.size(); i++) {
+			String name = names.get(i), font = fonts.get(i);
+			if (name == null || name.isEmpty() || font == null || font.isEmpty()
+					|| name.indexOf('\n') >= 0 || name.indexOf('\r') >= 0
+					|| font.indexOf('\n') >= 0 || font.indexOf('\r') >= 0) return false;
+			binding.append('\n').append(name).append('\n').append(font);
+		}
+		return context.getSharedPreferences("cfg_studio_sources", Context.MODE_PRIVATE).edit()
+				.putString(sha1(cfg), binding.toString()).commit();
+	}
+
 	private static String stageCfgWithLazyLibrary(final Context c, String stored, final List<Entry>[] libCache) {
 		if (stored == null || stored.isEmpty()) return null;
 		File rootDir = new File(c.getFilesDir(), "sf-cfg/" + sha1(stored));
@@ -1018,9 +1065,27 @@ public final class SoundfontVault {
 		};
 
 		CfgStagingBackend backend = new CfgStagingBackend() {
+			private final Map<String, String> studioFonts = new HashMap<>();
+
 			@Override
 			public byte[] readConfigBytes(String sourceKey) {
-				return readAllBytes(c, sourceKey);
+				byte[] data = readAllBytes(c, sourceKey);
+				if (data != null && stored.equals(sourceKey) && stored.startsWith("content://")) {
+					String binding = c.getSharedPreferences("cfg_studio_sources", Context.MODE_PRIVATE)
+							.getString(sha1(stored), null);
+					if (binding != null) {
+						String[] parts = binding.split("\n", -1);
+						if (parts.length >= 3 && parts[0].equals(sha1(new String(data,
+								java.nio.charset.StandardCharsets.UTF_8)))) {
+							for (int i = 1; i + 1 < parts.length; i += 2) {
+								if (!parts[i].isEmpty() && !parts[i + 1].isEmpty()) {
+									studioFonts.put(parts[i], parts[i + 1]);
+								}
+							}
+						}
+					}
+				}
+				return data;
 			}
 
 			@Override
@@ -1040,6 +1105,13 @@ public final class SoundfontVault {
 			@Override
 			public StagedTarget resolveRef(String sourceKey, String cfgRelDir, List<String> activeDirs,
 					String ref, boolean isConfigRef) {
+				if (stored.equals(sourceKey) && !isConfigRef) {
+					String font = studioFonts.get(ref);
+					if (font != null) {
+						String path = readableReference(c, font, java.util.Collections.emptyList());
+						if (path != null) return new StagedTarget(path, sanitizeFileName(ref), path, false);
+					}
+				}
 				// 1. Fast O(1) sibling resolution next to the .cfg (works for both POSIX and SAF
 				//    without walking unrelated 40,000+ file MIDI folders or needing sf_vault KEY_TREE).
 				if (!sourceKey.startsWith("content://")) {
@@ -1415,6 +1487,7 @@ public final class SoundfontVault {
 				continue;
 			}
 			if ("source".equalsIgnoreCase(tok[0]) || "trysource".equalsIgnoreCase(tok[0])) {
+				int dirsBefore = activeDirs.size();
 				for (int k = 1; k < tok.length; k++) {
 					String ref = tok[k];
 					if (ref.isEmpty() || ref.startsWith("#")) continue;
@@ -1432,6 +1505,7 @@ public final class SoundfontVault {
 						tok[k] = ref.replace('\\', '/');
 					}
 				}
+				if (activeDirs.size() != dirsBefore) resolvedFileRefs.clear();
 				rewritten.append(joinCfgTokens(tok)).append('\n');
 				continue;
 			}
@@ -1444,9 +1518,11 @@ public final class SoundfontVault {
 							name -> backend.resolveRef(sourceKey, cfgLibDir, activeDirs, name, false));
 					if (target != null) {
 						if (target.isConfig) {
+							int dirsBefore = activeDirs.size();
 							String childRel = stageCfgNode(rootDir, target.key, target.stagedRelPath, backend,
 										activeDirs, stagedCfgRelPaths, stagedFileKeys,
 										activeStack, keepRelPaths, depth + 1);
+							if (activeDirs.size() != dirsBefore) resolvedFileRefs.clear();
 							if (childRel != null) {
 								tok[fileIdx] = computeRelativePath(cfgStagedDir, childRel);
 							}
@@ -1478,24 +1554,28 @@ public final class SoundfontVault {
 			rewritten.append(line).append('\n');
 		}
 
-		File stagedCfg = new File(rootDir, stagedCfgRel);
-		File parent = stagedCfg.getParentFile();
-		if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+		File stagedCfg = cfgStagingDestination(rootDir, stagedCfgRel);
+		if (stagedCfg == null) {
 			activeStack.remove(sourceKey);
 			return null;
 		}
-		FileOutputStream fos = null;
+		File parent = stagedCfg.getParentFile();
+		if (parent == null || !createStagingDirectories(parent)) {
+			activeStack.remove(sourceKey);
+			return null;
+		}
+		File tmp = null;
 		try {
-			fos = new FileOutputStream(stagedCfg);
-			fos.write(rewritten.toString().getBytes(StandardCharsets.UTF_8));
+			tmp = File.createTempFile(".cfg-", ".tmp", parent);
+			try (FileOutputStream fos = new FileOutputStream(tmp)) {
+				fos.write(rewritten.toString().getBytes(StandardCharsets.UTF_8));
+			}
+			replaceFileAtomically(tmp, stagedCfg);
 		} catch (IOException e) {
 			activeStack.remove(sourceKey);
 			return null;
 		} finally {
-			try {
-				if (fos != null) fos.close();
-			} catch (IOException ignored) {
-			}
+			if (tmp != null) tmp.delete();
 		}
 		stagedCfgRelPaths.put(sourceKey, stagedCfgRel);
 		keepRelPaths.add(stagedCfgRel);
@@ -1550,8 +1630,16 @@ public final class SoundfontVault {
 			if (in == null) return null;
 			java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
 			byte[] buf = new byte[8192];
+			int total = 0;
 			int n;
-			while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+			while ((n = in.read(buf)) > 0) {
+				total += n;
+				if (total > 4 * 1024 * 1024) {
+					Log.w(TAG, "Config exceeds 4 MiB limit: " + stored);
+					return null;
+				}
+				bos.write(buf, 0, n);
+			}
 			return bos.toByteArray();
 		} catch (Exception e) {
 			Log.w(TAG, "Cannot read " + stored, e);
@@ -2021,10 +2109,12 @@ public final class SoundfontVault {
 			String base;
 			if ("primary".equalsIgnoreCase(volume)) {
 				base = Environment.getExternalStorageDirectory().getAbsolutePath();
+			} else if ("home".equalsIgnoreCase(volume)) {
+				base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).getAbsolutePath();
 			} else {
 				base = "/storage/" + volume;
 			}
-			return base + "/" + rel;
+			return rel.isEmpty() ? base : base + "/" + rel;
 		} catch (Exception e) {
 			return null;
 		}

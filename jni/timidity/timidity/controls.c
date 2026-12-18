@@ -42,7 +42,7 @@ extern ControlMode w32gui_control_mode;
 #elif defined(IA_W32G_SYN)
 extern ControlMode winsyn_control_mode;
 #define DEFAULT_CONTROL_MODE &winsyn_control_mode
-#elif defined(__ANDROID_API__)
+#elif defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 extern ControlMode droid_control_mode;
 //extern ControlMode dumb_control_mode;
 #define DEFAULT_CONTROL_MODE &droid_control_mode
@@ -163,7 +163,7 @@ extern ControlMode macosx_control_mode;
 #endif /* IA_MACOSX */
 
 /* Minimal control mode */
-#ifndef __ANDROID_API__
+#if !defined(__ANDROID_API__) || defined(SYNTHDECK_CFG_CLI)
 extern ControlMode dumb_control_mode;
 #ifndef DEFAULT_CONTROL_MODE
 # define DEFAULT_CONTROL_MODE &dumb_control_mode
@@ -216,7 +216,7 @@ ControlMode *ctl_list[]={
 #ifdef IA_W32G_SYN
   &winsyn_control_mode,
 #endif /* IA_W32GUI */
-#if !defined(__MACOS__)  && !defined(IA_W32GUI) && !defined(IA_W32G_SYN) && !defined(__ANDROID_API__)
+#if !defined(__MACOS__)  && !defined(IA_W32GUI) && !defined(IA_W32G_SYN) && (!defined(__ANDROID_API__) || defined(SYNTHDECK_CFG_CLI))
 	&dumb_control_mode,
 #endif
 #ifdef IA_PLUGIN

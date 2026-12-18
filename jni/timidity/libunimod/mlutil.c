@@ -252,7 +252,10 @@ getlinearperiod (UWORD note, ULONG fine)
 ULONG getfrequency (UBYTE flags, ULONG period)
 {
   if (flags & UF_LINEAR)
-    return lintab[period % 768] >> (period / 768);
+    {
+      ULONG shift = period / 768;
+      return (shift >= 32) ? 0 : (lintab[period % 768] >> shift);
+    }
   else
     return (8363L * 1712L) / (period ? period : 1);
 }
@@ -266,6 +269,8 @@ UWORD getlogperiod (UWORD note, ULONG fine)
   n = note % (2 * OCTAVE);
   o = note / (2 * OCTAVE);
   i = (n << 2) + (fine >> 4);	/* n*8 + fine/16 */
+  if (i >= 103)
+    i = 102;
 
   p1 = logtab[i];
   p2 = logtab[i + 1];
@@ -320,7 +325,8 @@ ULONG getAmigaPeriod (UBYTE flags, ULONG period)
 {
   if (flags & UF_LINEAR)
     {
-      period = lintab[period % 768] >> (period / 768);
+      ULONG shift = period / 768;
+      period = (shift >= 32) ? 0 : (lintab[period % 768] >> shift);
       if (period < 1) period = 1;
       period = (8363L * 1712L) / period;
     }

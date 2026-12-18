@@ -11,7 +11,7 @@ LOCAL_C_INCLUDES += $(LOCAL_PATH)/../libarc
 LOCAL_C_INCLUDES += $(LOCAL_PATH)/../libunimod
 LOCAL_C_INCLUDES += $(LOCAL_PATH)/../helper
 
-LOCAL_CFLAGS = -DHAVE_CONFIG_H -O3 -fno-strict-aliasing -fno-math-errno -fno-trapping-math
+LOCAL_CFLAGS = -DHAVE_CONFIG_H -O3 -ffp-contract=off -fno-strict-aliasing -fno-math-errno -fno-trapping-math
 LOCAL_CPP_EXTENSION := .cpp
 
 LOCAL_SRC_FILES:= aiff_a.c

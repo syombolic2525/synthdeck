@@ -109,7 +109,7 @@ STM_Test (void)
 BOOL 
 STM_Init (void)
 {
-  if (!(mh = (STMHEADER *) _mm_malloc (sizeof (STMHEADER))))
+  if (!(mh = (STMHEADER *) tim_mm_malloc (sizeof (STMHEADER))))
     return 0;
   if (!(stmbuf = (STMNOTE *) _mm_calloc (64U * 4, sizeof (STMNOTE))))
     return 0;
@@ -310,6 +310,11 @@ STM_Load (BOOL curious)
   for (t = 0; t < STM_NTRACKERS; t++)
     if (!memcmp (mh->trackername, STM_Signatures[t], 8))
       break;
+  if (t >= STM_NTRACKERS)
+    {
+      _mm_errno = MMERR_NOT_A_MODULE;
+      return 0;
+    }
   of.modtype = strdup (STM_Version[t]);
   of.songname = DupStr (mh->songname, 20, 1);	/* make a cstr of songname */
   of.numpat = mh->numpat;
@@ -323,12 +328,12 @@ STM_Load (BOOL curious)
   if (!AllocPositions (0x80))
     return 0;
   /* 99 terminates the patorder list */
-  while ((mh->patorder[t] != 99) && (mh->patorder[t] < mh->numpat))
+  while (t < 128 && (mh->patorder[t] != 99) && (mh->patorder[t] < mh->numpat))
     {
       of.positions[t] = mh->patorder[t];
       t++;
     }
-  if (mh->patorder[t] != 99)
+  if (t < 128 && mh->patorder[t] != 99)
     t++;
   of.numpos = t;
   of.numtrk = of.numpat * of.numchn;

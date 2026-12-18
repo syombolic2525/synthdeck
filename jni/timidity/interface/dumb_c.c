@@ -32,7 +32,9 @@
 #else
 #include <strings.h>
 #endif
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
 #include <android/log.h>
+#endif
 #include "timidity.h"
 #include "common.h"
 #include "output.h"
@@ -120,11 +122,13 @@ static int cmsg(int type, int verbosity_level, char *fmt, ...)
     }
   else
     {
-			  char buffer[512];
-	  vsprintf(buffer, fmt, ap);
-      vfprintf(outfp, fmt, ap);
+	  char buffer[512];
+	  vsnprintf(buffer, sizeof(buffer), fmt, ap);
+      fputs(buffer, outfp);
       fputs(NLS, outfp);
-	  __android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", buffer);
+#if defined(__ANDROID_API__) && !defined(SYNTHDECK_CFG_CLI)
+      __android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "%s", buffer);
+#endif
       fflush(outfp);
     }
   va_end(ap);
@@ -133,7 +137,6 @@ static int cmsg(int type, int verbosity_level, char *fmt, ...)
 
 static void ctl_total_time(long tt)
 {
-	__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "timin");
   int mins, secs;
   if (ctl.trace_playing)
     {
@@ -162,7 +165,7 @@ static void ctl_current_time(int secs)
 	  if(wrdt->id == 'w')
 	    return;
 #endif /* __W32__ */
-  if (ctl.trace_playing && secs != prev_secs)
+  if (ctl.trace_playing && secs != prev_secs && outfp != NULL)
     {
       prev_secs = secs;
       mins=secs/60;
@@ -178,7 +181,7 @@ static void ctl_lyric(int lyricid)
     char *lyric;
 
     lyric = event2string(lyricid);
-    if(lyric != NULL)
+    if(lyric != NULL && lyric[0] != '\0' && outfp != NULL)
     {
 	if(lyric[0] == ME_KARAOKE_LYRIC)
 	{

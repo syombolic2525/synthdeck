@@ -87,9 +87,9 @@ public class SoxEffectsDialog {
 
 	private static int nearestIndex(int[] vals, int value) {
 		int best = 0;
-		int bestDelta = Math.abs(vals[0] - value);
+		long bestDelta = Math.abs((long) vals[0] - value);
 		for (int k = 1; k < vals.length; k++) {
-			int delta = Math.abs(vals[k] - value);
+			long delta = Math.abs((long) vals[k] - value);
 			if (delta < bestDelta) {
 				bestDelta = delta;
 				best = k;
@@ -98,13 +98,13 @@ public class SoxEffectsDialog {
 		return best;
 	}
 
-	public void create(final Activity c, final LayoutInflater f) {
-		create(c, f, null);
+	public AlertDialog create(final Activity c, final LayoutInflater f) {
+		return create(c, f, null);
 	}
 
-	public void create(final Activity c, final LayoutInflater f, final Runnable onDismissed) {
+	public AlertDialog create(final Activity c, final LayoutInflater f, final Runnable onDismissed) {
 
-		if (c == null || c.isFinishing() || c.isDestroyed()) return;
+		if (c == null || c.isFinishing() || c.isDestroyed()) return null;
 		context = c;
 		AlertDialog.Builder b = new AlertDialog.Builder(context);
 		final ScrollView mLayout = (ScrollView) f.inflate(R.layout.sox_options, null);
@@ -217,7 +217,7 @@ public class SoxEffectsDialog {
 						} catch (NumberFormatException ignored) {
 							return;
 						}
-						if (!Double.isFinite(d) || d <= 0) return;
+						if (!Double.isFinite(d) || !Float.isFinite((float) d) || d <= 0) return;
 						speedFromSetter = true;
 						speedSeek.setProgress(nearestIndex(speedVals, d));
 						speedFromSetter = false;
@@ -291,7 +291,7 @@ public class SoxEffectsDialog {
 						{
 							return;
 						}
-						if (!Double.isFinite(d) || d <= 0) return;
+						if (!Double.isFinite(d) || !Float.isFinite((float) d) || d <= 0) return;
 						tempoFromSetter = true;
 						tempoSeek.setProgress(nearestIndex(tempoVals, d));
 						tempoFromSetter = false;
@@ -486,7 +486,7 @@ public class SoxEffectsDialog {
 		ddd.setOnDismissListener(dialogInterface -> {
 			if (!committed[0]) restoreSnapshot.run();
 		});
-		ddd.show();
+		ddd.show(); return ddd;
 	}
 
 	private void refreshCommandTxt() {
@@ -494,13 +494,13 @@ public class SoxEffectsDialog {
 		if(speedChk.isChecked())
 		{
 			try{
-				double d = Double.parseDouble(speedVal.getText().toString().trim());
-				if (!Double.isFinite(d) || d <= 0) throw new NumberFormatException();
+				String speedText = speedVal.getText().toString().trim(); double d = Double.parseDouble(speedText);
+				if (!Double.isFinite(d) || !Float.isFinite((float) d) || d <= 0) throw new NumberFormatException();
 				SettingsStorage.soxSpeedVal = d;
 				if(d > 0 && (d < 0.9999 || d > 1.0001)) // Floats are cool
 				{
 					cmd.append("speed ");
-					cmd.append(speedVal.getText().toString());
+					cmd.append(speedText);
 					cmd.append(';');
 				}
 			}catch(NumberFormatException ignored){}
@@ -508,13 +508,13 @@ public class SoxEffectsDialog {
 		if(tempoChk.isChecked())
 		{
 			try{
-				double d = Double.parseDouble(tempoVal.getText().toString().trim());
-				if (!Double.isFinite(d) || d <= 0) throw new NumberFormatException();
+				String tempoText = tempoVal.getText().toString().trim(); double d = Double.parseDouble(tempoText);
+				if (!Double.isFinite(d) || !Float.isFinite((float) d) || d <= 0) throw new NumberFormatException();
 				SettingsStorage.soxTempoVal = d;
 				if(d > 0 && (d < 0.9999 || d > 1.0001)) // Floats are cool
 				{
 					cmd.append("tempo ");
-					cmd.append(tempoVal.getText().toString());
+					cmd.append(tempoText);
 					cmd.append(';');
 				}
 			}catch(NumberFormatException ignored){}
@@ -537,12 +537,12 @@ public class SoxEffectsDialog {
 			double delayL = 0;
 			try{
 				delayL = Double.parseDouble(delayValL.getText().toString().trim());
-				if (!Double.isFinite(delayL) || delayL < 0) delayL = 0;
+				if (!Double.isFinite(delayL) || !Float.isFinite((float) delayL) || delayL < 0) delayL = 0;
 			}catch(NumberFormatException ignored){}
 			double delayR = 0;
 			try{
 				delayR = Double.parseDouble(delayValR.getText().toString().trim());
-				if (!Double.isFinite(delayR) || delayR < 0) delayR = 0;
+				if (!Double.isFinite(delayR) || !Float.isFinite((float) delayR) || delayR < 0) delayR = 0;
 			}catch(NumberFormatException ignored){}
 
 			SettingsStorage.soxDelayL  = delayL;
@@ -585,14 +585,14 @@ public class SoxEffectsDialog {
 		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
 		SharedPreferences.Editor e = prefs.edit();
 		e.putBoolean(Constants.sett_sox_speed, SettingsStorage.soxEnableSpeed);
-		e.putFloat(Constants.sett_sox_speed_val, (float) SettingsStorage.soxSpeedVal);
+		float speedF = (float) SettingsStorage.soxSpeedVal; e.putFloat(Constants.sett_sox_speed_val, (Float.isFinite(speedF) && speedF > 0f) ? speedF : 1.0f);
 		e.putBoolean(Constants.sett_sox_tempo, SettingsStorage.soxEnableTempo);
-		e.putFloat(Constants.sett_sox_tempo_val, (float) SettingsStorage.soxTempoVal);
+		float tempoF = (float) SettingsStorage.soxTempoVal; e.putFloat(Constants.sett_sox_tempo_val, (Float.isFinite(tempoF) && tempoF > 0f) ? tempoF : 1.0f);
 		e.putBoolean(Constants.sett_sox_pitch, SettingsStorage.soxEnablePitch);
 		e.putInt(Constants.sett_sox_pitch_val, SettingsStorage.soxPitchVal);
 		e.putBoolean(Constants.sett_sox_delay, SettingsStorage.soxEnableDelay);
-		e.putFloat(Constants.sett_sox_delay_valL, (float) SettingsStorage.soxDelayL);
-		e.putFloat(Constants.sett_sox_delay_valR, (float) SettingsStorage.soxDelayR);
+		float delayLF = (float) SettingsStorage.soxDelayL; e.putFloat(Constants.sett_sox_delay_valL, (Float.isFinite(delayLF) && delayLF >= 0f) ? delayLF : 0.0f);
+		float delayRF = (float) SettingsStorage.soxDelayR; e.putFloat(Constants.sett_sox_delay_valR, (Float.isFinite(delayRF) && delayRF >= 0f) ? delayRF : 0.0f);
 		e.putString(Constants.sett_sox_mancmd, SettingsStorage.soxManCmd);
 		e.putString(Constants.sett_sox_fullcmd, SettingsStorage.soxEffStr);
 		e.apply();

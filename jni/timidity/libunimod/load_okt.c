@@ -264,7 +264,7 @@ static BOOL OKT_doPATT(void)
 
 static BOOL OKT_doPBOD(int patnum)
 {
-	char *patbuf;
+	char *patbuf = NULL;
 	int rows, i;
 	int u;
 
@@ -277,12 +277,21 @@ static BOOL OKT_doPBOD(int patnum)
 
 	/* Read pattern */
 	of.pattrows[patnum] = rows = _mm_read_M_UWORD(modreader);
+	if (rows > 255) {
+		_mm_errno = MMERR_LOADING_PATTERN;
+		return 0;
+	}
 
 	if (!(okttrk = (OKTNOTE *) _mm_calloc(rows, sizeof(OKTNOTE))) ||
-	    !(patbuf = (char *)_mm_calloc(rows * of.numchn, sizeof(OKTNOTE))))
+	    !(patbuf = (char *)_mm_calloc(rows * of.numchn, sizeof(OKTNOTE)))) {
+		_mm_free(patbuf);
+		_mm_free(okttrk);
 		return 0;
+	}
 	_mm_read_UBYTES(patbuf, rows * of.numchn * sizeof(OKTNOTE), modreader);
 	if (_mm_eof(modreader)) {
+		_mm_free(patbuf);
+		_mm_free(okttrk);
 		_mm_errno = MMERR_LOADING_PATTERN;
 		return 0;
 	}
@@ -295,8 +304,11 @@ static BOOL OKT_doPBOD(int patnum)
 			okttrk[u].dat = patbuf[(u * of.numchn + i) * sizeof(OKTNOTE) + 3];
 		}
 
-		if (!(of.tracks[patnum * of.numchn + i] = OKT_ConvertTrack(rows)))
+		if (!(of.tracks[patnum * of.numchn + i] = OKT_ConvertTrack(rows))) {
+			_mm_free(patbuf);
+			_mm_free(okttrk);
 			return 0;
+		}
 	}
 	_mm_free(patbuf);
 	_mm_free(okttrk);

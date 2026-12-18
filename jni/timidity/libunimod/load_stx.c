@@ -128,11 +128,11 @@ STX_Test (void)
 static BOOL 
 STX_Init (void)
 {
-  if (!(stxbuf = (STXNOTE *) _mm_malloc (4 * 64 * sizeof (STXNOTE))))
+  if (!(stxbuf = (STXNOTE *) tim_mm_malloc (4 * 64 * sizeof (STXNOTE))))
     return 0;
-  if (!(mh = (STXHEADER *) _mm_malloc (sizeof (STXHEADER))))
+  if (!(mh = (STXHEADER *) tim_mm_malloc (sizeof (STXHEADER))))
     return 0;
-  if (!(poslookup = (UBYTE *) _mm_malloc (sizeof (UBYTE) * 256)))
+  if (!(poslookup = (UBYTE *) tim_mm_malloc (sizeof (UBYTE) * 256)))
     return 0;
   memset (poslookup, -1, 256);
 
@@ -332,7 +332,7 @@ STX_Load (BOOL curious)
 	break;
       }
 
-  of.modtype = _mm_malloc(
+  of.modtype = tim_mm_malloc(
     strlen(tracker) +
     strlen("STM2STX 1.x ()") + 1);
 
@@ -348,7 +348,13 @@ STX_Load (BOOL curious)
   of.numchn = 4;
   of.flags |= UF_S3MSLIDES;
 
-  if (!(paraptr = (UWORD *) _mm_malloc ((of.numins + of.numpat) * sizeof (UWORD))))
+  if (mh->ordnum > 256 || (ULONG) of.numpat * of.numchn > 0xffff)
+    {
+      _mm_errno = MMERR_LOADING_HEADER;
+      return 0;
+    }
+
+  if (!(paraptr = (UWORD *) tim_mm_malloc ((of.numins + of.numpat) * sizeof (UWORD))))
     return 0;
 
   /* read the instrument+pattern parapointers */
@@ -489,7 +495,7 @@ STX_LoadTitle (void)
   if (!_mm_read_UBYTES (s, 20, modreader))
     return NULL;
 
-  return (DupStr (s, 28, 1));
+  return (DupStr (s, 20, 1));
 }
 
 /*========== Loader information */
