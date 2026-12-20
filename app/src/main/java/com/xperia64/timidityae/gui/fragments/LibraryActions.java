@@ -6,6 +6,7 @@ import android.widget.*;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.button.MaterialButton;
 import com.xperia64.timidityae.R;
+import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -93,12 +94,12 @@ final class LibraryActions {
         ArrayList<String> rows = new ArrayList<>();
         try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file),StandardCharsets.UTF_8))) {
             String line;
-            while ((line=in.readLine())!=null) if (!line.isEmpty()) rows.add(line);
+            while ((line=in.readLine())!=null) { String trimmed = com.xperia64.timidityae.util.TextDecoder.stripBom(line).trim(); if (Globals.isStoredPlaylistEntry(trimmed)) rows.add(trimmed); }
         }
         return rows;
     }
 
-    private static void append(Context c, File target, List<String> songs, Runnable success) { final ArrayList<String> songList = new ArrayList<>(songs); new Thread(() -> {
+    static void append(Context c, File target, List<String> songs, Runnable success) { final ArrayList<String> songList = new ArrayList<>(songs); new Thread(() -> {
         try {
             ArrayList<String> before = read(target);
             Set<String> seen = new HashSet<>(before);
@@ -123,6 +124,8 @@ final class LibraryActions {
 
     static void toast(Context c,String text) { Toast.makeText(c,text,Toast.LENGTH_SHORT).show(); }
 
+    private static final Object SAVE_LOCK = new Object();
+
     static void save(Context c, File file, List<String> expected, List<String> rows, Runnable success) { final List<String> expectedCopy = expected == null ? null : new ArrayList<>(expected); final List<String> rowsCopy = new ArrayList<>(rows); new Thread(() -> {
         File part = null;
         try {
@@ -132,18 +135,20 @@ final class LibraryActions {
             try (FileOutputStream out = new FileOutputStream(part);
                  Writer writer = new BufferedWriter(new OutputStreamWriter(out,StandardCharsets.UTF_8))) {
                 for (String row:rowsCopy) {
-                    if (row.contains("\n") || row.contains("\r")) throw new IOException();
+                    if (row == null || row.contains("\n") || row.contains("\r")) throw new IOException();
                     writer.write(row);
                     writer.write('\n');
                 }
                 writer.flush();
                 out.getFD().sync();
             }
-            if (expectedCopy==null ? file.exists() : !read(file).equals(expectedCopy)) {
-                postUi(c, () -> toast(c,c.getString(R.string.lib_refresh)));
-                return;
+            synchronized (SAVE_LOCK) {
+                if (expectedCopy==null ? file.exists() : !read(file).equals(expectedCopy)) {
+                    postUi(c, () -> toast(c,c.getString(R.string.lib_refresh)));
+                    return;
+                }
+                if (!part.renameTo(file)) throw new IOException();
             }
-            if (!part.renameTo(file)) throw new IOException();
         } catch (IOException | SecurityException e) {
             postUi(c, () -> toast(c,c.getString(R.string.plist_save_failed)));
             return;

@@ -2,7 +2,7 @@
     <string name="lib_pick">Select</string>
     <string name="lib_all">Select shown</string>
     <string name="lib_done">Done</string>
-    <string name="lib_save">Add to playlist</string>
+    <string name="lib_save">Add to playlist / new…</string>
     <string name="lib_new">＋ New playlist</string>
     <string name="lib_title">Playlist name</string>
     <string name="lib_bad">Check the name or choose another</string>
@@ -14,7 +14,7 @@
     <string name="lib_selected">%1$d selected</string>
     <string name="lib_edit">Edit</string>
     <string name="lib_back">‹ Lists</string>
-    <string name="lib_more">More actions</string>
+    <string name="lib_more">Bulk actions…</string>
     <string name="lib_empty">No tracks yet</string>
     <string name="lib_none">No matches</string>
     <string name="lib_top">Move to beginning</string>
@@ -40,4 +40,13 @@
     <string name="fb_tree_empty">No playable tracks found</string>
     <string name="fb_tree_error">Could not read this folder</string>
     <string name="fb_tree_ready">Playing %1$d tracks</string>
+    <string name="plist_crea_method">Add songs now?</string>
+    <string name="plist_create_empty">Create empty playlist</string>
+    <string name="plist_create_existing">Choose songs from an existing playlist</string>
+    <string name="plist_add_from_existing">Add from another playlist…</string>
+    <string name="plist_add_from_existing_here">Add from another playlist here…</string>
+    <string name="plist_choose_source">Choose a source playlist</string>
+    <string name="plist_choose_songs">Choose songs from %1$s</string>
+    <string name="plist_select_all">Check all</string>
+    <string name="plist_clear_checks">Clear</string>
 </resources>

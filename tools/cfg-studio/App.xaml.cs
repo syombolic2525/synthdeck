@@ -10,8 +10,9 @@ sealed class Preferences {
     public double Strength {get;set;}=.6;
     public int Mode {get;set;}=3;
     public bool UseCapture {get;set;}=true;
+    public double LevelShiftDb {get;set;}=0;
     public static string FilePath=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SynthDeck CFG Studio","settings.json");
-    public static Preferences Load(){try{return JsonSerializer.Deserialize<Preferences>(File.ReadAllText(FilePath))??new();}catch{return new();}}
+    public static Preferences Load(){try{var p=JsonSerializer.Deserialize<Preferences>(File.ReadAllText(FilePath))??new();p.LevelShiftDb=CfgLevel.SanitizeLevelShift(p.LevelShiftDb);return p;}catch{return new();}}
     public void Save(){
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         string temp=FilePath+"."+Guid.NewGuid().ToString("N");try{File.WriteAllText(temp,JsonSerializer.Serialize(this));File.Move(temp,FilePath,true);}finally{File.Delete(temp);}
@@ -58,25 +59,22 @@ public partial class App:Application {
                     if(File.Exists(referenceMidi))throw new IOException("出力先が存在します。");
                     ReferenceMix.WriteMidi(referenceMidi);return;
                 }
-                var doc=OpenDoc(Arg("--input")!,Arg("--sf"));string engine=Arg("--engine")??Preferences.Load().Engine;
+                string inputPath=Arg("--input")??throw new ArgumentException("--input を指定してください。");
+                var doc=OpenDoc(inputPath,Arg("--sf"));string engine=Arg("--engine")??Preferences.Load().Engine;
                 if(!File.Exists(engine))throw new FileNotFoundException("測定用の timidity.exe を --engine で指定してください。",engine);
                 engine=Path.GetFullPath(engine);
-                double? RequestedAnchor(){
-                    int idx=Array.IndexOf(e.Args,"--anchor");
+                double? ParseFiniteArg(string name,double min,double max){
+                    int idx=Array.IndexOf(e.Args,name);
                     if(idx<0)return null;
+                    if(Array.LastIndexOf(e.Args,name)!=idx)throw new ArgumentException($"{name} は複数指定できません。");
                     string? s=idx+1<e.Args.Length?e.Args[idx+1]:null;
-                    if(s==null||!double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out double value)||!double.IsFinite(value))
-                        throw new ArgumentException("--anchor の値が不正です。");
+                    if(string.IsNullOrWhiteSpace(s)||s.StartsWith("--",StringComparison.Ordinal)||
+                       !double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out double value)||!double.IsFinite(value)||value<min||value>max)
+                        throw new ArgumentException($"{name} の値が不正です。");
                     return value;
                 }
-                double? RequestedLufs(){
-                    int idx=Array.IndexOf(e.Args,"--lufs");
-                    if(idx<0)return null;
-                    string? s=idx+1<e.Args.Length?e.Args[idx+1]:null;
-                    if(s==null||!double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out double value)||!double.IsFinite(value))
-                        throw new ArgumentException("--lufs の値が不正です。");
-                    return value;
-                }
+                double? RequestedAnchor()=>ParseFiniteArg("--anchor",-120.0,24.0);
+                double? RequestedLufs()=>ParseFiniteArg("--lufs",-120.0,0.0);
                 if(e.Args.Contains("--measure-anchor")){
                     var info=await CfgLevel.Measure(doc,engine,CancellationToken.None);
                     if(report!=null)WriteReportText(report,JsonSerializer.Serialize(info));
@@ -101,7 +99,8 @@ public partial class App:Application {
                 if(e.Args.Contains("--precise")){
                     string outputPath=Path.GetFullPath(Arg("--out")??throw new ArgumentException("--out が必要です。"));
                     if(File.Exists(outputPath))throw new IOException("出力先が存在します。");
-                    var result=await PrecisionFit.Export(doc,engine,outputPath,null,CancellationToken.None,RequestedAnchor());
+                    var result=await PrecisionFit.Export(doc,engine,outputPath,null,CancellationToken.None,
+                        RequestedAnchor(),false,true,RequestedLufs());
                     if(report!=null)WriteReportText(report,JsonSerializer.Serialize(result));
                     return;
                 }
@@ -112,6 +111,8 @@ public partial class App:Application {
                 if(profile==Profile.Reference&&reference==null)throw new ArgumentException("基準音源が必要です。");
                 if((profile==Profile.Legacy||profile==Profile.Sc88Pro&&b.Recording==null)&&b.Table.Count==0)
                     throw new ArgumentException(b.TableError);
+                string output=Path.GetFullPath(Arg("--out")??throw new ArgumentException("--out を指定してください。"));
+                if(File.Exists(output))throw new IOException("出力先が存在します: "+output);
                 using var session=new RenderSession(engine);
                 if(Arg("--reuse-session") is string stored){
                     if(!MeasurementSession.Restore(stored,engine,doc,out var storedRef)||storedRef?.Font.Path!=reference?.Font.Path||storedRef?.Template!=reference?.Template)
@@ -120,8 +121,7 @@ public partial class App:Application {
                 var choices=new Dictionary<Profile,int?[]>();
                 foreach(var mode in Enum.GetValues<Profile>()){b.Suggest(doc.Rows,mode,.6,6);choices[mode]=doc.Rows.Select(x=>x.Final).ToArray();}
                 b.Suggest(doc.Rows,profile,.6,6);
-                string output=Path.GetFullPath(Arg("--out")!);
-                if(File.Exists(output))throw new IOException("出力先が存在します: "+output);
+                // output already validated before scanning
                 if(!doc.Rows.Any(r=>r.Input!=null))throw new InvalidDataException("測定成功が0件です。");
                 string staging=Path.Combine(Path.GetDirectoryName(output)!,".cfgstudio-verify-"+Guid.NewGuid().ToString("N")+".cfg");
                 try{
@@ -142,13 +142,16 @@ public partial class App:Application {
                 if(Arg("--song") is string song&&Arg("--clips") is string clips){
                     Directory.CreateDirectory(clips);
                     foreach(bool corrected in new[]{false,true}){
-                        byte[] clip=await session.SongClip(corrected?exported:doc,false,song,int.Parse(Arg("--start")??"0"),CancellationToken.None);
+                        int startSec=0;
+                        if(Arg("--start") is string startArg && (!int.TryParse(startArg,NumberStyles.Integer,CultureInfo.InvariantCulture,out startSec)||startSec<0))
+                            throw new ArgumentException("--start は0以上の整数で指定してください。");
+                        byte[] clip=await session.SongClip(corrected?exported:doc,false,song,startSec,CancellationToken.None);
                         File.WriteAllBytes(Path.Combine(clips,corrected?"after.wav":"before.wav"),clip);
                     }
                 }
+                File.Move(staging,output);
                 if(report!=null)WriteReportText(report,JsonSerializer.Serialize(new{Source=doc.Font.Path,Profile=profile.ToString(),
                     Sc88Source=profile==Profile.Sc88Pro?b.Recording?.Source??"vol8p.csv (peak estimate)":null,Rows=results},new JsonSerializerOptions{WriteIndented=true}));
-                File.Move(staging,output);
                 if(Arg("--session") is string cache)MeasurementSession.Save(cache,engine,doc,reference);
                 }finally{File.Delete(staging);}
             });Shutdown(0);

@@ -23,6 +23,7 @@ static class Acoustics {
         if(hits.Count==0)throw new InvalidDataException("測定できる鍵域がありません。");
         using var track=new MemoryStream();
         void Event(int delta, params byte[] data) {
+            if(delta<0)delta=0;
             int buf=delta&127; while((delta>>=7)>0)buf=(buf<<8)|((delta&127)|128);
             while(true){track.WriteByte((byte)buf);if((buf&128)==0)break;buf>>=8;}track.Write(data);
         }
@@ -44,22 +45,25 @@ static class Acoustics {
         string Id()=>Encoding.ASCII.GetString(r.ReadBytes(4));
         if(Id()!="RIFF")throw new InvalidDataException("WAV 形式が不正です。");
         long end=8L+r.ReadUInt32();if(Id()!="WAVE"||end>r.BaseStream.Length)throw new InvalidDataException("WAV が不完全です。");
-        bool pcm=false;
+        bool pcm=false;long dataStart=-1,dataSize=0;
         while(r.BaseStream.Position+8<=end){
             string id=Id();long size=r.ReadUInt32(),start=r.BaseStream.Position;
             if(start+size>end)break;
             if(id=="fmt " && size>=16)pcm=r.ReadUInt16()==1&&r.ReadUInt16()==2&&r.ReadUInt32()==Rate&&r.ReadUInt32()==Rate*4&&r.ReadUInt16()==4&&r.ReadUInt16()==16;
-            if(id=="data"&&pcm){
-                long skip=(long)seconds*Rate*4;
-                if(skip<0||skip>=size)throw new InvalidDataException("試聴開始位置が曲の範囲外です。");
-                r.BaseStream.Position=start+skip;
-                int n=(int)Math.Min(size-skip,Rate*4*12);
-                using var result=new MemoryStream();using var w=new BinaryWriter(result);
-                w.Write("RIFF"u8);w.Write(36+n);w.Write("WAVEfmt "u8);w.Write(16);w.Write((short)1);w.Write((short)2);
-                w.Write(Rate);w.Write(Rate*4);w.Write((short)4);w.Write((short)16);w.Write("data"u8);w.Write(n);w.Write(r.ReadBytes(n));
-                return result.ToArray();
-            }
+            if(id=="data"){if(dataStart>=0)throw new InvalidDataException("WAV に複数の data チャンクがあります。");dataStart=start;dataSize=size;}
             r.BaseStream.Position=start+size+(size&1);
+        }
+        if(pcm&&dataStart>=0){
+            long skip=(long)seconds*Rate*4;
+            if(skip<0||skip>=dataSize)throw new InvalidDataException("試聴開始位置が曲の範囲外です。");
+            r.BaseStream.Position=dataStart+skip;
+            int n=(int)Math.Min(dataSize-skip,Rate*4*12);
+            byte[] sample=r.ReadBytes(n);
+            if(sample.Length!=n)throw new InvalidDataException("WAV データが途中で切れています。");
+            using var result=new MemoryStream();using var w=new BinaryWriter(result);
+            w.Write("RIFF"u8);w.Write(36+n);w.Write("WAVEfmt "u8);w.Write(16);w.Write((short)1);w.Write((short)2);
+            w.Write(Rate);w.Write(Rate*4);w.Write((short)4);w.Write((short)16);w.Write("data"u8);w.Write(n);w.Write(sample);
+            return result.ToArray();
         }
         throw new InvalidDataException("曲のステレオPCMが見つかりません。");
     }
@@ -76,7 +80,9 @@ static class Acoustics {
                 r.ReadUInt32()==Rate*4&&r.ReadUInt16()==4&&r.ReadUInt16()==16;
             if(id=="data"){
                 if(size>256L*1024*1024)throw new InvalidDataException("基準曲の WAV が長すぎます。");
+                if(data!=null)throw new InvalidDataException("WAV に複数の data チャンクがあります。");
                 data=r.ReadBytes((int)size);
+                if(data.Length!=size)throw new InvalidDataException("WAV データが途中で切れています。");
             }
             r.BaseStream.Position=start+size+(size&1);
         }
@@ -92,7 +98,7 @@ static class Acoustics {
             peak=Math.Max(peak,Math.Max(Math.Abs(a),Math.Abs(b)));
             double l=left.Run(a/32768d),rr=right.Run(b/32768d);
             int j=f%window;
-            sumL+=l*l-ringL[j];sumR+=rr*rr-ringR[j];ringL[j]=l*l;ringR[j]=rr*rr;
+            sumL=Math.Max(0.0,sumL+l*l-ringL[j]);sumR=Math.Max(0.0,sumR+rr*rr-ringR[j]);ringL[j]=l*l;ringR[j]=rr*rr;
             if(f>=window-1 && (f-window+1)%hop==0)blocks.Add((sumL+sumR)/window);
         }
         if(blocks.Count==0)throw new InvalidDataException("基準曲の WAV が短すぎます。");
@@ -104,6 +110,7 @@ static class Acoustics {
         double first=offset+10*Math.Log10(absolute.Average());
         double relativeEnergy=Math.Pow(10,(first-10-offset)/10);
         var gated=absolute.Where(e=>e>=relativeEnergy).ToArray();
+        if(gated.Length==0)return(double.NegativeInfinity,peakDb);
         double integrated=offset+10*Math.Log10(gated.Average());
         return(integrated,peakDb);
     }
@@ -129,14 +136,14 @@ static class Acoustics {
             string id=Id();uint size=r.ReadUInt32();long p=r.BaseStream.Position;
             if(p+size>end)throw new InvalidDataException("WAV チャンクが不完全です。");
             if(id=="fmt "&&size>=16)format=r.ReadUInt16()==1&&r.ReadUInt16()==2&&r.ReadUInt32()==Rate&&r.ReadUInt32()==Rate*4&&r.ReadUInt16()==4&&r.ReadUInt16()==16;
-            if(id=="data"){if(size>64*1024*1024)throw new InvalidDataException("予期しないテスト音声長です。");data=r.ReadBytes((int)size);}
+            if(id=="data"){if(size>64*1024*1024)throw new InvalidDataException("予期しないテスト音声長です。");if(data!=null)throw new InvalidDataException("WAV に複数の data チャンクがあります。");data=r.ReadBytes((int)size);if(data.Length!=size)throw new InvalidDataException("WAV データが途中で切れています。");}
             r.BaseStream.Position=p+size+(size&1);
         }
         if(!format||data==null)throw new InvalidDataException("測定用ステレオ48 kHz WAV の形式が不正です。");
         return MeasurePcm(data,hits,drum);
     }
     internal static Reading MeasurePcm(byte[] data,List<Hit> hits,bool drum) {
-        if(hits.Count==0||data.Length%4!=0||data.Length/4<(hits.Count-1)*Slot+Rate/2)throw new InvalidDataException("測定用ステレオ48 kHz WAV の長さが不正です。");
+        if(hits.Count==0||data.Length%4!=0||data.Length/4<(long)(hits.Count-1)*Slot+Rate/2)throw new InvalidDataException("測定用ステレオ48 kHz WAV の長さが不正です。");
         int window=drum?Rate/10:Rate*4/10,peak=0;
         var left=new KFilter();var right=new KFilter();double[] ring=new double[window],maxima=new double[hits.Count];double sum=0;
         for(int f=0;f<data.Length/4;f++) {

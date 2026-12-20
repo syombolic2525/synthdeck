@@ -73,7 +73,13 @@ public class StringsConsistencyTest {
 				assertTrue(ja.size() > 100);
 			} else {
 				assertTrue("Empty JA resource: " + fileName, !ja.isEmpty());
-				assertEquals("Key set mismatch in " + fileName, en.keySet(), ja.keySet());
+				java.util.Set<String> translatableEnKeys = new java.util.HashSet<>();
+				for (Map.Entry<String, Element> enEntry : en.entrySet()) {
+					if (!"false".equals(enEntry.getValue().getAttribute("translatable"))) {
+						translatableEnKeys.add(enEntry.getKey());
+					}
+				}
+				assertEquals("Key set mismatch in " + fileName, translatableEnKeys, ja.keySet());
 			}
 
 			for (Map.Entry<String, Element> entry : ja.entrySet()) {

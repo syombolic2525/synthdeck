@@ -350,7 +350,7 @@ public final class CfgStudio {
             StringBuilder sb = new StringBuilder("%font ").append(quoted).append(' ')
                     .append(preset.bank).append(' ').append(preset.program);
             if (sourceKey != null) sb.append(' ').append(sourceKey);
-            if (amp != null) sb.append(" amp=").append(amp);
+            if (amp != null) sb.append(" amp=").append(Math.max(0, Math.min(800, amp)));
             return sb.toString();
         }
     }
@@ -545,7 +545,7 @@ public final class CfgStudio {
             throw new IOException("ファイル名に使用できない文字が含まれています。");
         }
         String out = sourceName.substring(0, sourceName.length() - 4) + "_SC88Pro.cfg";
-        if (out.length() > 255) throw new IOException("ファイル名が長すぎます。");
+        if (out.getBytes(StandardCharsets.UTF_8).length > 255) throw new IOException("ファイル名が長すぎます。");
         return out;
     }
 
@@ -553,7 +553,7 @@ public final class CfgStudio {
         String single = outputName(sourceName);
         if (fontCount <= 1) return single;
         String combined = single.substring(0, single.length() - 4) + "_" + fontCount + "fonts.cfg";
-        if (combined.length() > 255) throw new IOException("ファイル名が長すぎます。");
+        if (combined.getBytes(StandardCharsets.UTF_8).length > 255) throw new IOException("ファイル名が長すぎます。");
         return combined;
     }
 

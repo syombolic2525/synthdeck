@@ -32,9 +32,15 @@ public class MidiFolderVaultTest {
             if (doc.endsWith("/gone")) return null;
             if (doc.endsWith("/denied")) throw new SecurityException("Permission revoked");
             MatrixCursor rows = new MatrixCursor(columns);
+            boolean children = uri.getPathSegments().contains("children");
+            if (doc.endsWith("/hidden")) return rows;
             if (ROOT.equals(doc)) {
-                rows.addRow(new Object[]{ROOT + "/.nomedia", ".nomedia", "application/octet-stream"});
-                rows.addRow(new Object[]{ROOT + "/曲", "曲", DocumentsContract.Document.MIME_TYPE_DIR});
+                if (!children) {
+                    rows.addRow(new Object[]{ROOT});
+                } else {
+                    rows.addRow(new Object[]{ROOT + "/.nomedia", ".nomedia", "application/octet-stream"});
+                    rows.addRow(new Object[]{ROOT + "/曲", "曲", DocumentsContract.Document.MIME_TYPE_DIR});
+                }
             } else if (doc.endsWith("/曲")) {
                 rows.addRow(new Object[]{doc + "/Intro.MID", "Intro.MID", "audio/midi"});
             }
@@ -76,5 +82,17 @@ public class MidiFolderVaultTest {
         assertTrue(MidiFolderVault.tryListChildren(c, tree, ROOT + "/empty", false, "*.mid*").isEmpty());
         assertNull(MidiFolderVault.tryListChildren(c, tree, ROOT + "/gone", false, "*.mid*"));
         assertNull(MidiFolderVault.tryListChildren(c, tree, ROOT + "/denied", false, "*.mid*"));
+    }
+
+    @Test public void treeHealthDistinguishesHiddenFromUnavailable() {
+        Context c = libraryContext();
+        Uri healthy = DocumentsContract.buildTreeDocumentUri("test.documents", ROOT);
+        assertEquals(MidiFolderVault.TREE_HEALTHY, MidiFolderVault.checkTreeHealth(c, healthy));
+        Uri hidden = DocumentsContract.buildTreeDocumentUri("test.documents", ROOT + "/hidden");
+        assertEquals(MidiFolderVault.TREE_HIDDEN, MidiFolderVault.checkTreeHealth(c, hidden));
+        Uri gone = DocumentsContract.buildTreeDocumentUri("test.documents", ROOT + "/gone");
+        assertEquals(MidiFolderVault.TREE_UNAVAILABLE, MidiFolderVault.checkTreeHealth(c, gone));
+        Uri denied = DocumentsContract.buildTreeDocumentUri("test.documents", ROOT + "/denied");
+        assertEquals(MidiFolderVault.TREE_UNAVAILABLE, MidiFolderVault.checkTreeHealth(c, denied));
     }
 }

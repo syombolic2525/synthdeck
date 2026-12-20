@@ -25,6 +25,7 @@ public class WavWriter {
 	//private boolean writeToFile = false;
 	private long filesize = 0;
 	private String fileToWrite = "";
+	private File tempFile = null;
 	/**
 	 * Non-null when the destination is a SAF document: the bytes go through
 	 * this descriptor and the two size fields of the header are patched with
@@ -58,6 +59,19 @@ public class WavWriter {
 	 * patched when the data is complete, so a crash leaves a file the player
 	 * can still scan instead of one with a bogus length.
 	 */
+	/** @return true when {@code hdr} begins with a valid RIFF/WAVE header with non-zero PCM payload sizes. */
+	public static boolean isValidWavHeader(byte[] hdr, int len) {
+		if (hdr == null || len < 44) return false;
+		if (hdr[0] != 'R' || hdr[1] != 'I' || hdr[2] != 'F' || hdr[3] != 'F') return false;
+		if (hdr[8] != 'W' || hdr[9] != 'A' || hdr[10] != 'V' || hdr[11] != 'E') return false;
+		if (hdr[36] != 'd' || hdr[37] != 'a' || hdr[38] != 't' || hdr[39] != 'a') return false;
+		long chunkSize = (hdr[4] & 0xFFL) | ((hdr[5] & 0xFFL) << 8)
+				| ((hdr[6] & 0xFFL) << 16) | ((hdr[7] & 0xFFL) << 24);
+		long dataSize = (hdr[40] & 0xFFL) | ((hdr[41] & 0xFFL) << 8)
+				| ((hdr[42] & 0xFFL) << 16) | ((hdr[43] & 0xFFL) << 24);
+		return chunkSize > 36L && dataSize > 0L;
+	}
+
 	public static byte[] wavHeader(boolean mono, long mySampleRate, int dataSize) {
 		byte[] h = new byte[44];
 		long myChannels = (mono) ? 1 : 2;
@@ -99,7 +113,8 @@ public class WavWriter {
 	public boolean setupOutputFile(String filename, boolean mono, long mySampleRate) {
 		closeExistingOutput();
 		failed = false;
-		if (filename == null || filename.isEmpty() || mySampleRate <= 0) {
+		long maxSampleRate = 0xFFFFFFFFL / (mono ? 2L : 4L);
+		if (filename == null || filename.isEmpty() || mySampleRate <= 0 || mySampleRate > maxSampleRate) {
 			finishedWriting = true;
 			return false;
 		}
@@ -110,12 +125,16 @@ public class WavWriter {
 		this.fd = null;
 		filesize = 0;
 		outFile = null;
+		File target = new File(fileToWrite);
+		File tmp = new File(fileToWrite + ".tmp");
+		File parent = target.getParentFile();
+		if (parent != null && !parent.exists()) parent.mkdirs();
 		try {
-			OutputStream os;
-			os = new FileOutputStream(new File(fileToWrite));
+			OutputStream os = new FileOutputStream(tmp);
 			BufferedOutputStream bos = new BufferedOutputStream(os);
 			outFile = new DataOutputStream(bos);
 			outFile.write(wavHeader(mono, mySampleRate, 0));
+			tempFile = tmp;
 			return true;
 		} catch (IOException e) {
 			e.printStackTrace();
@@ -125,6 +144,8 @@ public class WavWriter {
 				} catch (IOException ignored) {}
 				outFile = null;
 			}
+			tmp.delete();
+			tempFile = null;
 			finishedWriting = true;
 			return false;
 		}
@@ -139,13 +160,15 @@ public class WavWriter {
 	public boolean setupOutputFile(FileDescriptor fd, boolean mono, long mySampleRate) {
 		closeExistingOutput();
 		failed = false;
-		if (fd == null || !fd.valid() || mySampleRate <= 0) {
+		long maxSampleRate = 0xFFFFFFFFL / (mono ? 2L : 4L);
+		if (fd == null || !fd.valid() || mySampleRate <= 0 || mySampleRate > maxSampleRate) {
 			finishedWriting = true;
 			return false;
 		}
 		this.mono = mono;
 		finishedWriting = false;
 		fileToWrite = "";
+		this.tempFile = null;
 		this.fd = fd;
 		filesize = 0;
 		outFile = null;
@@ -179,6 +202,10 @@ public class WavWriter {
 				outFile = null;
 			}
 		}
+		if (tempFile != null) {
+			tempFile.delete();
+			tempFile = null;
+		}
 	}
 
 	public void finishOutput() {
@@ -210,28 +237,74 @@ public class WavWriter {
 			// SAF output: no path to reopen, so patch the two size fields with
 			// positioned writes. If the provider rejects that (rare), the file
 			// keeps zero sizes but the PCM is intact; log so it is diagnosable.
-			try {
-				byte[] h = wavHeader(mono, 0, (int) myDataSize);
-				if (Os.pwrite(curFd, h, 4, 4, 4) != 4 || Os.pwrite(curFd, h, 40, 4, 40) != 4)
-					throw new IOException("Short WAV header write");
-			} catch (Exception e) {
-				failed = true;
-				Log.w("WavWriter", "Could not patch the WAV header on the descriptor", e);
+			if (!failed) {
+				try {
+					byte[] h = wavHeader(mono, 0, (int) myDataSize);
+					pwriteAll(curFd, h, 4, 4, 4);
+					pwriteAll(curFd, h, 40, 4, 40);
+				} catch (Exception e) {
+					failed = true;
+					Log.w("WavWriter", "Could not patch the WAV header on the descriptor", e);
+				}
 			}
 			finishedWriting = true;
 			return;
 		}
 
-		try (RandomAccessFile raf = new RandomAccessFile(fileToWrite, "rw")) {
+		File staged = tempFile;
+		tempFile = null;
+		if (staged == null) {
+			failed = true;
+			finishedWriting = true;
+			return;
+		}
+		if (failed) {
+			staged.delete();
+			finishedWriting = true;
+			return;
+		}
+		try (RandomAccessFile raf = new RandomAccessFile(staged, "rw")) {
 			raf.seek(4);
 			raf.write(intToByteArray((int) myChunkSize));
 			raf.seek(40);
 			raf.write(intToByteArray((int) myDataSize));
 		} catch (Exception e) {
 			failed = true;
+			staged.delete();
 			e.printStackTrace();
+			finishedWriting = true;
+			return;
+		}
+		File dst = new File(fileToWrite);
+		boolean moved = false;
+		try {
+			Os.rename(staged.getAbsolutePath(), dst.getAbsolutePath());
+			moved = !staged.exists();
+		} catch (Throwable ignored) {}
+		if (!moved) {
+			moved = staged.renameTo(dst);
+		}
+		if (!moved && (android.os.Build.VERSION.SDK_INT >= 26 || android.os.Build.VERSION.SDK_INT == 0)) {
+			try {
+				java.nio.file.Files.move(staged.toPath(), dst.toPath(),
+						java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+				moved = true;
+			} catch (Throwable ignored) {}
+		}
+		if (!moved) {
+			failed = true;
+			staged.delete();
 		}
 		finishedWriting = true;
+	}
+
+	private static void pwriteAll(FileDescriptor fd, byte[] buf, int bufOffset, int len, long fileOffset) throws Exception {
+		int done = 0;
+		while (done < len) {
+			int n = Os.pwrite(fd, buf, bufOffset + done, len - done, fileOffset + done);
+			if (n <= 0) throw new IOException("Short WAV header write");
+			done += n;
+		}
 	}
 
 	public void write(byte[] data, int offset, int length) throws IOException {
@@ -240,6 +313,11 @@ public class WavWriter {
 		if (data == null || offset < 0 || length < 0 || offset > data.length - length)
 			throw new IOException("Invalid PCM buffer bounds");
 		if (length == 0 || failed) return;
+		int blockAlign = mono ? 2 : 4;
+		if (length % blockAlign != 0) {
+			failed = true;
+			throw new IOException("Unaligned PCM write length: " + length);
+		}
 		long maxData = maxDataBytes();
 		if (filesize >= maxData || length > maxData - filesize) {
 			failed = true;

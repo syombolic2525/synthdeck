@@ -17,21 +17,10 @@
         android:paddingVertical="8dp">
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/plistNewBtn"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:text="@string/plist_crea_short"
-            android:textSize="13sp" />
-
-        <com.google.android.material.button.MaterialButton
             android:id="@+id/plistImportBtn"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
             android:layout_height="48dp"
-            android:layout_marginStart="8dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="@string/plist_import_btn"

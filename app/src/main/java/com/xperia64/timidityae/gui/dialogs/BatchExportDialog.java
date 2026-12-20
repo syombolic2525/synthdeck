@@ -124,6 +124,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 	}
 
 	public void start() {
+		if (running || scanning) return;
 		pickFolder(REQUEST_INPUT);
 	}
 
@@ -337,7 +338,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 		try {
 		final List<String> names = new ArrayList<>(queue.size());
 		for (Entry e : queue) names.add(e.name);
-		final List<String> wavNames = BatchExportPlan.wavNamesFor(names);
+		final List<String> wavNames = BatchExportPlan.wavNamesFor(names, listExistingNames(outputParent));
 		for (int i = 0; i < queue.size(); i++) {
 			if (cancelled) break;
 			final Entry e = queue.get(i);
@@ -367,6 +368,10 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 					if (staged != null) DocStage.release(e.uri);
 					continue;
 				}
+			}
+			if (cancelled) {
+				DocStage.release(e.uri);
+				break;
 			}
 			Log.i(TAG, "staged " + e.name + " -> " + staged
 					+ " (exists=" + new File(staged).exists() + ")");
@@ -419,7 +424,9 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 				if (progress != null) dismissQuietly(progress);
 				progress = null;
 				String msg = wasCancelled
-						? app.getString(R.string.batch_export_cancelled)
+						? (exported > 0
+							? app.getString(R.string.batch_export_cancelled_partial, exported, queue.size())
+							: app.getString(R.string.batch_export_cancelled))
 						: app.getString(R.string.batch_export_done, exported, queue.size());
 				toast(msg);
 			}
@@ -434,9 +441,10 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 		intent.putExtra(Constants.msrv_infile, staged);
 		intent.putExtra(Constants.msrv_outuri, doc.toString());
 		final java.util.concurrent.CountDownLatch dispatched = new java.util.concurrent.CountDownLatch(1);
+		final java.util.concurrent.atomic.AtomicBoolean expired = new java.util.concurrent.atomic.AtomicBoolean(false);
 		ui.post(() -> {
 			try {
-				if (cancelled) return;
+				if (cancelled || expired.get()) return;
 				Activity activity = owner.get();
 				if (activity instanceof com.xperia64.timidityae.TimidityActivity) {
 					((com.xperia64.timidityae.TimidityActivity) activity).sendServiceCommand(intent);
@@ -448,8 +456,11 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 			}
 		});
 		try {
-			dispatched.await(2, java.util.concurrent.TimeUnit.SECONDS);
+			if (!dispatched.await(2, java.util.concurrent.TimeUnit.SECONDS)) {
+				expired.set(true);
+			}
 		} catch (InterruptedException e) {
+			expired.set(true);
 			Thread.currentThread().interrupt();
 		}
 	}
@@ -537,19 +548,30 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 		}
 	}
 
-	/** @return true when the exported WAV document contains a valid header and payload. */
-	private boolean hasContent(Uri doc) {
+	private java.util.Set<String> listExistingNames(Uri parentDoc) {
+		java.util.Set<String> names = new java.util.HashSet<>();
+		if (parentDoc == null || outputTree == null) return names;
 		Cursor c = null;
 		try {
-			c = app.getContentResolver().query(doc,
-					new String[]{OpenableColumns.SIZE}, null, null, null);
-			if (c != null && c.moveToFirst() && !c.isNull(0) && c.getLong(0) > 44L) {
-				return true;
+			Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(
+					outputTree, DocumentsContract.getDocumentId(parentDoc));
+			c = app.getContentResolver().query(children,
+					new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null);
+			if (c != null) {
+				while (c.moveToNext()) {
+					String n = c.getString(0);
+					if (n != null && !n.isEmpty()) names.add(n);
+				}
 			}
 		} catch (Exception ignored) {
 		} finally {
 			if (c != null) c.close();
 		}
+		return names;
+	}
+
+	/** @return true when the exported WAV document contains a valid header and payload. */
+	private boolean hasContent(Uri doc) {
 		try (java.io.InputStream in = app.getContentResolver().openInputStream(doc)) {
 			if (in == null) return false;
 			byte[] hdr = new byte[48];
@@ -559,10 +581,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 				if (r <= 0) break;
 				total += r;
 			}
-			if (total < 44) return false;
-			boolean riff = hdr[0] == 'R' && hdr[1] == 'I' && hdr[2] == 'F' && hdr[3] == 'F';
-			boolean wave = hdr[8] == 'W' && hdr[9] == 'A' && hdr[10] == 'V' && hdr[11] == 'E';
-			return riff && wave && total > 44;
+			return total > 44 && com.xperia64.timidityae.util.WavWriter.isValidWavHeader(hdr, total);
 		} catch (Exception e) {
 			return false;
 		}

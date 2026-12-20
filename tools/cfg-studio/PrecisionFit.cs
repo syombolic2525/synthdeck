@@ -22,8 +22,9 @@ static class PrecisionFit {
         var a=r.Addr;
         if (!a.Drum) return a.Bank==0 || native.Contains((a.Bank,a.Number)) ? a.Bank : null;
         if (a.Number is <35 or >81 || r.SourceKey!=a.Number) return null;
+        if (r.Preset == null) return null;
         int program=r.Preset.Program;
-        if (program==9 && r.Preset.Name.Contains("Room",StringComparison.OrdinalIgnoreCase)) program=8;
+        if (program==9 && (r.Preset.Name ?? "").Contains("Room",StringComparison.OrdinalIgnoreCase)) program=8;
         return program is 0 or 1 or 2 or 8 or 9 or 10 or 11 or 16 or 24 or 25 or 26 or 27 or 28 or 29 or 30 or 32 or 40 or 48 or 56 ? 128+program : null;
     }
 
@@ -38,21 +39,33 @@ static class PrecisionFit {
             }
             return v;
         }
-        double bestError=Math.Abs(p.Before!.Value-target);
+        if(!p.Before.HasValue || !double.IsFinite(p.Before.Value) || !double.IsFinite(target)) return;
+        double bestError=Math.Abs(p.Before.Value-target);
         if(p.Row.Original is int original) peaks[original]=p.Before.Value;
         int amp=p.Row.Original??100;
         for(int step=0;step<8;step++) {
-            double pk=await Read(amp);
-            int next=(int)Math.Clamp(Math.Round(amp*Math.Pow(10,(target-pk)/20)),1,800);
+            double pk;
+            try { pk=await Read(amp); }
+            catch(InvalidDataException) when(peaks.Count>0) { break; }
+            catch(IOException ex) when(peaks.Count>0 && ex.Message.StartsWith("TiMidity++:",StringComparison.Ordinal)) { break; }
+            if(!double.IsFinite(pk)) break;
+            double scaled=amp*Math.Pow(10,(target-pk)/20);
+            if(!double.IsFinite(scaled)) break;
+            int next=(int)Math.Clamp(Math.Round(scaled),1,800);
             if(peaks.ContainsKey(next))break;
             amp=next;
         }
+        if(peaks.Count==0) return;
         int center=peaks.MinBy(x=>Math.Abs(x.Value-target)).Key;
         foreach(int direction in new[]{-1,1}) {
             for(int j=1;j<=8;j++) {
                 int a=center+j*direction;
                 if(a is <1 or >800) break;
-                if(Math.Abs(await Read(a)-peaks[center])>.001) break;
+                double neighbour;
+                try { neighbour=await Read(a); }
+                catch(InvalidDataException) { break; }
+                catch(IOException ex) when(ex.Message.StartsWith("TiMidity++:",StringComparison.Ordinal)) { break; }
+                if(Math.Abs(neighbour-peaks[center])>.001) break;
             }
         }
         var best=peaks.MinBy(x=>Math.Abs(x.Value-target));
@@ -61,9 +74,13 @@ static class PrecisionFit {
 
     public static async Task<PrecisionReport> Export(Cfg source,string engine,string output,
         IProgress<(int Done,int Total,string Phase)>? progress,CancellationToken ct,double? anchorTarget=null,
-        bool preserveSourceLevel=false, bool allowReplace=true) {
+        bool preserveSourceLevel=false, bool allowReplace=true, double? targetLufs=null) {
         if(!Path.GetExtension(output).Equals(".cfg",StringComparison.OrdinalIgnoreCase))
             throw new IOException("保存先には .cfg を指定してください。");
+        if(anchorTarget.HasValue && !double.IsFinite(anchorTarget.Value))
+            throw new ArgumentException("目標音量が不正です。", nameof(anchorTarget));
+        if(targetLufs.HasValue && !double.IsFinite(targetLufs.Value))
+            throw new ArgumentException("目標ラウドネスが不正です。", nameof(targetLufs));
         var table=CfgLevel.LoadTable(engine);
         var native=CfgLevel.LoadNative(engine);
         var doc=source.Template!=null?source.Reimport(source.Template):Cfg.FromFont(source.Font);
@@ -77,13 +94,16 @@ static class PrecisionFit {
                 r.KeepOriginal=edit.KeepOriginal;r.Manual=edit.Manual;explicitRows.Add(r);continue;
             }
             int? bank=ReferenceBank(r,native);
-            if(r.Original==0||bank==null||!table.TryGetValue((bank.Value,r.Addr.Number),out double inv))continue;
+            if(r.Original==0||bank==null||!table.TryGetValue((bank.Value,r.Addr.Number),out double inv)||!double.IsFinite(inv)||inv<=0)continue;
+            double refDb=-20*Math.Log10(inv);
+            if(!double.IsFinite(refDb))continue;
             var key=new Key(doc.FontFor(r),r.Mapping("",r.Original),r.Addr.Number,bank.Value,r.Addr.Number);
             if(!unique.TryGetValue(key,out var p))
-                unique[key]=p=new Probe(r,Acoustics.Phrase(r),-20*Math.Log10(inv));
+                unique[key]=p=new Probe(r,Acoustics.Phrase(r),refDb);
             selected[r]=p;
         }
         var jobs=unique.Values.ToArray();int completed=0;
+        if(jobs.Length==0)throw new InvalidDataException("測定できる基準音色が見つかりません。");
         async Task Pass(bool fitting,double anchor) {
             int workers=Math.Min(Math.Min(6,Environment.ProcessorCount),jobs.Length);
             using var passCts=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -133,7 +153,7 @@ static class PrecisionFit {
                 if(!double.IsFinite(mix.Lufs))throw new InvalidDataException("基準曲のラウドネスを測定できません。");
                 double loudnessTotal=0;
                 for(int iteration=0;iteration<5;iteration++){
-                    double loudnessDelta=CfgLevel.SharedLufs-mix.Lufs;
+                    double loudnessDelta=(targetLufs??CfgLevel.SharedLufs)-mix.Lufs;
                     if(Math.Abs(loudnessDelta)<=0.03)break;
                     if(loudnessDelta>0 && double.IsFinite(mix.PeakDb)){
                         double headroom=-3-mix.PeakDb;
@@ -174,8 +194,8 @@ static class PrecisionFit {
                string.Equals(reread.FontFor(pair.First),doc.FontFor(pair.Second),StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("書き出した割当の検算に失敗しました。");
             ct.ThrowIfCancellationRequested();
-            if(source.Template!=null && string.Equals(Path.GetFullPath(output),source.Template,StringComparison.OrdinalIgnoreCase) &&
-               Cfg.ReadText(output).Text!=string.Join(source.Newline,source.Lines!))
+            if(source.Template!=null && string.Equals(Path.GetFullPath(output),Path.GetFullPath(source.Template),StringComparison.OrdinalIgnoreCase) &&
+               File.Exists(output) && Cfg.ReadText(output).Text!=(source.OriginalText??string.Join(source.Newline,source.Lines!)))
                 throw new IOException("元のCFGが測定中に変更されました。開き直してください。");
             if(allowReplace && File.Exists(output))File.Replace(temp,output,output+"."+DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff")+".bak");
             else File.Move(temp,output);

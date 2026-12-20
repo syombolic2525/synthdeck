@@ -269,6 +269,10 @@ public class PianoRollFragment extends Fragment {
 			speedDialog = null;
 		}
 		++loadGeneration;
+		if (pendingLoad != null) {
+			pendingLoad.cancel(false);
+			pendingLoad = null;
+		}
 		loadedSongKey = null;
 		lastSummaryInitialized = false;
 		lastSummaryUptimeMs = 0L;
@@ -308,7 +312,8 @@ public class PianoRollFragment extends Fragment {
 		final int gen = ++loadGeneration;
 		smoother.reset();
 		if (rollView != null) rollView.setTimelinePending(true);
-		new Thread(new Runnable() {
+		if (pendingLoad != null) pendingLoad.cancel(false);
+		pendingLoad = TIMELINE_EXECUTOR.submit(new Runnable() {
 			@Override
 			public void run() {
 				MidiNoteTimeline tl = null;
@@ -343,8 +348,12 @@ public class PianoRollFragment extends Fragment {
 					}
 				});
 			}
-		}, "timidity-midi-timeline").start();
+		});
 	}
+
+	private static final java.util.concurrent.ExecutorService TIMELINE_EXECUTOR =
+			java.util.concurrent.Executors.newSingleThreadExecutor();
+	private java.util.concurrent.Future<?> pendingLoad;
 
 	private void bindTimeline(MidiNoteTimeline timeline) {
 		if (rollView == null) return;

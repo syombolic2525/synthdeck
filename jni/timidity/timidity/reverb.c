@@ -336,7 +336,10 @@ static void free_mod_allpass(mod_allpass *delay)
 
 static void set_mod_allpass(mod_allpass *delay, int32 ndelay, int32 depth, double feedback)
 {
+	if (ndelay < 0) ndelay = 0;
+	if (depth < 0) depth = 0;
 	int32 size = ndelay + depth + 1;
+	if (size < 1) size = 1;
 	free_mod_allpass(delay);
 	delay->buf = (int32 *)safe_malloc(sizeof(int32) * size);
 	if(delay->buf == NULL) {return;}
@@ -1658,6 +1661,7 @@ static void do_ch_freeverb(int32 *buf, int32 count, InfoFreeverb *rev)
 		return;
 	}
 	if (pdelay->buf == NULL) {
+		if (count > 0) memset(reverb_effect_buffer, 0, sizeof(int32) * count);
 		return;
 	}
 
@@ -1919,6 +1923,7 @@ static void do_ch_plate_reverb(int32 *buf, int32 count, InfoPlateReverb *info)
 		return;
 	}
 	if (pd->buf == NULL) {
+		if (count > 0) memset(reverb_effect_buffer, 0, sizeof(int32) * count);
 		return;
 	}
 

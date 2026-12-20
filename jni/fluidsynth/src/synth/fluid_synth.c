@@ -715,11 +715,13 @@ fluid_synth_update_bank_select(void *data, const char *name, const char *value)
     fluid_synth_t *synth = (fluid_synth_t *)data;
     (void)name;
     if (synth == NULL || value == NULL) return;
+    fluid_synth_api_enter(synth);
     if (FLUID_STRCMP(value, "gm") == 0) synth->bank_select = FLUID_BANK_STYLE_GM;
     else if (FLUID_STRCMP(value, "gm2") == 0) synth->bank_select = FLUID_BANK_STYLE_GM2;
     else if (FLUID_STRCMP(value, "gs") == 0) synth->bank_select = FLUID_BANK_STYLE_GS;
     else if (FLUID_STRCMP(value, "xg") == 0) synth->bank_select = FLUID_BANK_STYLE_XG;
     else if (FLUID_STRCMP(value, "mma") == 0) synth->bank_select = FLUID_BANK_STYLE_MMA;
+    fluid_synth_api_exit(synth);
 }
 
 fluid_synth_t *

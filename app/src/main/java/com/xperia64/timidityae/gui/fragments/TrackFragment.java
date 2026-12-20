@@ -432,8 +432,8 @@ public class TrackFragment extends Fragment {
 			holder.vol.setText(getString(R.string.number_format, volumeOf(position)));
 			holder.dot.setAlpha(position < active.length && active[position] ? 1f : 0.14f);
 
-			boolean muted = JNIHandler.isChannelMuted(position);
-			boolean soloed = isChannelSoloed(position);
+			boolean muted = JNIHandler.isChannelUserMuted(position);
+			boolean soloed = JNIHandler.isChannelSoloed(position);
 			convertView.setOnClickListener(new View.OnClickListener() {
 				@Override
 				public void onClick(View v) {
@@ -444,7 +444,7 @@ public class TrackFragment extends Fragment {
 			holder.mute.setOnClickListener(new View.OnClickListener() {
 				@Override
 				public void onClick(View v) {
-					JNIHandler.setChannelMuted(position, !JNIHandler.isChannelMuted(position));
+					JNIHandler.toggleChannelMute(position);
 					notifyDataSetChanged();
 				}
 			});
@@ -452,13 +452,7 @@ public class TrackFragment extends Fragment {
 			holder.solo.setOnClickListener(new View.OnClickListener() {
 				@Override
 				public void onClick(View v) {
-					if (isChannelSoloed(position)) {
-						JNIHandler.clearChannelMutes();
-					} else {
-						for (int i = 0; i < channelCount(); i++) {
-							JNIHandler.setChannelMuted(i, i != position);
-						}
-					}
+					JNIHandler.toggleChannelSolo(position);
 					notifyDataSetChanged();
 				}
 			});

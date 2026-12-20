@@ -222,6 +222,8 @@ static int read_mfi_information(int infoLength, int *mfiVersion, int *noteType, 
 				ctl->cmsg(CMSG_INFO, VERB_NOISY, "Source: %s%s", srcInfo, (byteData & 1) ? ", copyrighted" : "");
 			}	break;
 			case BE_FCC(0x76657273 /*vers*/):	/* version (unused) */
+				if (length != 4)
+					return 1;
 				if (tf_read(&type, 4, 1, tf) != 1)
 					return 1;
 				switch(type)
@@ -461,6 +463,8 @@ static int read_mfi_track(int trackNo, int length, int mfiVersion, int noteType,
 				
 				CHECK_AND_READ_FROM_FILE(&data[4], 1);
 				extLength = (data[3] << 8) | data[4];
+				if (extLength > length)
+					return 1;
 				if (extLength <= sizeof extData)
 				{
 					CHECK_AND_READ_FROM_FILE(extData, extLength);

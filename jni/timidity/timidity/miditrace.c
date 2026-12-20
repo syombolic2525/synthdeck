@@ -315,7 +315,7 @@ int32 current_trace_samples(void)
     int32 sp;
     if((sp = aq_samples()) == -1)
 	return -1;
-    return midi_trace.offset + sp;
+    return (int32)__atomic_load_n(&midi_trace.offset, __ATOMIC_ACQUIRE) + sp;
 }
 
 void init_midi_trace(void)

@@ -40,7 +40,7 @@ public class DisplayPrefsFragment extends StudioPreferences {
 			themePref.setEnabled(true);
 			themePref.setOnPreferenceChangeListener((preference, newValue) -> {
 				try { SettingsStorage.theme = Integer.parseInt(String.valueOf(newValue)); } catch (NumberFormatException ignored) {}
-				if (s.tmpSoundsDirty && s.tmpSounds != null) {
+				if (s != null && s.tmpSoundsDirty && s.tmpSounds != null) {
 					try {
 						s.prefs.edit().putString("tplusSoundfonts", ObjectSerializer.serialize(s.tmpSounds)).apply();
 					} catch (IOException e) {
@@ -79,7 +79,7 @@ public class DisplayPrefsFragment extends StudioPreferences {
 				defaultViewPref.setValue(migratedStr);
 			}
 			defaultViewPref.setOnPreferenceChangeListener((preference, newValue) -> {
-				SettingsStorage.defaultPlayerView = PlayerViewPolicy.parsePreference((String) newValue);
+				SettingsStorage.defaultPlayerView = PlayerViewPolicy.parsePreference(newValue instanceof String ? (String) newValue : null);
 				return true;
 			});
 		}

@@ -1255,6 +1255,10 @@ fluid_istream_gets(fluid_istream_t in, char *buf, int len)
     char c;
     int n;
 
+    if(buf == NULL || len <= 0)
+    {
+        return -1;
+    }
     buf[len - 1] = 0;
 
     while(--len > 0)
@@ -2133,6 +2137,8 @@ int fluid_shell_parse_argv_internal(const char *line, int *argcp, char ***argvp)
     if (state != STATE_NORMAL && state != STATE_COMMENT)
     {
         fluid_strfreev_internal(*argvp);
+        *argvp = NULL;
+        *argcp = 0;
         return FALSE;
     }
 

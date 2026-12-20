@@ -2016,12 +2016,13 @@ static void sry_read_headerblock(struct wrd_step_tracer* wrdstep,
 		  case 0x00: /* end of header */
 		    return;
 		  case 0x20:
-		    if( mimpi_bug_emulation_level >= 1 ){
+		    if( mimpi_bug_emulation_level >= 1 && packet.len >= 3 ){
 		      sry_timebase21(wrdstep, SRY_GET_SHORT(packet.data+1));
 		    }
 		    break;
 		  case 0x21:
-		    sry_timebase21(wrdstep, SRY_GET_SHORT(packet.data+1));
+		    if( packet.len >= 3 )
+		      sry_timebase21(wrdstep, SRY_GET_SHORT(packet.data+1));
 		    break;
 		  case 0x22:
 		    sry_timebase22(wrdstep, packet.data[1]);
@@ -2059,7 +2060,7 @@ static void sry_read_datablock(struct wrd_step_tracer* wrdstep,
 		/* wrdstep_wait(wrdstep, delta_time,0); */
 		/* wrdstep_setstep(wrdstep, delta_time); */
 
-		if( sherry_started && delta_time ){
+		if( sherry_started && delta_time && wrdstep->timebase > 0 ){
 		    wrdstep_inc(wrdstep,
 				delta_time*current_file_info->divisions
 				/wrdstep->timebase);
@@ -2094,14 +2095,17 @@ static int import_sherrywrd_file(const char * fn)
 	struct timidity_file	*tf;
     struct wrd_step_tracer wrdstep;
 	
-	strncpy(sry_fn, fn, sizeof(sry_fn));
+	if( strlen(fn) >= sizeof(sry_fn) ) return 0;
+	strncpy(sry_fn, fn, sizeof(sry_fn) - 1);
+	sry_fn[sizeof(sry_fn) - 1] = '\0';
 	cp=strrchr(sry_fn, '.');
 	if( cp==0 ) return 0;
 	
 	strncpy(cp+1, "sry", sizeof(sry_fn) - (cp - sry_fn) - 1);
+	sry_fn[sizeof(sry_fn) - 1] = '\0';
 	tf= open_file( sry_fn, 0, OF_NORMAL);
 	if( tf==NULL ) return 0;
-	if( sry_check_head(tf)!=0 ) return 0;
+	if( sry_check_head(tf)!=0 ) { close_file(tf); return 0; }
 	ctl->cmsg(CMSG_INFO, VERB_NORMAL,
 		  "%s: reading sherry data...", sry_fn);
 	

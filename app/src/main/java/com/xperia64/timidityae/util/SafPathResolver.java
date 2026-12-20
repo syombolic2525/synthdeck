@@ -174,7 +174,7 @@ public final class SafPathResolver {
         });
         for (TreeScope best : covering) {
             String bestRel = best.relativePath == null ? "" : best.relativePath;
-            String suffix = bestRel.isEmpty() ? targetRel : targetRel.substring(bestRel.length());
+            String suffix; if (bestRel.isEmpty()) { suffix = targetRel; } else { String[] bestSegs = bestRel.split("/", -1); String[] targetSegs = targetRel.split("/", -1); if (targetSegs.length <= bestSegs.length) { suffix = ""; } else { StringBuilder sb = new StringBuilder(); for (int i = bestSegs.length; i < targetSegs.length; i++) { sb.append('/').append(targetSegs[i]); } suffix = sb.toString(); } }
             String docId = best.volumeId + ":" + bestRel + suffix;
             matches.add(new Match(best.treeUriString, docId));
         }

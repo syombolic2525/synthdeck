@@ -24,6 +24,7 @@ public final class CfgRenderSession implements AutoCloseable {
     private final File dir;
     private final AtomicBoolean cancelled;
     private volatile Process activeProcess;
+    private volatile boolean closed;
 
     public CfgRenderSession(String cliPath, File fontFile, File workerDir, AtomicBoolean cancelled) {
         this.cliPath = cliPath;
@@ -115,14 +116,22 @@ public final class CfgRenderSession implements AutoCloseable {
             throw new IOException("TiMidity++ を起動できません: " + e.getMessage(), e);
         }
         activeProcess = process;
+        if (closed || cancelled.get()) {
+            destroyProcess(process);
+            throw new CfgCancelledException();
+        }
         try { process.getOutputStream().close(); } catch (IOException ignored) { }
         final InputStream stream = process.getInputStream();
         final ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        final int maxCaptureBytes = 64 * 1024;
         Thread reader = new Thread(new Runnable() {
             @Override public void run() {
                 byte[] buf = new byte[1024];
                 try (InputStream in = stream) {
-                    for (int n; (n = in.read(buf)) != -1; ) captured.write(buf, 0, n);
+                    for (int n; (n = in.read(buf)) != -1; ) {
+                        int remaining = maxCaptureBytes - captured.size();
+                        if (remaining > 0) captured.write(buf, 0, Math.min(n, remaining));
+                    }
                 } catch (IOException ignored) { }
             }
         }, "cfgprobe-output");
@@ -132,7 +141,7 @@ public final class CfgRenderSession implements AutoCloseable {
         int exit = -1;
         try {
             while (true) {
-                if (cancelled.get() || Thread.currentThread().isInterrupted()) {
+                if (closed || cancelled.get() || Thread.currentThread().isInterrupted()) {
                     destroyProcess(process);
                     throw new CfgCancelledException();
                 }
@@ -246,6 +255,7 @@ public final class CfgRenderSession implements AutoCloseable {
     }
 
     @Override public void close() {
+        closed = true;
         Process p = activeProcess;
         if (isProcessAlive(p)) destroyProcess(p);
     }

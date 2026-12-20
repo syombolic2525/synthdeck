@@ -26,8 +26,7 @@ public final class PlayHistoryStore {
             if (legacyRaw != null && !legacyRaw.isEmpty() && !dedicated.contains(PREF_KEY)) {
                 ed.putString(PREF_KEY, legacyRaw);
             }
-            ed.apply();
-            if (legacy.contains(PREF_KEY)) {
+            if (ed.commit() && legacy.contains(PREF_KEY)) {
                 legacy.edit().remove(PREF_KEY).apply();
             }
         }
@@ -35,8 +34,10 @@ public final class PlayHistoryStore {
     }
 
     public static synchronized void record(Context ctx, String path) {
-        if (ctx == null || path == null || path.trim().isEmpty()) return;
-        if (path.indexOf('\n') >= 0 || path.indexOf('\r') >= 0) return;
+        if (ctx == null || path == null) return;
+        path = path.trim();
+        if (path.isEmpty() || path.indexOf('\n') >= 0 || path.indexOf('\r') >= 0) return;
+        if (!Globals.isStoredPlaylistEntry(path)) return;
         ArrayList<String> items = list(ctx);
         if (!items.isEmpty() && path.equals(items.get(0))) return;
         items.remove(path);
@@ -54,7 +55,7 @@ public final class PlayHistoryStore {
         if (raw == null || raw.isEmpty()) return out;
         String[] lines = raw.split("\n");
         for (String line : lines) {
-            if (line != null && !line.isEmpty() && !out.contains(line)) {
+            if (line != null && !line.isEmpty() && Globals.isStoredPlaylistEntry(line) && !out.contains(line)) {
                 out.add(line);
                 if (out.size() >= MAX_ENTRIES) break;
             }
@@ -64,6 +65,8 @@ public final class PlayHistoryStore {
 
     public static synchronized void remove(Context ctx, String path) {
         if (ctx == null || path == null) return;
+        path = path.trim();
+        if (path.isEmpty()) return;
         ArrayList<String> items = list(ctx);
         if (items.remove(path)) {
             save(ctx, items);

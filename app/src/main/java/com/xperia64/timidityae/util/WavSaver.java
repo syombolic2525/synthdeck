@@ -47,6 +47,13 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 
 	public void writeDocument(Uri uri) {
 		if (uri == null || context == null || context.isFinishing() || context.isDestroyed()) return;
+		if (!current && (song == null || song.isEmpty())) return;
+		if (target != null && !target.equals(uri)) {
+			Intent cancelPrev = new Intent(Constants.msrv_rec);
+			cancelPrev.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
+			cancelPrev.putExtra(Constants.msrv_outuri, target.toString());
+			AppBroadcast.send(context.getApplicationContext(), cancelPrev);
+		}
 		target = uri; handler.removeCallbacks(tick); if (progress != null) { try { if (progress.isShowing()) progress.dismiss(); } catch (IllegalArgumentException ignored) {} progress = null; }
 		final android.content.Context appCtx = context.getApplicationContext();
 		progress = new ProgressDialog(context);

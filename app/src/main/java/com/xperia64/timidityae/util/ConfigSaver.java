@@ -131,17 +131,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 			deletionDialog.setCancelable(false);
 			deletionDialog.setButton(DialogInterface.BUTTON_POSITIVE, context.getResources().getString(android.R.string.yes), new DialogInterface.OnClickListener() {
 				public void onClick(DialogInterface dialog, int buttonId) {
-					if (!canWrite) {
-						if (needToRename != null) {
-							DocumentFileUtils.tryToDeleteFile(context, probRoot + needToRename);
-							DocumentFileUtils.tryToDeleteFile(context, finalval);
-						} else {
-							DocumentFileUtils.tryToDeleteFile(context, finalval);
-						}
-					} else {
-						new File(finalval).delete();
-					}
-					writeConfig(finalval, needToRename);
+					writeConfig(finalval, needToRename, !canWrite ? probRoot : null);
 				}
 			});
 			deletionDialog.setButton(DialogInterface.BUTTON_NEGATIVE, context.getResources().getString(android.R.string.no), new DialogInterface.OnClickListener() {
@@ -150,11 +140,15 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 			});
 			deletionDialog.show();
 		} else {
-			writeConfig(finalval, needToRename);
+			writeConfig(finalval, needToRename, null);
 		}
 	}
 
 	public void writeConfig(final String finalval, final String needToRename) {
+		writeConfig(finalval, needToRename, null);
+	}
+
+	private void writeConfig(final String finalval, final String needToRename, final String overwriteRoot) {
 		if (context == null || context.isFinishing() || context.isDestroyed() || finalval == null) return;
 		localfinished = false;
 		cancelled = false;
@@ -192,16 +186,32 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 
 				context.runOnUiThread(new Runnable() {
 					public void run() {
-						if (context.isFinishing() || context.isDestroyed() || cancelled || !localfinished) { try { if (prog.isShowing()) prog.dismiss(); } catch (IllegalArgumentException ignored) {} if (alerty == prog) alerty = null; return; }
+						if (context.isFinishing() || context.isDestroyed() || cancelled || !localfinished) {
+							try { if (prog.isShowing()) prog.dismiss(); } catch (IllegalArgumentException ignored) {}
+							if (alerty == prog) alerty = null;
+							if (!context.isFinishing() && !context.isDestroyed() && !cancelled && !localfinished) {
+								Toast.makeText(context, "Failed to save config", Toast.LENGTH_SHORT).show();
+							}
+							return;
+						}
 						String trueName = finalval;
+						boolean writeOk = true;
 						if (DocumentFileUtils.docFileDevice != null && needToRename != null) {
+							if (overwriteRoot != null) {
+								DocumentFileUtils.tryToDeleteFile(context, overwriteRoot + needToRename);
+							}
 							if (DocumentFileUtils.renameDocumentFile(context, finalval, needToRename)) {
 								trueName = needToRename;
 							} else {
-								trueName = "Error";
+								writeOk = false;
+								DocumentFileUtils.tryToDeleteFile(context, finalval);
 							}
 						}
-						Toast.makeText(context, context.getString(R.string.saver_wrote, trueName), Toast.LENGTH_SHORT).show();
+						if (writeOk) {
+							Toast.makeText(context, context.getString(R.string.saver_wrote, trueName), Toast.LENGTH_SHORT).show();
+						} else {
+							Toast.makeText(context, "Failed to save config", Toast.LENGTH_SHORT).show();
+						}
 						try { if (prog.isShowing()) prog.dismiss(); } catch (IllegalArgumentException ignored) {}
 						if (alerty == prog) alerty = null;
 						Intent outgoingIntent = new Intent();

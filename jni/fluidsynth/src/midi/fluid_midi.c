@@ -309,6 +309,12 @@ fluid_midi_file_read(fluid_midi_file *mf, void *buf, int len)
 int
 fluid_midi_file_skip(fluid_midi_file *mf, int skip)
 {
+    if((skip > 0 && mf->buf_pos > INT_MAX - skip) ||
+       (skip < 0 && mf->buf_pos < INT_MIN - skip))
+    {
+        FLUID_LOG(FLUID_ERR, "Failed to seek position in file");
+        return FLUID_FAILED;
+    }
     int new_pos = mf->buf_pos + skip;
 
     /* Mimic the behaviour of fseek: Error to seek past the start of file, but
@@ -437,9 +443,8 @@ fluid_isasciistring(char *s)
 long
 fluid_getlength(const unsigned char *s)
 {
-    long i = 0;
-    i = s[3] | (s[2] << 8) | (s[1] << 16) | (s[0] << 24);
-    return i;
+    uint32_t u = (uint32_t)s[3] | ((uint32_t)s[2] << 8) | ((uint32_t)s[1] << 16) | ((uint32_t)s[0] << 24);
+    return (long)(int32_t)u;
 }
 
 /*
@@ -455,7 +460,14 @@ fluid_midi_file_read_tracklen(fluid_midi_file *mf)
         return FLUID_FAILED;
     }
 
-    mf->tracklen = fluid_getlength(length);
+    {
+        long len = fluid_getlength(length);
+        if(len < 0 || len > INT_MAX)
+        {
+            return FLUID_FAILED;
+        }
+        mf->tracklen = (int)len;
+    }
     mf->trackpos = 0;
     mf->eot = 0;
     return FLUID_OK;
@@ -662,6 +674,11 @@ fluid_midi_file_read_event(fluid_midi_file *mf, fluid_track_t *track)
         return FLUID_FAILED;
     }
 
+    if(mf->varlen < 0 || mf->dtime > INT_MAX - mf->varlen)
+    {
+        FLUID_LOG(FLUID_ERR, "MIDI delta-time overflow (track=%d)", track->num);
+        return FLUID_FAILED;
+    }
     mf->dtime += mf->varlen;
 
     /* read the status byte */
@@ -1674,7 +1691,7 @@ fluid_track_send_events(fluid_track_t *track,
         /*                event->dtime, */
         /*                track->ticks + event->dtime); */
 
-        if(track->ticks + event->dtime > ticks)
+        if(track->ticks > ticks || event->dtime > ticks - track->ticks)
         {
             return;
         }
@@ -2965,10 +2982,14 @@ fluid_midi_parser_parse(fluid_midi_parser_t *parser, unsigned char c)
     case NOTE_ON:
     case KEY_PRESSURE:
     case CONTROL_CHANGE:
-    case PROGRAM_CHANGE:
-    case CHANNEL_PRESSURE:
         parser->event.param1 = parser->data[0]; /* For example key number */
         parser->event.param2 = parser->data[1]; /* For example velocity */
+        break;
+
+    case PROGRAM_CHANGE:
+    case CHANNEL_PRESSURE:
+        parser->event.param1 = parser->data[0];
+        parser->event.param2 = 0;
         break;
 
     case PITCH_BEND:

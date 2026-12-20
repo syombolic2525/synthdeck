@@ -2442,6 +2442,8 @@ static int select_play_sample(Sample *splist,
 		}
 		/* If spc is not NULL, a makeshift sample is found. */
 		/* Otherwise, it's a lonely right sample, but better than nothing. */
+		if (spc == NULL && spr == NULL)
+			return 0;
 		j = vlist[nv] = find_voice(e);
 		voice[j].orig_frequency = (spc) ? fc : fr;
 		MYCHECK(voice[j].orig_frequency);
@@ -4018,7 +4020,7 @@ static void process_sysex_event(int ev, int ch, int val, int b)
 {
 	int temp, msb, note;
 
-	if (ch >= MAX_CHANNELS)
+	if (ch < 0 || ch >= MAX_CHANNELS)
 		return;
 	if (ev == ME_SYSEX_MSB) {
 		channel[ch].sysex_msb_addr = b;
@@ -7082,6 +7084,7 @@ static int apply_controls(void)
 	    return rc;
 
 	  case RC_FORWARD:	/* >> */
+	    if (val < 0) continue;
 	    if(play_pause_flag)
 	    {
 		if (!paused_seek_pending) {
@@ -7089,9 +7092,10 @@ static int apply_controls(void)
 		    if (midi_restart_time == -1)
 			midi_restart_time = current_sample;
 		}
-		midi_restart_time += val;
-		if(midi_restart_time > sample_count)
-		    midi_restart_time = sample_count;
+		{
+		    int64 next_t = (int64)midi_restart_time + (int64)val;
+		    midi_restart_time = (next_t > sample_count) ? sample_count : (int32)next_t;
+		}
 		paused_seek_pending = 1;
 		ctl_pause_event(1, midi_restart_time);
 		continue;
@@ -7100,13 +7104,14 @@ static int apply_controls(void)
 	    aq_flush(1);
 	    if(cur == -1)
 		cur = current_sample;
-	    if(val + cur >= sample_count)
+	    if((int64)val + (int64)cur >= sample_count)
 		return RC_TUNE_END;
-	    skip_to(val + cur);
-	    ctl_updatetime(val + cur);
+	    skip_to((int32)((int64)val + (int64)cur));
+	    ctl_updatetime((int32)((int64)val + (int64)cur));
 	    return RC_JUMP;
 
 	  case RC_BACK:		/* << */
+	    if (val < 0) continue;
 	    if(play_pause_flag)
 	    {
 		if (!paused_seek_pending) {
@@ -7114,9 +7119,10 @@ static int apply_controls(void)
 		    if (midi_restart_time == -1)
 			midi_restart_time = current_sample;
 		}
-		midi_restart_time -= val;
-		if(midi_restart_time < 0)
-		    midi_restart_time = 0;
+		{
+		    int64 prev_t = (int64)midi_restart_time - (int64)val;
+		    midi_restart_time = (prev_t < 0) ? 0 : (int32)prev_t;
+		}
 		paused_seek_pending = 1;
 		ctl_pause_event(1, midi_restart_time);
 		continue;
@@ -7186,14 +7192,15 @@ static int apply_controls(void)
 	    continue;
 
 	  case RC_SPEEDUP:
+	    if (val <= 0 || val > 100) continue;
 		jumping=1;
-		
 	    r = 1.0;
 	    for(i = 0; i < val; i++)
 		r *= SPEED_CHANGE_RATE;
+	    if (midi_time_ratio / r < 0.05) r = midi_time_ratio / 0.05;
 	    sync_restart(0);
 	    midi_time_ratio /= r;
-		sample_count = (int32)(sample_count / r + 0.5); 
+	    sample_count = (int32)(sample_count / r + 0.5);
 	    current_sample = (int32)(current_sample / r + 0.5);
 	    trace_offset(current_sample);
 		jump_flag = 1;
@@ -7201,14 +7208,20 @@ static int apply_controls(void)
 	    continue;
 
 	  case RC_SPEEDDOWN:
+	    if (val <= 0 || val > 100) continue;
 	    jumping=1;
 		r = 1.0;
 	    for(i = 0; i < val; i++)
 		r *= SPEED_CHANGE_RATE;
+	    if (midi_time_ratio * r > 20.0) r = 20.0 / midi_time_ratio;
 	    sync_restart(0);
 	    midi_time_ratio *= r;
-		sample_count = (int32)(sample_count * r + 0.5); // We get more samples as we slow down. The original timidity++ didn't have this
-	    current_sample = (int32)(current_sample * r + 0.5);
+	    {
+		double sc = sample_count * r + 0.5;
+		double cs = current_sample * r + 0.5;
+		sample_count = (sc > 2147483647.0) ? 2147483647 : (int32)sc;
+		current_sample = (cs > 2147483647.0) ? 2147483647 : (int32)cs;
+	    }
 	    trace_offset(current_sample);
 		jump_flag = 1;
 	    ctl_mode_event(CTLE_TIME_RATIO, 0, 100 / midi_time_ratio + 0.5, 0);

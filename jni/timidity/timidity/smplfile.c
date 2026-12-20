@@ -366,8 +366,11 @@ static int import_wave_load(char *sample_file, Instrument *inst)
 			
 			if (state != 1 || format.wBlockAlign == 0 || format.wChannels == 0 || chunk_size <= 0)
 				break;
+			if ((format.wBitsPerSample != 8 && format.wBitsPerSample != 16) ||
+			    format.wBlockAlign < (uint32)format.wChannels * (uint32)(format.wBitsPerSample / 8))
+				break;
 			frames = chunk_size / format.wBlockAlign;
-			if (frames <= 0) break;
+			if (frames <= 0 || (uint32)frames > (((uint32)1 << (32 - FRACTION_BITS)) - 1)) break;
 			inst->samples = samples = format.wChannels;
 			inst->sample = (Sample *)safe_malloc(sizeof(Sample) * samples);
 			ctl->cmsg(CMSG_INFO, VERB_NOISY, "Format: %d-bits %dHz %dch, %d frames",
@@ -376,7 +379,7 @@ static int import_wave_load(char *sample_file, Instrument *inst)
 			/* load waveform data */
 			for(i = 0; i < samples; i++)
 			{
-				inst->sample[i].data = sdata[i] = (sample_t *)safe_malloc(sizeof(sample_t) * (frames + 128));
+				inst->sample[i].data = sdata[i] = (sample_t *)safe_malloc(sizeof(sample_t) * ((size_t)frames + 128));
 				memset(&sdata[i][frames], 0, sizeof(sample_t) * 128);
 				inst->sample[i].data_alloced = 1;
 			}
@@ -421,13 +424,23 @@ static int import_wave_load(char *sample_file, Instrument *inst)
 			diff = freq_table[unityNote + 1] - root_freq;
 			root_freq += (float)samplerc.dwMIDIPitchFraction * diff / 0xFFFFFFFF;
 		}
-		if (samplerc.hasLoop)
+		if (samplerc.hasLoop && samples > 0)
 		{
 			const uint8		loopModes[] = {MODES_LOOPING, MODES_LOOPING | MODES_PINGPONG, MODES_LOOPING | MODES_REVERSE};
-			
-			modes = loopModes[samplerc.loopType];
-			loopStart = samplerc.loop_dwStart << FRACTION_BITS;
-			loopEnd = samplerc.loop_dwEnd << FRACTION_BITS;
+			uint32			maxFrames = inst->sample[0].data_length >> FRACTION_BITS;
+			uint32			rawStart = (uint32)samplerc.loop_dwStart;
+			uint32			rawEnd = (uint32)samplerc.loop_dwEnd;
+
+			if (rawEnd > maxFrames)
+				rawEnd = maxFrames;
+			if (rawStart < rawEnd)
+			{
+				modes = loopModes[samplerc.loopType];
+				loopStart = rawStart << FRACTION_BITS;
+				loopEnd = rawEnd << FRACTION_BITS;
+			}
+			else
+				modes = 0;
 		}
 		else
 			modes = 0;
@@ -487,7 +500,9 @@ static int read_WAVSamplerChunk(struct timidity_file *tf, WAVSamplerChunk *smpl,
 		goto fail;
 	READ_LONG_LE(loopCount);
 	READ_LONG_LE(cbSamplerData);
-	psize -= 4 * 9 + loopCount * 4 * 6;
+	if (psize < 36 || loopCount < 0 || loopCount > (psize - 36) / 24)
+		goto fail;
+	psize -= 36 + loopCount * 24;
 	for(i = 0; i < loopCount; i++)
 	{
 		/* skip dwIdentifier */
@@ -742,11 +757,14 @@ static int import_aiff_load(char *sample_file, Instrument *inst)
 			if (AIFFGetMarkerPosition(loop_info.beginID, marker_data, &loopStart)
 					&& AIFFGetMarkerPosition(loop_info.endID, marker_data, &loopEnd))
 			{
-				loopMode = (loop_info.mode == 1) ? MODES_LOOPING : (MODES_LOOPING | MODES_PINGPONG);
-				loopStart <<= FRACTION_BITS;
-				loopEnd <<= FRACTION_BITS;
-				if (loopStart <= loopEnd)
+				uint32 maxFrames = (inst->samples > 0) ? (inst->sample[0].data_length >> FRACTION_BITS) : 0;
+				if (loopEnd > maxFrames)
+					loopEnd = maxFrames;
+				if (loopStart < loopEnd)
 				{
+					loopMode = (loop_info.mode == 1) ? MODES_LOOPING : (MODES_LOOPING | MODES_PINGPONG);
+					loopStart <<= FRACTION_BITS;
+					loopEnd <<= FRACTION_BITS;
 					for(i = 0; i < inst->samples; i++)
 					{
 						sample = &inst->sample[i];
@@ -796,6 +814,8 @@ static int read_AIFFCommonChunk(struct timidity_file *tf, AIFFCommonChunk *comm,
 			ctl->cmsg(CMSG_WARNING, VERB_VERBOSE, "AIFF-C unknown compression type: %s", compressionName);
 			goto fail;
 		}
+		if (csize < 4)
+			goto fail;
 		csize -= 4;
 		/* ignore compressionName and its padding */
 	}
@@ -814,6 +834,8 @@ static int read_AIFFSoundDataChunk(struct timidity_file *tf, AIFFSoundDataChunk 
 	
 	if (mode == 0 || mode == 1)
 	{
+		if (csize < 8)
+			goto fail;
 		READ_LONG_BE(offset);
 		READ_LONG_BE(blockSize);
 		if (blockSize != 0)		/* not implemented */
@@ -846,7 +868,9 @@ static int read_AIFFSoundData(struct timidity_file *tf, Instrument *inst, AIFFCo
 	Sample			*sample;
 	sample_t		*sdata[MAX_SAMPLE_CHANNELS];
 	
-	if ((samples = common->numChannels) <= 0 || samples > MAX_SAMPLE_CHANNELS || common->numSampleFrames <= 0)
+	if ((samples = common->numChannels) <= 0 || samples > MAX_SAMPLE_CHANNELS ||
+	    common->numSampleFrames <= 0 || common->numSampleFrames > (((uint32)1 << (32 - FRACTION_BITS)) - 1) ||
+	    (common->sampleSize != 8 && common->sampleSize != 16))
 		goto fail;
 	inst->samples = samples;
 	inst->sample = sample = (Sample *)safe_malloc(sizeof(Sample) * samples);
@@ -903,13 +927,16 @@ static int read_AIFFMarkerChunk(struct timidity_file *tf, AIFFMarkerData **marke
 {
 	int32		tmplong;
 	int16		tmpshort;
-	int16			markerCount;
+	uint16			markerCount;
 	int				i, dest;
 	AIFFMarkerData	*m;
 	
 	m = NULL;
+	if (csize < 2)
+		goto fail;
 	READ_SHORT_BE(markerCount)
-	if (csize != 2 + markerCount * (2 + 4))
+	csize -= 2;
+	if (csize != (int)(markerCount * (2 + 4)))
 	{
 		ctl->cmsg(CMSG_WARNING, VERB_VERBOSE, "Bad marker chunk length");
 		if (tf_seek(tf, csize, SEEK_CUR) == -1)

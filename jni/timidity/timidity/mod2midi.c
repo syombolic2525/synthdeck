@@ -423,7 +423,7 @@ Voice_Stop (UBYTE v)
   while (j & (0xFFL << (ofs))) {					\
     n = ofs + significantDigitsLessOne[(unsigned char) (j >> (ofs))];	\
     MIDIEVENT (at, ME_NOTEOFF, v, (base) + n, 63);			\
-    j ^= 1 << n;							\
+    j ^= 1UL << n;							\
   }
 
 #define TURN_OFF_32(base)						\
@@ -550,6 +550,7 @@ void shrink_huge_sample (Sample *sp)
 
     scale = ((1 << (31 - FRACTION_BITS)) - 2.0) / data_length;
     new_rate = rate * scale;
+    if (new_rate <= 0 || rate <= 0) return;
     scale = new_rate / (float) rate;
     scale2 = (float) rate / new_rate;
 
@@ -563,6 +564,7 @@ void shrink_huge_sample (Sample *sp)
     
     orig_data = sp->data;
     new_data = calloc(new_data_length + 1, sizeof(sample_t));
+    if (!new_data) return;
 
     new_data[0] = orig_data[0];
     for (i = 1; i < new_data_length; i++)
@@ -571,14 +573,14 @@ void shrink_huge_sample (Sample *sp)
 	xtrunc = (uint32) x;
 	xfrac = x - xtrunc;
 	
-	if (xtrunc >= data_length - 1)
+	if (xtrunc == 0 || xtrunc + 2 >= data_length)
 	{
-	    if (xtrunc == data_length)
+	    if (xtrunc >= data_length)
 	    	new_data[i] = orig_data[data_length];
 	    else	/* linear interpolation */
 	    {
-	        y2 = orig_data[data_length - 1];
-	        y3 = orig_data[data_length];
+	        y2 = orig_data[xtrunc];
+	        y3 = orig_data[xtrunc + 1];
 	        new_data[i] = ceil((y2 + (y3 - y2) * xfrac) - 0.5);
 	    }
 	}
@@ -654,10 +656,15 @@ void load_module_samples (SAMPLE * s, int numsamples, int ntsc)
         /* The sample must be padded out by 1 extra sample, so that
            the interpolation routines won't cause a "pop" by reading
            random data beyond data_length */
-	sp->data = (sample_t *) realloc(sp->data,
-					(sp->data_length + 1) *
-					sizeof(sample_t));
-        sp->data[sp->data_length] = 0;
+	{
+	    sample_t *padded = (sample_t *) realloc(sp->data,
+					    ((size_t)sp->data_length + 1) *
+					    sizeof(sample_t));
+	    if (padded) {
+		sp->data = padded;
+		sp->data[sp->data_length] = 0;
+	    }
+	}
 
 	/* Stereo instruments (SF_STEREO) are dithered by libunimod into mono */
 	sp->modes = MODES_UNSIGNED;

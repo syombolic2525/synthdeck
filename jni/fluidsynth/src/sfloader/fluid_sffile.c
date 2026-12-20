@@ -685,8 +685,18 @@ static int process_info(SFData *sf, int size)
 
     while(size > 0)
     {
+        if(size < 8)
+        {
+            FLUID_LOG(FLUID_ERR, "INFO sub-chunk header exceeds remaining INFO chunk size");
+            return FALSE;
+        }
         READCHUNK(sf, &chunk);
         size -= 8;
+        if(chunk.size > (unsigned int)size)
+        {
+            FLUID_LOG(FLUID_ERR, "INFO sub-chunk exceeds remaining INFO chunk size");
+            return FALSE;
+        }
         // read the fourcc for debugging
         p = (unsigned char *)&chunk.id;
 
@@ -2428,11 +2438,16 @@ static int fluid_sffile_read_wav(SFData *sf, unsigned int start, unsigned int en
     char *loaded_data24 = NULL;
     unsigned int num_samples;
 
-    fluid_return_val_if_fail((end + 1) > start, -1);
+    fluid_return_val_if_fail(end >= start, -1);
 
-    num_samples = (end + 1) - start;
+    if((uint64_t)end + 1 > (uint64_t)start + (uint64_t)INT_MAX)
+    {
+        FLUID_LOG(FLUID_ERR, "Sample count exceeds INT_MAX");
+        goto error_exit;
+    }
+    num_samples = (end - start) + 1;
 
-    if((start * sizeof(short) > sf->samplesize) || (end * sizeof(short) > sf->samplesize))
+    if((uint64_t)start >= sf->samplesize / sizeof(short) || (uint64_t)end >= sf->samplesize / sizeof(short))
     {
         FLUID_LOG(FLUID_ERR, "Sample offsets exceed sample data chunk");
         goto error_exit;
@@ -2481,7 +2496,7 @@ static int fluid_sffile_read_wav(SFData *sf, unsigned int start, unsigned int en
      * fail, as sound output is still possible with the 16-bit sample data. */
     if(sf->sample24pos)
     {
-        if((start > sf->sample24size) || (end > sf->sample24size))
+        if((start >= sf->sample24size) || (end >= sf->sample24size))
         {
             FLUID_LOG(FLUID_ERR, "Sample offsets exceed 24-bit sample data chunk");
             goto error24_exit;

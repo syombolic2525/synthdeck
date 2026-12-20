@@ -128,41 +128,14 @@ public class TimidityAEWidgetProvider extends AppWidgetProvider {
 			views.setOnClickPendingIntent(R.id.widget_container, configPendingIntent);
 
 
-			Intent new_intent = new Intent();
-			//new_intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-			new_intent.setPackage(context.getPackageName());
-			new_intent.setAction(Constants.msrv_rec);
-			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_prev);
-			PendingIntent pendingNotificationIntent = PendingIntent.getBroadcast(context, 6, new_intent,
-					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-			views.setOnClickPendingIntent(R.id.notPrev_widget, pendingNotificationIntent);
-			// Play/Pause
-			new_intent = new Intent();
-			//new_intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-			new_intent.setPackage(context.getPackageName());
-			new_intent.setAction(Constants.msrv_rec);
-			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_play_or_pause);
-			pendingNotificationIntent = PendingIntent.getBroadcast(context, 7, new_intent,
-					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-			views.setOnClickPendingIntent(R.id.notPause_widget, pendingNotificationIntent);
-			// Next
-			new_intent = new Intent();
-			//new_intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-			new_intent.setPackage(context.getPackageName());
-			new_intent.setAction(Constants.msrv_rec);
-			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_next);
-			pendingNotificationIntent = PendingIntent.getBroadcast(context, 8, new_intent,
-					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-			views.setOnClickPendingIntent(R.id.notNext_widget, pendingNotificationIntent);
-			// Stop
-			new_intent = new Intent();
-			//new_intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-			new_intent.setPackage(context.getPackageName());
-			new_intent.setAction(Constants.msrv_rec);
-			new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-			pendingNotificationIntent = PendingIntent.getBroadcast(context, 9, new_intent,
-					PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-			views.setOnClickPendingIntent(R.id.notStop_widget, pendingNotificationIntent);
+			views.setOnClickPendingIntent(R.id.notPrev_widget,
+					com.xperia64.timidityae.MusicService.createServiceCommandPendingIntent(context, 6, Constants.msrv_cmd_prev, true));
+			views.setOnClickPendingIntent(R.id.notPause_widget,
+					com.xperia64.timidityae.MusicService.createServiceCommandPendingIntent(context, 7, Constants.msrv_cmd_play_or_pause, true));
+			views.setOnClickPendingIntent(R.id.notNext_widget,
+					com.xperia64.timidityae.MusicService.createServiceCommandPendingIntent(context, 8, Constants.msrv_cmd_next, true));
+			views.setOnClickPendingIntent(R.id.notStop_widget,
+					com.xperia64.timidityae.MusicService.createServiceCommandPendingIntent(context, 9, Constants.msrv_cmd_stop, false));
 			// Tell the AppWidgetManager to perform an upd_widgetate on the current app widget
 			appWidgetManager.updateAppWidget(appWidgetId, views);
 		}

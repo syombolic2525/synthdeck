@@ -2,7 +2,7 @@
     <string name="lib_pick">選択</string>
     <string name="lib_all">表示分を選択</string>
     <string name="lib_done">完了</string>
-    <string name="lib_save">リストに追加</string>
+    <string name="lib_save">プレイリストへ追加／新規作成…</string>
     <string name="lib_new">＋ 新しいリスト</string>
     <string name="lib_title">プレイリスト名</string>
     <string name="lib_bad">名前が無効か、すでに使われています</string>
@@ -14,7 +14,7 @@
     <string name="lib_selected">%1$d件選択中</string>
     <string name="lib_edit">編集</string>
     <string name="lib_back">‹ 一覧</string>
-    <string name="lib_more">その他の操作</string>
+    <string name="lib_more">一括操作…</string>
     <string name="lib_empty">曲はまだありません</string>
     <string name="lib_none">該当する曲はありません</string>
     <string name="lib_top">先頭へ移動</string>
@@ -40,4 +40,13 @@
     <string name="fb_tree_empty">再生できる曲がありません</string>
     <string name="fb_tree_error">フォルダを読み込めませんでした</string>
     <string name="fb_tree_ready">%1$d曲を再生</string>
+    <string name="plist_crea_method">曲を追加しますか？</string>
+    <string name="plist_create_empty">空のプレイリストとして作成</string>
+    <string name="plist_create_existing">既存のプレイリストから曲を選んで作成</string>
+    <string name="plist_add_from_existing">既存のプレイリストから追加…</string>
+    <string name="plist_add_from_existing_here">既存のプレイリストからここに追加…</string>
+    <string name="plist_choose_source">追加元のプレイリストを選択</string>
+    <string name="plist_choose_songs">%1$s から追加する曲を選択</string>
+    <string name="plist_select_all">全チェック</string>
+    <string name="plist_clear_checks">解除</string>
 </resources>

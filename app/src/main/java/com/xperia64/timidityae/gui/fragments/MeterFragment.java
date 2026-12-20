@@ -208,6 +208,7 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
 
     @Override
     public void onDestroyView() {
+        checkingPresetReset = false;
         presetLoadSeq++;
         loadedPresetSongPath = null;
         cachedSavedPreset = null;

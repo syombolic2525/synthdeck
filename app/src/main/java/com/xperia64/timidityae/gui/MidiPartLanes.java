@@ -159,6 +159,30 @@ final class MidiPartLanes {
         }
     }
 
+    boolean decayStep(float dt) {
+        return decayChannelArrays(fallbackLevel, peakHold, peakHoldUntil, dt);
+    }
+
+    static boolean decayChannelArrays(float[] fallback, float[] peak, long[] holdUntil, float dt) {
+        boolean any = false;
+        float fallDrop = dt * 2.8f;
+        float peakDrop = dt * 1.6f;
+        for (int i = 0; i < fallback.length; i++) {
+            holdUntil[i] = 0L;
+            if (fallback[i] > 0f) {
+                fallback[i] = Math.max(0f, fallback[i] - fallDrop);
+                if (fallback[i] > 0.001f) any = true;
+                else fallback[i] = 0f;
+            }
+            if (peak[i] > 0f) {
+                peak[i] = Math.max(0f, peak[i] - peakDrop);
+                if (peak[i] > 0.001f) any = true;
+                else peak[i] = 0f;
+            }
+        }
+        return any;
+    }
+
     void detach() { view.removeCallbacks(requestLayoutRunnable); layoutPending = false; main.removeCallbacksAndMessages(null);
         version++;
         if (pending != null)
@@ -387,10 +411,12 @@ final class MidiPartLanes {
     }
 
     void draw(Canvas c, float width, float top, float bottom) {
+        if (width <= 0f || bottom <= top) return;
         boolean hasScore = score != null;
         int m = mask(), cols = columns((int) width), index = 0;
         int rows = Math.max(1, (Integer.bitCount(m) + cols - 1) / cols);
         float gap = 5 * d, cellW = (width - (cols + 1) * gap) / cols;
+        if (cellW <= 0f) return;
         float rowGap = 4 * d;
         float availPerRow = (bottom - top) / rows;
         float rowStep = Math.min(MAX_ROW_DP * d, Math.max(MIN_ROW_DP * d, availPerRow));

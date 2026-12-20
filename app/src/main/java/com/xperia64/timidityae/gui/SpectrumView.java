@@ -45,8 +45,24 @@ public class SpectrumView extends PlaybackAnalysisView {
     private final float[] peaks = new float[StereoSpectrum.BANDS];
     private final float[] wfLevel = new float[StereoSpectrum.BANDS];
     private final float[] currentDb = new float[StereoSpectrum.BANDS];
-    private final Bitmap history = Bitmap.createBitmap(
-        StereoSpectrum.BANDS * BAND_TEXELS, RING_ROWS * 2, Bitmap.Config.ARGB_8888);
+    private Bitmap history;
+
+    private Bitmap ensureHistoryBitmap() {
+        if (history == null || history.isRecycled()) {
+            history = Bitmap.createBitmap(
+                StereoSpectrum.BANDS * BAND_TEXELS, RING_ROWS * 2, Bitmap.Config.ARGB_8888);
+            history.eraseColor(palette[0]);
+        }
+        return history;
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        if (history != null) {
+            if (!history.isRecycled()) history.recycle();
+            history = null;
+        }
+    }
     private final Paint historyPaint = new Paint();
     private final int[] row = new int[StereoSpectrum.BANDS];
     private final int[] liveRow = new int[StereoSpectrum.BANDS];
@@ -115,7 +131,7 @@ public class SpectrumView extends PlaybackAnalysisView {
             palette[i] = android.graphics.Color.rgb(blend(stops[j], stops[j + 1], 16, t),
                 blend(stops[j], stops[j + 1], 8, t), blend(stops[j], stops[j + 1], 0, t));
         }
-        history.eraseColor(palette[0]);
+        if (history != null && !history.isRecycled()) history.eraseColor(palette[0]);
     }
     private static int blend(int a, int b, int shift, float t) {
         int x = (a >> shift) & 255;
@@ -174,7 +190,7 @@ public class SpectrumView extends PlaybackAnalysisView {
         Arrays.fill(levels, StereoSpectrum.FLOOR);
         Arrays.fill(peaks, StereoSpectrum.FLOOR);
         Arrays.fill(wfLevel, StereoSpectrum.FLOOR);
-        history.eraseColor(palette[0]);
+        if (history != null && !history.isRecycled()) history.eraseColor(palette[0]);
         head = 0;
         historyTick = -1;
         audioRow = 0;
@@ -201,10 +217,11 @@ public class SpectrumView extends PlaybackAnalysisView {
                 expandedRow[pos++] = c;
             }
         }
+        Bitmap bmp = ensureHistoryBitmap();
         int width = expandedRow.length;
-        history.setPixels(expandedRow, 0, width, 0, slot, width, 1);
+        bmp.setPixels(expandedRow, 0, width, 0, slot, width, 1);
         // Mirror the ring so the whole moving history can be drawn in one strip across wrap.
-        history.setPixels(expandedRow, 0, width, 0, slot + RING_ROWS, width, 1);
+        bmp.setPixels(expandedRow, 0, width, 0, slot + RING_ROWS, width, 1);
     }
 
     private void commitRow(float[] db) {
@@ -400,6 +417,7 @@ public class SpectrumView extends PlaybackAnalysisView {
     private void stripe(Canvas c, int a, int b, float x, float right, float y, float bottom) {
         if (a >= b)
             return;
+        if (history == null || history.isRecycled()) return;
         src.set(0, a, expandedRow.length, b);
         dest.set(x, y, right, bottom);
         c.drawBitmap(history, src, dest, historyPaint);

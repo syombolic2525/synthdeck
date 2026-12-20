@@ -105,8 +105,7 @@ public class MusicService extends MediaSessionService {
 	public boolean foreground = false;
 	public boolean fixedShuffle = true;
 	volatile boolean breakLoops = false;
-	private final java.util.concurrent.atomic.AtomicLong playGeneration = new java.util.concurrent.atomic.AtomicLong(0);
-	private boolean playAfterInit;
+	final java.util.concurrent.atomic.AtomicLong playGeneration = new java.util.concurrent.atomic.AtomicLong(0);
 	private volatile String singleExportUri;
 	private static int abA = -1, abB = -1;
 	public static int repeatStart() { return abA; }
@@ -182,9 +181,8 @@ public class MusicService extends MediaSessionService {
 		handler.removeCallbacks(repeatTick);
 	}
 
-	private boolean reloadRunning, reloadAgain;
+	final EngineReloadCoordinator reloadCoord = new EngineReloadCoordinator();
 	private volatile boolean serviceDestroyed;
-	private long pendingReloadPositionMs = -1L;
 	private JNIHandler.MediaFormat pendingReloadSourceFormat;
 	private boolean pendingMidiEngineReload;
 	private int pendingReloadKeyOffset;
@@ -194,12 +192,48 @@ public class MusicService extends MediaSessionService {
 	private long pendingReloadUserMuteMask;
 	private long pendingReloadSoloMask;
 	private com.xperia64.timidityae.util.SongMixPresetStore.SongMixPreset pendingReloadRuntimeMix;
-	private String reloadRollbackSoundfonts;
-	private boolean reloadRollbackManualCfg;
-	private boolean hasReloadRollback;
-	private String reloadTargetLabel;
 	private volatile boolean startupPresetsApplying;
-	private boolean pendingReloadPause;
+
+	/** Thin Android side-effect boundary for reload completion so JVM tests run the exact production finishEngineReload logic. */
+	interface ReloadHost {
+		android.content.SharedPreferences prefs();
+		void startEngineReload();
+		void playAfterReloadSucceeded();
+		void abandonAudioFocus();
+		void sendSoundfontChangedBroadcast();
+		void sendRefreshFileBrowserBroadcast();
+		void showReloadAppliedToast(String label);
+		void showReloadFailedToast(String label, int status);
+	}
+
+	ReloadHost reloadHost = new ReloadHost() {
+		@Override public android.content.SharedPreferences prefs() { return SettingsStorage.prefs(MusicService.this); }
+		@Override public void startEngineReload() { runEngineReload(); }
+		@Override public void playAfterReloadSucceeded() { playInternal(true); }
+		@Override public void abandonAudioFocus() { MusicService.this.abandonAudioFocus(); }
+		@Override public void sendSoundfontChangedBroadcast() {
+			Intent sfIntent = new Intent(Constants.ta_rec);
+			sfIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_soundfont_changed);
+			AppBroadcast.send(MusicService.this, sfIntent);
+		}
+		@Override public void sendRefreshFileBrowserBroadcast() {
+			Intent refresh = new Intent(Constants.ta_rec);
+			refresh.putExtra(Constants.ta_cmd, Constants.ta_cmd_refresh_filebrowser);
+			AppBroadcast.send(MusicService.this, refresh);
+		}
+		@Override public void showReloadAppliedToast(String label) {
+			if (label != null && !label.isEmpty()) {
+				Toast.makeText(MusicService.this, getString(R.string.sf_quick_applied, label), Toast.LENGTH_SHORT).show();
+			}
+		}
+		@Override public void showReloadFailedToast(String label, int status) {
+			if (label != null && !label.isEmpty()) {
+				Toast.makeText(MusicService.this, getString(R.string.sf_quick_failed, label), Toast.LENGTH_LONG).show();
+			} else {
+				Toast.makeText(MusicService.this, getString(R.string.tcfg_error, status), Toast.LENGTH_LONG).show();
+			}
+		}
+	};
 	boolean phonepause = false;
 	PowerManager.WakeLock wl;
 	/** Media playback wake lock lifetime; refreshed every notification update. */
@@ -250,9 +284,32 @@ public class MusicService extends MediaSessionService {
 		}
 	}
 
+	public static PendingIntent createServiceCommandPendingIntent(Context context, int requestCode, int cmd, boolean foregroundStart) {
+		int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+		Intent intent = new Intent(context, MusicService.class)
+				.setAction(Constants.msrv_rec)
+				.putExtra(Constants.msrv_cmd, cmd);
+		if (foregroundStart && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+			intent.putExtra(Constants.msrv_fg, true);
+			return PendingIntent.getForegroundService(context, requestCode, intent, piFlags);
+		}
+		return PendingIntent.getService(context, requestCode, intent, piFlags);
+	}
+
 	@Override
 	public int onStartCommand(Intent intent, int flags, int startId) {
 		super.onStartCommand(intent, flags, startId);
+		if (intent != null) {
+			if (intent.getBooleanExtra(Constants.msrv_fg, false) && !foreground) {
+				if (!postNotification(currTitle, paused, true)) {
+					stopSelf();
+					return START_NOT_STICKY;
+				}
+			}
+			if (intent.hasExtra(Constants.msrv_cmd) || Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) {
+				handleServiceIntent(intent);
+			}
+		}
 		return START_NOT_STICKY;
 	}
 
@@ -344,7 +401,7 @@ public class MusicService extends MediaSessionService {
 								.setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
 								.build())
 						.setOnAudioFocusChangeListener(focusChangeListener)
-						.setWillPauseWhenDucked(true)
+						.setWillPauseWhenDucked(false)
 						.build();
 			}
 			result = am.requestAudioFocus(focusRequest);
@@ -418,11 +475,15 @@ public class MusicService extends MediaSessionService {
 	};
 
 	private BroadcastReceiver serviceReceiver = new BroadcastReceiver() {
-
-		@SuppressWarnings("unchecked")
 		@Override
 		public void onReceive(Context context, Intent intent) {
-			if (intent == null || intent.getAction() == null) return;
+			handleServiceIntent(intent);
+		}
+	};
+
+	@SuppressWarnings("unchecked")
+	private void handleServiceIntent(Intent intent) {
+		if (intent == null || intent.getAction() == null) return;
 			if (intent.getAction().equals(Intent.ACTION_MEDIA_BUTTON)) {
 
 				KeyEvent event = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
@@ -435,11 +496,7 @@ public class MusicService extends MediaSessionService {
 							pauseIfPlaying();
 							break;
 						case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-							if (JNIHandler.isActive()) {
-								pause();
-							} else {
-								play();
-							}
+							handlePlayOrPauseToggle();
 							break;
 						case KeyEvent.KEYCODE_MEDIA_NEXT:
 							shouldAdvance = false;
@@ -464,13 +521,15 @@ public class MusicService extends MediaSessionService {
 				Intent outgoingIntent = new Intent();
 				switch (cmd) {
 					case Constants.msrv_cmd_init_finished:
-						if (!reloadRunning && playAfterInit && JNIHandler.state != JNIHandler.PlaybackState.STATE_UNINIT) {
-							playAfterInit = false;
+						if (!reloadCoord.reloadRunning && reloadCoord.playAfterInit && JNIHandler.state != JNIHandler.PlaybackState.STATE_UNINIT) {
+							reloadCoord.playAfterInit = false;
 							play();
 						}
 						break;
 					case Constants.msrv_cmd_load_plist_play: // We have a new playlist. Load it and the immediate song to load.
-						ArrayList<String> tmpList = Globals.plist;
+						long plistToken = intent.getLongExtra(Constants.msrv_plist_token, 0L);
+						ArrayList<String> tmpList = (plistToken != 0L) ? Globals.takePlaylistTransfer(plistToken) : Globals.plist;
+						if (tmpList == null) tmpList = Globals.plist;
 						int tmpNum = intent.getIntExtra(Constants.msrv_songnum, -1);
 						boolean shouldCopyPlist = intent.getBooleanExtra(Constants.msrv_cpplist, true);
 						if (shouldCopyPlist) {
@@ -478,6 +537,20 @@ public class MusicService extends MediaSessionService {
 								Globals.plist = null;
 								break;
 							}
+							ArrayList<String> cleanList = new ArrayList<>();
+							int cleanNum = -1;
+							for (int i = 0; i < tmpList.size(); i++) {
+								String item = tmpList.get(i);
+								if (!Globals.isPlayablePlaylistEntry(item)) continue;
+								if (i == tmpNum) cleanNum = cleanList.size();
+								cleanList.add(item);
+							}
+							if (cleanNum < 0) {
+								Globals.plist = null;
+								break;
+							}
+							tmpList = cleanList;
+							tmpNum = cleanNum;
 							currSongNumber = realSongNumber = tmpNum;
 							playList = tmpList;
 							genShuffledPlist();
@@ -503,17 +576,21 @@ public class MusicService extends MediaSessionService {
 						}
 						outgoingIntent.setAction(Constants.ta_rec);
 						outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_copy_plist);
+						outgoingIntent.putExtra(Constants.ta_highlight, currSongNumber);
+						ArrayList<String> loadCopy;
 						if (shuffleMode == 1 && shuffledIndices != null) {
-							Globals.tmpplist = new ArrayList<>();
+							loadCopy = new ArrayList<>();
 							for (int i = 0; i < playList.size(); i++) {
 								int mapped = shuffledIndices.get(i, i);
 								if (mapped >= 0 && mapped < playList.size()) {
-									Globals.tmpplist.add(playList.get(mapped));
+									loadCopy.add(playList.get(mapped));
 								}
 							}
 						} else {
-							Globals.tmpplist = new ArrayList<>(playList);
+							loadCopy = new ArrayList<>(playList);
 						}
+						Globals.tmpplist = loadCopy;
+						outgoingIntent.putExtra(Constants.ta_plist_token, Globals.putPlaylistTransfer(loadCopy));
 						AppBroadcast.send(getApplicationContext(), outgoingIntent);
 						savePlaybackQueue();
 						// if(shouldStart=intent.getBooleanExtra(ServiceStrings.msrv_begin),false)||true)
@@ -580,17 +657,20 @@ public class MusicService extends MediaSessionService {
 						outgoingIntent.setAction(Constants.ta_rec);
 						outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_copy_plist);
 						outgoingIntent.putExtra(Constants.ta_highlight, currSongNumber);
+						ArrayList<String> shufCopy;
 						if (shuffleMode == 1 && shuffledIndices != null) {
-							Globals.tmpplist = new ArrayList<>();
+							shufCopy = new ArrayList<>();
 							for (int i = 0; i < playList.size(); i++) {
 								int mapped = shuffledIndices.get(i, i);
 								if (mapped >= 0 && mapped < playList.size()) {
-									Globals.tmpplist.add(playList.get(mapped));
+									shufCopy.add(playList.get(mapped));
 								}
 							}
 						} else {
-							Globals.tmpplist = new ArrayList<>(playList);
+							shufCopy = new ArrayList<>(playList);
 						}
+						Globals.tmpplist = shufCopy;
+						outgoingIntent.putExtra(Constants.ta_plist_token, Globals.putPlaylistTransfer(shufCopy));
 						AppBroadcast.send(getApplicationContext(), outgoingIntent);
 						savePlaybackQueue();
 						if (media3Player != null) media3Player.refresh();
@@ -602,9 +682,11 @@ public class MusicService extends MediaSessionService {
 						chooseRepeatMarker();
 						break;
 					case Constants.msrv_cmd_seek: // Actually seek
-						if (JNIHandler.isExportingWav() || !JNIHandler.isActive()) break;
+						if (JNIHandler.isExportingWav() || reloadCoord.reloadRunning || !JNIHandler.isActive()) break;
 						int seekTarget = intent.getIntExtra(Constants.msrv_seektime, 0);
-						int clamped = Math.max(0, JNIHandler.maxTime > 0 ? Math.min(JNIHandler.maxTime, seekTarget) : seekTarget);
+						int clamped = JNIHandler.maxTime > 0
+								? Math.max(0, Math.min(JNIHandler.maxTime, seekTarget))
+								: 0;
 						JNIHandler.seekTo(clamped);
 						JNIHandler.currTime = clamped;
 						updateMediaSession(currTitle, paused);
@@ -635,23 +717,22 @@ public class MusicService extends MediaSessionService {
 						outgoingIntent.setAction(Constants.ta_rec);
 						outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_copy_plist);
 						outgoingIntent.putExtra(Constants.ta_highlight, currSongNumber);
+						ArrayList<String> getCopy;
 						if (shuffleMode == 1 && shuffledIndices != null) {
-							Globals.tmpplist = new ArrayList<>();
+							getCopy = new ArrayList<>();
 							for (int i = 0; i < playList.size(); i++) {
 								int si = shuffledIndices.get(i, i);
-								if (si >= 0 && si < playList.size()) Globals.tmpplist.add(playList.get(si));
+								if (si >= 0 && si < playList.size()) getCopy.add(playList.get(si));
 							}
 						} else {
-							Globals.tmpplist = new ArrayList<>(playList);
+							getCopy = new ArrayList<>(playList);
 						}
+						Globals.tmpplist = getCopy;
+						outgoingIntent.putExtra(Constants.ta_plist_token, Globals.putPlaylistTransfer(getCopy));
 						AppBroadcast.send(getApplicationContext(), outgoingIntent);
 						break;
 					case Constants.msrv_cmd_play_or_pause:
-						if (JNIHandler.isActive()) {
-							pause();
-						} else {
-							play();
-						}
+						handlePlayOrPauseToggle();
 						break;
 					case Constants.msrv_cmd_write_new: // We want to write an output file
 						fullStop = true;
@@ -780,7 +861,7 @@ public class MusicService extends MediaSessionService {
 						final String output2 = intent.getStringExtra(Constants.msrv_outfile);
 						final String outputUri2 = intent.getStringExtra(Constants.msrv_outuri);
 						if (output2 == null && outputUri2 == null) break;
-						if (JNIHandler.isExportingWav() || reloadRunning || !JNIHandler.isActive()) {
+						if (JNIHandler.isExportingWav() || reloadCoord.reloadRunning || !JNIHandler.isActive()) {
 							Intent failed = new Intent(Constants.ta_rec);
 							failed.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
 							failed.putExtra(Constants.msrv_outuri, outputUri2);
@@ -830,6 +911,7 @@ public class MusicService extends MediaSessionService {
 									if (currentGen != playGeneration.get()) return;
 									if (!recorded && JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
 										JNIHandler.stop();
+										JNIHandler.waitForStop();
 									}
 									singleExportUri = null;
 									paused = true;
@@ -884,8 +966,7 @@ public class MusicService extends MediaSessionService {
 						break;
 				}
 			}
-		}
-	};
+	}
 
 	private void removeCurrentPlaylistItem(int dispPos) {
 		if (playList == null || dispPos < 0 || dispPos >= playList.size()) return;
@@ -910,8 +991,8 @@ public class MusicService extends MediaSessionService {
 				reverseShuffledIndices.put(r, i);
 			}
 			if (playList.isEmpty()) {
-				currSongNumber = 0;
-				realSongNumber = 0;
+				currSongNumber = -1;
+				realSongNumber = -1;
 			} else {
 				if (dispPos < currSongNumber) {
 					currSongNumber--;
@@ -923,8 +1004,8 @@ public class MusicService extends MediaSessionService {
 		} else {
 			playList.remove(dispPos);
 			if (playList.isEmpty()) {
-				currSongNumber = 0;
-				realSongNumber = 0;
+				currSongNumber = -1;
+				realSongNumber = -1;
 			} else {
 				if (dispPos < currSongNumber) {
 					currSongNumber--;
@@ -942,15 +1023,18 @@ public class MusicService extends MediaSessionService {
 		outgoing.setAction(Constants.ta_rec);
 		outgoing.putExtra(Constants.ta_cmd, Constants.ta_cmd_copy_plist);
 		outgoing.putExtra(Constants.ta_highlight, playList.isEmpty() ? -1 : currSongNumber);
+		ArrayList<String> remCopy;
 		if (shuffleMode == 1 && shuffledIndices != null) {
-			Globals.tmpplist = new ArrayList<>();
+			remCopy = new ArrayList<>();
 			for (int i = 0; i < playList.size(); i++) {
 				int si = shuffledIndices.get(i, i);
-				if (si >= 0 && si < playList.size()) Globals.tmpplist.add(playList.get(si));
+				if (si >= 0 && si < playList.size()) remCopy.add(playList.get(si));
 			}
 		} else {
-			Globals.tmpplist = new ArrayList<>(playList);
+			remCopy = new ArrayList<>(playList);
 		}
+		Globals.tmpplist = remCopy;
+		outgoing.putExtra(Constants.ta_plist_token, Globals.putPlaylistTransfer(remCopy));
 		AppBroadcast.send(getApplicationContext(), outgoing);
 
 		if (playList.isEmpty()) {
@@ -1081,7 +1165,7 @@ public class MusicService extends MediaSessionService {
 					@Override
 					public boolean onMediaButtonEvent(MediaSession session,
 						MediaSession.ControllerInfo controllerInfo, Intent mediaButtonIntent) {
-						if (Intent.ACTION_MEDIA_BUTTON.equals(mediaButtonIntent.getAction())) {
+						if (mediaButtonIntent != null && Intent.ACTION_MEDIA_BUTTON.equals(mediaButtonIntent.getAction())) {
 							KeyEvent event = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
 							if (event != null && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
 								if (event.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PAUSE && event.getRepeatCount() == 0
@@ -1099,8 +1183,9 @@ public class MusicService extends MediaSessionService {
 									handleKeycode(event.getKeyCode());
 								}
 							}
+							return true;
 						}
-						return true;
+						return MediaSession.Callback.super.onMediaButtonEvent(session, controllerInfo, mediaButtonIntent);
 					}
 				})
 				.build();
@@ -1370,9 +1455,23 @@ public class MusicService extends MediaSessionService {
 	}
 
 	/** Idempotent resume-from-pause or start-from-idle for Media3 & transport buttons. */
+	void handlePlayOrPauseToggle() {
+		if (reloadCoord.reloadRunning) {
+			if (reloadCoord.shouldPauseOnToggleDuringReload()) {
+				pause();
+			} else {
+				resumeOrPlay();
+			}
+		} else if (JNIHandler.isActive()) {
+			pause();
+		} else {
+			play();
+		}
+	}
+
 	public void resumeOrPlay() {
 		if (JNIHandler.isExportingWav()) return;
-		if (reloadRunning) { playAfterInit = true; pendingReloadPause = false; return; }
+		if (reloadCoord.onResumeOrPlay()) return;
 		if (JNIHandler.isActive()) {
 			if (paused || JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
 				if (!requestAudioFocus()) return;
@@ -1416,8 +1515,7 @@ public class MusicService extends MediaSessionService {
 			handler.postDelayed(detachPausedForeground, FOCUS_PAUSE_GRACE_MS);
 		else
 			detachPausedForeground.run();
-		if (reloadRunning && playAfterInit) { pendingReloadPause = true; return; }
-		playAfterInit = false;
+		if (reloadCoord.onPauseIfPlaying()) return;
 		cancelDocumentLoad();
 		if (JNIHandler.isActive() && (!paused || JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING)) {
 			pausedByFocusLoss = temporaryFocusLoss;
@@ -1520,78 +1618,67 @@ public class MusicService extends MediaSessionService {
 		}
 	}
 
-	@SuppressWarnings("unchecked")
 	private void loadPresetBody(String path, long gen, boolean wasPaused) {
 		if (gen != playGeneration.get() || path == null) return;
 		try (java.io.InputStream raw = path.startsWith("content://") ?
-						getContentResolver().openInputStream(android.net.Uri.parse(path)) : new FileInputStream(path);
-				java.io.BufferedInputStream in = new java.io.BufferedInputStream(raw)) {
-			in.mark(2);
-			boolean gzip = in.read() == 0x1f && in.read() == 0x8b;
-			in.reset();
-			try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-					gzip ? new GZIPInputStream(in) : in, java.nio.charset.StandardCharsets.US_ASCII))) {
-				ArrayList<Boolean> mscustInst = (ArrayList<Boolean>) ObjectSerializer.deserialize(reader.readLine());
-				ArrayList<Boolean> mscustVol = (ArrayList<Boolean>) ObjectSerializer.deserialize(reader.readLine());
-				ArrayList<Integer> msprograms = (ArrayList<Integer>) ObjectSerializer.deserialize(reader.readLine());
-				ArrayList<Integer> msvolumes = (ArrayList<Integer>) ObjectSerializer.deserialize(reader.readLine());
-				int[] newnumbers = (int[]) ObjectSerializer.deserialize(reader.readLine());
-				if (newnumbers == null || mscustInst == null || mscustVol == null || msprograms == null || msvolumes == null || newnumbers.length < 3 || mscustInst.size() > 32 || mscustInst.size() != mscustVol.size()
-						|| mscustVol.size() != msprograms.size() || msprograms.size() != msvolumes.size()
-						|| gen != playGeneration.get()) return;
-				if (wasPaused) {
-					JNIHandler.pause();
-					JNIHandler.waitUntilReady(50);
-				}
-				int maxCh = JNIHandler.isUsingFluidSynth() ? 16 : JNIHandler.programs.size();
-				for (int i = 0; i < Math.min(mscustInst.size(), Math.min(JNIHandler.programs.size(), maxCh)); i++) {
-					if (gen != playGeneration.get()) return;
-					if (mscustInst.get(i)) {
-						JNIHandler.setChannelTimidity(i | Constants.jni_tim_holdmask, msprograms.get(i));
-						synchronized (JNIHandler.channelStateLock) { JNIHandler.programs.set(i, msprograms.get(i)); }
-					} else {
-						JNIHandler.setChannelTimidity(i | Constants.jni_tim_unholdmask, msprograms.get(i));
-					}
-					synchronized (JNIHandler.channelStateLock) { JNIHandler.custInst.set(i, mscustInst.get(i)); }
-					if (mscustVol.get(i)) {
-						JNIHandler.setChannelVolumeTimidity(i | Constants.jni_tim_holdmask, msvolumes.get(i));
-						synchronized (JNIHandler.channelStateLock) { JNIHandler.volumes.set(i, msvolumes.get(i)); }
-					} else {
-						JNIHandler.setChannelVolumeTimidity(i | Constants.jni_tim_unholdmask, msvolumes.get(i));
-					}
-					synchronized (JNIHandler.channelStateLock) { JNIHandler.custVol.set(i, mscustVol.get(i)); }
-				}
-				if (gen != playGeneration.get()) return;
-				int newtb = newnumbers[0] - JNIHandler.tempoCount;
-				if (newtb > 0) {
-					JNIHandler.controlTimidity(Constants.jni_tim_speedup, newtb);
-					JNIHandler.waitUntilReady();
-				} else if (newtb < 0) {
-					JNIHandler.controlTimidity(Constants.jni_tim_speeddown, -1 * newtb);
-					JNIHandler.waitUntilReady();
-				}
-				JNIHandler.tempoCount = newnumbers[0];
-				if (gen != playGeneration.get()) return;
-				int newko = newnumbers[1] - JNIHandler.keyOffset;
-				if (newko > 0) {
-					JNIHandler.controlTimidity(Constants.jni_tim_keyup, newko);
-					JNIHandler.waitUntilReady();
-				} else if (newko < 0) {
-					JNIHandler.controlTimidity(Constants.jni_tim_keydown, newko);
-					JNIHandler.waitUntilReady();
-				}
-				JNIHandler.keyOffset = newnumbers[1];
-				if (gen != playGeneration.get()) return;
-				int newvoice = newnumbers[2] - JNIHandler.maxvoice;
-				if (newvoice != 0) {
-					if (newvoice > 0) {
-						JNIHandler.controlTimidity(Constants.jni_tim_voiceincr, newvoice);
-					} else {
-						JNIHandler.controlTimidity(Constants.jni_tim_voicedecr, -1 * newvoice);
-					}
-					JNIHandler.waitUntilReady();
-				}
+						getContentResolver().openInputStream(android.net.Uri.parse(path)) : new FileInputStream(path)) {
+			int maxCh = JNIHandler.isUsingFluidSynth() ? 16 : JNIHandler.programs.size();
+			SongPresetCodec.PresetData preset = SongPresetCodec.parseAndValidate(raw, Math.min(JNIHandler.programs.size(), maxCh));
+			if (preset == null || gen != playGeneration.get()) return;
+			if (wasPaused) {
+				JNIHandler.pause();
+				JNIHandler.waitUntilReady(50);
 			}
+			for (int i = 0; i < preset.programs.length; i++) {
+				if (gen != playGeneration.get()) return;
+				int prog = preset.programs[i];
+				int vol = preset.volumes[i];
+				if (preset.custInst[i]) {
+					JNIHandler.setChannelTimidity(i | Constants.jni_tim_holdmask, prog);
+					synchronized (JNIHandler.channelStateLock) { JNIHandler.programs.set(i, prog); }
+				} else {
+					JNIHandler.setChannelTimidity(i | Constants.jni_tim_unholdmask, prog);
+				}
+				synchronized (JNIHandler.channelStateLock) { JNIHandler.custInst.set(i, preset.custInst[i]); }
+				if (preset.custVol[i]) {
+					JNIHandler.setChannelVolumeTimidity(i | Constants.jni_tim_holdmask, vol);
+					synchronized (JNIHandler.channelStateLock) { JNIHandler.volumes.set(i, vol); }
+				} else {
+					JNIHandler.setChannelVolumeTimidity(i | Constants.jni_tim_unholdmask, vol);
+				}
+				synchronized (JNIHandler.channelStateLock) { JNIHandler.custVol.set(i, preset.custVol[i]); }
+			}
+			if (gen != playGeneration.get()) return;
+			int newtb = preset.tempoCount - JNIHandler.tempoCount;
+			if (newtb > 0) {
+				JNIHandler.controlTimidity(Constants.jni_tim_speedup, newtb);
+				JNIHandler.waitUntilReady();
+			} else if (newtb < 0) {
+				JNIHandler.controlTimidity(Constants.jni_tim_speeddown, -1 * newtb);
+				JNIHandler.waitUntilReady();
+			}
+			JNIHandler.tempoCount = preset.tempoCount;
+			if (gen != playGeneration.get()) return;
+			int newko = preset.keyOffset - JNIHandler.keyOffset;
+			if (newko > 0) {
+				JNIHandler.controlTimidity(Constants.jni_tim_keyup, newko);
+				JNIHandler.waitUntilReady();
+			} else if (newko < 0) {
+				JNIHandler.controlTimidity(Constants.jni_tim_keydown, newko);
+				JNIHandler.waitUntilReady();
+			}
+			JNIHandler.keyOffset = preset.keyOffset;
+			if (gen != playGeneration.get()) return;
+			int newvoice = preset.maxVoice - JNIHandler.maxvoice;
+			if (newvoice != 0) {
+				if (newvoice > 0) {
+					JNIHandler.controlTimidity(Constants.jni_tim_voiceincr, newvoice);
+				} else {
+					JNIHandler.controlTimidity(Constants.jni_tim_voicedecr, -1 * newvoice);
+				}
+				JNIHandler.waitUntilReady();
+			}
+			JNIHandler.maxvoice = preset.maxVoice;
 		} catch (IOException | RuntimeException error) {
 			android.util.Log.e("MusicService", "Cannot load song preset", error);
 		}
@@ -1600,79 +1687,8 @@ public class MusicService extends MediaSessionService {
 	private void loadPreset(String path, long gen, boolean reset) {
 		if (gen != playGeneration.get() || path == null) return;
 		boolean wasPaused = JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED;
-		try (java.io.InputStream raw = path.startsWith("content://") ?
-						getContentResolver().openInputStream(android.net.Uri.parse(path)) : new FileInputStream(path);
-				java.io.BufferedInputStream in = new java.io.BufferedInputStream(raw)) {
-			in.mark(2);
-			boolean gzip = in.read() == 0x1f && in.read() == 0x8b;
-			in.reset();
-			try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-					gzip ? new GZIPInputStream(in) : in, java.nio.charset.StandardCharsets.US_ASCII))) {
-				ArrayList<Boolean> mscustInst = (ArrayList<Boolean>) ObjectSerializer.deserialize(reader.readLine());
-				ArrayList<Boolean> mscustVol = (ArrayList<Boolean>) ObjectSerializer.deserialize(reader.readLine());
-				ArrayList<Integer> msprograms = (ArrayList<Integer>) ObjectSerializer.deserialize(reader.readLine());
-				ArrayList<Integer> msvolumes = (ArrayList<Integer>) ObjectSerializer.deserialize(reader.readLine());
-				int[] newnumbers = (int[]) ObjectSerializer.deserialize(reader.readLine());
-				if (newnumbers == null || mscustInst == null || mscustVol == null || msprograms == null || msvolumes == null || newnumbers.length < 3 || mscustInst.size() > 32 || mscustInst.size() != mscustVol.size()
-						|| mscustVol.size() != msprograms.size() || msprograms.size() != msvolumes.size()
-						|| gen != playGeneration.get()) return;
-				if (wasPaused) {
-					JNIHandler.pause();
-					JNIHandler.waitUntilReady(50);
-				}
-				int maxCh = JNIHandler.isUsingFluidSynth() ? 16 : JNIHandler.programs.size();
-				for (int i = 0; i < Math.min(mscustInst.size(), Math.min(JNIHandler.programs.size(), maxCh)); i++) {
-					if (gen != playGeneration.get()) return;
-					if (mscustInst.get(i)) {
-						JNIHandler.setChannelTimidity(i | Constants.jni_tim_holdmask, msprograms.get(i));
-						synchronized (JNIHandler.channelStateLock) { JNIHandler.programs.set(i, msprograms.get(i)); }
-					} else {
-	
-						JNIHandler.setChannelTimidity(i | Constants.jni_tim_unholdmask, msprograms.get(i));
-					}
-					synchronized (JNIHandler.channelStateLock) { JNIHandler.custInst.set(i, mscustInst.get(i)); }
-					if (mscustVol.get(i)) {
-						JNIHandler.setChannelVolumeTimidity(i | Constants.jni_tim_holdmask, msvolumes.get(i));
-						synchronized (JNIHandler.channelStateLock) { JNIHandler.volumes.set(i, msvolumes.get(i)); }
-					} else {
-						JNIHandler.setChannelVolumeTimidity(i | Constants.jni_tim_unholdmask, msvolumes.get(i));
-					}
-					synchronized (JNIHandler.channelStateLock) { JNIHandler.custVol.set(i, mscustVol.get(i)); }
-				}
-				if (gen != playGeneration.get()) return;
-				int newtb = newnumbers[0] - JNIHandler.tempoCount;
-				if (newtb > 0) {
-					JNIHandler.controlTimidity(Constants.jni_tim_speedup, newtb);
-					JNIHandler.waitUntilReady();
-				} else if (newtb < 0) {
-					JNIHandler.controlTimidity(Constants.jni_tim_speeddown, -1 * newtb);
-					JNIHandler.waitUntilReady();
-				}
-				JNIHandler.tempoCount = newnumbers[0];
-	
-				if (gen != playGeneration.get()) return;
-				int newko = newnumbers[1] - JNIHandler.keyOffset;
-				if (newko > 0) {
-					JNIHandler.controlTimidity(Constants.jni_tim_keyup, newko);
-					JNIHandler.waitUntilReady();
-				} else if (newko < 0) {
-					JNIHandler.controlTimidity(Constants.jni_tim_keydown, newko);
-					JNIHandler.waitUntilReady();
-				}
-				JNIHandler.keyOffset = newnumbers[1];
-				if (gen != playGeneration.get()) return;
-				int newvoice = newnumbers[2] - JNIHandler.maxvoice;
-				if (newvoice != 0) {
-					if (newvoice > 0) {
-						JNIHandler.controlTimidity(Constants.jni_tim_voiceincr, newvoice);
-					} else {
-						JNIHandler.controlTimidity(Constants.jni_tim_voicedecr, -1 * newvoice);
-					}
-					JNIHandler.waitUntilReady();
-				}
-			}
-		} catch (IOException | RuntimeException error) {
-			android.util.Log.e("MusicService", "Cannot load song preset", error);
+		try {
+			loadPresetBody(path, gen, wasPaused);
 		} finally {
 			if (gen == playGeneration.get()) {
 				if (reset && JNIHandler.isActive()) JNIHandler.finishPresetStartup();
@@ -1682,10 +1698,9 @@ public class MusicService extends MediaSessionService {
 		}
 	}
 
-	private void clearPendingReloadState() {
-		pendingReloadPositionMs = -1L;
+	void clearPendingReloadState() {
+		reloadCoord.clearPendingPlaybackRestore();
 		pendingReloadSourceFormat = null;
-		pendingReloadPause = false;
 		pendingReloadKeyOffset = 0;
 		pendingReloadTempoCount = 0;
 		pendingReloadAbA = -1;
@@ -1714,7 +1729,7 @@ public class MusicService extends MediaSessionService {
 
 	/** Re-routes the active song immediately when Native MIDI / Native MediaPlayer / SoX toggles change. */
 	private void switchBackendIfNeeded() {
-		if (serviceDestroyed || JNIHandler.isExportingWav() || reloadRunning) return;
+		if (serviceDestroyed || JNIHandler.isExportingWav() || reloadCoord.reloadRunning) return;
 		boolean active = JNIHandler.isActive() || JNIHandler.state == JNIHandler.PlaybackState.STATE_LOADING;
 		if (!active) return;
 		String song = currentPlaylistFile();
@@ -1730,8 +1745,8 @@ public class MusicService extends MediaSessionService {
 		stop();
 		JNIHandler.reloadSeekingInProgress = true;
 		pendingReloadSourceFormat = currentFmt;
-		pendingReloadPositionMs = posMs;
-		pendingReloadPause = keepPaused;
+		reloadCoord.pendingReloadPositionMs = posMs;
+		reloadCoord.pendingReloadPause = keepPaused;
 		playInternal(true);
 	}
 
@@ -1741,19 +1756,11 @@ public class MusicService extends MediaSessionService {
 			handler.post(() -> Toast.makeText(getApplicationContext(), R.string.sf_quick_export_busy, Toast.LENGTH_SHORT).show());
 			return;
 		}
-		if (intent != null) {
-			if (!hasReloadRollback && intent.hasExtra(Constants.msrv_prev_soundfonts)) {
-				reloadRollbackSoundfonts = intent.getStringExtra(Constants.msrv_prev_soundfonts);
-				reloadRollbackManualCfg = intent.getBooleanExtra(Constants.msrv_prev_manual_cfg, false);
-				hasReloadRollback = true;
-			}
-			String lbl = intent.getStringExtra(Constants.msrv_soundfont_label);
-			if (lbl != null && !lbl.isEmpty()) {
-				reloadTargetLabel = lbl;
-			}
-		}
-		if (reloadRunning) {
-			reloadAgain = true;
+		boolean hasPrevSf = intent != null && intent.hasExtra(Constants.msrv_prev_soundfonts);
+		String prevSf = intent != null ? intent.getStringExtra(Constants.msrv_prev_soundfonts) : null;
+		boolean prevMan = intent != null && intent.getBooleanExtra(Constants.msrv_prev_manual_cfg, false);
+		String targetLbl = intent != null ? intent.getStringExtra(Constants.msrv_soundfont_label) : null;
+		if (reloadCoord.onReloadRequest(hasPrevSf, prevSf, prevMan, targetLbl)) {
 			return;
 		}
 		boolean active = JNIHandler.isActive() || JNIHandler.state == JNIHandler.PlaybackState.STATE_LOADING;
@@ -1762,7 +1769,7 @@ public class MusicService extends MediaSessionService {
 		JNIHandler.MediaFormat desiredFmt = (activeSong != null) ? Globals.determineFormat(activeSong) : currentFmt;
 		if (active && currentFmt != JNIHandler.MediaFormat.FMT_TIMIDITY && desiredFmt != JNIHandler.MediaFormat.FMT_TIMIDITY) {
 			pendingMidiEngineReload = true;
-			final String label = reloadTargetLabel;
+			final String label = reloadCoord.consumeDeferredTargetLabel();
 			new Thread(() -> {
 				try {
 					com.xperia64.timidityae.util.SoundfontVault.clearStagedCaches();
@@ -1811,27 +1818,25 @@ public class MusicService extends MediaSessionService {
 			JNIHandler.preserveLatencySmoothingOnRelease = (currentFmt == desiredFmt);
 			pendingReloadSourceFormat = currentFmt;
 			pendingReloadRuntimeMix = savedRuntimeMix;
-			pendingReloadPositionMs = posMs;
-			pendingReloadPause = keepPaused;
 			pendingReloadKeyOffset = savedKey;
 			pendingReloadTempoCount = savedTempo;
 			pendingReloadAbA = savedA;
 			pendingReloadAbB = savedB;
 			pendingReloadUserMuteMask = savedMutes;
 			pendingReloadSoloMask = savedSolos;
-			playAfterInit = true;
 		}
-		reloadRunning = true;
-		runEngineReload();
+		reloadCoord.beginReload(active, posMs, keepPaused);
+		reloadHost.startEngineReload();
 	}
 
 	private void runEngineReload() {
 		new Thread(() -> {
-			int result = -1;
+			int result = -99;
 			try {
 				JNIHandler.waitForStop();
 				synchronized (JNIHandler.getInitLock()) {
 					if (!JNIHandler.playbackWorkerAlive() && !serviceDestroyed) {
+						result = -1;
 						JNIHandler.unloadLib();
 						JNIHandler.state = JNIHandler.PlaybackState.STATE_UNINIT;
 						JNIHandler.loadLib(Globals.getLibDir(this) + "libtimidityplusplus.so");
@@ -1853,71 +1858,65 @@ public class MusicService extends MediaSessionService {
 		}, "timidity-reload-libs").start();
 	}
 
-	private void finishEngineReload(int status) {
+	void finishEngineReload(int status) {
 		if (serviceDestroyed) return;
-		if (reloadAgain) {
-			reloadAgain = false;
-			runEngineReload();
+		EngineReloadCoordinator.FinishResult res = reloadCoord.onReloadFinished(status);
+		if (res.action == EngineReloadCoordinator.FinishAction.RUN_AGAIN) {
+			reloadHost.startEngineReload();
 			return;
 		}
-		reloadRunning = false;
 		boolean previousOnlyNative = SettingsStorage.onlyNative;
-		if (status != 0 && status != -99) {
-			if (hasReloadRollback) {
-				String prevSf = reloadRollbackSoundfonts;
-				boolean prevMan = reloadRollbackManualCfg;
-				String failedLbl = reloadTargetLabel;
-				hasReloadRollback = false;
-				reloadRollbackSoundfonts = null;
-				reloadTargetLabel = null;
-				SettingsStorage.prefs(this).edit()
-						.putString(Constants.sett_soundfonts, prevSf)
-						.putBoolean(Constants.sett_man_config, prevMan)
+		switch (res.action) {
+			case ROLLBACK_AND_RELOAD:
+				reloadHost.prefs().edit()
+						.putString(Constants.sett_soundfonts, res.rollbackSoundfonts)
+						.putBoolean(Constants.sett_man_config, res.rollbackManualCfg)
 						.apply();
-				SettingsStorage.manualConfig = prevMan;
-				if (failedLbl != null && !failedLbl.isEmpty()) {
-					Toast.makeText(this, getString(R.string.sf_quick_failed, failedLbl), Toast.LENGTH_LONG).show();
-				} else {
-					Toast.makeText(this, getString(R.string.tcfg_error, status), Toast.LENGTH_LONG).show();
-				}
-				reloadRunning = true;
-				runEngineReload();
+				SettingsStorage.manualConfig = res.rollbackManualCfg;
+				reloadHost.showReloadFailedToast(res.targetLabel, status);
+				reloadHost.startEngineReload();
 				return;
-			}
-			clearPendingReloadState();
-			SettingsStorage.onlyNative = SettingsStorage.nativeMidi = true;
-			abandonAudioFocus();
-			playAfterInit = false;
-			Toast.makeText(this, getString(R.string.tcfg_error, status), Toast.LENGTH_LONG).show();
-		} else if (status == 0) {
-			String switchedLbl = reloadTargetLabel;
-			hasReloadRollback = false;
-			reloadRollbackSoundfonts = null;
-			reloadTargetLabel = null;
-			SettingsStorage.onlyNative = false;
-			SettingsStorage.nativeMidi = SettingsStorage.prefs(this).getBoolean(Constants.sett_native_midi, false);
-			Intent sfIntent = new Intent(Constants.ta_rec);
-			sfIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_soundfont_changed);
-			AppBroadcast.send(this, sfIntent);
-			if (switchedLbl != null && !switchedLbl.isEmpty()) {
-				Toast.makeText(this, getString(R.string.sf_quick_applied, switchedLbl), Toast.LENGTH_SHORT).show();
-			}
+			case FALLBACK_NATIVE_ONLY:
+				clearPendingReloadState();
+				SettingsStorage.onlyNative = SettingsStorage.nativeMidi = true;
+				reloadHost.abandonAudioFocus();
+				reloadHost.showReloadFailedToast(null, status);
+				break;
+			case SUCCEEDED:
+				SettingsStorage.onlyNative = false;
+				SettingsStorage.nativeMidi = reloadHost.prefs().getBoolean(Constants.sett_native_midi, false);
+				reloadHost.sendSoundfontChangedBroadcast();
+				reloadHost.showReloadAppliedToast(res.targetLabel);
+				break;
+			case ROLLBACK_PREFS_ONLY:
+				android.util.Log.w("MusicService", "Engine reload skipped (status=" + status + "); rolling back soundfont prefs");
+				reloadHost.prefs().edit()
+						.putString(Constants.sett_soundfonts, res.rollbackSoundfonts)
+						.putBoolean(Constants.sett_man_config, res.rollbackManualCfg)
+						.apply();
+				SettingsStorage.manualConfig = res.rollbackManualCfg;
+				reloadHost.sendSoundfontChangedBroadcast();
+				reloadHost.showReloadFailedToast(res.targetLabel, status);
+				clearPendingReloadState();
+				break;
+			case SKIPPED:
+			default:
+				android.util.Log.w("MusicService", "Engine reload skipped (status=" + status + ")");
+				clearPendingReloadState();
+				break;
 		}
-		if (!playAfterInit) {
+		if (res.shouldClearPendingReloadState) {
 			clearPendingReloadState();
 		}
 		if (previousOnlyNative != SettingsStorage.onlyNative) {
-			Intent refresh = new Intent(Constants.ta_rec);
-			refresh.putExtra(Constants.ta_cmd, Constants.ta_cmd_refresh_filebrowser);
-			AppBroadcast.send(this, refresh);
+			reloadHost.sendRefreshFileBrowserBroadcast();
 		}
-		if (playAfterInit) {
-			playAfterInit = false;
-			playInternal(true);
+		if (res.shouldPlayAfterInit) {
+			reloadHost.playAfterReloadSucceeded();
 		}
 	}
 
-	private void restoreAfterLoad(long generation, long positionMs, boolean restorePaused, JNIHandler.MediaFormat sourceFormat) {
+	void restoreAfterLoad(long generation, long positionMs, boolean restorePaused, JNIHandler.MediaFormat sourceFormat) {
 		if (generation != playGeneration.get() || serviceDestroyed) {
 			JNIHandler.reloadSeekingInProgress = false;
 			JNIHandler.preserveLatencySmoothingOnRelease = false;
@@ -2004,7 +2003,7 @@ public class MusicService extends MediaSessionService {
 		}
 	}
 
-	private void pauseWhenReady(long generation) {
+	void pauseWhenReady(long generation) {
 		if (generation != playGeneration.get() || serviceDestroyed) {
 			JNIHandler.shouldPlayNow = true;
 			return;
@@ -2033,23 +2032,28 @@ public class MusicService extends MediaSessionService {
 	}
 
 	private void playInternal(boolean preserveReloadState, int advanceDirection) {
-		if (pendingMidiEngineReload && !reloadRunning && playList != null && currSongNumber >= 0 && currSongNumber < playList.size()) {
+		if (pendingMidiEngineReload && !reloadCoord.reloadRunning && playList != null && currSongNumber >= 0 && currSongNumber < playList.size()) {
 			int idx = (shuffleMode == 1 && shuffledIndices != null) ? shuffledIndices.get(currSongNumber, currSongNumber) : currSongNumber;
 			if (idx >= 0 && idx < playList.size() && Globals.determineFormat(playList.get(idx)) == JNIHandler.MediaFormat.FMT_TIMIDITY) {
 				pendingMidiEngineReload = false;
 				fullStop = false;
 				shouldAdvance = false;
 				stopInternal(!preserveReloadState);
-				playAfterInit = true;
-				reloadRunning = true;
-				runEngineReload();
+				reloadCoord.beginReload(false, -1L, false);
+				reloadCoord.playAfterInit = true;
+				reloadHost.startEngineReload();
 				return;
 			}
 		}
 		if (!preserveReloadState) {
 			clearPendingReloadState();
+			if (reloadCoord.onPlayNewSongDuringReload()) {
+				return;
+			}
+		} else if (reloadCoord.reloadRunning) {
+			reloadCoord.playAfterInit = true;
+			return;
 		}
-		if (reloadRunning) { playAfterInit = true; return; }
 		if (playList == null || playList.isEmpty()) {
 			restorePlaybackQueueIfNeeded();
 		}
@@ -2057,10 +2061,14 @@ public class MusicService extends MediaSessionService {
 			// The library can still be resolving a large external SoundFont.
 			// Keep the latest selection and start it when initialization completes.
 			if (JNIHandler.state == JNIHandler.PlaybackState.STATE_UNINIT) {
-				playAfterInit = true;
+				reloadCoord.playAfterInit = true;
+				if (!reloadCoord.reloadRunning) {
+					reloadCoord.reloadRunning = true;
+					reloadHost.startEngineReload();
+				}
 				return;
 			}
-			playAfterInit = false;
+			reloadCoord.playAfterInit = false;
 			shouldAdvance = false;
 			breakLoops = true;
 			fullStop = false;
@@ -2070,7 +2078,7 @@ public class MusicService extends MediaSessionService {
 				if (serviceDestroyed || request != playGeneration.get()) return;
 				JNIHandler.waitForStop();
 				handler.post(() -> {
-					if (serviceDestroyed || request != playGeneration.get() || reloadRunning) return;
+					if (serviceDestroyed || request != playGeneration.get() || reloadCoord.reloadRunning) return;
 					if (JNIHandler.state != JNIHandler.PlaybackState.STATE_IDLE
 							&& JNIHandler.state != JNIHandler.PlaybackState.STATE_ERROR) {
 						Log.w("MusicService", "Previous player did not stop in time");
@@ -2153,6 +2161,11 @@ public class MusicService extends MediaSessionService {
 						paused = true;
 						abandonAudioFocus();
 						updateNotification(baseName(targetPath), true);
+						Intent stopIntent = new Intent(Constants.ta_rec);
+						stopIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
+						stopIntent.putExtra(Constants.ta_pause, false);
+						stopIntent.putExtra(Constants.ta_en_play, true);
+						AppBroadcast.send(getApplicationContext(), stopIntent);
 						Toast.makeText(this, R.string.fb_song_unavailable, Toast.LENGTH_LONG).show();
 					});
 				}
@@ -2241,13 +2254,12 @@ public class MusicService extends MediaSessionService {
 				return;
 			}
 			final long myGen = playGeneration.incrementAndGet();
-			final long reloadPosMs = pendingReloadPositionMs;
+			final long reloadPosMs = reloadCoord.pendingReloadPositionMs;
 			final JNIHandler.MediaFormat reloadSourceFmt = pendingReloadSourceFormat;
-			final boolean reloadPause = pendingReloadPause;
+			final boolean reloadPause = reloadCoord.pendingReloadPause;
 			final com.xperia64.timidityae.util.SongMixPresetStore.SongMixPreset reloadRuntimeMix = pendingReloadRuntimeMix;
-			pendingReloadPositionMs = -1L;
+			reloadCoord.clearPendingPlaybackRestore();
 			pendingReloadSourceFormat = null;
-			pendingReloadPause = false;
 			pendingReloadRuntimeMix = null;
 			final int x = JNIHandler.play(fileName, info.exists, true);
 				if (x != 0) {
@@ -2267,10 +2279,12 @@ public class MusicService extends MediaSessionService {
 					AppBroadcast.send(getApplicationContext(), stopIntent);
 				} else {
 					if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY
-							&& reloadRuntimeMix != null && !reloadRuntimeMix.isEmpty()) {
+							&& ((reloadRuntimeMix != null && !reloadRuntimeMix.isEmpty())
+									|| JNIHandler.startupPreset != null
+									|| JNIHandler.startupMixPreset != null)) {
 						JNIHandler.startupPresetsPending = true;
 					}
-				if (reloadPosMs >= 0L) {
+				if (EngineReloadCoordinator.shouldRestoreReloadState(reloadPosMs, reloadPause)) {
 						if (reloadPause) JNIHandler.shouldPlayNow = false;
 						restoreAfterLoad(myGen, reloadPosMs, reloadPause, reloadSourceFmt);
 					}
@@ -2418,8 +2432,9 @@ public class MusicService extends MediaSessionService {
 
 	public void pause() {
 		if (JNIHandler.isExportingWav()) return;
-		playAfterInit = false;
+		boolean handledDuringReload = reloadCoord.onPauseToggle();
 		cancelDocumentLoad();
+		if (handledDuringReload) return;
 		if (playList != null && currSongNumber >= 0 && JNIHandler.isActive()) {
 			if (paused || JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
 				resumeOrPlay();
@@ -2430,6 +2445,7 @@ public class MusicService extends MediaSessionService {
 	}
 
 	public void next() {
+		if (JNIHandler.isExportingWav()) return;
 		if (playList == null || playList.isEmpty()) {
 			restorePlaybackQueueIfNeeded();
 		}
@@ -2446,6 +2462,7 @@ public class MusicService extends MediaSessionService {
 					}
 				}
 			}
+			realSongNumber = resolvePlaylistIndex(currSongNumber);
 			playInternal(false, 1);
 		}
 	}
@@ -2479,6 +2496,7 @@ public class MusicService extends MediaSessionService {
 		if (currSongNumber < 0) {
 			currSongNumber = playList.size() - 1;
 		}
+		realSongNumber = resolvePlaylistIndex(currSongNumber);
 		playInternal(false, -1);
 	}
 
@@ -2504,7 +2522,7 @@ public class MusicService extends MediaSessionService {
 		if (clearReload) {
 			clearPendingReloadState();
 		}
-		playAfterInit = false;
+		reloadCoord.playAfterInit = false;
 		pausedByFocusLoss = false;
 		focusLostWhileLoading = false;
 		duckedByFocusLoss = false;
@@ -2603,7 +2621,9 @@ public class MusicService extends MediaSessionService {
 			if (wl != null && !wl.isHeld()) wl.acquire(PLAYBACK_WAKE_LOCK_MS);
 			boolean screenOn = (pm == null) || pm.isInteractive();
 			if (screenOn) {
-				long extrapolated = sessionPushPos + (SystemClock.elapsedRealtime() - sessionPushWall);
+				double speedScale = (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY && JNIHandler.playbackPercentage > 0)
+						? (JNIHandler.playbackPercentage / 100.0) : 1.0;
+				long extrapolated = sessionPushPos + Math.round((SystemClock.elapsedRealtime() - sessionPushWall) * speedScale);
 				long actual = enginePositionMs();
 				if (Math.abs(extrapolated - actual) > 2000) {
 					media3Player.refresh();
@@ -2635,18 +2655,9 @@ public class MusicService extends MediaSessionService {
 			title = currTitle == null ? "" : currTitle;
 
 		int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
-		final Intent prevIntent = new Intent(Constants.msrv_rec)
-				.setPackage(getPackageName())
-				.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_prev);
-		final Intent playPauseIntent = new Intent(Constants.msrv_rec)
-				.setPackage(getPackageName())
-				.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_play_or_pause);
-		final Intent nextIntent = new Intent(Constants.msrv_rec)
-				.setPackage(getPackageName())
-				.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_next);
-		PendingIntent prevPi = PendingIntent.getBroadcast(this, 1, prevIntent, piFlags);
-		PendingIntent playPausePi = PendingIntent.getBroadcast(this, 2, playPauseIntent, piFlags);
-		PendingIntent nextPi = PendingIntent.getBroadcast(this, 3, nextIntent, piFlags);
+		PendingIntent prevPi = createServiceCommandPendingIntent(this, 1, Constants.msrv_cmd_prev, true);
+		PendingIntent playPausePi = createServiceCommandPendingIntent(this, 2, Constants.msrv_cmd_play_or_pause, true);
+		PendingIntent nextPi = createServiceCommandPendingIntent(this, 3, Constants.msrv_cmd_next, true);
 		final Intent emptyIntent = new Intent(this, TimidityActivity.class);
 
 		NotificationManager mNotificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -2689,10 +2700,7 @@ public class MusicService extends MediaSessionService {
 			remoteViews.setOnClickPendingIntent(R.id.notPrev, prevPi);
 			remoteViews.setOnClickPendingIntent(R.id.notPause, playPausePi);
 			remoteViews.setOnClickPendingIntent(R.id.notNext, nextPi);
-			final Intent stopIntent = new Intent(Constants.msrv_rec)
-					.setPackage(getPackageName())
-					.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-			remoteViews.setOnClickPendingIntent(R.id.notStop, PendingIntent.getBroadcast(this, 4, stopIntent, piFlags));
+			remoteViews.setOnClickPendingIntent(R.id.notStop, createServiceCommandPendingIntent(this, 4, Constants.msrv_cmd_stop, false));
 			mBuilder.setContent(remoteViews);
 		}
 
@@ -2711,8 +2719,6 @@ public class MusicService extends MediaSessionService {
 				}
 				foreground = true;
 			} catch (IllegalStateException e) {
-				if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-						!(e instanceof android.app.ForegroundServiceStartNotAllowedException)) throw e;
 				Log.w("TIMIDITY", "Background playback start declined by Android", e);
 				return false;
 			} catch (SecurityException e) {

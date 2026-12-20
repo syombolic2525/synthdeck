@@ -375,10 +375,16 @@ public final class SoundfontCatalog {
 	                                                 boolean allowGusPat) {
 		if (context == null || sources == null || sources.isEmpty()) return Collections.emptyList();
 		List<SwapCandidate> out = new ArrayList<>();
-		Map<String, SourceItem> byLowerName = new HashMap<>();
+		Map<String, List<SourceItem>> byLowerName = new HashMap<>();
 		for (SourceItem s : sources) {
 			if (s != null && s.displayName != null) {
-				byLowerName.put(s.displayName.toLowerCase(Locale.ROOT), s);
+				String key = s.displayName.toLowerCase(Locale.ROOT);
+				List<SourceItem> bucket = byLowerName.get(key);
+				if (bucket == null) {
+					bucket = new ArrayList<>();
+					byLowerName.put(key, bucket);
+				}
+				bucket.add(s);
 			}
 		}
 
@@ -475,9 +481,8 @@ public final class SoundfontCatalog {
 				}
 				// Also inspect `soundfont <file>` directives inside this .cfg
 				for (String sfRef : cfg.soundfontRefs) {
-					String baseName = new File(sfRef.replace('\\', '/')).getName().toLowerCase(Locale.ROOT);
-					SourceItem linked = byLowerName.get(baseName);
-					if (linked == null || linked.isCfg) continue;
+					SourceItem linked = resolveUniqueByRef(byLowerName, sfRef, false);
+					if (linked == null) continue;
 					List<SoundfontInfo.PresetEntry> presets = getSf2Presets(context, linked);
 					for (SoundfontInfo.PresetEntry p : presets) {
 						boolean presetIsDrum = (p.bank >= 128);
@@ -654,7 +659,33 @@ public final class SoundfontCatalog {
 		return parsed;
 	}
 
-	private static CfgSummary getCfgSummary(Context context, SourceItem src, Map<String, SourceItem> byLowerName) {
+	static SourceItem resolveUniqueByRef(Map<String, List<SourceItem>> byLowerName, String ref, boolean wantCfg) {
+		if (byLowerName == null || ref == null || ref.isEmpty()) return null;
+		String normRef = ref.replace('\\', '/');
+		String baseName = new File(normRef).getName().toLowerCase(Locale.ROOT);
+		List<SourceItem> bucket = byLowerName.get(baseName);
+		if (bucket == null || bucket.isEmpty()) return null;
+		List<SourceItem> matching = new ArrayList<>();
+		for (SourceItem item : bucket) {
+			if (item != null && item.isCfg == wantCfg) matching.add(item);
+		}
+		if (matching.isEmpty()) return null;
+		if (matching.size() == 1) return matching.get(0);
+		String suffixLower = SoundfontVault.stripDriveAndLeadingSlashes(normRef).toLowerCase(Locale.ROOT);
+		String slashSuffix = "/" + suffixLower;
+		SourceItem unique = null;
+		for (SourceItem item : matching) {
+			if (item.ref == null) continue;
+			String refLower = item.ref.replace('\\', '/').toLowerCase(Locale.ROOT);
+			if (refLower.equals(suffixLower) || refLower.endsWith(slashSuffix)) {
+				if (unique != null && !unique.ref.equals(item.ref)) return null;
+				unique = item;
+			}
+		}
+		return unique;
+	}
+
+	private static CfgSummary getCfgSummary(Context context, SourceItem src, Map<String, List<SourceItem>> byLowerName) {
 		long stamp = stampOf(context, src);
 		synchronized (SoundfontCatalog.class) {
 			CacheEntry<CfgSummary> cached = cfgCache.get(src.ref);
@@ -677,7 +708,7 @@ public final class SoundfontCatalog {
 		return parsed;
 	}
 
-	private static CfgSummary parseCfgSaf(Context context, String uriStr, Map<String, SourceItem> byLowerName,
+	private static CfgSummary parseCfgSaf(Context context, String uriStr, Map<String, List<SourceItem>> byLowerName,
 	                                      Set<String> visited, int depth) {
 		if (context == null || uriStr == null || depth > MAX_CFG_DEPTH || !visited.add(uriStr)) return null;
 		try {
@@ -698,9 +729,8 @@ public final class SoundfontCatalog {
 			parseCfgTextInto(text, out, null, visited, depth, sourced);
 			if (byLowerName != null && !sourced.isEmpty() && depth < MAX_CFG_DEPTH) {
 				for (String rel : sourced) {
-					String base = new File(rel.replace('\\', '/')).getName().toLowerCase(Locale.ROOT);
-					SourceItem child = byLowerName.get(base);
-					if (child != null && child.isCfg) {
+					SourceItem child = resolveUniqueByRef(byLowerName, rel, true);
+					if (child != null) {
 						CfgSummary sub = child.ref.startsWith("content://")
 								? parseCfgSaf(context, child.ref, byLowerName, visited, depth + 1)
 								: parseCfgFile(new File(child.ref), visited, depth + 1);

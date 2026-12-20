@@ -36,6 +36,7 @@ public final class CfgAcoustics {
 
     public static List<Hit> phrase(Row row) {
         List<Hit> hits = new ArrayList<>();
+        if (row == null || (!row.drum && (row.preset == null || row.preset.zones == null))) return hits;
         for (int vel : new int[]{64, 96, 127}) {
             if (row.drum) { hits.add(new Hit(row.number, vel)); continue; }
             List<Integer> keys = new ArrayList<>();
@@ -61,6 +62,7 @@ public final class CfgAcoustics {
     }
 
     private static void event(ByteArrayOutputStream out, int delta, int... data) {
+        if (delta < 0) delta = 0;
         int buf = delta & 127;
         while ((delta >>= 7) > 0) buf = (buf << 8) | ((delta & 127) | 128);
         while (true) {
@@ -156,6 +158,7 @@ public final class CfgAcoustics {
                         && u16le(bytes, start + 12) == 4
                         && u16le(bytes, start + 14) == 16;
             } else if (id.equals("data")) {
+                if (data != null) throw new IOException("WAV の data チャンクが重複しています。");
                 if (limit && size > 256L * 1024 * 1024) throw new IOException("WAV が長すぎます。");
                 if (size > Integer.MAX_VALUE) throw new IOException("WAV が長すぎます。");
                 data = new byte[(int) size];
@@ -272,6 +275,7 @@ public final class CfgAcoustics {
                         && u16le(fmt, 12) == 4
                         && u16le(fmt, 14) == 16;
             } else if (id.equals("data")) {
+                if (dataStart >= 0) throw new IOException("WAV の data チャンクが重複しています。");
                 if (limit && size > 256L * 1024 * 1024) throw new IOException("WAV が長すぎます。");
                 dataStart = start;
                 dataSize = size;

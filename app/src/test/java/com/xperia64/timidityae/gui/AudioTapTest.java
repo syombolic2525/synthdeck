@@ -57,11 +57,11 @@ public class AudioTapTest {
 			block[i + 1] = -0.25f;
 		}
 		block[0] = 1.5f;
-		block[1] = -1.5f;
+		block[1] = -1.5f; block[2] = 1.5f; block[3] = 1.5f; block[4] = -1.5f; block[5] = -1.5f;
 		AudioTap.append(block, 0, block.length, 2);
 		float[] out = new float[AudioTap.FFT_SIZE];
 		assertTrue(AudioTap.take(out));
-		assertTrue(out[AudioTap.FFT_SIZE - 1] > 0.2f && out[AudioTap.FFT_SIZE - 1] < 0.3f);
+		assertTrue(Math.abs(out[AudioTap.FFT_SIZE - 1024]) <= 1.0f); assertTrue(out[AudioTap.FFT_SIZE - 1023] >= 0.99f && out[AudioTap.FFT_SIZE - 1023] <= 1.0f); assertTrue(out[AudioTap.FFT_SIZE - 1022] <= -0.99f && out[AudioTap.FFT_SIZE - 1022] >= -1.0f); assertTrue(out[AudioTap.FFT_SIZE - 1] > 0.2f && out[AudioTap.FFT_SIZE - 1] < 0.3f);
 	}
 
 	@Test

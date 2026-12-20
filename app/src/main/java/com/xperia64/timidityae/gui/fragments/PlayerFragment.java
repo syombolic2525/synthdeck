@@ -260,7 +260,8 @@ public class PlayerFragment extends Fragment {
 	public void seekUpdation() {
 		if (JNIHandler.isActive() && isAdded() && getActivity() != null) {
 			if ((JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_MEDIAPLAYER)) {
-				if (JNIHandler.mAudioTrack != null) {
+				android.media.AudioTrack track = JNIHandler.mAudioTrack;
+				if (track != null) {
 					if ((JNIHandler.exceptional & 1) != 0) {
 						JNIHandler.exceptional &= ~1;
 						Toast.makeText(getActivity(), "Error initializing AudioTrack. Try decreasing the buffer size.", Toast.LENGTH_LONG).show();
@@ -268,7 +269,7 @@ public class PlayerFragment extends Fragment {
 						if (mActivity != null) mActivity.stop();
 					}
 					try {
-						if (!enabledControls && (JNIHandler.mAudioTrack.getPlaybackHeadPosition() >= 500 || JNIHandler.currTime > 0)) {
+						if (!enabledControls && (track.getPlaybackHeadPosition() >= 500 || JNIHandler.currTime > 0)) {
 							enabledControls = true;
 							canEnablePlay = true;
 							if (fastForwardButton != null) fastForwardButton.setEnabled(true);
@@ -306,32 +307,39 @@ public class PlayerFragment extends Fragment {
 					JNIHandler.currTime = JNIHandler.mMediaPlayer.getCurrentPosition();
 				}
 			} catch (Exception ignored) {}
-			if (getActivity() != null && !changingTime) {
+			final android.app.Activity act = getActivity();
+			if (act != null && !changingTime) {
 				shouldUpdateSeekBar = false;
-				totalSeconds = Math.max(0, JNIHandler.maxTime);
-				currSeconds = Math.max(0, JNIHandler.currTime);
+				final int maxSnap = Math.max(0, JNIHandler.maxTime);
+				final int currSnap = Math.max(0, JNIHandler.currTime);
+				int totSec = maxSnap;
+				int curSec = currSnap;
 				if ((JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER)) {
-					totalSeconds /= 1000;
-					currSeconds /= 1000;
+					totSec /= 1000;
+					curSec /= 1000;
 				}
-				if (totalSeconds > 0 && currSeconds > totalSeconds) {
-					currSeconds = totalSeconds;
+				if (totSec > 0 && curSec > totSec) {
+					curSec = totSec;
 				}
-				totalMinutes = totalSeconds / 60;
-				totalSeconds %= 60;
-				currMinutes = currSeconds / 60;
-				currSeconds %= 60;
-				getActivity().runOnUiThread(new Runnable() {
+				final int tm = totSec / 60;
+				final int ts = totSec % 60;
+				final int cm = curSec / 60;
+				final int cs = curSec % 60;
+				totalMinutes = tm;
+				totalSeconds = ts;
+				currMinutes = cm;
+				currSeconds = cs;
+				act.runOnUiThread(new Runnable() {
 					@Override
 					public void run() {
-						if (!isAdded() || trackBar == null) return;
-						trackBar.setMax(JNIHandler.maxTime);
-						trackBar.setProgress(JNIHandler.currTime);
+						if (!isAdded() || trackBar == null || changingTime) return;
+						trackBar.setMax(maxSnap);
+						trackBar.setProgress(currSnap);
 						if (timeElapsed != null) {
-							setTextIfChanged(timeElapsed, String.format(Locale.US, "%d:%02d", currMinutes, currSeconds));
+							setTextIfChanged(timeElapsed, String.format(Locale.US, "%d:%02d", cm, cs));
 						}
 						if (timeCounter != null) {
-							setTextIfChanged(timeCounter, String.format(Locale.US, "%d:%02d", totalMinutes, totalSeconds));
+							setTextIfChanged(timeCounter, String.format(Locale.US, "%d:%02d", tm, ts));
 						}
 						updateTelemetryChips();
 					}
@@ -597,12 +605,14 @@ public class PlayerFragment extends Fragment {
 	}
 
 	public void pauseStop(boolean cmd, final boolean arg) { if (!cmd) cancelActiveScrub();
-		if (getActivity() == null) return;
+		final android.app.Activity act = getActivity();
+		if (act == null) return;
 		if (cmd) {
 			if (arg) seekHandler.removeCallbacks(seekbarUpdater);
-			getActivity().runOnUiThread(new Runnable() {
+			act.runOnUiThread(new Runnable() {
 				@Override
 				public void run() {
+					if (!isAdded()) return;
 					if (playButton != null) {
 						playButton.setImageResource(arg ? R.drawable.ic_studio_play : R.drawable.ic_studio_pause);
 						playButton.setEnabled(true);
@@ -616,9 +626,10 @@ public class PlayerFragment extends Fragment {
 			});
 		} else {
 			seekHandler.removeCallbacks(seekbarUpdater);
-			getActivity().runOnUiThread(new Runnable() {
+			act.runOnUiThread(new Runnable() {
 				@Override
 				public void run() {
+					if (!isAdded()) return;
 					if (trackBar != null) {
 						trackBar.setProgress(0);
 						trackBar.setMax(0);
@@ -659,8 +670,10 @@ public class PlayerFragment extends Fragment {
 			playButton.setEnabled(true);
 		}
 		if (trackBar != null && lastKnownDuration > 0) {
+			int pos = Math.max(0, JNIHandler.currTime);
 			trackBar.setMax(lastKnownDuration);
-			trackBar.setProgress(Math.max(0, JNIHandler.currTime));
+			trackBar.setProgress(pos);
+			updateTimeLabels(pos, lastKnownDuration);
 		}
 		boolean isMidi = !JNIHandler.isActive()
 				|| JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY;
@@ -760,17 +773,19 @@ public class PlayerFragment extends Fragment {
 		shuffleButton.setOnClickListener(new OnClickListener() {
 			@Override
 			public void onClick(View arg0) {
+				if (mActivity == null) return;
 				if (++shuffleMode > 2) shuffleMode = 0;
 				updateShuffleButtonIcon();
-				if (mActivity != null) mActivity.shuffle(shuffleMode);
+				mActivity.shuffle(shuffleMode);
 			}
 		});
 		loopButton.setOnClickListener(new OnClickListener() {
 			@Override
 			public void onClick(final View arg0) {
+				if (mActivity == null) return;
 				if (++loopMode > 2) loopMode = 0;
 				updateLoopButtonIcon();
-				if (mActivity != null) mActivity.loop(loopMode);
+				mActivity.loop(loopMode);
 			}
 		});
 		stopButton.setOnClickListener(new OnClickListener() {
@@ -992,10 +1007,12 @@ public class PlayerFragment extends Fragment {
 		this.shuffleMode = shuffleMode;
 		this.loopMode = loopMode;
 		play(seekBarTime, title);
-		if (getActivity() != null) {
-			getActivity().runOnUiThread(new Runnable() {
+		final android.app.Activity act = getActivity();
+		if (act != null) {
+			act.runOnUiThread(new Runnable() {
 				@Override
 				public void run() {
+					if (!isAdded()) return;
 					updateLoopButtonIcon();
 					updateShuffleButtonIcon();
 				}
@@ -1111,9 +1128,12 @@ public class PlayerFragment extends Fragment {
 			fragMode = target;
 			return;
 		}
-		if (!forceReplace && fragMode == target
-				&& getChildFragmentManager().findFragmentById(R.id.midiContainer) != null) {
-
+		Fragment existingChild = getChildFragmentManager().findFragmentById(R.id.midiContainer);
+		if (!forceReplace && fragMode == target && existingChild != null) {
+			if (existingChild instanceof LyricFragment) lyrical = (LyricFragment) existingChild;
+			else if (existingChild instanceof MeterFragment) metery = (MeterFragment) existingChild;
+			else if (existingChild instanceof SpectrumFragment) specFrag = (SpectrumFragment) existingChild;
+			else if (existingChild instanceof PianoRollFragment) rollFrag = (PianoRollFragment) existingChild;
 			syncModePills();
 			return;
 		}
@@ -1169,7 +1189,7 @@ public class PlayerFragment extends Fragment {
 			freeverbBtn.setVisibility(showFreeverb ? View.VISIBLE : View.GONE);
 			freeverbBtn.setOnClickListener(v -> {
 				if (midiInfoDialog != null && midiInfoDialog.isShowing()) midiInfoDialog.dismiss();
-				if (isAdded() && !isStateSaved()) new FreeverbDialog().show(getChildFragmentManager(), "freeverb");
+				if (isAdded() && !isStateSaved() && getChildFragmentManager().findFragmentByTag("freeverb") == null) new FreeverbDialog().show(getChildFragmentManager(), "freeverb");
 			});
 		}
 		Button export = (Button) midiDialogView.findViewById(R.id.exportButton);
@@ -1341,11 +1361,15 @@ public class PlayerFragment extends Fragment {
 					String[] tmp = DocumentFileUtils.getExternalFilePaths(getActivity(), mActivity.currSongName); if (tmp == null || tmp.length < 2) { Toast.makeText(getActivity(), "Could not write config file.", Toast.LENGTH_SHORT).show(); return; }
 					probablyTheDirectory = tmp[0];
 					probablyTheRoot = tmp[1];
-					if (probablyTheDirectory.length() > 1) {
-						needRename1 = (mActivity.currSongName).substring(mActivity.currSongName.indexOf(probablyTheRoot) + probablyTheRoot.length()) + (SettingsStorage.compressCfg ? ".def.tzf" : ".def.tcf");
-						needRename2 = (mActivity.currSongName).substring(mActivity.currSongName.indexOf(probablyTheRoot) + probablyTheRoot.length()) + (SettingsStorage.compressCfg ? ".def.tcf" : ".def.tzf");
-						value1 = probablyTheDirectory + mActivity.currSongName.substring(mActivity.currSongName.lastIndexOf('/')) + (SettingsStorage.compressCfg ? ".def.tzf" : ".def.tcf");
-						value2 = probablyTheDirectory + mActivity.currSongName.substring(mActivity.currSongName.lastIndexOf('/')) + (SettingsStorage.compressCfg ? ".def.tcf" : ".def.tzf");
+					int rootIdx = (probablyTheRoot != null) ? mActivity.currSongName.indexOf(probablyTheRoot) : -1;
+					int slashIdx = mActivity.currSongName.lastIndexOf('/');
+					if (probablyTheDirectory.length() > 1 && rootIdx >= 0 && slashIdx >= 0) {
+						String relSong = mActivity.currSongName.substring(rootIdx + probablyTheRoot.length());
+						String leafSong = mActivity.currSongName.substring(slashIdx);
+						needRename1 = relSong + (SettingsStorage.compressCfg ? ".def.tzf" : ".def.tcf");
+						needRename2 = relSong + (SettingsStorage.compressCfg ? ".def.tcf" : ".def.tzf");
+						value1 = probablyTheDirectory + leafSong + (SettingsStorage.compressCfg ? ".def.tzf" : ".def.tcf");
+						value2 = probablyTheDirectory + leafSong + (SettingsStorage.compressCfg ? ".def.tcf" : ".def.tzf");
 					} else {
 						Toast.makeText(getActivity(), "Could not write config file. Did you give Timidity write access to the root of your external sd card?", Toast.LENGTH_SHORT).show();
 						return;

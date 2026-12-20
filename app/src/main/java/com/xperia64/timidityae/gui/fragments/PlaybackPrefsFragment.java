@@ -85,6 +85,7 @@ public class PlaybackPrefsFragment extends StudioPreferences {
 			}
 		} else if (defaultFoldPreference != null) {
 			defaultFoldPreference.setOnPreferenceClickListener(preference -> {
+				if (s == null) return false;
 				s.tmpItemEdit = manHomeFolder;
 				s.tmpItemScreen = getPreferenceScreen();
 				new FileBrowserDialog().create(3, null, s, s, s.getLayoutInflater(), true,

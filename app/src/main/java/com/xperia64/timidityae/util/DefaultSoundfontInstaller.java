@@ -204,6 +204,7 @@ public final class DefaultSoundfontInstaller {
 		}
 		int attemptsLimit = Math.max(1, maxAttempts);
 		File target = getDefaultSoundfontFile(appFilesDir);
+		cleanupStaleTempFiles(target.getParentFile());
 		InstallResult lastResult = null;
 		for (int attempt = 1; attempt <= attemptsLimit; attempt++) {
 			lastResult = installOnce(target, opener, attempt);

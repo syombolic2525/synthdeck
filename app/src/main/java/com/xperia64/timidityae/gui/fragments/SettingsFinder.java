@@ -52,7 +52,11 @@ public final class SettingsFinder {
                 if(key.startsWith("bt")) aliases="Bluetooth 遅延 同期 イヤホン";
                 if(key.startsWith("sf")) aliases="音源 sf2 cfg soundfont サウンドフォント";
                 if(key.startsWith("studio") || key.startsWith("fft")) aliases="ビジュアライザ visualizer ピアノロール モーション ベンド ビブラート サステイン ペダル ポルタメント 鍵盤";
-                if(key.equals("fbTheme") || key.equals("dynColor") || key.equals("amoledTheme") || key.equals("appFontScale")) aliases="テーマ ダーク ライト 文字 フォント";
+                if(key.equals("fbTheme") || key.equals("dynColor") || key.equals("amoledTheme") || key.equals("appFontScale") || key.equals("listFontSizeSp")) aliases="テーマ ダーク ライト 文字 フォント サイズ";
+                if(key.startsWith("dspDelay")) aliases+=" ディレイ delay 遅延";
+                if(key.startsWith("dspChorus")) aliases+=" コーラス chorus";
+                if(key.equals("manualConfig")) aliases+=" 手動 timidity.cfg 設定ファイル";
+                if(key.equals("defaultPlayerView")) aliases+=" デフォルト 初期画面 ピアノロール ビジュアライザ";
                 e.terms=normalize(title+" "+key+" "+e.group+" "+attr(xml,"summary")+" "+aliases);
                 entries.add(e);
             }
@@ -66,6 +70,7 @@ public final class SettingsFinder {
     }
 
     public androidx.appcompat.app.AlertDialog show() {
+        entries.clear();
         read(R.xml.settings_root,R.string.action_settings);
         read(R.xml.settings_tim,R.string.settings_audio);
         read(R.xml.settings_effects,R.string.settings_effects);
@@ -116,6 +121,7 @@ public final class SettingsFinder {
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(host)
             .setView(body).setNegativeButton(android.R.string.cancel,null).create();
         list.setOnItemClickListener((parent,v,i,id)->{
+            if (i < 0 || i >= shown.size()) return;
             Entry e=shown.get(i);
             dialog.dismiss();
             open(e);
@@ -142,11 +148,11 @@ public final class SettingsFinder {
         if(type.isInstance(current)) {
             ((StudioPreferences)current).focusSetting(e.key);
         } else {
-            StudioPreferences next = e.page == R.xml.settings_root ? new RootPrefsFragment()
-                    : e.page == R.xml.settings_disp ? new DisplayPrefsFragment()
+            StudioPreferences next = e.page == R.xml.settings_disp ? new DisplayPrefsFragment()
+                    : e.page == R.xml.settings_tim ? new TimidityPrefsFragment()
                     : e.page == R.xml.settings_effects ? new EffectsPrefsFragment()
                     : e.page == R.xml.settings_playback ? new PlaybackPrefsFragment()
-                    : new TimidityPrefsFragment();
+                    : new RootPrefsFragment();
             next.focusSetting(e.key);
             fm.beginTransaction().replace(R.id.settings_container,next)
                     .addToBackStack(SettingsActivity.ROOT_PREFS).commit();

@@ -873,6 +873,7 @@ fluid_settings_get_hints(fluid_settings_t *settings, const char *name, int *hint
     fluid_return_val_if_fail(settings != NULL, retval);
     fluid_return_val_if_fail(name != NULL, retval);
     fluid_return_val_if_fail(name[0] != '\0', retval);
+    fluid_return_val_if_fail(hints != NULL, retval);
 
     fluid_rec_mutex_lock(settings->mutex);
 
@@ -1225,6 +1226,7 @@ fluid_settings_getstr_default(fluid_settings_t *settings, const char *name, char
     fluid_return_val_if_fail(settings != NULL, FLUID_FAILED);
     fluid_return_val_if_fail(name != NULL, FLUID_FAILED);
     fluid_return_val_if_fail(name[0] != '\0', FLUID_FAILED);
+    fluid_return_val_if_fail(def != NULL, FLUID_FAILED);
 
     fluid_rec_mutex_lock(settings->mutex);
 

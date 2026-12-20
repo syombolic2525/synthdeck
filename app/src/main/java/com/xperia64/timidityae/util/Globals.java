@@ -33,6 +33,26 @@ public class Globals {
 	public static boolean libLoaded = false;
 	public static ArrayList<String> plist; // Because arguments don't like big things.
 	public static ArrayList<String> tmpplist; // I'm lazy.
+	private static final java.util.concurrent.atomic.AtomicLong playlistTransferSeq = new java.util.concurrent.atomic.AtomicLong(1L);
+	private static final java.util.concurrent.ConcurrentHashMap<Long, ArrayList<String>> playlistTransfers = new java.util.concurrent.ConcurrentHashMap<>();
+
+	public static long putPlaylistTransfer(ArrayList<String> list) {
+		if (list == null) return 0L;
+		long transferId = playlistTransferSeq.getAndIncrement();
+		playlistTransfers.put(transferId, new ArrayList<>(list));
+		if (playlistTransfers.size() > 32) {
+			long cutoff = transferId - 16L;
+			for (Long k : playlistTransfers.keySet()) {
+				if (k < cutoff) playlistTransfers.remove(k);
+			}
+		}
+		return transferId;
+	}
+
+	public static ArrayList<String> takePlaylistTransfer(long transferId) {
+		if (transferId <= 0L) return null;
+		return playlistTransfers.remove(transferId);
+	}
 	public static Bitmap currArt;
 	public static boolean hardStop = false;
 
@@ -92,6 +112,51 @@ public class Globals {
 		return ext != null && getSupportedExtensions().contains("*" + ext + "*");
 	}
 
+	public static String stripUuidSuffix(String s) {
+		if (s == null) return null;
+		int star = s.lastIndexOf('*');
+		if (star >= 0 && s.length() - star == 9 && isHex8(s, star + 1)) {
+			return s.substring(0, star);
+		}
+		return s;
+	}
+
+	/** Reject blank, directory-like, unknown-extension, and locally empty stored entries. */
+	public static boolean isStoredPlaylistEntry(String s) {
+		if (s == null) return false;
+		String trimmed = stripUuidSuffix(s.trim());
+		if (trimmed == null || trimmed.isEmpty() || trimmed.startsWith("#")) return false;
+		if (trimmed.endsWith("/") || trimmed.endsWith("\\")) return false;
+		boolean isContentUri = trimmed.startsWith("content://");
+		String extTarget = trimmed;
+		if (isContentUri) {
+			int q = extTarget.indexOf('?');
+			if (q >= 0) extTarget = extTarget.substring(0, q);
+			int frag = extTarget.indexOf('#');
+			if (frag >= 0) extTarget = extTarget.substring(0, frag);
+		}
+		String ext = getFileExtension(extTarget);
+		if (ext == null) return false;
+		if (!ALL_PLAYLIST_FILE_PATTERNS.contains("*" + ext + "*")) return false;
+		if (isContentUri) return true;
+		File file = new File(trimmed);
+		if (file.exists() && (!file.isFile() || file.length() <= 0)) return false;
+		return true;
+	}
+
+	/** Reject stored entries that cannot be played with the current settings. */
+	public static boolean isPlayablePlaylistEntry(String s) {
+		if (!isStoredPlaylistEntry(s)) return false;
+		String trimmed = stripUuidSuffix(s.trim());
+		if (trimmed.startsWith("content://")) {
+			int q = trimmed.indexOf('?');
+			if (q >= 0) trimmed = trimmed.substring(0, q);
+			int frag = trimmed.indexOf('#');
+			if (frag >= 0) trimmed = trimmed.substring(0, frag);
+		}
+		return hasSupportedExtension(trimmed);
+	}
+
 	// Requires TiMidity to be loaded to play these files:
 	private static final String NATIVE_MIDI_FILES = "*.mid*.midi*.smf*.kar*";
 	private static final String TIMIDITY_FILES = "*.mid*.midi*.smf*.kar*.mod*.xm*.s3m*.it*.669*.amf*.dsm*.far*.gdm*.imf*.med*.mtm*.stm*.stx*.ult*.uni*";
@@ -99,6 +164,7 @@ public class Globals {
 	private static final String VIDEO_FILES = "*.mp4*.3gp*";
 
 	private static final String SOX_FILES = "*.mp4*.m4a*.flac*.ogg*.wv*.wav*.mp3*.opus*.aif*.aiff*.vox*.wve*.gsm*.vorbis*.sox*.caf*.voc*";
+	private static final String ALL_PLAYLIST_FILE_PATTERNS = (MEDIA_FILES + SOX_FILES + TIMIDITY_FILES + VIDEO_FILES).replaceAll("[*]+", "*");
 
 	public static String getSupportedExtensions() {
 		StringBuilder supportedExtensions = new StringBuilder(MEDIA_FILES);
@@ -131,12 +197,7 @@ public class Globals {
 				normal.add("");
 				continue;
 			}
-			int star = xx.lastIndexOf('*');
-			if (star >= 0 && xx.length() - star == 9 && isHex8(xx, star + 1)) {
-				normal.add(xx.substring(0, star));
-			} else {
-				normal.add(xx);
-			}
+			normal.add(stripUuidSuffix(xx));
 		}
 		return normal;
 	}

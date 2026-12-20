@@ -426,6 +426,8 @@ float freq_fourier(Sample *sp, int *chord)
 	    n++;
 	oldamp = amp;
     }
+    if (i >= length0)
+	i = length0 - 1;
     minoffset2 = i;
     maxamp = labs(origdata[i]);
     while (i < length0)

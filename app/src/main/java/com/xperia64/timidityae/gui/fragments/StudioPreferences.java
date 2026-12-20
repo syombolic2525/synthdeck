@@ -159,7 +159,8 @@ public abstract class StudioPreferences extends PreferenceFragmentCompat {
     @Override
     public void onResume() {
         super.onResume();
-        SettingsActivity host = (SettingsActivity) requireActivity();
+        if (!(getActivity() instanceof SettingsActivity)) return;
+        SettingsActivity host = (SettingsActivity) getActivity();
         int title;
         if (this instanceof RootPrefsFragment) title = R.string.action_settings;
         else if (this instanceof DisplayPrefsFragment) title = R.string.settings_appearance;
@@ -170,9 +171,9 @@ public abstract class StudioPreferences extends PreferenceFragmentCompat {
 
         HorizontalScrollView scroll = host.findViewById(R.id.sectionScroll);
         LinearLayout bar = host.findViewById(R.id.sections);
-        bar.removeAllViews();
+        if (bar != null) bar.removeAllViews();
         PreferenceGroup screen = getPreferenceScreen();
-        boolean showSectionBar = !(this instanceof RootPrefsFragment) && screen.getPreferenceCount() >= 2;
+        boolean showSectionBar = bar != null && !(this instanceof RootPrefsFragment) && screen != null && screen.getPreferenceCount() >= 2;
         if (scroll != null) {
             scroll.setVisibility(showSectionBar ? View.VISIBLE : View.GONE);
         }

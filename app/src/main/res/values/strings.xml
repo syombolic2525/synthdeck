@@ -677,6 +677,7 @@
 	<string name="batch_export_done">Exported %1$d of %2$d files</string>
 	<string name="batch_export_cancel">Cancel</string>
 	<string name="batch_export_cancelled">Batch export canceled</string>
+	<string name="batch_export_cancelled_partial">Batch export canceled (%1$d of %2$d exported)</string>
 	<string name="batch_export_busy">A batch export is already running</string>
 
 	<!-- Studio MIDI Deck & Playlist Import -->
@@ -890,6 +891,7 @@
 	<string name="fb_open_current">Open %1$s (current folder)</string>
 	<string name="fb_pick_other">Choose another folder…</string>
 	<string name="fb_read_failed">Unable to read this folder. Refresh or choose another folder.</string>
+	<string name="fb_storage_retrying">Waiting for storage access and retrying automatically…</string>
 	<string name="fb_change_folder">Folder</string>
 	<string name="fb_saf_empty_hint">Select a folder containing your MIDI or audio files to browse and play them.</string>
 	<string name="fb_folder_saved">MIDI folder saved</string>

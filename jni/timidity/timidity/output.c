@@ -440,6 +440,7 @@ void s32tofloat(int32 *lp, int32 c)
 int32 general_output_convert(int32 *buf, int32 count)
 {
     int32 bytes;
+    if (!play_mode || count <= 0) return 0;
 
     if(!(play_mode->encoding & PE_MONO))
 	count *= 2; /* Stereo samples */

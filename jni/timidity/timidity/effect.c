@@ -180,12 +180,14 @@ static void effect_left_right_delay(int32 *buff, int32 count)
 				case 0:
 					status = 2;
 					turn_counter = (CHANGE_SEC / 2.0) * play_mode->rate;
+					if (turn_counter < 1) turn_counter = 1;
 					rate0 = 0.0;
 					rate1 = 1.0;
 					dr = 1.0 / turn_counter;
 					break;
 				case 2:
 					status = 3;
+					if (turn_counter < 1) turn_counter = 1;
 					rate0 = 1.0;
 					rate1 = 0.0;
 					dr = -1.0 / turn_counter;
@@ -193,10 +195,12 @@ static void effect_left_right_delay(int32 *buff, int32 count)
 				case 3:
 					status = 1;
 					turn_counter = SIDE_CONTI_SEC * play_mode->rate;
+					if (turn_counter < 1) turn_counter = 1;
 					break;
 				case 1:
 					status = 4;
 					turn_counter = (CHANGE_SEC / 2.0) * play_mode->rate;
+					if (turn_counter < 1) turn_counter = 1;
 					rate0 = 1.0;
 					rate1 = 0.0;
 					dr = -1.0 / turn_counter;
@@ -204,6 +208,7 @@ static void effect_left_right_delay(int32 *buff, int32 count)
 				case 4:
 					status = 5;
 					turn_counter = (CHANGE_SEC / 2.0) * play_mode->rate;
+					if (turn_counter < 1) turn_counter = 1;
 					rate0 = 0.0;
 					rate1 = 1.0;
 					dr = 1.0 / turn_counter;

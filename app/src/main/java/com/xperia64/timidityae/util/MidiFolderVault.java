@@ -283,6 +283,40 @@ public final class MidiFolderVault {
         return rows == null ? Collections.emptyList() : rows;
     }
 
+    public static final int TREE_HEALTHY = 0;
+    public static final int TREE_HIDDEN = 1;
+    public static final int TREE_UNAVAILABLE = 2;
+
+    /**
+     * Probes the tree root document without listing its children. Some system
+     * ExternalStorageProvider builds transiently hide every document in a
+     * primary tree after a failed parent-path equality check; that state is
+     * exposed as an empty root-document cursor instead of an exception.
+     */
+    public static int checkTreeHealth(Context c, Uri treeUri) {
+        if (c == null || treeUri == null || !DocumentsContract.isTreeUri(treeUri)) {
+            return TREE_UNAVAILABLE;
+        }
+        try {
+            String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId);
+            String[] projection = { DocumentsContract.Document.COLUMN_DOCUMENT_ID };
+            try (Cursor cursor = c.getContentResolver().query(docUri, projection, null, null, null)) {
+                if (cursor == null) return TREE_UNAVAILABLE;
+                android.os.Bundle extras = cursor.getExtras();
+                if (extras != null && extras.getString(DocumentsContract.EXTRA_ERROR) != null) {
+                    return TREE_UNAVAILABLE;
+                }
+                if (!cursor.moveToFirst()) return TREE_HIDDEN;
+                String id = cursor.getString(0);
+                return id == null || id.isEmpty() ? TREE_HIDDEN : TREE_HEALTHY;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Tree health probe failed", e);
+            return TREE_UNAVAILABLE;
+        }
+    }
+
     /** Null denotes a provider failure. An empty list is a successful query. */
     public static List<SafItem> tryListChildren(Context c, Uri treeUri, String parentDocumentId,
             boolean showHidden, String allowedExtensions) {

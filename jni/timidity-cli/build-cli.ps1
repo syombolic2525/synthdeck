@@ -41,6 +41,7 @@ Get-ChildItem -LiteralPath $qualityRoot | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $source -Recurse -Force
 }
 Copy-Item -LiteralPath (Join-Path $repo 'jni\peak_limiter.h') -Destination (Join-Path $projectDirFull 'peak_limiter.h') -Force
+Copy-Item -LiteralPath (Join-Path $repo 'jni\pitch_kernel.h') -Destination (Join-Path $projectDirFull 'pitch_kernel.h') -Force
 # Kept out of the app's NDK build: jni/Android.mk includes every subdirectory
 # named Android.mk, and this CLI needs the sources staged into the build tree.
 Copy-Item -LiteralPath (Join-Path $root 'Android.cli.mk') -Destination (Join-Path $projectDir 'Android.mk') -Force

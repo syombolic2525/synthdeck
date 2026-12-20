@@ -9,6 +9,20 @@ sealed record LevelReport(string Renderer, string Metric, double SourceAnchor, d
 static class CfgLevel {
     public const double SharedAnchorDb = -9.516;
     public const double SharedLufs = -23.68; // Target for the built-in reference mix.
+    public const double MinLevelShiftDb = -60.0;
+    public const double MaxLevelShiftDb = 24.0;
+
+    public static double SanitizeLevelShift(double value) =>
+        double.IsFinite(value) && value >= MinLevelShiftDb && value <= MaxLevelShiftDb ? value : 0.0;
+
+    public static double ValidateLevelShift(double value) {
+        if (!double.IsFinite(value) || value < MinLevelShiftDb || value > MaxLevelShiftDb)
+            throw new ArgumentException($"基準音量は {MinLevelShiftDb:0.#}〜+{MaxLevelShiftDb:0.#} dB の範囲で指定してください。", nameof(value));
+        return value;
+    }
+
+    public static double TargetAnchorDb(double shiftDb) => SharedAnchorDb + ValidateLevelShift(shiftDb);
+    public static double TargetLufs(double shiftDb) => SharedLufs + ValidateLevelShift(shiftDb);
 
     sealed record Key(string Font, string Mapping, int Note, int TargetBank, int TargetNumber);
     sealed record Probe(Row Row, List<Hit> Phrase, double Reference, int? Amp);
@@ -228,8 +242,9 @@ static class CfgLevel {
             }
             ct.ThrowIfCancellationRequested();
             if (source.Template != null &&
-                string.Equals(Path.GetFullPath(output), source.Template, StringComparison.OrdinalIgnoreCase) &&
-                Cfg.ReadText(output).Text != string.Join(source.Newline, source.Lines!))
+                string.Equals(Path.GetFullPath(output), Path.GetFullPath(source.Template), StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(output) &&
+                Cfg.ReadText(output).Text != (source.OriginalText ?? string.Join(source.Newline, source.Lines!)))
                 throw new IOException("元のCFGが測定中に変更されました。開き直してください。");
             if (File.Exists(output))
                 File.Replace(temp, output, output + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff") + ".bak");

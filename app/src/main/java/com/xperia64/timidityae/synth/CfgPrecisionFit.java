@@ -30,6 +30,37 @@ public final class CfgPrecisionFit {
 
     public static final double SHARED_ANCHOR_DB = -9.516;
     public static final double SHARED_LUFS = -23.68;
+    public static final double MIN_LEVEL_SHIFT_DB = -60.0;
+    public static final double MAX_LEVEL_SHIFT_DB = 24.0;
+
+    /** Validates the user-selected offset from the standard overall reference. */
+    public static double validateLevelShiftDb(double levelShiftDb) {
+        if (!Double.isFinite(levelShiftDb) || levelShiftDb < MIN_LEVEL_SHIFT_DB
+                || levelShiftDb > MAX_LEVEL_SHIFT_DB) {
+            throw new IllegalArgumentException("level shift out of range");
+        }
+        return levelShiftDb;
+    }
+
+    public static double targetAnchorDb(double levelShiftDb) {
+        return SHARED_ANCHOR_DB + validateLevelShiftDb(levelShiftDb);
+    }
+
+    public static double targetLufs(double levelShiftDb) {
+        return SHARED_LUFS + validateLevelShiftDb(levelShiftDb);
+    }
+
+    public static double parseLevelShift(String text) {
+        if (text == null || text.trim().isEmpty()) return 0.0;
+        String normalized = text.trim().replace(',', '.');
+        double value;
+        try {
+            value = Double.parseDouble(normalized);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("invalid level shift", e);
+        }
+        return validateLevelShiftDb(value);
+    }
 
     public interface Progress {
         void update(String phase, int done, int total);
@@ -44,9 +75,13 @@ public final class CfgPrecisionFit {
         public final String levelMode;
         public final Double mixLufs;
         public final double masterShift;
+        public final double levelShiftDb;
+        public final double targetAnchorDb;
+        public final Double targetLufs;
 
         Result(byte[] cfg, int measured, int totalRows, int changed, boolean peakLimited,
-               String levelMode, Double mixLufs, double masterShift) {
+               String levelMode, Double mixLufs, double masterShift,
+               double levelShiftDb, double targetAnchorDb, Double targetLufs) {
             this.cfg = cfg;
             this.measured = measured;
             this.totalRows = totalRows;
@@ -55,6 +90,9 @@ public final class CfgPrecisionFit {
             this.levelMode = levelMode;
             this.mixLufs = mixLufs;
             this.masterShift = masterShift;
+            this.levelShiftDb = levelShiftDb;
+            this.targetAnchorDb = targetAnchorDb;
+            this.targetLufs = targetLufs;
         }
     }
 
@@ -125,6 +163,17 @@ public final class CfgPrecisionFit {
 
     public static Result export(Inputs inputs, String fontName, String cliPath,
                                 File workBase, Progress progress, AtomicBoolean cancelled) throws IOException {
+        return export(inputs, fontName, cliPath, workBase, progress, cancelled, 0.0);
+    }
+
+    public static Result export(Inputs inputs, String fontName, String cliPath,
+                                File workBase, Progress progress, AtomicBoolean cancelled,
+                                double levelShiftDb) throws IOException {
+        final double shiftDb = validateLevelShiftDb(levelShiftDb);
+        if (inputs == null || inputs.fonts == null || inputs.fonts.isEmpty()
+                || inputs.fonts.get(0) == null || inputs.fonts.get(0).file == null) {
+            throw new IllegalArgumentException("no fonts");
+        }
         final CfgDoc doc = CfgDoc.fromFonts(inputs.fonts);
         final File fallbackFont = inputs.fonts.get(0).file;
         final Table table = inputs.table;
@@ -138,13 +187,17 @@ public final class CfgPrecisionFit {
             RenderKey key = new RenderKey(row.mapping("", row.original), fontKey(row), row.number, bank, row.number);
             Probe probe = unique.get(key);
             if (probe == null) {
-                probe = new Probe(row, CfgAcoustics.phrase(row),
-                        -20.0 * Math.log10(table.inverse(bank, row.number)));
+                double inv = table.inverse(bank, row.number);
+                if (!Double.isFinite(inv) || inv <= 0.0) continue;
+                double ref = -20.0 * Math.log10(inv);
+                if (!Double.isFinite(ref)) continue;
+                probe = new Probe(row, CfgAcoustics.phrase(row), ref);
                 unique.put(key, probe);
             }
             selected.put(row, probe);
         }
         final Probe[] jobs = unique.values().toArray(new Probe[0]);
+        if (jobs.length == 0) throw new IOException("測定できる基準音色がありません。");
         final int workerCount = Math.max(1, Math.min(6, Math.min(Runtime.getRuntime().availableProcessors(),
                 Math.max(1, jobs.length))));
 
@@ -159,7 +212,7 @@ public final class CfgPrecisionFit {
         if (baseline.size() >= 2) sourceAnchor = CfgAcoustics.median(baseline);
         else if (baseline.size() == 1) sourceAnchor = baseline.get(0);
         else sourceAnchor = SHARED_ANCHOR_DB;
-        double requestedAnchor = SHARED_ANCHOR_DB;
+        double requestedAnchor = targetAnchorDb(shiftDb);
         pass(true, requestedAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected);
         for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
             if (entry.getValue().finalAmp != null) entry.getKey().manual = entry.getValue().finalAmp;
@@ -178,7 +231,8 @@ public final class CfgPrecisionFit {
         String levelMode = "dB";
         Double mixLufs = null;
         boolean peakLimited = false;
-        if (isFullMix(doc)) {
+        Double requestedLufs = isFullMix(doc) ? targetLufs(shiftDb) : null;
+        if (requestedLufs != null) {
             CfgRenderSession mixSession = new CfgRenderSession(cliPath, fallbackFont,
                     CfgRenderSession.createWorkerDir(workBase, "mix"), cancelled);
             try {
@@ -186,7 +240,7 @@ public final class CfgPrecisionFit {
                 if (!Double.isFinite(mix.lufs)) throw new IOException("基準曲のラウドネスを測定できません。");
                 double loudnessTotal = 0;
                 for (int iteration = 0; iteration < 5; iteration++) {
-                    double loudnessDelta = SHARED_LUFS - mix.lufs;
+                    double loudnessDelta = requestedLufs - mix.lufs;
                     if (Math.abs(loudnessDelta) <= 0.03) break;
                     if (loudnessDelta > 0 && Double.isFinite(mix.peakDb)) {
                         double headroom = -3.0 - mix.peakDb;
@@ -226,7 +280,8 @@ public final class CfgPrecisionFit {
         if (measured == 0) throw new IOException("測定できる基準音色がありません。");
         if (progress != null) progress.update("verify", 1, 1);
         byte[] cfg = doc.saveCfg(inputs.fonts.size() > 1 ? null : fontName);
-        return new Result(cfg, measured, doc.rows.size(), changed, peakLimited, levelMode, mixLufs, totalMasterShift);
+        return new Result(cfg, measured, doc.rows.size(), changed, peakLimited, levelMode,
+                mixLufs, totalMasterShift, shiftDb, requestedAnchor, requestedLufs);
     }
 
     private static void pass(final boolean fitting, final double anchor, final CfgDoc doc,
@@ -252,6 +307,7 @@ public final class CfgPrecisionFit {
                                 if (!fitting) {
                                     if (p.phrase.isEmpty()) throw new IOException("発音鍵域なし");
                                     Reading r = session.render(p.row, p.row.original, p.phrase);
+                                    if (!Double.isFinite(r.peakDb)) throw new IOException("無音");
                                     p.before = r.peakDb;
                                     p.after = r.peakDb;
                                 } else if (p.before != null) {
@@ -312,6 +368,7 @@ public final class CfgPrecisionFit {
 
     private static void fitOne(final Probe p, final double target, final CfgRenderSession session,
                                final AtomicBoolean cancelled) throws IOException {
+        if (p.before == null || !Double.isFinite(p.before) || !Double.isFinite(target)) return;
         final Map<Integer, Double> peaks = new LinkedHashMap<>();
         double bestError = Math.abs(p.before - target);
         if (p.row.original != null) peaks.put(p.row.original, p.before);
@@ -326,6 +383,7 @@ public final class CfgPrecisionFit {
                 if (isMeasurementError(e) && !peaks.isEmpty()) break;
                 throw e;
             }
+            if (!Double.isFinite(pk)) break;
             int next = clamp((int) Math.rint(amp * Math.pow(10.0, (target - pk) / 20.0)), 1, 800);
             if (peaks.containsKey(next)) break;
             amp = next;
@@ -348,7 +406,9 @@ public final class CfgPrecisionFit {
             }
         }
         int best = closestAmp(peaks, target);
-        double bestValue = peaks.get(best);
+        Double bestValueObj = peaks.get(best);
+        if (bestValueObj == null || !Double.isFinite(bestValueObj)) return;
+        double bestValue = bestValueObj;
         if (Math.abs(bestValue - target) + 1e-8 < bestError) {
             p.finalAmp = best;
             p.after = bestValue;
@@ -360,6 +420,7 @@ public final class CfgPrecisionFit {
         Double known = peaks.get(amp);
         if (known != null) return known;
         Reading reading = session.render(p.row, amp, p.phrase);
+        if (!Double.isFinite(reading.peakDb)) throw new IOException("無音");
         peaks.put(amp, reading.peakDb);
         return reading.peakDb;
     }
@@ -368,7 +429,9 @@ public final class CfgPrecisionFit {
         int bestKey = 0;
         double bestDiff = Double.POSITIVE_INFINITY;
         for (Map.Entry<Integer, Double> e : peaks.entrySet()) {
-            double diff = Math.abs(e.getValue() - target);
+            Double v = e.getValue();
+            if (v == null || !Double.isFinite(v)) continue;
+            double diff = Math.abs(v - target);
             if (diff < bestDiff) { bestDiff = diff; bestKey = e.getKey(); }
         }
         return bestKey;
@@ -490,8 +553,9 @@ public final class CfgPrecisionFit {
             return null;
         }
         if (row.number < 35 || row.number > 81 || row.sourceKey == null || row.sourceKey != row.number) return null;
+        if (row.preset == null) return null;
         int program = row.preset.program;
-        if (program == 9 && row.preset.name.toLowerCase(java.util.Locale.ROOT).contains("room")) program = 8;
+        if (program == 9 && row.preset.name != null && row.preset.name.toLowerCase(java.util.Locale.ROOT).contains("room")) program = 8;
         if (program == 0 || program == 1 || program == 2 || program == 8 || program == 9
                 || program == 10 || program == 11 || program == 16 || program == 24 || program == 25
                 || program == 26 || program == 27 || program == 28 || program == 29 || program == 30

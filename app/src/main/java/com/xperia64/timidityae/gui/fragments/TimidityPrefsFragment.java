@@ -245,8 +245,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 			@Override
 			public boolean onPreferenceChange(Preference preference, final Object newValue) {
 				if (!String.valueOf(bufferSize.getText()).equals(String.valueOf(newValue))) {
-					s.needRestart = true;
-					String txt = (String) newValue;
+					String txt = newValue instanceof String ? (String) newValue : null;
 					if (txt != null) {
 						if (!txt.isEmpty()) {
 							String stereo = stereoMode.getValue();
@@ -259,14 +258,14 @@ public class TimidityPrefsFragment extends StudioPreferences {
 
 								int buff = parseIntOr(txt, 0);
 								if (buff < minBuff) {
+									s.needRestart = true;
 									s.prefs.edit().putString("tplusBuff", Integer.toString(minBuff)).apply();
 									((EditTextPreference) preference).setText(Integer.toString(minBuff));
 									Toast.makeText(s, getResources().getString(R.string.invalidbuff), Toast.LENGTH_SHORT).show();
-									//((BaseAdapter) TimidityPrefsFragment.this.getPreferenceScreen().getRootAdapter()).notifyDataSetChanged();
-									//((BaseAdapter) TimidityPrefsFragment.this.getPreferenceScreen().getRootAdapter()).notifyDataSetInvalidated();
 									return false;
 								}
 							}
+							s.needRestart = true;
 							return true;
 						}
 					}
@@ -309,10 +308,10 @@ public class TimidityPrefsFragment extends StudioPreferences {
 						arg0.setEnabled(false);
 						final android.content.Context app = s.getApplicationContext();
 						DefaultSoundfontInstaller.installAsync(app.getFilesDir(), app.getAssets()::open, s::runOnUiThread, res -> {
-							arg0.setEnabled(true);
 							try { pd.dismiss(); } catch (IllegalArgumentException ignored) {}
 							if (extractDialog == pd) extractDialog = null;
 							if (!isAdded() || s == null || s.isFinishing() || s.isDestroyed()) return;
+							arg0.setEnabled(true);
 							if (!res.isSuccess()) {
 								Toast.makeText(s, getResources().getString(R.string.sett_resf_err), Toast.LENGTH_SHORT).show();
 							} else {
@@ -333,7 +332,6 @@ public class TimidityPrefsFragment extends StudioPreferences {
 
 		dataFoldPreference.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 			public boolean onPreferenceClick(Preference preference) {
-				s.needRestart = true;
 				s.tmpItemEdit = manDataFolder;
 				s.tmpItemScreen = getPreferenceScreen();
 				new FileBrowserDialog().create(4, null, s, s, s.getLayoutInflater(), true, s.prefs.getString("dataDir", Environment.getExternalStorageDirectory().getAbsolutePath()), getResources().getString(R.string.fb_add));
@@ -544,8 +542,11 @@ public class TimidityPrefsFragment extends StudioPreferences {
 				}
 			}
 		});
-		b.show();
+		if (liveMidiDialog != null && liveMidiDialog.isShowing()) { try { liveMidiDialog.dismiss(); } catch (Exception ignored) {} }
+		liveMidiDialog = b.show();
 	}
+
+	private AlertDialog liveMidiDialog;
 
 	@Override
 	public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
@@ -655,6 +656,10 @@ public class TimidityPrefsFragment extends StudioPreferences {
 			try { if (extractDialog.isShowing()) extractDialog.dismiss(); } catch (Exception ignored) {}
 			extractDialog = null;
 		}
+		if (liveMidiDialog != null) {
+			try { if (liveMidiDialog.isShowing()) liveMidiDialog.dismiss(); } catch (Exception ignored) {}
+			liveMidiDialog = null;
+		}
 		if (s != null) {
 			s.tmpItemScreen = null;
 			s.tmpItemEdit = null;
@@ -669,7 +674,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 	}
 
 	private void requestAllFilesAccess() {
-		if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return;
+		if (s == null || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return;
 		android.content.Intent i = new android.content.Intent(
 				android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
 				android.net.Uri.parse("package:" + s.getPackageName()));

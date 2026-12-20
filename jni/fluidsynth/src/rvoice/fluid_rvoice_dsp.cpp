@@ -27,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include "fluid_rvoice_dsp_sinc.hpp"
+#include "../../../pitch_kernel.h"
 
 /* Purpose:
  *
@@ -586,12 +587,46 @@ fluid_rvoice_dsp_interpolate_4th_order_local(fluid_rvoice_t *rvoice, fluid_real_
     return (dsp_i);
 }
 
+/* Construct once at library load, before any audio callback can run. */
+namespace {
+struct PitchFilter {
+    sd_pitch_table coefficients;
+
+    PitchFilter() { sd_build_pitch_table(coefficients); }
+
+    fluid_real_t apply(const std::array<fluid_real_t, SD_TAPS> &samples,
+                       float phase, float band) const
+    {
+        const float pos = phase * SD_PHASES;
+        const float clamped_pos = std::isfinite(pos) ? std::clamp(pos, 0.0f, (float)SD_PHASES) : 0.0f;
+        const float clamped_band = std::isfinite(band) ? std::clamp(band, 0.0f, (float)SD_BANDS) : (float)SD_BANDS;
+        const int p = std::min((int)clamped_pos, SD_PHASES - 1);
+        const int b = std::min((int)clamped_band, SD_BANDS - 1);
+        const float frac = clamped_pos - p;
+        const float mix = clamped_band - b;
+        const auto &low = coefficients[b];
+        const auto &high = coefficients[b + 1];
+        fluid_real_t sum[4] = {};
+        for (int k = 0; k < SD_TAPS; k += 4) {
+            for (int j = 0; j < 4; ++j) {
+                const int i = k + j;
+                const float a = low[p][i] + frac * (low[p + 1][i] - low[p][i]);
+                const float z = high[p][i] + frac * (high[p + 1][i] - high[p][i]);
+                sum[j] += samples[i] * (a + mix * (z - a));
+            }
+        }
+        return (sum[0] + sum[1]) + (sum[2] + sum[3]);
+    }
+};
+const PitchFilter pitchFilter;
+}
+
 /* Nth order sinc interpolation (N = SINC_ORDER).
  * Returns number of samples processed (usually FLUID_BUFSIZE but could be
  * smaller if end of sample occurs).
  *
  * The filter kernel has:
- *   half        = SINC_ORDER / 2  samples to the left of center
+ *   half        = (SINC_ORDER - 1) / 2  samples to the left of center
  *   right_guard = SINC_ORDER - half - 1  samples to the right of center
  * Guard arrays (start_points / end_points) supply the out-of-range samples
  * needed at the beginning and end of the waveform / loop region.
@@ -614,8 +649,16 @@ fluid_rvoice_dsp_interpolate_sinc_local(fluid_rvoice_t *rvoice, fluid_real_t *FL
     // whether the phase has wrapped this cycle
     bool has_looped = false;
 
-    constexpr int half = SINC_ORDER / 2;
+    constexpr int half = (SINC_ORDER - 1) / 2;
     constexpr int right_guard = SINC_ORDER - half - 1;
+
+    if constexpr (SINC_ORDER == SD_TAPS)
+    {
+        // Keep the original short-window renderer for small samples/loops.
+        if ((LOOPING && (loop_len < SD_TAPS || voice->loopend - voice->start < SD_TAPS))
+                || (!LOOPING && voice->end - voice->start < SD_TAPS - 1))
+            return fluid_rvoice_dsp_interpolate_sinc_local<IS_24BIT, LOOPING, 25>(rvoice, dsp_buf);
+    }
 
     /* Guard against short samples/loops where SINC_ORDER window would read out of bounds */
     if((!LOOPING && voice->end < voice->start)
@@ -643,9 +686,9 @@ fluid_rvoice_dsp_interpolate_sinc_local(fluid_rvoice_t *rvoice, fluid_real_t *FL
         fluid_phase_incr(dsp_phase_incr, 1);
     }
 
-    /* add 1/2 sample to dsp_phase since sinc interpolation is centered on
-     * the (half+1)-th sample point */
-    fluid_phase_incr(dsp_phase, (fluid_phase_t)0x80000000);
+    /* Odd kernels use the nearest sample, the even FIR uses floor(phase). */
+    if constexpr (SINC_ORDER % 2)
+        fluid_phase_incr(dsp_phase, (fluid_phase_t)0x80000000);
 
     /* last index before the right guard region must be specially handled */
     end_index = (LOOPING ? voice->loopend - 1 : voice->end) - right_guard;
@@ -689,12 +732,14 @@ fluid_rvoice_dsp_interpolate_sinc_local(fluid_rvoice_t *rvoice, fluid_real_t *FL
         }
     }
 
-    /* Compute windowed sinc interpolation coefficients and apply to sample array.
-     * The center tap is at position half in the array (s[half] == sample at dsp_phase_index). */
-    auto interp_sinc = [&](std::array<fluid_real_t, SINC_ORDER> s)
+    const float band = sd_pitch_cutoff(voice->phase_incr) * SD_BANDS;
+    auto interp_sinc = [&](const std::array<fluid_real_t, SINC_ORDER> &s)
     {
         const auto x = fluid_phase_fract(dsp_phase) * (fluid_real_t)(1.0 / FLUID_FRACT_MAX);
-        return fluid_interp_sinc_kernel<SINC_ORDER>(s, x);
+        if constexpr (SINC_ORDER == SD_TAPS)
+            return pitchFilter.apply(s, x, band);
+        else
+            return fluid_interp_sinc_kernel<SINC_ORDER>(s, x);
     };
 
     do
@@ -804,9 +849,8 @@ fluid_rvoice_dsp_interpolate_sinc_local(fluid_rvoice_t *rvoice, fluid_real_t *FL
         }
     } while (dsp_i < FLUID_BUFSIZE); /* break out if filled buffer */
 
-    /* sub 1/2 sample from dsp_phase since sinc interpolation is centered on
-     * the (half+1)-th sample point (correct back to real value) */
-    fluid_phase_decr(dsp_phase, (fluid_phase_t)0x80000000);
+    if constexpr (SINC_ORDER % 2)
+        fluid_phase_decr(dsp_phase, (fluid_phase_t)0x80000000);
 
     fluid_normalize_loop_phase(voice, dsp_phase, has_looped);
     voice->phase = dsp_phase;
@@ -919,6 +963,6 @@ fluid_rvoice_dsp_interpolate(fluid_rvoice_t *rvoice, fluid_real_t *FLUID_RESTRIC
         return dsp_invoker<InterpolateSinc<17>>(rvoice, dsp_buf, looping);
 
     case FLUID_INTERP_HIGHEST:
-        return dsp_invoker<InterpolateSinc<25>>(rvoice, dsp_buf, looping);
+        return dsp_invoker<InterpolateSinc<SD_TAPS>>(rvoice, dsp_buf, looping);
     }
 }

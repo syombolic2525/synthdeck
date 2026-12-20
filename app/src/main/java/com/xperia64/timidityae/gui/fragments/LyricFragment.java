@@ -54,6 +54,7 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 
 	private String lastText = "";
 	private String lastEnc = "";
+	private String lastSongPath = "";
 
 	@Override
 	public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
@@ -159,8 +160,14 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		if (!haveLyrics) {
 			text = "";
 		}
+		String songPath = JNIHandler.currentSongPath != null ? JNIHandler.currentSongPath : "";
+		boolean songChanged = !songPath.equals(lastSongPath);
+		if (songChanged) {
+			lastSongPath = songPath;
+			userScrolled = false;
+		}
 		String enc = TextDecoder.getLastEncoding();
-		if (!force && text.equals(lastText) && enc.equals(lastEnc)) return;
+		if (!force && !songChanged && text.equals(lastText) && enc.equals(lastEnc)) return;
 		if (!haveLyrics || text.length() < lastText.length()) {
 			userScrolled = false;
 		}

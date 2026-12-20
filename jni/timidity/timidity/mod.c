@@ -70,8 +70,10 @@ load_module_file (struct timidity_file *tf, int mod_type)
 
   ML_RegisterAllLoaders ();
   mf = ML_Load (tf->url, MOD_NUM_VOICES, 0);
-  if (ML_errno)
+  if (ML_errno || !mf) {
+    if (mf) ML_Free (mf);
     return 1;
+  }
 
   current_file_info->file_type = mod_type;
   load_module_samples (mf->samples, mf->numsmp, mod_type == IS_MOD_FILE);
@@ -454,6 +456,10 @@ StartEnvelope (ENVPR * t, UBYTE flg, UBYTE pts, UBYTE susbeg, UBYTE susend, UBYT
       t->b++;
     }
 
+  if (t->pts == 0 || !t->env) {
+    t->flg &= ~EF_ON;
+    return;
+  }
   if (t->b >= t->pts)
     t->b = t->pts - 1;
 }
@@ -2353,7 +2359,7 @@ pt_UpdateVoices ()
 	       i->pansusend, i->panbeg, i->panend, i->panenv, aout->keyoff);
 	  StartEnvelope (&aout->cenv, aout->pitflg, i->pitpts, i->pitsusbeg,
 	       i->pitsusend, i->pitbeg, i->pitend, i->pitenv, aout->keyoff);
-	  if (aout->cenv.flg & EF_ON)
+	  if ((aout->cenv.flg & EF_ON) && aout->master != NULL)
 	    aout->masterperiod = GetPeriod ((UWORD) aout->note << 1, aout->master->speed);
 	}
       aout->kick = KICK_ABSENT;
@@ -2466,7 +2472,7 @@ pt_UpdateVoices ()
 	  if ((aout->note << 1) + envpit <= 0)
 	    envpit = -(aout->note << 1);
 
-	  p1 = GetPeriod (((UWORD) aout->note << 1) + envpit, aout->master->speed) - aout->masterperiod;
+	  p1 = (aout->master != NULL) ? (GetPeriod (((UWORD) aout->note << 1) + envpit, aout->master->speed) - aout->masterperiod) : 0;
 	  if (p1 > 0)
 	    {
 	      if ((UWORD) (playperiod + p1) <= playperiod)
@@ -2592,13 +2598,15 @@ pt_Notes (void)
 	  i = a->i;
 	  if (i)
 	    {
-	      if (i->samplenumber[a->anote] >= pf->numsmp)
+	      if (a->anote >= INSTNOTES || i->samplenumber[a->anote] >= pf->numsmp)
 		continue;
 	      s = &pf->samples[i->samplenumber[a->anote]];
 	      a->note = i->samplenote[a->anote];
 	    }
 	  else
 	    {
+	      if (a->sample >= pf->numsmp)
+		continue;
 	      a->note = a->anote;
 	      s = &pf->samples[a->sample];
 	    }
@@ -2729,7 +2737,7 @@ pt_EffectsPass1 (void)
 	  else
 	    a->outvolume = (a->volume * a->s->globvol) >> 4;
 	  if (a->outvolume > 256)
-	    a->volume = 256;
+	    a->outvolume = 256;
 	  else if (a->outvolume < 0)
 	    a->outvolume = 0;
 	}

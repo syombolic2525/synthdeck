@@ -9,6 +9,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.After;
 import org.junit.Test;
 
+import java.io.File;
 import java.util.Arrays;
 import java.util.Collections;
 
@@ -58,6 +59,21 @@ public class PlaybackQueueSnapshotTest {
 		assertEquals(0, state.realSongNumber);
 		assertEquals(2, state.shuffleMode);
 		assertEquals(0, state.loopMode);
+	}
+
+	@Test
+	public void filtersBlankDirectoryUnsupportedAndZeroByteEntries() throws Exception {
+		File empty = File.createTempFile("synthdeck-empty", ".mid");
+		try {
+			PlaybackQueueSnapshot.State state = new PlaybackQueueSnapshot.State(
+					Arrays.asList("", "   ", "/sdcard/", "/missing/song.mid", "#comment", empty.getAbsolutePath()),
+					3, 3, 0, 1, null, null
+			);
+			assertEquals(Arrays.asList("/missing/song.mid"), state.playList);
+			assertEquals(0, state.currSongNumber);
+		} finally {
+			empty.delete();
+		}
 	}
 
 	@Test

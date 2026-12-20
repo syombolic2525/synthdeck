@@ -307,6 +307,8 @@ int read_rcp_file(struct timidity_file *tf, char *magic0, char *fn)
     }
 
     current_file_info->divisions = (timebase1 | (timebase2 << 8));
+    if (current_file_info->divisions <= 0)
+	return 1;
     ctl->cmsg(CMSG_INFO, VERB_DEBUG, "divisions %d",
 	      current_file_info->divisions);
     current_file_info->format = 1;
@@ -1467,7 +1469,7 @@ static int preprocess_sysex(uint8 *ex, int ch, int gt, int vel)
     int len = 0;
     int i;
 
-    for(i = 0; i < MAX_EXCLUSIVE_LENGTH && ex[i] != 0xf7; i++)
+    for(i = 0; i < MAX_EXCLUSIVE_LENGTH - 1 && ex[i] != 0xf7; i++)
     {
 	switch(ex[i])
 	{

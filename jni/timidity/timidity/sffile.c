@@ -338,10 +338,12 @@ static int process_info(int size, SFInfo *sf, struct timidity_file *fd)
 	while (size > 0) {
 		SFChunk chunk;
 
+		if (size < 8) return -1;
 		/* read a sub chunk */
 		if(READCHUNK(&chunk, fd) <= 0)
 		    return -1;
 		size -= 8;
+		if (chunk.size < 0 || chunk.size > size) return -1;
 
 		ctl->cmsg(CMSG_INFO, VERB_DEBUG, " %c%c%c%c:",
 			  chunk.id[0], chunk.id[1], chunk.id[2], chunk.id[3]);
@@ -407,10 +409,12 @@ static int process_sdta(int size, SFInfo *sf, struct timidity_file *fd)
 	while (size > 0) {
 		SFChunk chunk;
 
+		if (size < 8) return -1;
 		/* read a sub chunk */
 		if(READCHUNK(&chunk, fd) <= 0)
 		    return -1;
 		size -= 8;
+		if (chunk.size < 0 || chunk.size > size) return -1;
 
 		ctl->cmsg(CMSG_INFO, VERB_DEBUG, " %c%c%c%c:",
 			  chunk.id[0], chunk.id[1], chunk.id[2], chunk.id[3]);
@@ -444,10 +448,12 @@ static int process_pdta(int size, SFInfo *sf, struct timidity_file *fd)
 	while (size > 0) {
 		SFChunk chunk;
 
+		if (size < 8) return -1;
 		/* read a subchunk */
 		if(READCHUNK(&chunk, fd) <= 0)
 		    return -1;
 		size -= 8;
+		if (chunk.size < 0 || chunk.size > size) return -1;
 
 		ctl->cmsg(CMSG_INFO, VERB_DEBUG, " %c%c%c%c:",
 			  chunk.id[0], chunk.id[1], chunk.id[2], chunk.id[3]);
@@ -624,6 +630,12 @@ static void load_gen(int size, SFBags *bagp, struct timidity_file *fd)
 {
 	int i;
 
+	if (size <= 0 || size / 4 <= 0) {
+		if (size > 0) FSKIP(size, fd);
+		bagp->ngens = 0;
+		bagp->gen = NULL;
+		return;
+	}
 	size /= 4;
 	bagp->gen = NEW(SFGenRec, size);
 	for (i = 0; i < size; i++) {
@@ -644,13 +656,28 @@ static void load_sample_info(int size, SFInfo *sf, struct timidity_file *fd)
 	int in_rom;
 
 	/* the record size depends on the soundfont version */
+	if (size <= 0) {
+		sf->nsamples = 0;
+		sf->sample = NULL;
+		return;
+	}
 	if (sf->version > 1) {
 		/* SF2 includes sample name and other infos */
+		if (size / 46 <= 0) {
+			FSKIP(size, fd);
+			sf->nsamples = 0;
+			sf->sample = NULL;
+			return;
+		}
 		sf->nsamples = size / 46;
 		sf->sample = NEW(SFSampleInfo, sf->nsamples);
 	} else  {
 		/* SBK; sample name may be read already */
 		int nsamples = size / 16;
+		if (nsamples <= 0) {
+			FSKIP(size, fd);
+			return;
+		}
 		if (sf->sample == NULL) {
 			sf->nsamples = nsamples;
 			sf->sample = NEW(SFSampleInfo, sf->nsamples);

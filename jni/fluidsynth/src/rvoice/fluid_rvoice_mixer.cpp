@@ -850,6 +850,7 @@ new_fluid_rvoice_mixer(int buf_count, int fx_buf_count, int fx_units,
                        int extra_threads, int prio)
 {
     int i;
+    if(buf_count <= 0 || fx_buf_count < 0 || fx_units <= 0) { FLUID_LOG(FLUID_ERR, "Invalid mixer buffer configuration"); return NULL; }
     fluid_rvoice_mixer_t *mixer = new(std::nothrow) fluid_rvoice_mixer_t();
 
     if(mixer == NULL)

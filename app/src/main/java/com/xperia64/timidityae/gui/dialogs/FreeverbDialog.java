@@ -30,6 +30,10 @@ public class FreeverbDialog extends DialogFragment {
 		Slider slider = content.findViewById(R.id.freeverbSlider);
 		TextView value = content.findViewById(R.id.freeverbValue);
 		View resetBtn = content.findViewById(R.id.freeverbReset);
+		if (slider == null || value == null || resetBtn == null) {
+			return new AlertDialog.Builder(ctx).setTitle(R.string.freeverb_dialog_title)
+					.setPositiveButton(android.R.string.ok, null).create();
+		}
 		int rawInitial = JNIHandler.freeverbReturn(ctx);
 		int initial = Math.max(0, Math.min(100, Math.round(rawInitial / 5f) * 5));
 		slider.setValue(initial);
@@ -80,6 +84,14 @@ public class FreeverbDialog extends DialogFragment {
 
 	private static int readIntPref(SharedPreferences prefs, String key, int fallback) {
 		Object raw = prefs.getAll().get(key);
+		if (raw instanceof Double || raw instanceof Float) {
+			double d = ((Number) raw).doubleValue();
+			return (Double.isFinite(d) && d >= Integer.MIN_VALUE && d <= Integer.MAX_VALUE) ? (int) d : fallback;
+		}
+		if (raw instanceof Long) {
+			long l = (Long) raw;
+			return (l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) ? (int) l : fallback;
+		}
 		if (raw instanceof Number) return ((Number) raw).intValue();
 		if (raw instanceof String) {
 			try { return Integer.parseInt(((String) raw).trim()); } catch (NumberFormatException ignored) {}

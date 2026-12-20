@@ -281,7 +281,7 @@ enum fluid_interp
     FLUID_INTERP_HIGH = 6,
 
     /**
-     * Highest interpolation method available. Typically a very high order sinc (currently 25th order). Utterly slow and pretty much unusable for real-time rendering.
+     * SynthDeck's pitch-dependent 64-tap sinc interpolation.
      */
     FLUID_INTERP_HIGHEST = 7,
 

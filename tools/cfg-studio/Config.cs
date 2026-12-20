@@ -49,7 +49,7 @@ sealed class Row {
     public string Change => Final is int a && At100 is { } raw && Input is { } b && a>0 ?
         (Original is >0 ? 20*Math.Log10((double)a/Original.Value) : raw.Level+20*Math.Log10(a/100d)-b.Level).ToString("+0.0;-0.0;0.0"):"—";
     public string Mapping(string filename,int? amp) => $"%font {Cfg.Quote(filename)} {Preset.Bank} {Preset.Program}"+
-        (SourceKey is int k?$" {k}":"")+Options+(amp is int n?$" amp={n}":"");
+        (SourceKey is int k?$" {k}":"")+(string.IsNullOrEmpty(Options)?"":Options)+(amp is int n?$" amp={n}":"");
 }
 
 sealed class Cfg {
@@ -84,6 +84,7 @@ sealed class Cfg {
         byte[] bytes=File.ReadAllBytes(path);
         if(bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble)) return (Encoding.UTF8.GetString(bytes,3,bytes.Length-3),new UTF8Encoding(true));
         if(bytes.AsSpan().StartsWith(Encoding.Unicode.Preamble)) return (Encoding.Unicode.GetString(bytes,2,bytes.Length-2),Encoding.Unicode);
+        if(bytes.AsSpan().StartsWith(Encoding.BigEndianUnicode.Preamble)) return (Encoding.BigEndianUnicode.GetString(bytes,2,bytes.Length-2),Encoding.BigEndianUnicode);
         try {var enc=new UTF8Encoding(false,true);return(enc.GetString(bytes),enc);}
         catch(DecoderFallbackException){Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);var cp=Encoding.GetEncoding(932,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);return(cp.GetString(bytes),cp);}
     }
@@ -104,7 +105,8 @@ sealed class Cfg {
     }
     public static Cfg Import(SoundFont sf,string file)=>Import([sf],file);
     public static Cfg Import(IReadOnlyList<SoundFont> fonts,string file) {
-        var paths=fonts.ToDictionary(f=>f.Path,StringComparer.OrdinalIgnoreCase);
+        var paths=new Dictionary<string,SoundFont>(StringComparer.OrdinalIgnoreCase);
+        foreach(var f in fonts) paths.TryAdd(f.Path,f);
         var byName=fonts.GroupBy(f=>Path.GetFileName(f.Path),StringComparer.OrdinalIgnoreCase)
             .Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>g.First(),StringComparer.OrdinalIgnoreCase);
         string dir=Path.GetDirectoryName(Path.GetFullPath(file))!;

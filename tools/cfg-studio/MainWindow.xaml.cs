@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Media;
 using System.Windows;
@@ -13,6 +14,7 @@ public partial class MainWindow:Window {
     Cfg? document,reference;
     Balance balance;
     bool ready,dirty,closePending,previewing;
+    bool syncingLevelShift;
     CancellationTokenSource? work;
     SoundPlayer? player;
     readonly Dictionary<(Cfg Font,Row? Row,int? Amp,string? Song,long Ticks,int Start,bool Corrected),byte[]> clips=[];
@@ -21,6 +23,12 @@ public partial class MainWindow:Window {
     const string Filter="SoundFont と設定 (*.sf2;*.cfg)|*.sf2;*.cfg|SoundFont (*.sf2)|*.sf2|TiMidity 設定 (*.cfg)|*.cfg";
     public MainWindow(string[] inputs) {
         InitializeComponent();
+        prefs.LevelShiftDb=CfgLevel.SanitizeLevelShift(prefs.LevelShiftDb);
+        syncingLevelShift=true;
+        LevelShift.Text=FormatLevelShift(prefs.LevelShiftDb);
+        QuickLevelShift.Text=FormatLevelShift(prefs.LevelShiftDb);
+        syncingLevelShift=false;
+        UpdateLevelShiftHint();
         var area = SystemParameters.WorkArea;
         MinWidth = Math.Min(MinWidth, area.Width);
         MinHeight = Math.Min(MinHeight, area.Height);
@@ -59,6 +67,46 @@ public partial class MainWindow:Window {
         finally{work=null;cancel.Dispose();Refresh();if(closePending){closePending=false;Close();}}
     }
     void Notify(string text){StatusText.Text=text;StatusText.ToolTip=text;}
+    static string FormatLevelShift(double value) =>
+        Math.Abs(value-Math.Round(value))<1e-9 ? value.ToString("0.0",CultureInfo.InvariantCulture)
+            : value.ToString("0.##",CultureInfo.InvariantCulture);
+    static bool TryParseLevelShift(string? text,out double value){
+        string raw=(text??"").Trim();
+        if(raw.Length==0){value=0;return true;}
+        raw=raw.Replace(',','.');
+        if(!double.TryParse(raw,NumberStyles.Float,CultureInfo.InvariantCulture,out value) ||
+           !double.IsFinite(value) || value<CfgLevel.MinLevelShiftDb || value>CfgLevel.MaxLevelShiftDb)
+            return false;
+        return true;
+    }
+    void UpdateLevelShiftHint(){
+        if(LevelShiftHint==null)return;
+        double shift=CfgLevel.SanitizeLevelShift(prefs.LevelShiftDb);
+        LevelShiftHint.Text=$"現在: {CfgLevel.TargetLufs(shift):0.00} LUFS（フル構成） / {CfgLevel.TargetAnchorDb(shift):+0.00;-0.00;0.00} dB（一部構成）";
+    }
+    void LevelShiftChanged(object s,TextChangedEventArgs e)=>SyncLevelShift(LevelShift);
+    void QuickLevelShiftChanged(object s,TextChangedEventArgs e)=>SyncLevelShift(QuickLevelShift);
+    void SyncLevelShift(TextBox source){
+        if(!ready||syncingLevelShift)return;
+        if(!TryParseLevelShift(source.Text,out double value))return;
+        prefs.LevelShiftDb=value;
+        try{prefs.Save();}catch(IOException){}
+        syncingLevelShift=true;
+        var other=ReferenceEquals(source,LevelShift)?QuickLevelShift:LevelShift;
+        if(other!=null)other.Text=FormatLevelShift(value);
+        syncingLevelShift=false;
+        UpdateLevelShiftHint();
+    }
+    bool TryGetLevelShift(TextBox source,out double value){
+        if(TryParseLevelShift(source.Text,out value)){
+            prefs.LevelShiftDb=value;
+            try{prefs.Save();}catch(IOException){}
+            UpdateLevelShiftHint();
+            return true;
+        }
+        string message=$"全体音量の基準は {CfgLevel.MinLevelShiftDb:0.#}〜+{CfgLevel.MaxLevelShiftDb:0.#} dB の数値で入力してください。";
+        Notify(message);source.Focus();source.SelectAll();value=0;return false;
+    }
     bool Discard()=>!dirty||MessageBox.Show(this,"書き出していない補正があります。閉じてもよいですか？","SynthDeck CFG Studio",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     string? Pick(string title,string filter,string? dir=null){
         var dlg=new OpenFileDialog(){Title=title,Filter=filter,CheckFileExists=true};
@@ -199,6 +247,7 @@ public partial class MainWindow:Window {
     }
     async void ExportPrecise(object sender,RoutedEventArgs e){
         if(document==null||work!=null)return;
+        if(!TryGetLevelShift(LevelShift,out double levelShift))return;
         var doc=document;
         var src=doc.Template??doc.Font.Path;
         var dlg=new SaveFileDialog{Title="SC-88Pro 精密調整CFG",Filter="TiMidity CFG|*.cfg",InitialDirectory=Path.GetDirectoryName(src),
@@ -214,13 +263,15 @@ public partial class MainWindow:Window {
         try{
             bool align=AlignLevelCheck.IsChecked==true;
             var result=await Task.Run(()=>PrecisionFit.Export(doc,prefs.Engine,dlg.FileName,prog,cancel.Token,
-                align?CfgLevel.SharedAnchorDb:null,!align));
+                align?CfgLevel.TargetAnchorDb(levelShift):null,!align,true,
+                align?CfgLevel.TargetLufs(levelShift):null));
             Notify($"精密CFGを保存   測定 {result.Measured} 行・変更 {result.Changed} 行・全体調整 {result.MasterShift:+0.0;-0.0;0.0} dB ({result.LevelMode})   {dlg.FileName}");
         }catch(OperationCanceledException){Notify("精密調整を中止しました。");}catch(Exception ex){Error(ex);}
         finally{work=null;cancel.Dispose();Refresh();if(closePending){closePending=false;Close();}}
     }
     async void ExportLevelAligned(object sender,RoutedEventArgs e){
         if(document==null||work!=null)return;
+        if(!TryGetLevelShift(LevelShift,out double levelShift))return;
         var doc=document;
         var src=doc.Template??doc.Font.Path;
         var dlg=new SaveFileDialog{Title="全体音量を揃えたCFG",Filter="TiMidity CFG|*.cfg",InitialDirectory=Path.GetDirectoryName(src),
@@ -233,7 +284,8 @@ public partial class MainWindow:Window {
             Notify($"{p.Phase}   {p.Done}/{Math.Max(1,p.Total)}");
         });
         try{
-            var result=await Task.Run(()=>CfgLevel.Align(doc,prefs.Engine,dlg.FileName,prog,cancel.Token));
+            var result=await Task.Run(()=>CfgLevel.Align(doc,prefs.Engine,dlg.FileName,prog,cancel.Token,
+                CfgLevel.TargetAnchorDb(levelShift),CfgLevel.TargetLufs(levelShift)));
             string limited=result.PeakLimited?"・ピーク余裕のため上限":"";
             string unit=result.Metric=="LUFS"?"LUFS":"dB";
             Notify($"全体音量を揃えて保存   {unit} {result.SourceAnchor:0.0} → {result.TargetAnchor:0.0}"+
@@ -287,10 +339,13 @@ public partial class MainWindow:Window {
     void UndoManual(object s,RoutedEventArgs e){if(GridRows.SelectedItem is Row r){r.Manual=null;r.KeepOriginal=false;dirty=true;Recalculate();}}
     async void SaveCfg(object s,RoutedEventArgs e){
         if(document==null||work!=null)return;
+        bool align=AlignLevelCheck.IsChecked==true;
+        double levelShift=0;
+        if(align&&!TryGetLevelShift(LevelShift,out levelShift))return;
         string src=document.Template??document.Font.Path;
         var dlg=new SaveFileDialog(){Title="補正したCFGを書き出す",Filter="TiMidity CFG|*.cfg",InitialDirectory=Path.GetDirectoryName(src),FileName=Path.GetFileNameWithoutExtension(src)+"_Studio.cfg",DefaultExt="cfg",AddExtension=true};
         if(dlg.ShowDialog(this)!=true)return;
-        if(AlignLevelCheck.IsChecked!=true){
+        if(!align){
             try{document.Save(dlg.FileName);dirty=false;Notify("書き出し完了   "+dlg.FileName);}catch(Exception ex){Error(ex);}
             return;
         }
@@ -301,7 +356,8 @@ public partial class MainWindow:Window {
             Notify($"{p.Phase}   {p.Done}/{Math.Max(1,p.Total)}");
         });
         try{
-            var result=await Task.Run(()=>CfgLevel.Align(doc,prefs.Engine,dlg.FileName,prog,cancel.Token));
+            var result=await Task.Run(()=>CfgLevel.Align(doc,prefs.Engine,dlg.FileName,prog,cancel.Token,
+                CfgLevel.TargetAnchorDb(levelShift),CfgLevel.TargetLufs(levelShift)));
             dirty=false;
             string limited=result.PeakLimited?"・ピーク余裕のため上限":"";
             string unit=result.Metric=="LUFS"?"LUFS":"dB";
@@ -317,7 +373,8 @@ public partial class MainWindow:Window {
     async void Preview(int mode){
         if(work!=null||document==null||GridRows.SelectedItem is not Row r)return;
         var font=mode==2?reference!:document;
-        var entry=mode==2?font.Rows.First(x=>x.Addr==r.Addr):r;
+        var entry=mode==2?font.Rows.FirstOrDefault(x=>x.Addr==r.Addr):r;
+        if(entry==null){Notify("基準音源に同じ音色がありません。");return;}
         var amp=mode==1?r.Final:entry.Original;
         int seconds=0;if(song!=null&&(!int.TryParse(ClipTime.Text,out seconds)||seconds<0)){Notify("開始位置を0以上の秒数で入力してください。");return;}
         StopPlayer();var cancel=work=new();previewing=true;Refresh();Notify("試聴用フレーズを生成中…");

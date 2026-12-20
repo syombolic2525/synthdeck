@@ -323,6 +323,27 @@ static resample_t resample_lagrange(sample_t *src, splen_t ofs, resample_rec_t *
 static float *gauss_table[(1<<FRACTION_BITS)] = {0};	/* don't need doubles */
 static int gauss_n = DEFAULT_GAUSS_ORDER;
 
+#if (defined(__ARM_NEON) || defined(__aarch64__)) && !defined(LOOKUP_HACK)
+/* Same 26-tap Gaussian table as the scalar path: six NEON multiply-adds
+ * cover taps 0..23, followed by the final two scalar taps. */
+static inline float gauss_dot25_neon(const sample_t *s, const float *g)
+{
+    float32x4_t acc0 = vdupq_n_f32(0.0f);
+    float32x4_t acc1 = vdupq_n_f32(0.0f);
+    for (int i = 0; i < 24; i += 8) {
+        int16x8_t sv = vld1q_s16((const int16_t *)(s + i));
+        float32x4_t s0 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(sv)));
+        float32x4_t s1 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(sv)));
+        acc0 = sd_mlaq_f32(acc0, s0, vld1q_f32(g + i));
+        acc1 = sd_mlaq_f32(acc1, s1, vld1q_f32(g + i + 4));
+    }
+    float y = sd_hsum_f32(vaddq_f32(acc0, acc1));
+    y += (float)s[24] * g[24];
+    y += (float)s[25] * g[25];
+    return y;
+}
+#endif
+
 static resample_t resample_linear(sample_t *src, splen_t ofs, resample_rec_t *rec);
 static resample_t gauss_interpolate(sample_t *src, splen_t ofs, resample_rec_t *rec)
 {
@@ -385,6 +406,9 @@ static resample_t gauss_interpolate(sample_t *src, splen_t ofs, resample_rec_t *
         if (gptr == NULL)
             return resample_linear(src, ofs, rec);
         if (gauss_n == DEFAULT_GAUSS_ORDER) {
+#if (defined(__ARM_NEON) || defined(__aarch64__)) && !defined(LOOKUP_HACK)
+            y = gauss_dot25_neon(sptr, gptr);
+#else
 #define do_gauss  y += *(sptr++) * *(gptr++);
             do_gauss; do_gauss; do_gauss; do_gauss; do_gauss;
             do_gauss; do_gauss; do_gauss; do_gauss; do_gauss;
@@ -393,6 +417,7 @@ static resample_t gauss_interpolate(sample_t *src, splen_t ofs, resample_rec_t *
             do_gauss; do_gauss; do_gauss; do_gauss; do_gauss;
             y += *sptr * *gptr;
 #undef do_gauss
+#endif
         } else {
             gend = gptr + gauss_n;
             do {
@@ -541,7 +566,7 @@ static resample_t resample_gauss(sample_t *src, splen_t ofs, resample_rec_t *rec
     /* Ease in over ~one semitone to avoid switching discontinuities when
      * vibrato crosses unity. Leave a transition band for the finite FIR. */
     float blend = fminf(1.0f, (speed - 1.0f) * 16.0f);
-    float cutoff = (1.0f - 0.045f * blend) / speed;
+    float cutoff = sd_pitch_cutoff(speed);
     float y = sd_filter_sample(samples, (ofs & FRACTION_MASK) / unit, cutoff);
     if (blend < 1.0f) {
         float dry = (float)gauss_interpolate(src, ofs, rec);
@@ -637,6 +662,8 @@ static resample_t *normal_resample_voice(int, int32 *, int);
 
 void initialize_gauss_table(int n)
 {
+    if (n < 0) n = 0;
+    if (n > 34) n = 34;
     int m, i, k, n_half = (n>>1);
     double ck;
     double x, x_inc, xz;

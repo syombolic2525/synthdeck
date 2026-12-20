@@ -104,7 +104,7 @@ public class SoxEffectsDialog {
 
 	public AlertDialog create(final Activity c, final LayoutInflater f, final Runnable onDismissed) {
 
-		if (c == null || c.isFinishing() || c.isDestroyed()) return null;
+		if (c == null || f == null || c.isFinishing() || c.isDestroyed()) return null;
 		context = c;
 		AlertDialog.Builder b = new AlertDialog.Builder(context);
 		final ScrollView mLayout = (ScrollView) f.inflate(R.layout.sox_options, null);
@@ -171,7 +171,7 @@ public class SoxEffectsDialog {
 		speedSeek.setEnabled(SettingsStorage.soxEnableSpeed);
 
 		d = SettingsStorage.soxSpeedVal;
-		if (d <= 0)
+		if (!Double.isFinite(d) || d <= 0)
 			d = 1; // Unset: show unity instead of the slowest step
 		speedSeek.setProgress(nearestIndex(speedVals, d));
 		speedVal.setText(String.format(Locale.US, "%.4f", d));
@@ -181,9 +181,13 @@ public class SoxEffectsDialog {
 			public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
 				if(fromUser && !speedFromSetter)
 				{
-					speedFromSetter = true;
-					speedVal.setText(String.format(Locale.US, "%.4f", speedVals[Math.max(0, Math.min(speedVals.length - 1, progress))]));
-					refreshCommandTxt();
+					try {
+						speedFromSetter = true;
+						speedVal.setText(String.format(Locale.US, "%.4f", speedVals[Math.max(0, Math.min(speedVals.length - 1, progress))]));
+						refreshCommandTxt();
+					} finally {
+						speedFromSetter = false;
+					}
 				}else{
 					speedFromSetter = false;
 				}
@@ -244,7 +248,7 @@ public class SoxEffectsDialog {
 		tempoSeek.setEnabled(SettingsStorage.soxEnableTempo);
 
 		d = SettingsStorage.soxTempoVal;
-		if (d <= 0)
+		if (!Double.isFinite(d) || d <= 0)
 			d = 1; // Unset: show unity instead of the slowest step
 		tempoSeek.setProgress(nearestIndex(tempoVals, d));
 		tempoVal.setText(String.format(Locale.US, "%.4f", d));
@@ -254,9 +258,13 @@ public class SoxEffectsDialog {
 			public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
 				if(fromUser && !tempoFromSetter)
 				{
-					tempoFromSetter = true;
-					tempoVal.setText(String.format(Locale.US, "%.4f", tempoVals[Math.max(0, Math.min(tempoVals.length - 1, progress))]));
-					refreshCommandTxt();
+					try {
+						tempoFromSetter = true;
+						tempoVal.setText(String.format(Locale.US, "%.4f", tempoVals[Math.max(0, Math.min(tempoVals.length - 1, progress))]));
+						refreshCommandTxt();
+					} finally {
+						tempoFromSetter = false;
+					}
 				}else{
 					tempoFromSetter = false;
 				}
@@ -510,11 +518,12 @@ public class SoxEffectsDialog {
 			try{
 				String tempoText = tempoVal.getText().toString().trim(); double d = Double.parseDouble(tempoText);
 				if (!Double.isFinite(d) || !Float.isFinite((float) d) || d <= 0) throw new NumberFormatException();
+				d = Math.max(0.1, Math.min(10.0, d));
 				SettingsStorage.soxTempoVal = d;
-				if(d > 0 && (d < 0.9999 || d > 1.0001)) // Floats are cool
+				if(d < 0.9999 || d > 1.0001)
 				{
 					cmd.append("tempo ");
-					cmd.append(tempoText);
+					cmd.append(String.format(Locale.US, "%.4f", d));
 					cmd.append(';');
 				}
 			}catch(NumberFormatException ignored){}
@@ -522,7 +531,7 @@ public class SoxEffectsDialog {
 		if(pitchChk.isChecked())
 		{
 			try{
-				int i = Integer.parseInt(pitchVal.getText().toString().trim());
+				int i = Math.max(-500, Math.min(500, Integer.parseInt(pitchVal.getText().toString().trim())));
 				SettingsStorage.soxPitchVal = i;
 				if(i != 0)
 				{

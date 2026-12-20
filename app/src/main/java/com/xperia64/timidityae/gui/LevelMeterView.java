@@ -116,6 +116,7 @@ public class LevelMeterView extends PlaybackAnalysisView {
                 any = true;
             }
         }
+        any |= lanes.decayStep(dt);
         return any;
     }
     @Override protected void updatePresentation(int latencyMs) { lanes.update(latencyMs, frame); }
@@ -205,7 +206,7 @@ public class LevelMeterView extends PlaybackAnalysisView {
     }
     @Override
     protected void plot(Canvas c, float w, float top, float bottom) {
-        if (bottom <= top + 40 * dp)
+        if (w <= 0f || bottom <= top + 40 * dp)
             return;
         float cardH = 27 * dp;
         lanes.draw(c, w, top + cardH + 4 * dp, bottom);
@@ -213,6 +214,7 @@ public class LevelMeterView extends PlaybackAnalysisView {
 
     @Override
     protected void drawStickyOverlay(Canvas c, float w, float top) {
+        if (w <= 10 * dp) return;
         box(c, 0, top, w, top + 31 * dp, 0xff09111e);
         // Compact Stereo Master L/R card (27dp tall + 4dp gap = 31dp total)
         float cardL = 5 * dp, cardR = w - 5 * dp;

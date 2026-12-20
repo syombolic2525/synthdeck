@@ -14,7 +14,7 @@ sealed record Sc88Recording(int Protocol,string Source,string WaveSha256,double 
     public static Sc88Recording? Load(string file) {
         if(!File.Exists(file))return null;
         var result=JsonSerializer.Deserialize<Sc88Recording>(File.ReadAllText(file));
-        if(result?.Protocol!=1||string.IsNullOrWhiteSpace(result.Source)||result.Levels is not {Count:>=2 and <=175}||
+        if(result?.Protocol!=1||string.IsNullOrWhiteSpace(result.Source)||string.IsNullOrWhiteSpace(result.WaveSha256)||!double.IsFinite(result.DriftPpm)||!double.IsFinite(result.MarkerGainDifferenceDb)||result.Levels is not {Count:>=2 and <=175}||
             result.Levels.Any(x=>x?.Address==null||!Sc88Calibration.Supports(x.Address)||x.Value?.Bands is not {Length:3}||
                 !x.Value.Bands.All(double.IsFinite)||!double.IsFinite(x.Value.Level)||!double.IsFinite(x.Value.PeakDb))||
             result.Levels.Select(x=>x.Address).Distinct().Count()!=result.Levels.Count)
@@ -112,7 +112,7 @@ static class Sc88Calibration {
             }catch{input.Dispose();throw;}
         }
         public byte[] Read(long frame,int count){
-            if(frame<0||count<=0||frame+count>Frames)throw new InvalidDataException("録音が途中で切れています。");
+            if(frame<0||count<=0||frame>Frames-count)throw new InvalidDataException("録音が途中で切れています。");
             input.BaseStream.Position=start+frame*2*width;
             byte[] raw=input.ReadBytes(checked(count*2*width));
             if(raw.Length!=count*2*width)throw new EndOfStreamException();
@@ -176,7 +176,7 @@ static class Sc88Calibration {
         double expectedEnd=a.Milliseconds+end-IntroMs;
         var b=FindMarker(wav,expectedEnd-2500,expectedEnd+2500,Outro);
         double scale=(b.Milliseconds-a.Milliseconds)/(end-IntroMs),gain=b.Db-a.Db;
-        if(Math.Abs(scale-1)>.002||Math.Abs(gain)>1.5)throw new InvalidDataException("開始・終了の合図で時計または録音利得が変わりすぎています。速度と録音レベルを固定してください。");
+        if(!double.IsFinite(scale)||!double.IsFinite(gain)||Math.Abs(scale-1)>.002||Math.Abs(gain)>1.5)throw new InvalidDataException("開始・終了の合図で時計または録音利得が変わりすぎています。速度と録音レベルを固定してください。");
         var levels=new List<Sc88Level>();
         foreach(var patch in patches){
             token.ThrowIfCancellationRequested();

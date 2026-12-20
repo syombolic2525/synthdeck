@@ -623,7 +623,14 @@ Instrument *load_soundfont_inst(int order,
 }
 
 /*----------------------------------------------------------------*/
-#define TO_MHZ(abscents) (int32)(8176.0 * pow(2.0,(double)(abscents)/1200.0))
+static int32 sf_to_mhz(int abscents)
+{
+    double mhz = 8176.0 * pow(2.0, (double)abscents / 1200.0);
+    if (!(mhz >= 1.0)) return 1;
+    if (mhz > 1000000.0) return 1000000;
+    return (int32)mhz;
+}
+#define TO_MHZ(abscents) sf_to_mhz(abscents)
 #if 0
 #ifndef M_LN2
 #define M_LN2		0.69314718055994530942
@@ -1394,15 +1401,19 @@ static void set_sample_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
     sp = &sf->sample[tbl->val[SF_sampleId]];
 
     /* set sample position */
-    vp->start = (tbl->val[SF_startAddrsHi] << 15)
-	+ tbl->val[SF_startAddrs]
-	+ sp->startsample;
-    vp->len = (tbl->val[SF_endAddrsHi] << 15)
-	+ tbl->val[SF_endAddrs]
-	+ sp->endsample - vp->start;
-
-	if (vp->start < 0) vp->start = 0;
-	if (vp->len < 0) vp->len = 0;
+    {
+	int64 max_samples = (sf->samplesize > 0) ? ((int64)sf->samplesize / 2) : 0;
+	int64 s_start = ((int64)tbl->val[SF_startAddrsHi] << 15)
+	    + (int64)tbl->val[SF_startAddrs] + (int64)sp->startsample;
+	int64 s_end = ((int64)tbl->val[SF_endAddrsHi] << 15)
+	    + (int64)tbl->val[SF_endAddrs] + (int64)sp->endsample;
+	if (s_start < 0) s_start = 0;
+	if (s_start > max_samples) s_start = max_samples;
+	if (s_end < s_start) s_end = s_start;
+	if (s_end > max_samples) s_end = max_samples;
+	vp->start = (int32)s_start;
+	vp->len = (int32)(s_end - s_start);
+    }
 
     /* set loop position */
     vp->v.loop_start = (tbl->val[SF_startloopAddrsHi] << 15)
@@ -1838,8 +1849,11 @@ static void convert_vibrato(SampleList *vp, LayerTable *tbl)
     freq = !tbl->set[SF_freqLfo2] ? 8176 : TO_MHZ((int)tbl->val[SF_freqLfo2]);
     if(freq < 1) {freq = 1;}
     /* convert mHz to control ratio */
-    vp->v.vibrato_control_ratio = (1000 * play_mode->rate) /
-			(freq * 2 * VIBRATO_SAMPLE_INCREMENTS);
+    {
+	int64 denom = (int64)freq * 2 * VIBRATO_SAMPLE_INCREMENTS;
+	if (denom < 1) denom = 1;
+	vp->v.vibrato_control_ratio = (int32)(((int64)1000 * play_mode->rate) / denom);
+    }
     if(vp->v.vibrato_control_ratio < 1) {vp->v.vibrato_control_ratio = 1;}
 
     vp->v.vibrato_delay = play_mode->rate * 

@@ -87,7 +87,7 @@ public final class SoundfontInfo {
 				List<PresetEntry> out = new ArrayList<>(count);
 				byte[] rec = new byte[38];
 				for (int i = 0; i < count; i++) {
-					if (!readFully(in, rec, 0, 38)) break;
+					if (!readFully(in, rec, 0, 38)) return Collections.emptyList();
 					int nameLen = 0;
 					while (nameLen < 20 && rec[nameLen] != 0) nameLen++;
 					String name = TextDecoder.decodeAuto(rec, 0, nameLen).trim();
@@ -148,7 +148,7 @@ public final class SoundfontInfo {
 				if (size % 38 != 0) return UNKNOWN;
 				long records = size / 38;
 				// The last PHDR record is a terminator, not a preset.
-				if (records <= 1) return UNKNOWN;
+				if (records <= 1 || records > 16384) return UNKNOWN;
 				return (int) (records - 1);
 			}
 			long skip = size + (size & 1);

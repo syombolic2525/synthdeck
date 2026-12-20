@@ -1439,9 +1439,19 @@ public final class SoundfontVault {
 		} else {
 			stagedCfgRel = sanitizeRelPath(stagedCfgRel);
 		}
+		String claimedKey = stagedFileKeys.get(stagedCfgRel);
+		if (claimedKey != null && !sourceKey.equals(claimedKey)) {
+			String h = sha1(sourceKey);
+			stagedCfgRel = "_ext/" + h.substring(0, Math.min(12, h.length())) + "_" + sanitizeFileName(stagedCfgRel);
+		}
+		boolean reservedRel = !stagedFileKeys.containsKey(stagedCfgRel);
+		if (reservedRel) {
+			stagedFileKeys.put(stagedCfgRel, sourceKey);
+		}
 
 		byte[] raw = backend.readConfigBytes(sourceKey);
 		if (raw == null) {
+			if (reservedRel) stagedFileKeys.remove(stagedCfgRel);
 			activeStack.remove(sourceKey);
 			return null;
 		}
@@ -1556,11 +1566,13 @@ public final class SoundfontVault {
 
 		File stagedCfg = cfgStagingDestination(rootDir, stagedCfgRel);
 		if (stagedCfg == null) {
+			if (reservedRel) stagedFileKeys.remove(stagedCfgRel);
 			activeStack.remove(sourceKey);
 			return null;
 		}
 		File parent = stagedCfg.getParentFile();
 		if (parent == null || !createStagingDirectories(parent)) {
+			if (reservedRel) stagedFileKeys.remove(stagedCfgRel);
 			activeStack.remove(sourceKey);
 			return null;
 		}
@@ -1572,6 +1584,7 @@ public final class SoundfontVault {
 			}
 			replaceFileAtomically(tmp, stagedCfg);
 		} catch (IOException e) {
+			if (reservedRel) stagedFileKeys.remove(stagedCfgRel);
 			activeStack.remove(sourceKey);
 			return null;
 		} finally {
@@ -1790,8 +1803,11 @@ public final class SoundfontVault {
 		return sb.toString();
 	}
 
-	private static String quoteCfgToken(String t) {
+	static String quoteCfgToken(String t) {
 		if (t == null || t.isEmpty()) return "\"\"";
+		if (t.indexOf('\r') >= 0 || t.indexOf('\n') >= 0) {
+			t = t.replace('\r', ' ').replace('\n', ' ');
+		}
 		boolean needsQuote = false;
 		for (int i = 0; i < t.length(); i++) {
 			char c = t.charAt(i);
@@ -1803,7 +1819,7 @@ public final class SoundfontVault {
 		if (!needsQuote) return t;
 		if (t.indexOf('"') < 0) return '"' + t + '"';
 		if (t.indexOf('\'') < 0) return '\'' + t + '\'';
-		return '"' + t + '"';
+		return '"' + t.replace("\"", "") + '"';
 	}
 
 	private static String parentRelDir(String relPath) {
@@ -1953,14 +1969,18 @@ public final class SoundfontVault {
 			Entry suffix = matchLongestSuffix(lib, stripped);
 			if (suffix != null) return suffix;
 		}
-		// Final basename fallback (handles Windows/moved-folder refs cleanly).
+		// Final basename fallback (handles Windows/moved-folder refs cleanly, but rejects ambiguity).
 		String stripped = stripDriveAndLeadingSlashes(want);
 		int slash = stripped.lastIndexOf('/');
 		String baseName = slash >= 0 ? stripped.substring(slash + 1) : stripped;
+		Entry unique = null;
 		for (Entry e : lib) {
-			if (e.name.equalsIgnoreCase(baseName)) return e;
+			if (e.name.equalsIgnoreCase(baseName)) {
+				if (unique != null && !unique.uri.equals(e.uri)) return null;
+				unique = e;
+			}
 		}
-		return null;
+		return unique;
 	}
 
 	private static Entry matchExactRel(List<Entry> lib, String rel) {
@@ -1985,18 +2005,26 @@ public final class SoundfontVault {
 			if (suffix.isEmpty()) continue;
 			String slashSuffix = "/" + suffix.toLowerCase(Locale.US);
 			String lowerSuffix = suffix.toLowerCase(Locale.US);
+			Entry unique = null;
+			boolean ambiguous = false;
 			for (Entry e : lib) {
 				String relLower = e.relativePath.toLowerCase(Locale.US);
 				if (relLower.equals(lowerSuffix) || relLower.endsWith(slashSuffix)) {
-					return e;
+					if (unique != null && !unique.uri.equals(e.uri)) {
+						ambiguous = true;
+						break;
+					}
+					unique = e;
 				}
 			}
+			if (ambiguous) return null;
+			if (unique != null) return unique;
 		}
 		return null;
 	}
 
 	static File cfgStagingDestination(File dir, String ref) {
-		if (ref.isEmpty() || !ref.equals(sanitizeRelPath(ref))) return null;
+		if (ref == null || ref.isEmpty() || !ref.equals(sanitizeRelPath(ref))) return null;
 		File destination = new File(dir, ref);
 		try {
 			String root = dir.getCanonicalPath();
@@ -2106,6 +2134,8 @@ public final class SoundfontVault {
 			if (colon < 0) return null;
 			String volume = docId.substring(0, colon);
 			String rel = docId.substring(colon + 1);
+			if (volume.isEmpty() || volume.contains("/") || volume.contains("\\") || volume.contains("..")) return null;
+			if (rel.equals("..") || rel.startsWith("../") || rel.endsWith("/..") || rel.contains("/../") || rel.contains("\\")) return null;
 			String base;
 			if ("primary".equalsIgnoreCase(volume)) {
 				base = Environment.getExternalStorageDirectory().getAbsolutePath();

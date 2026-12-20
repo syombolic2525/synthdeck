@@ -39,7 +39,7 @@ public final class PlaybackQueueSnapshot {
 			if (playList != null) {
 				for (int i = 0; i < playList.size(); i++) {
 					String item = playList.get(i);
-					if (item != null && !item.isEmpty()) {
+					if (Globals.isStoredPlaylistEntry(item)) {
 						this.playList.add(item);
 					} else {
 						if (i < currSongNumber) adjustedCurr--;
@@ -74,6 +74,10 @@ public final class PlaybackQueueSnapshot {
 		}
 		State state = new State(playList, currSongNumber, realSongNumber,
 				shuffleMode, loopMode, currFold, currTitle);
+		if (!state.isValid()) {
+			clear(ctx);
+			return;
+		}
 		cached = state;
 		if (ctx != null) {
 			prefs(ctx).edit().putString(KEY_BLOB, serialize(state)).apply();
@@ -119,7 +123,7 @@ public final class PlaybackQueueSnapshot {
 		sb.append(SEP_LINE).append('\n');
 		for (int i = 0; i < state.playList.size(); i++) {
 			String item = state.playList.get(i);
-			if (item != null && !item.isEmpty()) {
+			if (Globals.isStoredPlaylistEntry(item)) {
 				sb.append(escape(item)).append('\n');
 			}
 		}

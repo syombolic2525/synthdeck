@@ -162,11 +162,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					updateMiniPlayer(intent.getStringExtra(Constants.ta_songttl), JNIHandler.isActive() && JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED);
 					if (plistFrag != null) {
 						Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
-						try {
-							int x = plistFrag.getListPosition();
-							plistFrag.getPlaylists(plistFrag.isPlaylist ? plistFrag.plistName : null);
-							plistFrag.setListPosition(x);
-						} catch (Exception ignored) {}
+						if (plistFrag.isViewingCurrentPlaylist() && !plistFrag.isEditingOrDragging()) {
+							try {
+								int x = plistFrag.getListPosition();
+								plistFrag.getPlaylists(plistFrag.plistName);
+								plistFrag.setListPosition(x);
+							} catch (Exception ignored) {}
+						}
 					}
 					break;
 				case Constants.ta_cmd_refresh_filebrowser:
@@ -191,14 +193,19 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					break;
 				case Constants.ta_cmd_copy_plist:
 					if (plistFrag != null) {
-						plistFrag.currPlist = Globals.tmpplist;
+						long tok = intent.getLongExtra(Constants.ta_plist_token, 0L);
+						ArrayList<String> received = (tok != 0L) ? Globals.takePlaylistTransfer(tok) : Globals.tmpplist;
+						if (received == null) received = Globals.tmpplist;
+						plistFrag.currPlist = received;
 						Globals.tmpplist = null;
 						Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
-						try {
-							int x = plistFrag.getListPosition();
-							plistFrag.getPlaylists(plistFrag.isPlaylist ? plistFrag.plistName : null);
-							plistFrag.setListPosition(x);
-						} catch (Exception ignored) {}
+						if (plistFrag.isViewingCurrentPlaylist() && !plistFrag.isEditingOrDragging()) {
+							try {
+								int x = plistFrag.getListPosition();
+								plistFrag.getPlaylists(plistFrag.plistName);
+								plistFrag.setListPosition(x);
+							} catch (Exception ignored) {}
+						}
 					}
 					break;
 				case Constants.ta_cmd_pause_stop:
@@ -447,6 +454,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		} else {
 			Log.i("Timidity", "Resuming...");
 			currSongName = savedInstanceState.getString("currSongName");
+			fromPlaylist = savedInstanceState.getBoolean("fromPlaylist", false);
 			needService = !isMyServiceRunning(MusicService.class);
 			Fragment tmp = getSupportFragmentManager().getFragment(savedInstanceState, "playfrag");
 			if (tmp != null)
@@ -463,11 +471,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				SettingsStorage.reloadSettings(this, getAssets());
 				initCallback();
 				resetPlayerPage = true;
-				if (viewPager != null) {
-					if (!twoPane && viewPager.getCurrentItem() == 1) {
-						viewPager.setCurrentItem(0);
-					}
-				}
+				pendingResetPlayerPage = true;
 			} else {
 				engineReady = true;
 			}
@@ -644,8 +648,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 								menuButtonL.setTitle(getResources().getString(R.string.add));
 								menuButtonL.setTitleCondensed(getResources().getString(R.string.addcon));
 								if (plistFrag != null) {
-									boolean showAdd = !(plistFrag.plistName != null && plistFrag.isPlaylist)
-											|| (!"CURRENT".equals(plistFrag.plistName) && !"HISTORY".equals(plistFrag.plistName));
+									boolean showAdd = plistFrag.canUseAddAction();
 									menuButtonL.setVisible(showAdd);
 									menuButtonL.setEnabled(showAdd);
 								}
@@ -1105,11 +1108,25 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		return false;
 	}
 
+	private boolean pendingResetPlayerPage = false;
+
+	@Override
+	protected void onRestoreInstanceState(Bundle savedInstanceState) {
+		super.onRestoreInstanceState(savedInstanceState);
+		if (pendingResetPlayerPage) {
+			pendingResetPlayerPage = false;
+			if (viewPager != null && !twoPane && viewPager.getCurrentItem() == 1) {
+				viewPager.setCurrentItem(0, false);
+			}
+		}
+	}
+
 	@Override
 	protected void onSaveInstanceState(Bundle icicle) {
 		super.onSaveInstanceState(icicle);
 		icicle.putBoolean("justtheme", true);
 		icicle.putString("currSongName", currSongName);
+		icicle.putBoolean("fromPlaylist", fromPlaylist);
 		icicle.putString("exportSong", exportSong);
 		icicle.putBoolean("exportCurrent", exportCurrent);
 		if (playFrag != null && playFrag.isAdded())
@@ -1171,14 +1188,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						menuButtonL.setTitle(getResources().getString(R.string.add));
 						menuButtonL.setTitleCondensed(getResources().getString(R.string.addcon));
 						if (plistFrag != null) {
-							boolean showAdd = !(plistFrag.plistName != null && plistFrag.isPlaylist)
-									|| (!"CURRENT".equals(plistFrag.plistName) && !"HISTORY".equals(plistFrag.plistName));
+							boolean showAdd = plistFrag.canUseAddAction();
 							menuButtonL.setVisible(showAdd);
 							menuButtonL.setEnabled(showAdd);
 						}
 					}
-					if (needPlaylistBack) {
-						getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+					if (getSupportActionBar() != null) {
+						getSupportActionBar().setDisplayHomeAsUpEnabled(needPlaylistBack);
 					}
 				}
 				break;
@@ -1518,16 +1534,15 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 	private boolean handleStudioBackNavigation() {
 		if (twoPane) {
+			int page = pageId(viewPager.getCurrentItem());
+			if (page == 2 && plistFrag != null && plistFrag.isPlaylist) {
+				plistFrag.getPlaylists(null);
+				return true;
+			}
 			if (fileFrag != null && fileFrag.navigateUp()) {
 				return true;
 			}
-			int page = pageId(viewPager.getCurrentItem());
-			if (page == 2) {
-				if (plistFrag != null && plistFrag.isPlaylist) {
-					plistFrag.getPlaylists(null);
-					return true;
-				}
-			} else if (page == 1 && fromPlaylist) {
+			if (page == 1 && fromPlaylist) {
 				if (SettingsStorage.useDefaultBack) return false;
 				showPage(2);
 				return true;
@@ -1560,7 +1575,19 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public void selectedSong(ArrayList<String> files, int songNumber, boolean begin, boolean fromPlaylist, boolean copyPlist) {
-		if (files == null || songNumber < 0 || songNumber >= files.size() || !Globals.hasSupportedExtension(files.get(songNumber))) {
+		if (copyPlist && files != null) {
+			ArrayList<String> clean = new ArrayList<>();
+			int cleanNumber = -1;
+			for (int i = 0; i < files.size(); i++) {
+				String item = files.get(i);
+				if (!Globals.isPlayablePlaylistEntry(item)) continue;
+				if (i == songNumber) cleanNumber = clean.size();
+				clean.add(item);
+			}
+			files = clean;
+			songNumber = cleanNumber;
+		}
+		if (files == null || songNumber < 0 || songNumber >= files.size() || !Globals.isPlayablePlaylistEntry(files.get(songNumber))) {
 			Toast.makeText(this, getString(R.string.err_not_loaded), Toast.LENGTH_LONG).show();
 			return;
 		}
@@ -1576,6 +1603,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		Intent new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_load_plist_play);
+		new_intent.putExtra(Constants.msrv_plist_token, Globals.putPlaylistTransfer(files));
 
 		if (fileFrag != null) {
 			new_intent.putExtra(Constants.msrv_currfold, fileFrag.currPath);
@@ -1615,7 +1643,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				}
 			}
 			if (menuButtonL != null) {
-				boolean showAdd = !needPlaylistBack || !current;
+				boolean showAdd = !current;
 				menuButtonL.setVisible(showAdd);
 				menuButtonL.setEnabled(showAdd);
 			}

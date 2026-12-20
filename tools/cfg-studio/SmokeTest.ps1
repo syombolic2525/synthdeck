@@ -29,8 +29,9 @@ try {
     $lines = Get-Content -LiteralPath '.\result.cfg'
     $drums = @($lines | Where-Object { $_ -match '^35 ' })
     $report = Get-Content -Raw -Encoding UTF8 -LiteralPath '.\run.json' | ConvertFrom-Json
+    $muted = @($lines | Where-Object { $_ -match '^0 %font ' })
     if ($report.Measured -ne 2 -or $drums.Count -ne 2 -or $drums[0] -ne $drums[1] -or
-        $drums[0] -notmatch 'amp=[1-9]\d*\s*$' -or $lines[1] -notmatch 'amp=0\s*$') {
+        $drums[0] -notmatch 'amp=[1-9]\d*\s*$' -or $muted.Count -ne 1 -or $muted[0] -notmatch 'amp=0\s*$') {
         throw 'Muted instrument or shared drum mapping was not preserved.'
     }
     $saved = (Get-FileHash -LiteralPath '.\result.cfg').Hash
@@ -40,6 +41,8 @@ try {
         throw 'Existing file protection failed.'
     }
     Write-Output 'PASS: mute, shared drum, original and existing output protection'
-} finally {
     Pop-Location
+    Remove-Item -LiteralPath $work.FullName -Recurse -Force -ErrorAction SilentlyContinue
+} finally {
+    if ((Get-Location).Path -eq $work.FullName) { Pop-Location }
 }

@@ -33,7 +33,7 @@ sealed class RenderSession : IDisposable {
                 await input.CopyToAsync(output,1024*1024,ct);
                 // The EOP's bank and program are unused. Write only to our private copy.
                 if(terminal is long address){output.Position=address;output.Write(new byte[4]);}
-            }catch{File.Delete(dest);throw;}
+            }catch{try{if(File.Exists(dest))File.Delete(dest);}catch{}throw;}
         }
         fonts.Add(sf,basename);return basename;
     }
@@ -80,14 +80,24 @@ sealed class RenderSession : IDisposable {
         var psi=new ProcessStartInfo(bin){WorkingDirectory=Dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(string arg in new[]{"-c","probe.cfg","-Ow","--resample=g","-s","48000","-A70,100","-EFreverb=d","-EFchorus=d","-EFdelay=d","--preserve-silence","-o","probe.wav","probe.mid"})psi.ArgumentList.Add(arg);
         using var proc=Process.Start(psi)??throw new IOException("TiMidity++ を起動できません。");
-        var stdout=proc.StandardOutput.ReadToEndAsync();var stderr=proc.StandardError.ReadToEndAsync();
+        static async Task<string> DrainCapped(StreamReader reader){
+            var sb=new StringBuilder();var buf=new char[4096];int n;
+            while((n=await reader.ReadAsync(buf,0,buf.Length))>0){
+                int remain=65536-sb.Length;
+                if(remain>0)sb.Append(buf,0,Math.Min(n,remain));
+            }
+            return sb.ToString();
+        }
+        var stdout=DrainCapped(proc.StandardOutput);var stderr=DrainCapped(proc.StandardError);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(4));
         try {await proc.WaitForExitAsync(timeout.Token);}
         catch(OperationCanceledException){
             try{if(!proc.HasExited)proc.Kill(true);}
             catch(Exception ex) when(ex is InvalidOperationException or System.ComponentModel.Win32Exception){}
-            await proc.WaitForExitAsync();await Task.WhenAll(stdout,stderr);
+            using var killWait=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try{await proc.WaitForExitAsync(killWait.Token);}catch{}
+            await Task.WhenAny(Task.WhenAll(stdout,stderr),Task.Delay(TimeSpan.FromSeconds(2)));
             ct.ThrowIfCancellationRequested();throw new IOException("TiMidity++ の測定がタイムアウトしました。");
         }
         string report=(await stderr)+"\n"+(await stdout);
@@ -225,6 +235,7 @@ sealed class Balance {
                 if(peakLimited)desired=Math.Max(0,-3-r.Input!.PeakDb);
                 if(Math.Abs(desired)<.1){r.Detail=peakLimited?"ピーク余裕なし":"補正不要";continue;}
                 double baseline=r.Original??(100*Math.Pow(10,(r.Input!.Level-r.At100!.Level)/20));
+                if(!double.IsFinite(baseline)||baseline<=0){r.Detail="基準音量が不正";continue;}
                 int amp=(int)Math.Clamp(Math.Round(baseline*Math.Pow(10,desired/20)),1,800);
                 r.Proposed=amp;r.Detail=peakLimited?"ピーク制限":amp==800?"amp上限":"補正案";
             }

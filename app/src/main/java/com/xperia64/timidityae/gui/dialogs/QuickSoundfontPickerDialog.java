@@ -195,10 +195,10 @@ public final class QuickSoundfontPickerDialog {
         final boolean[] loaded = {false};
         final List<PickerRow> allItems = new ArrayList<>();
         final List<PickerRow> visibleItems = new ArrayList<>();
-        final String[] singleActiveKeyRef = {null};
+        final String[] singleActiveKeyRef = {null}; final String[] builtInKeyRef = {null};
 
         final SourceAdapter adapter = new SourceAdapter(
-                context, visibleItems, singleActiveKeyRef,
+                context, visibleItems, singleActiveKeyRef, builtInKeyRef,
                 primaryContainer, onPrimaryContainer, defaultTextColor, secondaryTextColor);
         listView.setAdapter(adapter);
 
@@ -206,7 +206,7 @@ public final class QuickSoundfontPickerDialog {
             visibleItems.clear();
             for (PickerRow rowItem : allItems) {
                 if (activeFilter[0] == FILTER_CFG && !rowItem.item.isCfg) continue;
-                if (activeFilter[0] == FILTER_SF2 && !rowItem.item.displayName.toLowerCase(Locale.ROOT).endsWith(".sf2") && !rowItem.item.isSf3) continue;
+                if (activeFilter[0] == FILTER_SF2 && (rowItem.item.isCfg || (!rowItem.item.displayName.toLowerCase(Locale.ROOT).endsWith(".sf2") && !rowItem.item.isSf3))) continue;
                 visibleItems.add(rowItem);
             }
             adapter.notifyDataSetChanged();
@@ -295,8 +295,9 @@ public final class QuickSoundfontPickerDialog {
 
         // Async load of SoundFont manager list (falls back to library/built-in only if manager list is empty)
         WORKER.execute(() -> {
+            try {
             final String activeSummary = SoundfontVault.activeSummary(appCtx);
-            final String singleKey = resolveSingleActiveKey(appCtx);
+            final String singleKey = resolveSingleActiveKey(appCtx); final String builtInKeyResolved = normalizeKey(DefaultSoundfontInstaller.getDefaultSoundfontFile(appCtx.getFilesDir()).getAbsolutePath());
             List<SoundfontCatalog.SourceItem> configured = SoundfontCatalog.listConfiguredSources(appCtx, isFluid);
             List<SoundfontCatalog.SourceItem> list;
             if (!configured.isEmpty()) {
@@ -332,7 +333,7 @@ public final class QuickSoundfontPickerDialog {
                 if (dismissed.get()) return;
                 currentTv.setText(appCtx.getString(R.string.sf_quick_current, engineName,
                         activeSummary.isEmpty() ? "-" : activeSummary));
-                singleActiveKeyRef[0] = singleKey;
+                singleActiveKeyRef[0] = singleKey; builtInKeyRef[0] = builtInKeyResolved;
                 allItems.clear();
                 allItems.addAll(rows);
                 loaded[0] = true;
@@ -406,6 +407,15 @@ public final class QuickSoundfontPickerDialog {
                         if (bs > 0) br.sizeBytes = bs;
                     }
                     adapter.notifyDataSetChanged();
+                });
+            }
+            } catch (Exception e) {
+                android.util.Log.w("QuickSoundfontPicker", "Quick SoundFont picker load failed", e);
+                main.post(() -> {
+                    if (dismissed.get()) return;
+                    loaded[0] = true;
+                    rebuildFiltersRef[0].run();
+                    applyFilter.run();
                 });
             }
         });
@@ -571,8 +581,8 @@ public final class QuickSoundfontPickerDialog {
     private static final class PickerRow {
         final SoundfontCatalog.SourceItem item;
         final String normKey;
-        long sizeBytes;
-        int problem;
+        volatile long sizeBytes;
+        volatile int problem;
         PickerRow(SoundfontCatalog.SourceItem item, String normKey, int problem) {
             this.problem = problem;
             this.sizeBytes = item.sizeHint;
@@ -584,18 +594,18 @@ public final class QuickSoundfontPickerDialog {
     private static final class SourceAdapter extends BaseAdapter {
         private final Context context;
         private final List<PickerRow> items;
-        private final String[] singleActiveKeyRef;
+        private final String[] singleActiveKeyRef; private final String[] builtInKeyRef;
         private final int highlightBg;
         private final int highlightFg;
         private final int normalFg;
         private final int subFg;
         private final float dp;
 
-        SourceAdapter(Context context, List<PickerRow> items, String[] singleActiveKeyRef,
+        SourceAdapter(Context context, List<PickerRow> items, String[] singleActiveKeyRef, String[] builtInKeyRef,
                       int highlightBg, int highlightFg, int normalFg, int subFg) {
             this.context = context;
             this.items = items;
-            this.singleActiveKeyRef = singleActiveKeyRef;
+            this.singleActiveKeyRef = singleActiveKeyRef; this.builtInKeyRef = builtInKeyRef;
             this.highlightBg = highlightBg;
             this.highlightFg = highlightFg;
             this.normalFg = normalFg;
@@ -655,7 +665,7 @@ public final class QuickSoundfontPickerDialog {
             SoundfontCatalog.SourceItem item = rowItem.item;
             String singleActiveKey = singleActiveKeyRef[0];
             boolean isSoleActive = singleActiveKey != null && singleActiveKey.equals(rowItem.normKey);
-            boolean isBuiltIn = isBuiltInRef(context,item.ref);
+            boolean isBuiltIn = builtInKeyRef[0] != null && builtInKeyRef[0].equals(rowItem.normKey);
 
             row.setBackgroundColor(isSoleActive ? highlightBg : Color.TRANSPARENT);
             titleTv.setText(item.displayName);

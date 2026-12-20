@@ -193,8 +193,8 @@ void antialiasing(int16 *data, int32 data_length,
     ctl->cmsg(CMSG_INFO, VERB_NOISY, "Antialiasing: Fsample=%iKHz",
 	      sample_rate);
 
-    /* No oversampling  */
-    if (output_rate>=sample_rate)
+    /* No oversampling or invalid parameters */
+    if (data_length <= 0 || data_length > 0x3fffffff || sample_rate <= 0 || output_rate >= sample_rate)
 	return;
 
     freq_cut= (FLOAT_T)output_rate / (FLOAT_T)sample_rate;
@@ -208,8 +208,8 @@ void antialiasing(int16 *data, int32 data_length,
 	fir_symetric[ORDER-1 - i] = fir_symetric[i] = fir_coef[ORDER2-1 - i];
 
     /* We apply the filter we have designed on a copy of the patch */
-    temp = (int16 *)safe_malloc(2 * data_length);
-    memcpy(temp, data, 2 * data_length);
+    temp = (int16 *)safe_malloc((size_t)data_length * sizeof(int16));
+    memcpy(temp, data, (size_t)data_length * sizeof(int16));
 
     filter(data, temp, data_length, fir_symetric);
 

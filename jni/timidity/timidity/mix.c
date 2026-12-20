@@ -2075,8 +2075,9 @@ int recompute_modulation_envelope(int v)
 			}
 
 			/* Calculate the width of the envelope */
-			modenv_width = sustain_time * play_mode->rate
-				       / (1000.0f * (double)control_ratio);
+			modenv_width = (control_ratio > 0) ? (sustain_time * play_mode->rate
+				       / (1000.0f * (double)control_ratio)) : 1;
+			if (modenv_width < 1) modenv_width = 1;
 			vp->modenv_increment = -1;
 			vp->modenv_target = vp->modenv_volume - modenv_width;
 			if (vp->modenv_target < 0) {vp->modenv_target = 0;}

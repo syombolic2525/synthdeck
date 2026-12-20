@@ -64,8 +64,23 @@ public final class BatchExportPlan {
 	 * cannot create two documents with the same title.
 	 */
 	public static List<String> wavNamesFor(List<String> displayNames) {
+		return wavNamesFor(displayNames, null);
+	}
+
+	/**
+	 * Maps the selected display names to unique output names, avoiding collisions
+	 * both within the batch and with {@code existingNames} already in the target folder.
+	 */
+	public static List<String> wavNamesFor(List<String> displayNames, Set<String> existingNames) {
 		List<String> out = new ArrayList<>(displayNames.size());
 		Set<String> used = new HashSet<>();
+		if (existingNames != null) {
+			for (String existing : existingNames) {
+				if (existing != null && !existing.isEmpty()) {
+					used.add(existing.toLowerCase(Locale.US));
+				}
+			}
+		}
 		for (String name : displayNames) {
 			String base = wavNameFor(name);
 			String candidate = base;

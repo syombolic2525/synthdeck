@@ -73,6 +73,12 @@
     <string name="cfg_studio_native_replace">Change extension tone data…</string>
     <string name="cfg_studio_native_unset">Not set (usually not needed)</string>
     <string name="cfg_studio_native_loaded">Loaded: %1$s</string>
+    <string name="cfg_studio_level_title">Overall level reference</string>
+    <string name="cfg_studio_level_desc">Enter the offset from the standard in dB. 0 keeps the current default, + makes it louder, - makes it quieter. Instrument balance is preserved. Standard: -23.68 LUFS for a full mix, -9.52 dB for a partial mix.</string>
+    <string name="cfg_studio_level_reset">Reset</string>
+    <string name="cfg_studio_level_default" translatable="false">0.0</string>
+    <string name="cfg_studio_level_unit" translatable="false">dB</string>
+    <string name="cfg_studio_bad_level">Enter an overall reference from %1$s to %2$s dB.</string>
     <string name="cfg_studio_site">Get volume data from the source ↗</string>
     <string name="cfg_studio_start">Adjust and save CFG</string>
     <string name="cfg_studio_save">Choose save location</string>

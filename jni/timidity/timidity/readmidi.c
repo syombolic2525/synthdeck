@@ -2844,8 +2844,12 @@ int parse_sysex_event_multi(uint8 *val, int32 len, MidiEvent *evm)
 				break;
 			case 0x0b:
 				if (len < 8) break;
-				channel_tt = ((val[4] & 0x03) << 14 | val[5] << 7 | val[6])
-						<< ((val[4] >> 2) * 16);
+				{
+					int shift = (val[4] >> 2) * 16;
+					channel_tt = (shift < 32)
+						? (uint32)(((uint32)(val[4] & 0x03) << 14 | (uint32)val[5] << 7 | (uint32)val[6]) << shift)
+						: 0;
+				}
 				if (val[1] == 0x7f) {
 					SETMIDIEVENT(evm[0], 0, ME_MASTER_TEMPER_TYPE,
 							0, val[7], (val[0] == 0x7f));
@@ -3575,6 +3579,12 @@ static int read_smf_track(struct timidity_file *tf, int trackno, int rewindp)
 			return -1;
 		    }
 
+		    if(type == 1 && karaoke_format == 2 &&
+		       karaoke_title_flag == 0 && strncmp(str, "@T", 2) == 0)
+			current_file_info->karaoke_title =
+			    add_karaoke_title(current_file_info->
+					      karaoke_title, str + 2);
+
 		    if((text = readmidi_make_string_event(1, str, &ev, 1))
 		       == NULL)
 		    {
@@ -3598,11 +3608,6 @@ static int read_smf_track(struct timidity_file *tf, int trackno, int rewindp)
 			if(karaoke_format == 2)
 			{
 			    *text = ME_KARAOKE_LYRIC;
-			    if(karaoke_title_flag == 0 &&
-			       strncmp(str, "@T", 2) == 0)
-				current_file_info->karaoke_title =
-				    add_karaoke_title(current_file_info->
-						      karaoke_title, str + 2);
 			    ev.type = ME_KARAOKE_LYRIC;
 			    readmidi_add_event(&ev);
 			    continue;
@@ -3668,9 +3673,11 @@ static int read_smf_track(struct timidity_file *tf, int trackno, int rewindp)
 			ctl->cmsg(CMSG_INFO, VERB_DEBUG,
 				  "(Sequence Number %02x %02x)", a, b);
 		    }
-		    else
+		    else {
 			ctl->cmsg(CMSG_INFO, VERB_DEBUG,
 				  "(Sequence Number len=%d)", len);
+			skip(tf, len);
+		    }
 		    break;
 
 		  case 0x2F: /* End of Track */
@@ -3680,10 +3687,14 @@ static int read_smf_track(struct timidity_file *tf, int trackno, int rewindp)
 		    return 0;
 
 		  case 0x51: /* Tempo */
-		    a = tf_getc(tf);
-		    b = tf_getc(tf);
-		    c = tf_getc(tf);
-		    MIDIEVENT(smf_at_time, ME_TEMPO, c, a, b);
+		    if (len == 3) {
+			a = tf_getc(tf);
+			b = tf_getc(tf);
+			c = tf_getc(tf);
+			MIDIEVENT(smf_at_time, ME_TEMPO, c, a, b);
+		    } else {
+			skip(tf, len);
+		    }
 		    break;
 
 		  case 0x54:
@@ -4863,11 +4874,11 @@ void free_all_midi_file_info(void)
 	free(info->karaoke_title);
       if (info->first_text)
 	free(info->first_text);
-      if (info->midi_data)
-	free(info->midi_data);
-      if (info->pcm_filename)
-	free(info->pcm_filename); /* Note: this memory is freed in playmidi.c*/
     }
+    if (info->midi_data)
+      free(info->midi_data);
+    if (info->pcm_filename)
+      free(info->pcm_filename); /* Note: this memory is freed in playmidi.c*/
     free(info);
     info = next;
   }
@@ -5077,6 +5088,7 @@ int check_midi_file(char *filename)
 	close_file(tf);
 	return -1;
     }
+    if (len < 2) { close_file(tf); return -1; }
     skip(tf, len - 2);
 
     p->format = format;
@@ -5300,6 +5312,7 @@ char *get_midi_title(char *filename)
 	return NULL;
     }
 
+    if (len < 4) { close_file(tf); return NULL; }
     skip(tf, len - 4);
     p->hdrsiz = (int16)tf_tell(tf);
 

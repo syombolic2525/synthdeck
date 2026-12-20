@@ -18,7 +18,7 @@ function New-CfgStudioArchive([string]$Root, [string]$Destination) {
     }
 }
 
-$version = ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CfgStudio.csproj') -Raw)).Project.PropertyGroup.Version
+$version = ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CfgStudio.csproj') -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText.Trim()
 $name = "SynthDeck-CFG-Studio-$version"
 $parent = New-Item -Path $OutputDirectory -ItemType Directory -Force
 $work = New-Item -Path (Join-Path $parent.FullName ("$name-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))) -ItemType Directory

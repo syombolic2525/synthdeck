@@ -86,7 +86,53 @@ public class SettingsStorage {
 		try {
 			return Integer.parseInt(raw.trim());
 		} catch (NumberFormatException e) {
-			Log.w(TAG, "Invalid integer preference " + key + "='" + raw + "', using " + fallback);
+			Log.w(TAG, "Invalid integer preference " + key + "='" + raw + "', resetting to " + fallback);
+			prefs.edit().remove(key).apply();
+			return fallback;
+		}
+	}
+
+	private static boolean getBoolPref(String key, boolean fallback) {
+		if (prefs == null) return fallback;
+		try {
+			return prefs.getBoolean(key, fallback);
+		} catch (ClassCastException e) {
+			Log.w(TAG, "Preference " + key + " is not a boolean, resetting");
+			prefs.edit().remove(key).apply();
+			return fallback;
+		}
+	}
+
+	private static float getFloatPref(String key, float fallback) {
+		if (prefs == null) return fallback;
+		try {
+			return prefs.getFloat(key, fallback);
+		} catch (ClassCastException e) {
+			Log.w(TAG, "Preference " + key + " is not a float, resetting");
+			prefs.edit().remove(key).apply();
+			return fallback;
+		}
+	}
+
+	private static int getIntPref(String key, int fallback) {
+		if (prefs == null) return fallback;
+		try {
+			return prefs.getInt(key, fallback);
+		} catch (ClassCastException e) {
+			Log.w(TAG, "Preference " + key + " is not an int, resetting");
+			prefs.edit().remove(key).apply();
+			return fallback;
+		}
+	}
+
+	private static String getStringPref(String key, String fallback) {
+		if (prefs == null) return fallback;
+		try {
+			String v = prefs.getString(key, fallback);
+			return v != null ? v : fallback;
+		} catch (ClassCastException e) {
+			Log.w(TAG, "Preference " + key + " is not a string, resetting");
+			prefs.edit().remove(key).apply();
 			return fallback;
 		}
 	}
@@ -220,6 +266,7 @@ public class SettingsStorage {
 			String raw = prefs(c).getString(PREF_APP_FONT_SCALE, "1.0");
 			if (raw == null || raw.isEmpty()) return DEFAULT_APP_FONT_SCALE;
 			float v = Float.parseFloat(raw);
+			if (!Float.isFinite(v)) return DEFAULT_APP_FONT_SCALE;
 			return Math.max(0.80f, Math.min(1.40f, v));
 		} catch (Exception ignored) {
 			return DEFAULT_APP_FONT_SCALE;
@@ -312,31 +359,24 @@ public class SettingsStorage {
 		if (c == null) return;
 
 		prefs = prefs(c);
-		firstRun = prefs.getBoolean(Constants.sett_first_run, true);
+		firstRun = getBoolPref(Constants.sett_first_run, true);
 		// Material 3 DayNight handles both sides, so the only sane default is
 		// to follow the device setting.
 		theme = parseIntPref(Constants.sett_theme, 0);
-		String rawDefaultView = "4";
-		try {
-			rawDefaultView = prefs.getString(Constants.sett_default_player_view, "4");
-		} catch (ClassCastException e) {
-			Log.w(TAG, "Preference " + Constants.sett_default_player_view + " is not a string, resetting");
-			prefs.edit().remove(Constants.sett_default_player_view).apply();
-		}
-		defaultPlayerView = PlayerViewPolicy.parsePreference(rawDefaultView);
-		showHiddenFiles = prefs.getBoolean(Constants.sett_show_hidden_files, false);
-		homeFolder = prefs.getString(Constants.sett_home_folder, Environment.getExternalStorageDirectory().getAbsolutePath());
+		defaultPlayerView = PlayerViewPolicy.parsePreference(getStringPref(Constants.sett_default_player_view, "4"));
+		showHiddenFiles = getBoolPref(Constants.sett_show_hidden_files, false);
+		homeFolder = getStringPref(Constants.sett_home_folder, Environment.getExternalStorageDirectory().getAbsolutePath());
 		// App-private default: /sdcard/Android/data/<pkg>/files/TimidityAE/ needs no
 		// permission on any supported Android version, unlike /sdcard/TimidityAE/.
-		dataFolder = normalizeDir(prefs.getString(Constants.sett_data_folder, getDefaultDataRoot(c).getAbsolutePath() + "/"));
-		manualConfig = prefs.getBoolean(Constants.sett_man_config, false);
+		dataFolder = normalizeDir(getStringPref(Constants.sett_data_folder, getDefaultDataRoot(c).getAbsolutePath() + "/"));
+		manualConfig = getBoolPref(Constants.sett_man_config, false);
 		JNIHandler.currsamp = defaultResamp = parseIntPref(Constants.sett_default_resamp, 2);
 		channelMode = parseIntPref(Constants.sett_channel_mode, 2);
 		audioRate = parseIntPref(Constants.sett_audio_rate, AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC));
 		volume = parseIntPref(Constants.sett_vol, 70);
 		bufferSize = parseIntPref(Constants.sett_buffer_size, recommendedBufferSize(audioRate, channelMode == 2));
-		showVideos = prefs.getBoolean(Constants.sett_show_videos, true);
-		shouldExtStorageNag = prefs.getBoolean(Constants.sett_should_ext_storage_nag, true);
+		showVideos = getBoolPref(Constants.sett_show_videos, true);
+		shouldExtStorageNag = getBoolPref(Constants.sett_should_ext_storage_nag, true);
 		verbosity = parseIntPref(Constants.sett_t_verbosity, -1);
 		reverb = parseAnyIntPref(Constants.sett_dsp_reverb, 3);
 		reverbLevel = parseAnyIntPref(Constants.sett_dsp_reverb_level, 0);
@@ -345,34 +385,34 @@ public class SettingsStorage {
 		delay = parseAnyIntPref(Constants.sett_dsp_delay, 0);
 		delayLevel = parseAnyIntPref(Constants.sett_dsp_delay_ms, 12);
 		polyphony = parseAnyIntPref(Constants.sett_dsp_polyphony, 0);
-		keepPartialWav = prefs.getBoolean(Constants.sett_keep_partal_wave, false);
-		useDefaultBack = prefs.getBoolean(Constants.sett_default_back_btn, false);
-		compressCfg = prefs.getBoolean(Constants.sett_compress_midi_cfg, true);
-		reShuffle = prefs.getBoolean(Constants.sett_reshuffle_plist, false);
-		freeInsts = prefs.getBoolean(Constants.sett_free_insts, true);
-		preserveSilence = prefs.getBoolean(Constants.sett_preserve_silence, true);
-		enableDragNDrop = prefs.getBoolean(Constants.sett_fancy_plist, true);
-		nativeMidi = onlyNative || prefs.getBoolean(Constants.sett_native_midi, false);
+		keepPartialWav = getBoolPref(Constants.sett_keep_partal_wave, false);
+		useDefaultBack = getBoolPref(Constants.sett_default_back_btn, false);
+		compressCfg = getBoolPref(Constants.sett_compress_midi_cfg, true);
+		reShuffle = getBoolPref(Constants.sett_reshuffle_plist, false);
+		freeInsts = getBoolPref(Constants.sett_free_insts, true);
+		preserveSilence = getBoolPref(Constants.sett_preserve_silence, true);
+		enableDragNDrop = getBoolPref(Constants.sett_fancy_plist, true);
+		nativeMidi = onlyNative || getBoolPref(Constants.sett_native_midi, false);
 
-		nativeMedia = prefs.getBoolean(Constants.sett_native_media, true);
+		nativeMedia = getBoolPref(Constants.sett_native_media, true);
 		btLatencyMs = parseAnyIntPref("btLatencyMs", com.xperia64.timidityae.synth.OutputLatency.DEFAULT_BLUETOOTH_MS);
-		btLatencyForce = prefs.getBoolean("btLatencyForce", false);
+		btLatencyForce = getBoolPref("btLatencyForce", false);
 		com.xperia64.timidityae.synth.OutputLatency.configure(btLatencyMs, btLatencyForce);
 
-		soxEnableSpeed = prefs.getBoolean(Constants.sett_sox_speed, false);
-		soxSpeedVal = prefs.getFloat(Constants.sett_sox_speed_val, -1);
-		soxEnableTempo = prefs.getBoolean(Constants.sett_sox_tempo, false);
-		soxTempoVal = prefs.getFloat(Constants.sett_sox_tempo_val, -1);
-		soxEnablePitch = prefs.getBoolean(Constants.sett_sox_pitch, false);
-		soxPitchVal = prefs.getInt(Constants.sett_sox_pitch_val, 0);
-		soxEnableDelay = prefs.getBoolean(Constants.sett_sox_delay, false);
-		soxDelayL = prefs.getFloat(Constants.sett_sox_delay_valL, 0);
-		soxDelayR = prefs.getFloat(Constants.sett_sox_delay_valR, 0);
-		soxManCmd = prefs.getString(Constants.sett_sox_mancmd, "");
+		soxEnableSpeed = getBoolPref(Constants.sett_sox_speed, false);
+		soxSpeedVal = getFloatPref(Constants.sett_sox_speed_val, -1);
+		soxEnableTempo = getBoolPref(Constants.sett_sox_tempo, false);
+		soxTempoVal = getFloatPref(Constants.sett_sox_tempo_val, -1);
+		soxEnablePitch = getBoolPref(Constants.sett_sox_pitch, false);
+		soxPitchVal = getIntPref(Constants.sett_sox_pitch_val, 0);
+		soxEnableDelay = getBoolPref(Constants.sett_sox_delay, false);
+		soxDelayL = getFloatPref(Constants.sett_sox_delay_valL, 0);
+		soxDelayR = getFloatPref(Constants.sett_sox_delay_valR, 0);
+		soxManCmd = getStringPref(Constants.sett_sox_mancmd, "");
 
-		soxEffStr = prefs.getString(Constants.sett_sox_fullcmd, "");
+		soxEffStr = getStringPref(Constants.sett_sox_fullcmd, "");
 
-		unsafeSoxSwitch = prefs.getBoolean(Constants.sett_sox_unsafe, false);
+		unsafeSoxSwitch = getBoolPref(Constants.sett_sox_unsafe, false);
 
 		UiModeManager uiModeManager = (UiModeManager) c.getSystemService(Context.UI_MODE_SERVICE);
 		isTV = (uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION);
@@ -610,10 +650,13 @@ public class SettingsStorage {
 			}
 			return;
 		}
-		if (clean.isEmpty() || clean.startsWith("#")) return;
-		String[] tok = SoundfontVault.tokenize(SoundfontVault.stripInlineComment(clean));
+		if (clean.isEmpty()) return;
+		boolean commented = clean.startsWith("#");
+		String body = commented ? clean.substring(1).trim() : clean;
+		if (body.isEmpty()) return;
+		String[] tok = SoundfontVault.tokenize(SoundfontVault.stripInlineComment(body));
 		if (tok.length >= 2 && ("soundfont".equalsIgnoreCase(tok[0]) || "source".equalsIgnoreCase(tok[0]))) {
-			soundfonts.add(tok[1]);
+			soundfonts.add(commented ? "#" + tok[1] : tok[1]);
 		}
 	}
 
@@ -684,12 +727,21 @@ public class SettingsStorage {
 				parentDir.mkdirs();
 			}
 			String[] needLol = null;
-			try {
-				new FileOutputStream(path, true).close();
-			} catch (FileNotFoundException e) {
+			File targetProbe = new File(path);
+			boolean directWritable = false;
+			if (parentDir != null && parentDir.isDirectory()) {
+				File probe = null;
+				try {
+					probe = File.createTempFile(".cfgprobe-", ".tmp", parentDir);
+					directWritable = !targetProbe.exists() || targetProbe.canWrite();
+				} catch (IOException ignored) {
+					directWritable = false;
+				} finally {
+					if (probe != null) probe.delete();
+				}
+			}
+			if (!directWritable) {
 				needLol = DocumentFileUtils.getExternalFilePaths(c, path);
-			} catch (IOException e) {
-				e.printStackTrace();
 			}
 
 			if (needLol != null) {
@@ -725,7 +777,11 @@ public class SettingsStorage {
 							DocumentFileUtils.tryToDeleteFile(c, path);
 						} else {
 							postToast(c, "Renaming manually edited cfg... (7)");
-							DocumentFileUtils.renameDocumentFile(c, path, needRename + ".manualTimidityCfg." + Long.toString(System.currentTimeMillis()));
+							if (!DocumentFileUtils.renameDocumentFile(c, path, needRename + ".manualTimidityCfg." + Long.toString(System.currentTimeMillis()))) {
+								new File(value).delete();
+								postToast(c, "Could not back up manually edited configuration file.");
+								return;
+							}
 						}
 					}
 					if (!DocumentFileUtils.renameDocumentFile(c, value, needRename)) {
@@ -747,7 +803,11 @@ public class SettingsStorage {
 					}
 					if (!cfgIsAuto(path) && theConfig.length() > 0) {
 						postToast(c, "Renaming manually edited cfg... (6)");
-						theConfig.renameTo(new File(path + ".manualTimidityCfg." + System.currentTimeMillis()));
+						File backup = new File(path + ".manualTimidityCfg." + System.currentTimeMillis());
+						if (!theConfig.renameTo(backup)) {
+							postToast(c, "Could not back up manually edited configuration file.");
+							return;
+						}
 					}
 				} else {
 					int sep = path.lastIndexOf(File.separator);
@@ -768,16 +828,7 @@ public class SettingsStorage {
 						}
 						fw.write(dspCfgLines());
 					}
-					if (!tmpFile.renameTo(theConfig)) {
-						try (java.io.Writer fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(path, false), java.nio.charset.StandardCharsets.UTF_8)) {
-							fw.write(Globals.autoSoundfontHeader + "\n");
-							for (String s : soundfonts) {
-								if (s != null) fw.write(cfgSoundfontLine(s));
-							}
-							fw.write(dspCfgLines());
-						}
-						tmpFile.delete();
-					}
+					replaceConfigAtomically(tmpFile, theConfig);
 				} catch (IOException e) {
 					tmpFile.delete();
 					e.printStackTrace();
@@ -795,31 +846,55 @@ public class SettingsStorage {
 	 * chorus, the stereo delay and the polyphony limit. Emitting them here keeps
 	 * the settings inside the one generated cfg the engine already reads.
 	 */
+	@SuppressLint("NewApi")
+	private static void replaceConfigAtomically(File tmp, File dst) throws IOException {
+		Throwable renameErr = null;
+		try {
+			android.system.Os.rename(tmp.getAbsolutePath(), dst.getAbsolutePath());
+			if (!tmp.exists()) return;
+		} catch (Throwable e) {
+			renameErr = e;
+		}
+		if (tmp.renameTo(dst)) return;
+		if (Build.VERSION.SDK_INT >= 26 || Build.VERSION.SDK_INT == 0) {
+			try {
+				java.nio.file.Files.move(tmp.toPath(), dst.toPath(),
+						java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+				return;
+			} catch (Throwable e) {
+				renameErr = e;
+			}
+		}
+		throw new IOException("Atomic config replace failed for " + dst, renameErr);
+	}
+
 	public static String dspCfgLines() {
 		StringBuilder sb = new StringBuilder();
+		int clampedReverb = Math.max(0, Math.min(127, reverbLevel));
 		switch (reverb) {
 			case 0:
 				sb.append("#extension opt --reverb=0\n");
 				break;
 			case 1:
-				sb.append("#extension opt --reverb=1").append(reverbLevel > 0 ? "," + reverbLevel : "").append('\n');
+				sb.append("#extension opt --reverb=1").append(clampedReverb > 0 ? "," + clampedReverb : "").append('\n');
 				break;
 			case 4:
-				sb.append("#extension opt --reverb=4").append(reverbLevel > 0 ? "," + reverbLevel : "").append('\n');
+				sb.append("#extension opt --reverb=4").append(clampedReverb > 0 ? "," + clampedReverb : "").append('\n');
 				break;
 			default:
-				sb.append("#extension opt --reverb=3").append(reverbLevel > 0 ? "," + reverbLevel : "").append('\n');
+				sb.append("#extension opt --reverb=3").append(clampedReverb > 0 ? "," + clampedReverb : "").append('\n');
 				break;
 		}
+		int clampedChorus = Math.max(0, Math.min(127, chorusLevel));
 		switch (chorus) {
 			case 0:
 				sb.append("#extension opt --chorus=0\n");
 				break;
 			case 2:
-				sb.append("#extension opt --chorus=2").append(chorusLevel > 0 ? "," + chorusLevel : "").append('\n');
+				sb.append("#extension opt --chorus=2").append(clampedChorus > 0 ? "," + clampedChorus : "").append('\n');
 				break;
 			default:
-				sb.append("#extension opt --chorus=1").append(chorusLevel > 0 ? "," + chorusLevel : "").append('\n');
+				sb.append("#extension opt --chorus=1").append(clampedChorus > 0 ? "," + clampedChorus : "").append('\n');
 				break;
 		}
 		int ms = Math.max(1, Math.min(50, delayLevel));
@@ -888,6 +963,7 @@ public class SettingsStorage {
 	/** @return the persisted SoundFont list (never null). */
 	public static ArrayList<String> getSoundfontList(Context c) {
 		ArrayList<String> out = new ArrayList<>();
+		if (c == null) return out;
 		try {
 			SharedPreferences p = prefs(c);
 			String raw = p.getString(Constants.sett_soundfonts, null);
@@ -926,9 +1002,10 @@ public class SettingsStorage {
 	}
 	private static boolean cfgIsAuto(String path) {
 		String firstLine = "";
-		try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(path)))) {
+		try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(path), java.nio.charset.StandardCharsets.UTF_8))) {
 			firstLine = br.readLine();
 		} catch (Exception ignored) {}
+		if (firstLine != null && firstLine.startsWith("\uFEFF")) firstLine = firstLine.substring(1);
 		return firstLine != null && firstLine.contains(Globals.autoSoundfontHeader);
 	}
 
@@ -951,7 +1028,8 @@ public class SettingsStorage {
 	public static SparseIntArray validBuffers(int[] rates, boolean stereo, boolean sixteen) {
 		SparseIntArray buffers = new SparseIntArray();
 		for (int rate : rates) {
-			buffers.put(rate, AudioTrack.getMinBufferSize(rate, (stereo) ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO, (sixteen) ? AudioFormat.ENCODING_PCM_16BIT : AudioFormat.ENCODING_PCM_8BIT));
+			int minBuf = AudioTrack.getMinBufferSize(rate, (stereo) ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO, (sixteen) ? AudioFormat.ENCODING_PCM_16BIT : AudioFormat.ENCODING_PCM_8BIT);
+			if (minBuf > 0) buffers.put(rate, minBuf);
 		}
 		return buffers;
 	}

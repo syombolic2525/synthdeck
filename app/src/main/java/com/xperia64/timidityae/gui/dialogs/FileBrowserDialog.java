@@ -101,12 +101,29 @@ public class FileBrowserDialog implements OnItemClickListener {
 		if (type == 0 && Globals.getSupportedExtensions().equals(extensions)
 				&& com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode()
 				&& com.xperia64.timidityae.util.MidiFolderVault.hasFolder(context)) {
-			safMode = true;
 			safTreeUri = com.xperia64.timidityae.util.MidiFolderVault.getTreeUri(context);
-			safDocIdStack.clear();
-			safDocIdStack.add(android.provider.DocumentsContract.getTreeDocumentId(safTreeUri));
-			getSafDir();
+			String treeDocId = null;
+			if (safTreeUri != null) {
+				try {
+					treeDocId = android.provider.DocumentsContract.getTreeDocumentId(safTreeUri);
+				} catch (IllegalArgumentException ignored) {
+				}
+			}
+			if (safTreeUri != null && treeDocId != null) {
+				safMode = true;
+				safDocIdStack.clear();
+				safDocIdStack.add(treeDocId);
+				getSafDir();
+			} else {
+				safMode = false;
+				safTreeUri = null;
+				safDocIdStack.clear();
+				if (path == null || !new java.io.File(path).exists())
+					path = Environment.getExternalStorageDirectory().getAbsolutePath();
+				getDir(path);
+			}
 		} else {
+			safMode = false;
 			if (path == null)
 				path = Environment.getExternalStorageDirectory().getAbsolutePath();
 			else if (!new File(path).exists())
@@ -213,42 +230,60 @@ public class FileBrowserDialog implements OnItemClickListener {
 		}
 	}
 
+	private int safLoadGen = 0;
+
 	private void getSafDir() {
-		fname = new ArrayList<>();
-		path = new ArrayList<>();
-		safIsDir = new ArrayList<>();
-		safDocIds = new ArrayList<>();
+		if (!safMode) return;
 		if (safTreeUri == null || safDocIdStack.isEmpty()) return;
-		if (safDocIdStack.size() > 1) {
-			fname.add(Globals.parentString);
-			path.add(Globals.parentString);
-			safIsDir.add(true);
-			safDocIds.add(null);
-		}
-		String currDocId = safDocIdStack.get(safDocIdStack.size() - 1);
-		java.util.List<com.xperia64.timidityae.util.MidiFolderVault.SafItem> items =
-				com.xperia64.timidityae.util.MidiFolderVault.listChildren(
-						context, safTreeUri, currDocId, SettingsStorage.showHiddenFiles, extensions);
-		for (com.xperia64.timidityae.util.MidiFolderVault.SafItem item : items) {
-			fname.add(item.isDir ? (item.name + File.separator) : item.name);
-			path.add(item.uri.toString());
-			safIsDir.add(item.isDir);
-			safDocIds.add(item.documentId);
-		}
-		ArrayAdapter<String> fileList = new ArrayAdapter<String>(context, R.layout.row, fname) {
-			@Override
-			public View getView(int position, View convertView, android.view.ViewGroup parent) {
-				View rowView = super.getView(position, convertView, parent);
-				if (rowView instanceof android.widget.TextView) {
-					((android.widget.TextView) rowView).setTextSize(
-							android.util.TypedValue.COMPLEX_UNIT_SP,
-							SettingsStorage.getListFontSizeSp(context));
-				}
-				return rowView;
+		final int gen = ++safLoadGen;
+		final android.net.Uri tree = safTreeUri;
+		final String currDocId = safDocIdStack.get(safDocIdStack.size() - 1);
+		final boolean hasParent = safDocIdStack.size() > 1;
+		final boolean showHidden = SettingsStorage.showHiddenFiles;
+		final String extFilter = extensions;
+		final android.content.Context appCtx = context.getApplicationContext();
+		new Thread(() -> {
+			java.util.List<com.xperia64.timidityae.util.MidiFolderVault.SafItem> items =
+					com.xperia64.timidityae.util.MidiFolderVault.listChildren(
+							appCtx, tree, currDocId, showHidden, extFilter);
+			final ArrayList<String> newFname = new ArrayList<>();
+			final ArrayList<String> newPath = new ArrayList<>();
+			final ArrayList<Boolean> newIsDir = new ArrayList<>();
+			final ArrayList<String> newDocIds = new ArrayList<>();
+			if (hasParent) {
+				newFname.add(Globals.parentString);
+				newPath.add(Globals.parentString);
+				newIsDir.add(true);
+				newDocIds.add(null);
 			}
-		};
-		fbdList.setFastScrollEnabled(true);
-		fbdList.setAdapter(fileList);
+			for (com.xperia64.timidityae.util.MidiFolderVault.SafItem item : items) {
+				newFname.add(item.isDir ? (item.name + File.separator) : item.name);
+				newPath.add(item.uri.toString());
+				newIsDir.add(item.isDir);
+				newDocIds.add(item.documentId);
+			}
+			context.runOnUiThread(() -> {
+				if (gen != safLoadGen || ddd == null || !ddd.isShowing() || fbdList == null) return;
+				fname = newFname;
+				path = newPath;
+				safIsDir = newIsDir;
+				safDocIds = newDocIds;
+				ArrayAdapter<String> fileList = new ArrayAdapter<String>(context, R.layout.row, fname) {
+					@Override
+					public View getView(int position, View convertView, android.view.ViewGroup parent) {
+						View rowView = super.getView(position, convertView, parent);
+						if (rowView instanceof android.widget.TextView) {
+							((android.widget.TextView) rowView).setTextSize(
+									android.util.TypedValue.COMPLEX_UNIT_SP,
+									SettingsStorage.getListFontSizeSp(context));
+						}
+						return rowView;
+					}
+				};
+				fbdList.setFastScrollEnabled(true);
+				fbdList.setAdapter(fileList);
+			});
+		}, "timidity-fbd-saf").start();
 	}
 
 	@Override

@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "../../peak_limiter.h"
+#include "fluidsynth_telemetry.h"
 #include <fluidsynth.h>
 #include <fluidsynth/gen.h>
 
@@ -112,10 +113,7 @@ typedef struct
     int forced_sf_pan[16];
     int *override_drum_map[16];
     int override_drum_count[16];
-    uint32_t active_notes[16][4];
-    uint8_t note_counts[16][128];
-    int8_t drum_active_key[16][128]; /* remapped target key while held, or -1 */
-    int chan_voices[16];
+    fs_telemetry_t tel;
 
     /* Scratch buffers for per-note drum voice isolation */
     fluid_voice_t *voice_scratch[MAX_VOICE_SNAPSHOT];
@@ -690,6 +688,7 @@ static void reset_gus_channel_state(fs_handle_t *h)
     memset(h->drum_program, 0, sizeof(h->drum_program));
     memset(h->drum_remapped, 0, sizeof(h->drum_remapped));
     memset(h->cur_program, 0, sizeof(h->cur_program));
+    memset(h->tel.sustain_on, 0, sizeof(h->tel.sustain_on));
     for (int c = 0; c < 16; c++)
     {
         h->is_drum[c] = effective_reset_is_drum(h, c);
@@ -751,12 +750,12 @@ static int handle_drum_note_on(fs_handle_t *h, int chan, int key, fluid_midi_eve
     int target_key = (found && sf_key >= 0 && sf_key <= 127) ? sf_key : key;
     if (chan >= 0 && chan <= 15 && key >= 0 && key <= 127)
     {
-        int prev_key = h->drum_active_key[chan][key];
+        int prev_key = h->tel.drum_active_key[chan][key];
         if (prev_key >= 0 && prev_key != target_key)
         {
             fluid_synth_noteoff(h->synth, chan, prev_key);
         }
-        h->drum_active_key[chan][key] = (target_key != key) ? (int8_t) target_key : -1;
+        h->tel.drum_active_key[chan][key] = (target_key != key) ? (int8_t) target_key : -1;
     }
 
     int skip_att = (h->forced_sfont[chan] > 0 && h->override_drum_map[chan] == NULL);
@@ -818,48 +817,22 @@ static int handle_drum_note_on(fs_handle_t *h, int chan, int key, fluid_midi_eve
 
 static void clear_single_channel_telemetry(fs_handle_t *h, int chan)
 {
-    if (chan < 0 || chan > 15) return;
-    memset(h->active_notes[chan], 0, sizeof(h->active_notes[chan]));
-    memset(h->note_counts[chan], 0, sizeof(h->note_counts[chan]));
-    memset(h->drum_active_key[chan], -1, sizeof(h->drum_active_key[chan]));
-    h->chan_voices[chan] = 0;
+    fs_tel_clear_channel(&h->tel, chan);
 }
 
 static void clear_channel_telemetry(fs_handle_t *h)
 {
-    for (int c = 0; c < 16; c++)
-    {
-        clear_single_channel_telemetry(h, c);
-    }
+    fs_tel_clear_all(&h->tel);
 }
 
 static void record_note_on(fs_handle_t *h, int chan, int key)
 {
-    if (chan < 0 || chan > 15 || key < 0 || key > 127) return;
-    if (h->note_counts[chan][key] < 255) h->note_counts[chan][key]++;
-    uint32_t mask = 1u << (key & 31);
-    if ((h->active_notes[chan][key >> 5] & mask) == 0)
-    {
-        h->active_notes[chan][key >> 5] |= mask;
-        h->chan_voices[chan]++;
-    }
+    fs_tel_note_on(&h->tel, chan, key);
 }
 
 static void record_note_off(fs_handle_t *h, int chan, int key)
 {
-    if (chan < 0 || chan > 15 || key < 0 || key > 127) return;
-    if (h->note_counts[chan][key] > 1)
-    {
-        h->note_counts[chan][key]--;
-        return;
-    }
-    h->note_counts[chan][key] = 0;
-    uint32_t mask = 1u << (key & 31);
-    if ((h->active_notes[chan][key >> 5] & mask) != 0)
-    {
-        h->active_notes[chan][key >> 5] &= ~mask;
-        if (h->chan_voices[chan] > 0) h->chan_voices[chan]--;
-    }
+    fs_tel_note_off(&h->tel, chan, key);
 }
 
 static int handle_note_off_event(fs_handle_t *h, int chan, int key, fluid_midi_event_t *evt)
@@ -867,15 +840,15 @@ static int handle_note_off_event(fs_handle_t *h, int chan, int key, fluid_midi_e
     int off_key = key;
     if (chan >= 0 && chan <= 15 && key >= 0 && key <= 127)
     {
-        int mapped = h->drum_active_key[chan][key];
+        int mapped = h->tel.drum_active_key[chan][key];
         if (mapped >= 0 && mapped <= 127)
         {
             off_key = mapped;
         }
         record_note_off(h, chan, key);
-        if (h->note_counts[chan][key] == 0)
+        if (h->tel.note_counts[chan][key] == 0)
         {
-            h->drum_active_key[chan][key] = -1;
+            h->tel.drum_active_key[chan][key] = -1;
         }
     }
     else
@@ -1580,6 +1553,7 @@ static int gus_midi_cb(void *data, fluid_midi_event_t *evt)
             /* FluidSynth CC121 (Reset All Controllers) zeroes channel GEN_ATTENUATION/PAN/COARSETUNE!
              * Restore melodic GUS attenuation/pan/transpose and Global CC91 immediately afterward. */
             int rc = fluid_synth_handle_midi_event(h->synth, evt);
+            fs_tel_cc121(&h->tel, chan);
             restore_melodic_channel_gens(h, chan);
             if (h->reverb_mode == 0)
             {
@@ -1591,9 +1565,17 @@ static int gus_midi_cb(void *data, fluid_midi_event_t *evt)
             }
             return rc;
         }
-        else if (cc == 120 || cc == 123)
+        else if (cc == 64)
         {
-            clear_single_channel_telemetry(h, chan);
+            fs_tel_cc64(&h->tel, chan, value);
+        }
+        else if (cc == 120)
+        {
+            fs_tel_cc120(&h->tel, chan);
+        }
+        else if (cc == 123)
+        {
+            fs_tel_cc123(&h->tel, chan);
         }
         return fluid_synth_handle_midi_event(h->synth, evt);
     }
@@ -1877,6 +1859,8 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeCreate(JNIEnv *env, jclas
     h->settings = new_fluid_settings();
     if (h->settings == NULL) goto fail;
     if (rate <= 0) rate = 44100;
+    else if (rate < 8000) rate = 8000;
+    else if (rate > 96000) rate = 96000;
     if (gainPermille < 0) gainPermille = 0;
     if (gainPermille > 2000) gainPermille = 2000;
     h->sample_rate = rate;
@@ -2204,14 +2188,17 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeNoteOn(JNIEnv *env, jclas
     {
         if (v > 0)
         {
-            record_note_on(h, chan, k);
-            if (h->is_drum[chan])
+            if (!h->muted[chan])
             {
-                handle_drum_note_on(h, chan, k, NULL, v);
-            }
-            else
-            {
-                fluid_synth_noteon(h->synth, chan, k, v);
+                record_note_on(h, chan, k);
+                if (h->is_drum[chan])
+                {
+                    handle_drum_note_on(h, chan, k, NULL, v);
+                }
+                else
+                {
+                    fluid_synth_noteon(h->synth, chan, k, v);
+                }
             }
         }
         else
@@ -2270,13 +2257,22 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeControlChange(JNIEnv *env
             pthread_mutex_unlock(&h->lock);
             return;
         }
-        if (c == 120 || c == 123)
+        if (c == 64)
         {
-            clear_single_channel_telemetry(h, chan);
+            fs_tel_cc64(&h->tel, chan, v);
+        }
+        else if (c == 120)
+        {
+            fs_tel_cc120(&h->tel, chan);
+        }
+        else if (c == 123)
+        {
+            fs_tel_cc123(&h->tel, chan);
         }
         fluid_synth_cc(h->synth, chan, c, v);
         if (c == 121)
         {
+            fs_tel_cc121(&h->tel, chan);
             restore_melodic_channel_gens(h, chan);
             if (h->reverb_mode == 0)
             {
@@ -2324,13 +2320,14 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeAllNotesOff(JNIEnv *env, 
                 fluid_synth_cc(h->synth, c, 66, 0);
                 fluid_synth_all_notes_off(h->synth, c);
             }
-            clear_channel_telemetry(h);
+            fs_tel_reset_all(&h->tel);
         }
         else if (chan < 16)
         {
             fluid_synth_cc(h->synth, chan, 64, 0);
             fluid_synth_cc(h->synth, chan, 66, 0);
             fluid_synth_all_notes_off(h->synth, chan);
+            h->tel.sustain_on[chan] = 0;
             clear_single_channel_telemetry(h, chan);
         }
     }
@@ -2637,7 +2634,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeGetChannelActivity(JNIEnv
     jint tmp[32];
     memset(tmp, 0, sizeof(tmp));
     pthread_mutex_lock(&h->lock);
-    for (int c = 0; c < n; c++) tmp[c] = h->chan_voices[c];
+    for (int c = 0; c < n; c++) tmp[c] = h->tel.chan_voices[c];
     pthread_mutex_unlock(&h->lock);
     int copy = len < 32 ? (int) len : 32;
     (*env)->SetIntArrayRegion(env, out, 0, copy, tmp);
@@ -2659,7 +2656,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeGetActiveNotes(JNIEnv *en
     {
         for (int w = 0; w < 4; w++)
         {
-            tmp[c * 4 + w] = (jint) h->active_notes[c][w];
+            tmp[c * 4 + w] = (jint) h->tel.active_notes[c][w];
         }
     }
     pthread_mutex_unlock(&h->lock);
@@ -2796,7 +2793,7 @@ static void silence_all_channels(fs_handle_t *h)
         fluid_synth_all_notes_off(h->synth, c);
         fluid_synth_all_sounds_off(h->synth, c);
     }
-    clear_channel_telemetry(h);
+    fs_tel_reset_all(&h->tel);
 }
 
 static void reset_channels_for_seek(fs_handle_t *h)
@@ -2874,15 +2871,17 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerSeek(JNIEnv *env, j
          * the stale seek_ticks, then re-silence and apply the new seek target. */
         if (ensure_render_buffers(h, 64))
         {
-            fluid_synth_write_float(h->synth, 64, h->fleft, 0, 1, h->fright, 0, 1);
-            cur_tick = fluid_player_get_current_tick(h->player);
-            backward = (ticks <= cur_tick);
-            silence_all_channels(h);
-            if (backward)
+            if (fluid_synth_write_float(h->synth, 64, h->fleft, 0, 1, h->fright, 0, 1) == FLUID_OK)
             {
-                reset_channels_for_seek(h);
+                cur_tick = fluid_player_get_current_tick(h->player);
+                backward = (ticks <= cur_tick);
+                silence_all_channels(h);
+                if (backward)
+                {
+                    reset_channels_for_seek(h);
+                }
+                r = fluid_player_seek(h->player, ticks);
             }
-            r = fluid_player_seek(h->player, ticks);
         }
     }
     if (r == FLUID_OK && h->player != NULL && prev_status == FLUID_PLAYER_DONE)

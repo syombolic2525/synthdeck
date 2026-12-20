@@ -45,8 +45,7 @@ import java.util.Set;
  * ({@code v2:}) that only knows about the four shapes the app actually uses:
  * {@code int[]}, {@code ArrayList<String>}, {@code ArrayList<Boolean>} and
  * {@code ArrayList<Integer>}. Legacy payloads are still readable, but only
- * after a size check and a class allow-list check, plus
- * {@link ObjectInputFilter} on API 28 and newer.</p>
+ * after a size check and a class allow-list check.</p>
  */
 public class ObjectSerializer {
 
@@ -85,20 +84,26 @@ public class ObjectSerializer {
 			if (list.isEmpty()) {
 				return V2 + "S|0";
 			}
-			Object first = list.get(0);
-			if (first instanceof String) {
+			Object sample = null;
+			for (Object o : list) {
+				if (o != null) {
+					sample = o;
+					break;
+				}
+			}
+			if (sample == null || sample instanceof String) {
 				sb.append(V2).append('S').append('|').append(list.size());
-				for (Object o : list) sb.append('|').append(escape(o == null ? null : o.toString()));
+				for (Object o : list) sb.append('|').append(escape(o == null ? "" : o.toString()));
 				return sb.toString();
 			}
-			if (first instanceof Boolean) {
+			if (sample instanceof Boolean) {
 				sb.append(V2).append('B').append('|').append(list.size());
-				for (Object o : list) sb.append('|').append(Boolean.TRUE.equals(o) ? '1' : '0');
+				for (Object o : list) sb.append('|').append(o == null ? "\\0" : (Boolean.TRUE.equals(o) ? "1" : "0"));
 				return sb.toString();
 			}
-			if (first instanceof Integer) {
+			if (sample instanceof Integer) {
 				sb.append(V2).append('N').append('|').append(list.size());
-				for (Object o : list) sb.append('|').append(o instanceof Integer ? (Integer) o : 0);
+				for (Object o : list) sb.append('|').append(o == null ? "\\0" : (o instanceof Integer ? (Integer) o : 0));
 				return sb.toString();
 			}
 		}
@@ -192,13 +197,18 @@ public class ObjectSerializer {
 					list.add(unescape(v));
 					break;
 				case 'B':
-					list.add(v.length() > 0 && v.charAt(0) == '1');
+					if ("\\0".equals(v)) list.add(null);
+					else list.add(v.length() > 0 && v.charAt(0) == '1');
 					break;
 				case 'N':
-					try {
-						list.add(Integer.parseInt(v));
-					} catch (NumberFormatException e) {
-						throw new IOException("Malformed v2 integer element", e);
+					if ("\\0".equals(v)) {
+						list.add(null);
+					} else {
+						try {
+							list.add(Integer.parseInt(v));
+						} catch (NumberFormatException e) {
+							throw new IOException("Malformed v2 integer element", e);
+						}
 					}
 					break;
 				default:
@@ -209,7 +219,7 @@ public class ObjectSerializer {
 	}
 
 	private static String escape(String s) {
-		if (s == null) return "";
+		if (s == null) return "\\0";
 		StringBuilder sb = new StringBuilder(s.length());
 		for (int i = 0; i < s.length(); i++) {
 			char c = s.charAt(i);
@@ -234,6 +244,7 @@ public class ObjectSerializer {
 	}
 
 	private static String unescape(String s) {
+		if ("\\0".equals(s)) return null;
 		StringBuilder sb = new StringBuilder(s.length());
 		for (int i = 0; i < s.length(); i++) {
 			char c = s.charAt(i);
@@ -257,41 +268,6 @@ public class ObjectSerializer {
 			}
 		}
 		return sb.toString();
-	}
-
-	/**
-	 * Cheap structural guard for legacy payloads: every dotted/bracketed class
-	 * name inside the stream must be on the allow-list. This runs on all API
-	 * levels, including those without ObjectInputFilter (API < 28).
-	 */
-	private static boolean looksSafe(byte[] data) {
-		String raw = new String(data, java.nio.charset.StandardCharsets.ISO_8859_1);
-		int i = 0;
-		while (i < raw.length()) {
-			char c = raw.charAt(i);
-			boolean start = Character.isLetter(c) || c == '[';
-			if (!start) {
-				i++;
-				continue;
-			}
-			int j = i;
-			while (j < raw.length()) {
-				char d = raw.charAt(j);
-				if (Character.isLetterOrDigit(d) || d == '.' || d == '$' || d == '_' || d == ';' || d == '[' || d == ']') {
-					j++;
-				} else break;
-			}
-			String token = raw.substring(i, j);
-			if (token.indexOf('.') >= 0 || token.startsWith("[")) {
-				String name = token.endsWith(";") ? token.substring(0, token.length() - 1) : token;
-				if (!ALLOWED_CLASSES.contains(name)) {
-					Log.w(TAG, "Rejecting legacy payload mentioning " + name);
-					return false;
-				}
-			}
-			i = Math.max(j, i + 1);
-		}
-		return true;
 	}
 
 	private static String legacySerialize(Serializable obj) throws IOException {

@@ -33,6 +33,9 @@ public class Constants {
 	public static final String msrv_prev_manual_cfg = msrv + "_PrevManualCfg";
 	public static final String msrv_soundfont_label = msrv + "_SoundfontLabel";
 
+	public static final String msrv_plist_token = msrv + "_PlistToken";
+	public static final String msrv_fg = msrv + "_FG";
+
 	// MusicService Broadcast Commands
 	public static final int msrv_cmd_error = -5;
 	public static final int msrv_cmd_load_plist_play = 0;
@@ -81,6 +84,7 @@ public class Constants {
 	public static final int ta_cmd_refresh_filebrowser = 1;
 	public static final int ta_cmd_load_filebrowser = 2;
 	public static final int ta_cmd_gui_play_full = 3;
+	public static final String ta_plist_token = ta + "_PlistToken";
 	public static final int ta_cmd_copy_plist = 4;
 	public static final int ta_cmd_pause_stop = 5;
 	public static final int ta_cmd_update_art = 6;

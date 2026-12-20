@@ -91,12 +91,14 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 			playWhenReady = false;
 		} else if (engine == JNIHandler.PlaybackState.STATE_LOADING) {
 			playbackState = Player.STATE_BUFFERING;
-			playWhenReady = true;
+			playWhenReady = !service.paused;
+		} else if (engine == JNIHandler.PlaybackState.STATE_ERROR) {
+			playbackState = Player.STATE_IDLE;
+			playWhenReady = false;
 		} else if (engine == JNIHandler.PlaybackState.STATE_IDLE
 				|| engine == JNIHandler.PlaybackState.STATE_STOPPING
 				|| engine == JNIHandler.PlaybackState.STATE_REQSTOP
-				|| engine == JNIHandler.PlaybackState.STATE_UNINIT
-				|| engine == JNIHandler.PlaybackState.STATE_ERROR) {
+				|| engine == JNIHandler.PlaybackState.STATE_UNINIT) {
 			playbackState = (durationMs > 0 && positionMs >= durationMs)
 					? Player.STATE_ENDED : Player.STATE_IDLE;
 			playWhenReady = false;
@@ -140,14 +142,15 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 		if (service.loopMode == 1) repeatMode = Player.REPEAT_MODE_ALL;
 		else if (service.loopMode == 2) repeatMode = Player.REPEAT_MODE_ONE;
 		float speed = 1.0f;
-		if (!mediaPlayer && JNIHandler.playbackPercentage > 0) {
+		if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY
+				&& JNIHandler.playbackPercentage > 0) {
 			speed = Math.max(0.25f, Math.min(4.0f, JNIHandler.playbackPercentage / 100.0f));
 		}
 
 		return new State.Builder()
 				.setAvailableCommands(COMMANDS)
 				.setPlaylist(playlist)
-				.setCurrentMediaItemIndex(0)
+				.setCurrentMediaItemIndex(playlist.isEmpty() ? C.INDEX_UNSET : 0)
 				.setPlaybackState(playbackState)
 				.setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
 				.setContentPositionMs(positionMs)
@@ -178,6 +181,7 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 
 	@Override
 	protected ListenableFuture<?> handleSetPlayWhenReady(boolean playWhenReady) {
+		if (released) return Futures.immediateVoidFuture();
 		// Taskbar / Quick Settings / Lockscreen / Bluetooth AVRCP Play/Pause:
 		// Must be idempotent — resuming from pause must NEVER restart at 0:00,
 		// and pausing when already paused must NEVER accidentally resume.
@@ -192,6 +196,7 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 
 	@Override
 	protected ListenableFuture<?> handleSeek(int mediaItemIndex, long positionMs, int seekCommand) {
+		if (released) return Futures.immediateVoidFuture();
 		switch (seekCommand) {
 			case Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM:
 			case Player.COMMAND_SEEK_TO_NEXT:
@@ -223,6 +228,7 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 
 	@Override
 	protected ListenableFuture<?> handleStop() {
+		if (released) return Futures.immediateVoidFuture();
 		service.shouldAdvance = false;
 		service.fullStop = true;
 		Globals.hardStop = true;

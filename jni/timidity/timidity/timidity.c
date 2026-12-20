@@ -2671,7 +2671,7 @@ static void init_mail_addr(void)
 {
     char addr[BUFSIZ];
 
-    sprintf(addr, "%s%s", get_username(), MAIL_DOMAIN);
+    snprintf(addr, sizeof(addr), "%s%s", get_username(), MAIL_DOMAIN);
     user_mailaddr = safe_strdup(addr);
 }
 #endif /* SUPPORT_SOCKET */

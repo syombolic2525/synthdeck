@@ -870,8 +870,9 @@ DECLARE_FLUID_RVOICE_FUNCTION(fluid_rvoice_set_synth_gain)
      * loop parameters are initialized (they may depend on modulators).
      * This value can be kept, it is a worst-case estimate.
      */
-    voice->dsp.amplitude_that_reaches_noise_floor_nonloop = FLUID_NOISE_FLOOR / value;
-    voice->dsp.amplitude_that_reaches_noise_floor_loop = FLUID_NOISE_FLOOR / value;
+    fluid_real_t floor_amp = (value > 0.0f) ? (FLUID_NOISE_FLOOR / value) : FLT_MAX;
+    voice->dsp.amplitude_that_reaches_noise_floor_nonloop = floor_amp;
+    voice->dsp.amplitude_that_reaches_noise_floor_loop = floor_amp;
     voice->dsp.check_sample_sanity_flag |= FLUID_SAMPLESANITY_CHECK;
 }
 

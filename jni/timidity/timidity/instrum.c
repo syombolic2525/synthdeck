@@ -887,7 +887,9 @@ fail:
 			sp->envelope_rate[5] = to_offset(200);
 		}
 		/* Then read the sample data */
-		sp->data = (sample_t *) safe_malloc(sp->data_length + 4);
+		if (sp->data_length <= 0 || (uint64)sp->data_length > 0x10000000ULL)
+			goto fail;
+		sp->data = (sample_t *) safe_malloc((size_t)sp->data_length + 4);
 		sp->data_alloced = 1;
 		if ((j = tf_read(sp->data, 1, sp->data_length, tf))
 				!= sp->data_length) {
@@ -901,7 +903,7 @@ fail:
 			uint16 *tmp;
 			uint8 *cp = (uint8 *) sp->data;
 			
-			tmp = (uint16 *) safe_malloc(sp->data_length * 2 + 4);
+			tmp = (uint16 *) safe_malloc((size_t)sp->data_length * 2 + 4);
 			for (i = 0; i < sp->data_length; i++)
 				tmp[i] = (uint16) cp[i] << 8;
 			sp->data = (sample_t *) tmp;
@@ -972,11 +974,23 @@ fail:
 		sp->data_length /= 2;
 		sp->loop_start /= 2;
 		sp->loop_end /= 2;
+		{
+			splen_t max_splen = ((splen_t)1 << (32 - FRACTION_BITS)) - 1;
+			if ((uint32)sp->data_length > (uint32)max_splen)
+				sp->data_length = max_splen;
+		}
 		/* The sample must be padded out by 2 extra sample, so that
 		 * round off errors in the offsets used in interpolation will not
 		 * cause a "pop" by reading random data beyond data_length
 		 */
 		sp->data[sp->data_length] = sp->data[sp->data_length + 1] = 0;
+		/* Clamp loop bounds before shifting to prevent OOB reads on malformed patches */
+		if (sp->modes & MODES_LOOPING) {
+			if ((uint32)sp->loop_end > (uint32)sp->data_length)
+				sp->loop_end = sp->data_length;
+			if ((uint32)sp->loop_start >= (uint32)sp->loop_end)
+				sp->modes &= ~(MODES_LOOPING | MODES_PINGPONG | MODES_REVERSE);
+		}
 		/* Remove abnormal loops which cause pop noise
 		 * in long sustain stage
 		 */
@@ -997,8 +1011,14 @@ fail:
 		/* Adjust for fractional loop points. This is a guess.  Does anyone
 		 * know what "fractions" really stands for?
 		 */
-		sp->loop_start |= (fractions & 0x0f) << (FRACTION_BITS - 4);
-		sp->loop_end |= ((fractions >> 4) & 0x0f) << (FRACTION_BITS - 4);
+		if (sp->modes & MODES_LOOPING) {
+			sp->loop_start |= (fractions & 0x0f) << (FRACTION_BITS - 4);
+			sp->loop_end |= ((fractions >> 4) & 0x0f) << (FRACTION_BITS - 4);
+			if ((uint32)sp->loop_end > (uint32)sp->data_length)
+				sp->loop_end = sp->data_length;
+			if ((uint32)sp->loop_start > (uint32)sp->loop_end)
+				sp->loop_start = sp->loop_end;
+		}
 		/* If this instrument will always be played on the same note,
 		 * and it's not looped, we can resample it now.
 		 */

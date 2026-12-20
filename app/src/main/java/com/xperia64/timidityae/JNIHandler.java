@@ -121,7 +121,11 @@ public class JNIHandler {
 	}
 
 	public static int freeverbReturn(Context context) {
-		int value = context == null ? 100 : SettingsStorage.prefs(context).getInt(Constants.sett_freeverb_return, 100);
+		int value = 100;
+		if (context != null) {
+			try { value = SettingsStorage.prefs(context).getInt(Constants.sett_freeverb_return, 100); }
+			catch (ClassCastException ignored) {}
+		}
 		return Math.min(100, Math.max(0, value));
 	}
 
@@ -578,15 +582,6 @@ public class JNIHandler {
 						notifyStateSignal();
 						break;
 					case FMT_SOX:
-						synchronized (audioTrackLock) {
-							if (mAudioTrack != null) {
-								try {
-									mAudioTrack.play();
-								} catch (Exception e) {
-									Log.w(TAG, "SoX AudioTrack.play failed", e);
-								}
-							}
-						}
 						state = STATE_PLAYING;
 						notifyStateSignal();
 						break;
@@ -603,18 +598,6 @@ public class JNIHandler {
 								} catch (InterruptedException e) {
 									Thread.currentThread().interrupt();
 									break;
-								}
-							}
-						}
-						if (!isWritingWav()) {
-							synchronized (audioTrackLock) {
-								if (mAudioTrack != null) {
-									try {
-										mAudioTrack.play();
-										bluetoothStartPause.outputStarted(SystemClock.elapsedRealtime());
-									} catch (Exception e) {
-										Log.w(TAG, "AudioTrack.play failed", e);
-									}
 								}
 							}
 						}
@@ -646,6 +629,7 @@ public class JNIHandler {
 								}
 							}
 						}
+						notifyStateSignal();
 						break;
 					case FMT_TIMIDITY:
 						if (fluidEngine == null) controlTimidity(Constants.jni_tim_pause, 0);
@@ -660,6 +644,7 @@ public class JNIHandler {
 								}
 							}
 						}
+						notifyStateSignal();
 						break;
 				}
 			}
@@ -690,11 +675,13 @@ public class JNIHandler {
 				} catch (Exception ignored) {}
 			}
 		}
-		MediaPlayer mp = mMediaPlayer;
-		if (mp != null) {
-			try {
-				mp.setVolume(gain, gain);
-			} catch (IllegalStateException ignored) {}
+		synchronized (mediaPlayerLock) {
+			MediaPlayer mp = mMediaPlayer;
+			if (mp != null) {
+				try {
+					mp.setVolume(gain, gain);
+				} catch (IllegalStateException ignored) {}
+			}
 		}
 	}
 
@@ -725,14 +712,18 @@ public class JNIHandler {
 		notifyStateSignal();
 		switch (stopFmt) {
 			case FMT_MEDIAPLAYER:
-				MediaPlayer mp = mMediaPlayer;
-				if (mp != null) {
-					mp.setOnCompletionListener(null);
-					try {
-						mp.stop();
-					} catch (IllegalStateException ignored) {}
+				synchronized (mediaPlayerLock) {
+					MediaPlayer mp = mMediaPlayer;
+					if (mp != null) {
+						mp.setOnCompletionListener(null);
+						try {
+							mp.stop();
+						} catch (IllegalStateException ignored) {}
+					}
 				}
-				state = STATE_IDLE;
+				synchronized (JNIHandler.class) {
+					if (state == STATE_REQSTOP) state = STATE_IDLE;
+				}
 				notifyStateSignal();
 				break;
 			case FMT_SOX:
@@ -756,6 +747,8 @@ public class JNIHandler {
 
 	private static final Object seekLock = new Object();
 	private static final Object stateSignal = new Object();
+	private static final Object mediaPlayerLock = new Object();
+	private static final Object wavOutputLock = new Object();
 
 	private static void notifyStateSignal() {
 		synchronized (stateSignal) {
@@ -777,38 +770,48 @@ public class JNIHandler {
 
 	public static void seekTo(int time) {
 		synchronized (seekLock) {
-			PlaybackState oldstate = state;
-			if (oldstate != STATE_PLAYING && oldstate != STATE_PAUSED) {
-				return;
+			PlaybackState oldstate;
+			MediaFormat fmt;
+			synchronized (JNIHandler.class) {
+				oldstate = state;
+				fmt = mediaBackendFormat;
+				if (oldstate != STATE_PLAYING && oldstate != STATE_PAUSED) {
+					return;
+				}
+				if (fmt == MediaFormat.FMT_SOX || fmt == MediaFormat.FMT_TIMIDITY) {
+					state = STATE_SEEKING;
+				}
 			}
-			switch (mediaBackendFormat) {
+			switch (fmt) {
 				case FMT_MEDIAPLAYER:
-					MediaPlayer mp = mMediaPlayer;
-					if (mp != null) {
-						int clamped = Math.max(0, maxTime > 0 ? Math.min(maxTime, time) : time);
-						currTime = clamped;
-						pausedSeekTargetMs = (oldstate == STATE_PAUSED) ? clamped : -1L;
-						try {
-							mp.seekTo(clamped);
-						} catch (IllegalStateException ignored) {}
+					synchronized (mediaPlayerLock) {
+						MediaPlayer mp = mMediaPlayer;
+						if (mp != null) {
+							int clamped = Math.max(0, maxTime > 0 ? Math.min(maxTime, time) : time);
+							currTime = clamped;
+							pausedSeekTargetMs = (oldstate == STATE_PAUSED) ? clamped : -1L;
+							try {
+								mp.seekTo(clamped);
+							} catch (IllegalStateException ignored) {}
+						}
 					}
 					break;
 				case FMT_SOX:
-					state = STATE_SEEKING;
 					trackClockEpoch.incrementAndGet();
 					pausedSeekTargetMs = (oldstate == STATE_PAUSED) ? Math.max(0L, (long) time * 1000L) : -1L;
 					soxSeek(time);
 					if (oldstate == STATE_PAUSED) {
 						flushTrack();
 					}
-					if (state == STATE_SEEKING) state = oldstate;
+					synchronized (JNIHandler.class) {
+						if (state == STATE_SEEKING) state = oldstate;
+					}
 					if (pauseAfterSeek) {
 						pauseAfterSeek = false;
 						if (state == STATE_PLAYING) pause();
 					}
 					break;
 				case FMT_TIMIDITY:
-					state = STATE_SEEKING;
 					trackClockEpoch.incrementAndGet();
 					pausedSeekTargetMs = (oldstate == STATE_PAUSED) ? Math.max(0L, (long) time * 1000L) : -1L;
 					if (fluidEngine != null) {
@@ -823,7 +826,9 @@ public class JNIHandler {
 							waitUntilReady();
 						}
 					}
-					if (state == STATE_SEEKING) state = oldstate;
+					synchronized (JNIHandler.class) {
+						if (state == STATE_SEEKING) state = oldstate;
+					}
 					if (pauseAfterSeek) {
 						pauseAfterSeek = false;
 						if (state == STATE_PLAYING) pause();
@@ -856,6 +861,11 @@ public class JNIHandler {
 		}
 		final long deadline = SystemClock.uptimeMillis() + WAIT_READY_TIMEOUT_MS;
 		while (!timidityReady()) {
+			PlaybackState s = state;
+			if (s == STATE_REQSTOP || s == STATE_STOPPING || s == STATE_IDLE
+					|| s == STATE_ERROR || s == STATE_UNINIT) {
+				return;
+			}
 			if (SystemClock.uptimeMillis() >= deadline) {
 				Log.w(TAG, "timidityReady() still false after " + WAIT_READY_TIMEOUT_MS + " ms; continuing");
 				return;
@@ -920,9 +930,11 @@ public class JNIHandler {
 						Log.w(TAG, "play thread still alive after " + WAIT_STOP_TIMEOUT_MS + " ms; continuing");
 					}
 				}
-				if ((t == null || !t.isAlive()) && state == STATE_REQSTOP) {
-					state = STATE_IDLE;
-					notifyStateSignal();
+				synchronized (JNIHandler.class) {
+					if ((t == null || !t.isAlive()) && state == STATE_REQSTOP) {
+						state = STATE_IDLE;
+						notifyStateSignal();
+					}
 				}
 			} catch (InterruptedException e1) {
 				Thread.currentThread().interrupt();
@@ -952,34 +964,41 @@ public class JNIHandler {
 	}
 
 	public static boolean setupOutputFile(String filename) {
-		abortOutputFile();
-		WavWriter w = new WavWriter();
-		if (!w.setupOutputFile(filename, (channelMode < 2), rate)) {
-			currentWavWriter = null;
-			return false;
+		synchronized (wavOutputLock) {
+			abortOutputFile();
+			WavWriter w = new WavWriter();
+			if (!w.setupOutputFile(filename, (channelMode < 2), rate)) {
+				currentWavWriter = null;
+				return false;
+			}
+			currentWavWriter = w;
+			return true;
 		}
-		currentWavWriter = w;
-		return true;
 	}
 
 	public static boolean setupOutputFile(android.os.ParcelFileDescriptor pfd) {
-		abortOutputFile();
-		outputPfd = pfd;
-		WavWriter w = new WavWriter();
-		if (pfd == null || !w.setupOutputFile(pfd.getFileDescriptor(), (channelMode < 2), rate)) {
-			currentWavWriter = null;
-			closeOutputPfd();
-			return false;
+		synchronized (wavOutputLock) {
+			abortOutputFile();
+			outputPfd = pfd;
+			WavWriter w = new WavWriter();
+			if (pfd == null || !w.setupOutputFile(pfd.getFileDescriptor(), (channelMode < 2), rate)) {
+				currentWavWriter = null;
+				closeOutputPfd();
+				return false;
+			}
+			currentWavWriter = w;
+			return true;
 		}
-		currentWavWriter = w;
-		return true;
 	}
 
 	private static volatile android.os.ParcelFileDescriptor outputPfd = null;
 
 	static boolean closeOutputPfd() {
-		android.os.ParcelFileDescriptor p = outputPfd;
-		outputPfd = null;
+		android.os.ParcelFileDescriptor p;
+		synchronized (wavOutputLock) {
+			p = outputPfd;
+			outputPfd = null;
+		}
 		if (p != null) {
 			try {
 				p.close();
@@ -989,14 +1008,16 @@ public class JNIHandler {
 	}
 
 	static void abortOutputFile() {
-		WavWriter w = currentWavWriter;
-		currentWavWriter = null;
-		if (w != null && !w.finishedWriting) {
-			try {
-				w.finishOutput();
-			} catch (Exception ignored) {}
+		synchronized (wavOutputLock) {
+			WavWriter w = currentWavWriter;
+			currentWavWriter = null;
+			if (w != null && !w.finishedWriting) {
+				try {
+					w.finishOutput();
+				} catch (Exception ignored) {}
+			}
+			closeOutputPfd();
 		}
-		closeOutputPfd();
 	}
 
 	private static volatile int lastOutRate = 0;
@@ -1011,10 +1032,12 @@ public class JNIHandler {
 	}
 
 	private static AudioTrack buildAudioTrack(int outRate, int outChannels, int requestedBuf) {
-		int chMask = outChannels == 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
+		int ch = (outChannels == 2) ? 2 : 1;
+		if (outRate <= 0) outRate = 48000;
+		int chMask = ch == 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
 		int minBuf = AudioTrack.getMinBufferSize(outRate, chMask, AudioFormat.ENCODING_PCM_FLOAT);
-		int frame = outChannels * 4;
-		int floatRequested = requestedBuf > 0 ? Math.min(requestedBuf * 2, 1 << 20) : 0;
+		int frame = ch * 4;
+		int floatRequested = requestedBuf > 0 ? Math.min(requestedBuf, 1 << 19) * 2 : 0;
 		int buf = Math.max(floatRequested, minBuf > 0 ? minBuf : 16384);
 		buf = ((buf + frame - 1) / frame) * frame;
 		AudioAttributes attrs = mAudioAttributes;
@@ -1080,7 +1103,6 @@ public class JNIHandler {
 				if (audioDucked) {
 					try { fresh.setVolume(0.2f); } catch (Exception ignored) {}
 				}
-				fresh.play();
 				if (old != null) {
 					long prevLast = (headTrack == old) ? headCounter.last() : 0L;
 					long oldHead = safePlaybackHeadFrames(old);
@@ -1095,6 +1117,7 @@ public class JNIHandler {
 				headTrack = fresh;
 				headCounter.reset();
 				AudioTap.reset(trackFramesPrior);
+				AudioLatencyMonitor.resetSmoothing();
 				armFadeIn();
 			} catch (Throwable e) {
 				if (fresh != null && mAudioTrack != fresh) {
@@ -1122,10 +1145,12 @@ public class JNIHandler {
 		int pos = off;
 		int rem = len;
 		int zeroRetries = 0;
+		int deadObjectRetries = 0;
 		while (rem > 0 && state != STATE_REQSTOP && state != STATE_STOPPING
-				&& state != STATE_IDLE && state != STATE_SEEKING) {
+				&& state != STATE_IDLE && state != STATE_SEEKING && state != STATE_ERROR) {
 			AudioTrack t = mAudioTrack;
 			if (t == null) return;
+			ensureTrackPlaying(t);
 			try {
 				int channels = Math.max(1, lastOutChannels);
 				int generation = AudioTap.generation();
@@ -1159,6 +1184,7 @@ public class JNIHandler {
 				int written = t.write(writeBuf, writeOff, chunk, AudioTrack.WRITE_BLOCKING);
 				if (written > 0) {
 					zeroRetries = 0;
+					deadObjectRetries = 0;
 					if (fadeRem > 0) {
 						fadeInFramesRemaining = Math.max(0, fadeRem - (written / channels));
 					}
@@ -1170,7 +1196,21 @@ public class JNIHandler {
 					rem -= written;
 				} else if (written == AudioTrack.ERROR_DEAD_OBJECT) {
 					zeroRetries = 0;
+					deadObjectRetries++;
+					if (deadObjectRetries > 3) {
+						Log.e(TAG, "AudioTrack ERROR_DEAD_OBJECT retry limit exceeded");
+						errorReason = "Audio output disconnected";
+						state = STATE_ERROR;
+						notifyStateSignal();
+						return;
+					}
 					if (!recreateOutput()) return;
+					try {
+						Thread.sleep(20);
+					} catch (InterruptedException e) {
+						Thread.currentThread().interrupt();
+						return;
+					}
 				} else if (state == STATE_PAUSED) {
 					zeroRetries = 0;
 					if (!awaitStateSignal(250L)) return;
@@ -1183,12 +1223,30 @@ public class JNIHandler {
 						return;
 					}
 				} else {
+					if (written < 0) {
+						Log.e(TAG, "AudioTrack write error: " + written);
+						errorReason = "Audio output error (" + written + ")";
+						state = STATE_ERROR;
+						notifyStateSignal();
+					}
 					return;
 				}
 			} catch (IllegalStateException ignored) {
 				return;
 			}
 		}
+	}
+
+	/** Starts the output only once synthesized audio is ready, avoiding an
+	 * immediate empty-buffer underrun while the song/font is still loading. */
+	private static void ensureTrackPlaying(AudioTrack t) {
+		if (t == null) return;
+		try {
+			if (state == STATE_PLAYING && t.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
+				t.play();
+				bluetoothStartPause.outputStarted(SystemClock.elapsedRealtime());
+			}
+		} catch (IllegalStateException ignored) { }
 	}
 
 	private static void writeOutput(byte[] data, int off, int len) {
@@ -1260,6 +1318,10 @@ public class JNIHandler {
 						if (w != null) w.write(mono, 0, monoLen);
 					} catch (IOException e) {
 						Log.e(TAG, "WavWriter mono write failed", e);
+						errorReason = "WAV output failed";
+						state = PlaybackState.STATE_ERROR;
+						notifyStateSignal();
+						if (isUsingFluidSynth()) { SynthesisEngine eng = fluidEngine; if (eng != null) eng.stop(); } else { controlTimidity(Constants.jni_tim_stop, 0); }
 					}
 				} else {
 					writeOutput(mono, 0, monoLen);
@@ -1271,6 +1333,10 @@ public class JNIHandler {
 						if (w != null) w.write(data, 0, length);
 					} catch (IOException e) {
 						Log.e(TAG, "WavWriter write failed", e);
+						errorReason = "WAV output failed";
+						state = PlaybackState.STATE_ERROR;
+						notifyStateSignal();
+						if (isUsingFluidSynth()) { SynthesisEngine eng = fluidEngine; if (eng != null) eng.stop(); } else { controlTimidity(Constants.jni_tim_stop, 0); }
 					}
 				} else {
 					if (data == null || length <= 0) return; writeOutput(data, 0, Math.min(length, data.length));
@@ -1345,6 +1411,10 @@ public class JNIHandler {
 				if (w != null) w.write(wavBuf, 0, bytes);
 			} catch (IOException e) {
 				Log.e(TAG, "WavWriter float write failed", e);
+				errorReason = "WAV output failed";
+				state = PlaybackState.STATE_ERROR;
+				notifyStateSignal();
+				if (isUsingFluidSynth()) { SynthesisEngine eng = fluidEngine; if (eng != null) eng.stop(); } else { controlTimidity(Constants.jni_tim_stop, 0); }
 			}
 		} else {
 			writeOutput(src, 0, totalSamples);
@@ -1555,6 +1625,7 @@ public class JNIHandler {
 
 				switch (mediaBackendFormat) {
 					case FMT_MEDIAPLAYER:
+						synchronized (mediaPlayerLock) {
 						try {
 							if (mMediaPlayer == null) mMediaPlayer = new MediaPlayer();
 							mMediaPlayer.setOnCompletionListener(null);
@@ -1626,6 +1697,7 @@ public class JNIHandler {
 							notifyStateSignal();
 							return -2;
 						}
+						}
 						break;
 
 					case FMT_SOX:
@@ -1669,15 +1741,6 @@ public class JNIHandler {
 									}
 									rememberOutput(rate, soxChan, buffer);
 									if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
-									try {
-										track.play();
-									} catch (Exception e) {
-										Log.e(TAG, "SoX AudioTrack.play() failed", e);
-										exceptional |= 1;
-										errorReason = "AudioTrack play failed";
-										state = STATE_ERROR;
-										return;
-									}
 									String[][] soxEffects = {};
 									if (SettingsStorage.soxEffStr != null && !SettingsStorage.soxEffStr.trim().isEmpty()) {
 										String[] firstLayer = SettingsStorage.soxEffStr.trim()
@@ -1798,16 +1861,6 @@ public class JNIHandler {
 										}
 										rememberOutput(rate, outCh, buffer);
 										if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
-										try {
-											track.play();
-											bluetoothStartPause.outputStarted(SystemClock.elapsedRealtime());
-										} catch (Exception e) {
-											Log.e(TAG, "AudioTrack.play() failed", e);
-											exceptional |= 1;
-											errorReason = "AudioTrack play failed";
-											state = STATE_ERROR;
-											return;
-										}
 									}
 									synchronized (JNIHandler.class) {
 										if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
@@ -1827,16 +1880,21 @@ public class JNIHandler {
 								} finally {
 									// Finish WAV writer & close SAF descriptor BEFORE setting STATE_IDLE
 									// so batch export and WavSaver never read an unflushed 0-length header.
-									WavWriter w = currentWavWriter;
-									boolean switchedToWav = (w != null);
-									if (w != null && !w.finishedWriting) {
-										w.finishOutput();
-									}
-									currentWavWriter = null;
-									boolean closed = closeOutputPfd();
-									if (!closed || (w != null && w.hasFailed())) {
-										errorReason = "WAV output failed";
-										state = STATE_ERROR;
+									boolean switchedToWav = false;
+									synchronized (wavOutputLock) {
+										if (serial == playbackSerial.get()) {
+											WavWriter w = currentWavWriter;
+											switchedToWav = (w != null);
+											if (w != null && !w.finishedWriting) {
+												w.finishOutput();
+											}
+											currentWavWriter = null;
+											boolean closed = closeOutputPfd();
+											if (!closed || (w != null && w.hasFailed())) {
+												errorReason = "WAV output failed";
+												state = STATE_ERROR;
+											}
+										}
 									}
 
 									boolean ownsTrack;
@@ -1898,10 +1956,12 @@ public class JNIHandler {
 			String name = (y >= 0 && y < CONTROL_NAMES.length) ? CONTROL_NAMES[y] : "UNKNOWN";
 			Log.d(TAG, "TiMidity++ Command: " + y + " " + name);
 		}
-		if (y == 10 && state != STATE_ERROR) {
-			// Let playThread's finally block finish WavWriter and release AudioTrack
-			// before transitioning to STATE_IDLE.
-			state = STATE_STOPPING;
+		if (y == 10) {
+			synchronized (JNIHandler.class) {
+				if (state != STATE_ERROR && state != STATE_REQSTOP && state != STATE_IDLE) {
+					state = STATE_STOPPING;
+				}
+			}
 		}
 	}
 
@@ -1928,8 +1988,10 @@ public class JNIHandler {
 	@SuppressWarnings("unused")
 	public static void finishCallback() {
 		// playThread's finally block sets STATE_IDLE after WAV flush + track release.
-		if (state != STATE_ERROR) {
-			state = STATE_STOPPING;
+		synchronized (JNIHandler.class) {
+			if (state != STATE_ERROR && state != STATE_REQSTOP && state != STATE_IDLE) {
+				state = STATE_STOPPING;
+			}
 		}
 	}
 
@@ -1976,9 +2038,6 @@ public class JNIHandler {
 				flushResidualHeadFrames = safePlaybackHeadFrames(t);
 				trackFramesPrior = 0L;
 				trackClockEpoch.incrementAndGet();
-				if (wasPlaying && state != STATE_PAUSED && state != STATE_REQSTOP) {
-					t.play();
-				}
 			} catch (IllegalStateException ignored) {
 				AudioTap.reset(0);
 			} finally {
@@ -2453,8 +2512,10 @@ public class JNIHandler {
 	@SuppressWarnings("unused")
 	public static void soxOverDone() {
 		// playThread's finally block drains (via AudioTrack.stop()) and releases cleanly.
-		if (state != STATE_ERROR) {
-			state = STATE_STOPPING;
+		synchronized (JNIHandler.class) {
+			if (state != STATE_ERROR && state != STATE_REQSTOP && state != STATE_IDLE) {
+				state = STATE_STOPPING;
+			}
 		}
 	}
 }

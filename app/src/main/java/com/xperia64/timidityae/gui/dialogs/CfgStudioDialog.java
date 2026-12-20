@@ -6,12 +6,15 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.AtomicFile;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -67,12 +70,14 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     private final AppCompatActivity host;
     private final OnSaved onSaved;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final CfgStudioSessionGate sessionGate;
     private final ContentResolver resolver;
     private final AtomicFile tableFile;
     private final AtomicFile nativeFile;
     private final AlertDialog dialog;
     private final Button choose, loadTable, loadNative, site, cancel;
+    private final EditText levelShift;
+    private final Button levelReset;
     private final LinearLayout sourceList;
     private final TextView sourceHint, tableState, nativeState, status;
     private final ProgressBar progress;
@@ -80,7 +85,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     private final ActivityResultLauncher<String> save;
     private final List<String> sources = new ArrayList<>(), names = new ArrayList<>();
     private final List<Source> selection = new ArrayList<>();
-    private final AtomicBoolean cancelled = new AtomicBoolean(false);
+    private final AtomicBoolean cancelled;
     private final List<String> registeredSnapshot;
     private AlertDialog sourceDialog;
     private Button create;
@@ -89,6 +94,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     private Set<Integer> nativeAddresses = Collections.emptySet();
     private CfgPrecisionFit.Result result;
     private boolean busy, ready;
+    private boolean updatingLevelShift;
 
     CfgStudioDialog(AppCompatActivity host, List<String> registered, OnSaved onSaved) {
         this.host = host;
@@ -101,6 +107,8 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         choose = content.findViewById(R.id.cfgChoose);
         loadTable = content.findViewById(R.id.cfgTable);
         loadNative = content.findViewById(R.id.cfgNative);
+        levelShift = content.findViewById(R.id.cfgLevelShift);
+        levelReset = content.findViewById(R.id.cfgLevelReset);
         site = content.findViewById(R.id.cfgSite);
         sourceList = content.findViewById(R.id.cfgSourceList);
         sourceHint = content.findViewById(R.id.cfgSourceHint);
@@ -112,22 +120,26 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         dialog = new AlertDialog.Builder(host).setTitle(R.string.cfg_studio_name)
                 .setView(content).setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.cfg_studio_start, null).create();
+        sessionGate = new CfgStudioSessionGate(
+                () -> dialog.isShowing() && !host.isFinishing() && !host.isDestroyed(),
+                main::post);
+        cancelled = sessionGate.cancelled;
         String key = "cfg-studio-" + UUID.randomUUID();
         pickSf = host.getActivityResultRegistry().register(key + "-sf",
                 new ActivityResultContracts.OpenMultipleDocuments(), uris -> {
-                    if (uris != null && !uris.isEmpty() && alive()) select(uris);
+                    if (uris != null && !uris.isEmpty()) sessionGate.acceptPickerCallback(() -> select(uris));
                 });
         pickTable = host.getActivityResultRegistry().register(key + "-table",
                 new ActivityResultContracts.OpenDocument(), uri -> {
-                    if (uri != null && alive()) importTable(uri);
+                    if (uri != null) sessionGate.acceptPickerCallback(() -> importTable(uri));
                 });
         pickNative = host.getActivityResultRegistry().register(key + "-native",
                 new ActivityResultContracts.OpenDocument(), uri -> {
-                    if (uri != null && alive()) importNative(uri);
+                    if (uri != null) sessionGate.acceptPickerCallback(() -> importNative(uri));
                 });
         save = host.getActivityResultRegistry().register(key + "-save",
                 new ActivityResultContracts.CreateDocument("application/octet-stream"), uri -> {
-                    if (uri != null && alive() && result != null) write(uri);
+                    if (uri != null && result != null) sessionGate.acceptPickerCallback(() -> write(uri));
                 });
         dialog.setOnDismissListener(d -> dispose());
         host.getLifecycle().addObserver(this);
@@ -135,6 +147,25 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         loadTable.setOnClickListener(v -> browse(pickTable));
         loadNative.setOnClickListener(v -> browse(pickNative));
         cancel.setOnClickListener(v -> requestCancel());
+        levelReset.setOnClickListener(v -> {
+            if (!busy) {
+                updatingLevelShift = true;
+                levelShift.setText("0.0");
+                levelShift.setError(null);
+                updatingLevelShift = false;
+                invalidateResultForLevelChange();
+            }
+        });
+        levelShift.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable s) {
+                if (!updatingLevelShift) {
+                    levelShift.setError(null);
+                    if (ready) invalidateResultForLevelChange();
+                }
+            }
+        });
         site.setOnClickListener(v -> {
             try {
                 host.startActivity(new Intent(Intent.ACTION_VIEW,
@@ -152,20 +183,26 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         }
         dialog.show();
         create = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        create.setOnClickListener(v -> {
-            if (result == null) startPrecision();
-            else chooseOutput();
-        });
+        if (create != null) {
+            create.setOnClickListener(v -> {
+                if (result == null) startPrecision();
+                else chooseOutput();
+            });
+        }
         setBusy(true, R.string.cfg_studio_processing);
-        worker.execute(this::loadInitialState);
+        runWorker(this::loadInitialState);
     }
 
     private boolean alive() {
-        return dialog.isShowing() && !host.isFinishing() && !host.isDestroyed();
+        return sessionGate.isAlive();
     }
 
     private void post(Runnable action) {
-        main.post(() -> { if (alive()) action.run(); });
+        sessionGate.postUi(action);
+    }
+
+    private void runWorker(Runnable task) {
+        sessionGate.runWorker(task);
     }
 
     @Override public void onDestroy(LifecycleOwner owner) {
@@ -178,9 +215,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     }
 
     private void dispose() {
-        if (worker.isShutdown()) return;
-        cancelled.set(true);
-        worker.shutdownNow();
+        if (!sessionGate.dispose()) return;
         pickSf.unregister();
         pickTable.unregister();
         pickNative.unregister();
@@ -194,6 +229,9 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
 
     private void setBusy(boolean value, int message) {
         busy = value;
+        if (!value) {
+            sessionGate.resetCancelIfActive();
+        }
         progress.setVisibility(value ? View.VISIBLE : View.GONE);
         progress.setIndeterminate(true);
         status.setText(message);
@@ -214,6 +252,8 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         rebuildSourceList();
         loadTable.setEnabled(!busy);
         loadNative.setEnabled(!busy);
+        levelShift.setEnabled(!busy);
+        levelReset.setEnabled(!busy);
         site.setEnabled(!busy);
         site.setVisibility(table == null ? View.VISIBLE : View.GONE);
         loadTable.setText(table == null ? R.string.cfg_studio_table : R.string.cfg_studio_table_replace);
@@ -231,6 +271,34 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         }
         if (!ready && !busy) {
             status.setText(table == null ? R.string.cfg_studio_table_missing : R.string.cfg_studio_ready);
+        }
+    }
+
+    private void invalidateResultForLevelChange() {
+        if (result == null) return;
+        result = null;
+        refresh();
+        resetSelectionStatus();
+    }
+
+    private String formatLevelShift(double value) {
+        if (Math.rint(value) == value) return String.format(Locale.ROOT, "%.1f", value);
+        return String.format(Locale.ROOT, "%.2f", value);
+    }
+
+    private double readLevelShift() {
+        try {
+            double value = CfgPrecisionFit.parseLevelShift(levelShift.getText().toString());
+            levelShift.setError(null);
+            return value;
+        } catch (IllegalArgumentException e) {
+            String message = host.getString(R.string.cfg_studio_bad_level,
+                    String.format(Locale.ROOT, "%.1f", CfgPrecisionFit.MIN_LEVEL_SHIFT_DB),
+                    String.format(Locale.ROOT, "+%.1f", CfgPrecisionFit.MAX_LEVEL_SHIFT_DB));
+            levelShift.setError(message);
+            status.setText(message);
+            levelShift.requestFocus();
+            throw e;
         }
     }
 
@@ -346,6 +414,12 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         final String loadedTableLabel = cachedTableLabel;
         final Set<Integer> loadedNative = cachedNative;
         final String loadedNativeLabel = cachedNativeLabel;
+        double loadedLevelShift = 0.0;
+        try {
+            loadedLevelShift = CfgPrecisionFit.parseLevelShift(host.getSharedPreferences(
+                    "cfg_studio", AppCompatActivity.MODE_PRIVATE).getString("level_shift_db", "0.0"));
+        } catch (IllegalArgumentException ignored) { }
+        final double initialLevelShift = loadedLevelShift;
         post(() -> {
             sources.addAll(paths);
             names.addAll(labels);
@@ -353,6 +427,9 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             tableLabel = loadedTableLabel;
             nativeAddresses = loadedNative;
             nativeLabel = loadedNativeLabel;
+            updatingLevelShift = true;
+            levelShift.setText(formatLevelShift(initialLevelShift));
+            updatingLevelShift = false;
             ready = true;
             if (!paths.isEmpty()) {
                 assignSelection(Collections.singletonList(new Source(paths.get(0), labels.get(0))));
@@ -372,7 +449,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     }
 
     private void chooseSource() {
-        if (!alive()) return;
+        if (!alive() || busy) return;
         if (sources.isEmpty() && selection.isEmpty()) {
             browse(pickSf);
             return;
@@ -432,9 +509,10 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     }
 
     private void select(List<Uri> uris) {
+        if (busy) return;
         final List<Source> base = new ArrayList<>(selection);
         setBusy(true, R.string.cfg_studio_processing);
-        worker.execute(() -> {
+        runWorker(() -> {
             List<Source> combined = new ArrayList<>(base);
             Set<String> refs = new HashSet<>(), lowerNames = new HashSet<>();
             for (Source source : combined) {
@@ -482,8 +560,9 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     }
 
     private void importTable(Uri uri) {
+        if (sessionGate.isDisposed() || busy) return;
         setBusy(true, R.string.cfg_studio_reading);
-        worker.execute(() -> {
+        runWorker(() -> {
             try (InputStream input = resolver.openInputStream(uri)) {
                 String fileName = SoundfontVault.displayName(host, uri);
                 if (input == null) throw new IOException();
@@ -512,8 +591,9 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     }
 
     private void importNative(Uri uri) {
+        if (sessionGate.isDisposed() || busy) return;
         setBusy(true, R.string.cfg_studio_processing);
-        worker.execute(() -> {
+        runWorker(() -> {
             try (InputStream input = resolver.openInputStream(uri)) {
                 if (input == null) throw new IOException();
                 byte[] bytes = readAll(input);
@@ -561,16 +641,25 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             setStatusText(R.string.cfg_studio_no_engine);
             return;
         }
+        final double levelShiftDb;
+        try {
+            levelShiftDb = readLevelShift();
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        host.getSharedPreferences("cfg_studio", AppCompatActivity.MODE_PRIVATE)
+                .edit().putString("level_shift_db", formatLevelShift(levelShiftDb)).apply();
         final List<Source> chosen = new ArrayList<>(selection);
         final CfgStudio.Table currentTable = table;
         final Set<Integer> currentNative = new HashSet<>(nativeAddresses);
         cancelled.set(false);
         result = null;
+        if (sessionGate.isDisposed()) return;
         setBusy(true, R.string.cfg_studio_preparing);
-        worker.execute(() -> {
+        runWorker(() -> {
             try {
                 CfgPrecisionFit.Result generated = measureSelection(
-                        chosen, currentTable, currentNative, cli.getAbsolutePath());
+                        chosen, currentTable, currentNative, cli.getAbsolutePath(), levelShiftDb);
                 post(() -> {
                     result = generated;
                     setBusy(false, R.string.cfg_studio_finish);
@@ -590,7 +679,8 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     }
 
     private CfgPrecisionFit.Result measureSelection(List<Source> chosen,
-            CfgStudio.Table currentTable, Set<Integer> currentNative, String cliPath) throws IOException {
+            CfgStudio.Table currentTable, Set<Integer> currentNative, String cliPath,
+            double levelShiftDb) throws IOException {
         File runDir = new File(host.getCacheDir(), "cfgstudio/" + UUID.randomUUID());
         try {
             if (!runDir.isDirectory() && !runDir.mkdirs()) throw new IOException("working directory");
@@ -608,7 +698,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             CfgStudio.Inputs inputs = new CfgStudio.Inputs(fonts, currentTable, currentNative);
             String singleName = chosen.size() == 1 ? chosen.get(0).name : null;
             return CfgPrecisionFit.export(inputs, singleName, cliPath, runDir,
-                    (phase, done, total) -> postProgress(phase, done, total), cancelled);
+                    (phase, done, total) -> postProgress(phase, done, total), cancelled, levelShiftDb);
         } finally {
             deleteTree(runDir);
         }
@@ -710,12 +800,13 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     private void write(Uri uri) {
         final CfgPrecisionFit.Result generated = result;
         if (generated == null || selection.isEmpty()) return;
+        if (sessionGate.isDisposed() || busy) return;
         final List<Source> chosen = new ArrayList<>(selection);
         setBusy(true, R.string.cfg_studio_processing);
-        worker.execute(() -> {
+        runWorker(() -> {
             try {
                 String fileName = SoundfontVault.displayName(host, uri);
-                if (!fileName.toLowerCase(Locale.ROOT).endsWith(".cfg")) throw new IOException("output name");
+                if (fileName == null || !fileName.toLowerCase(Locale.ROOT).endsWith(".cfg")) throw new IOException("output name");
                 for (Source source : chosen) {
                     if (uri.toString().equals(source.ref)) throw new IOException("output name");
                 }
@@ -742,7 +833,10 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 }
                 String level = generated.levelMode.equals("LUFS") && generated.mixLufs != null
                         ? String.format(Locale.ROOT, "%.2f LUFS", generated.mixLufs)
-                        : String.format(Locale.ROOT, "%+.2f dB", generated.masterShift);
+                        : String.format(Locale.ROOT, "%+.2f dB", generated.targetAnchorDb);
+                if (Math.abs(generated.levelShiftDb) > 0.0005) {
+                    level += String.format(Locale.ROOT, " (%+.2f dB)", generated.levelShiftDb);
+                }
                 String report = host.getString(R.string.cfg_studio_report, fileName,
                         generated.measured, generated.totalRows, level);
                 final String message = chosen.size() > 1

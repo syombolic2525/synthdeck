@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.util.Globals;
+import com.xperia64.timidityae.util.MusicDocument;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -83,10 +84,20 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 	 * stable id survived duplicate paths; hide it here as the old adapter did.
 	 */
 	public static String displayName(String raw) {
+		String clean = stripLegacySuffix(raw);
+		int slash = clean.lastIndexOf('/');
+		return clean.substring(slash + 1);
+	}
+
+	static String formatRowTitle(String item, boolean tracks) {
+		if (item == null) return "";
+		return tracks ? displayName(item) : item;
+	}
+
+	private static String stripLegacySuffix(String raw) {
 		if (raw == null) return "";
 		int slash = raw.lastIndexOf('/');
 		int start = slash + 1;
-		int end = raw.length();
 		int star = raw.lastIndexOf('*');
 		if (star > start && star + 9 == raw.length()) {
 			boolean hex = true;
@@ -97,9 +108,9 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 					break;
 				}
 			}
-			if (hex) end = star;
+			if (hex) return raw.substring(0, star);
 		}
-		return raw.substring(start, end);
+		return raw;
 	}
 
 	private void rebuild() {
@@ -154,7 +165,8 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 
 	@Override
 	public void onBindViewHolder(@NonNull VH holder, int position) {
-		holder.text.setText(displayName(shown.get(position)));
+		String item = shown.get(position);
+		holder.text.setText(formatRowTitle(item, tracks));
 		holder.text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,
 				com.xperia64.timidityae.util.SettingsStorage.getListFontSizeSp(context));
 		holder.grip.setVisibility(showHandle && !editing && !isFiltering() ? View.VISIBLE : View.GONE);
@@ -167,8 +179,8 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 		check.setChecked(selected.contains(index));
 		TextView sub=holder.itemView.findViewById(R.id.libSub);
 		sub.setVisibility(tracks ? View.VISIBLE : View.GONE);
-		String parent=new java.io.File(shown.get(position)).getParent();
-		String folder=parent==null || parent.contains("/music-documents/") ? "" : "   ·   "+new java.io.File(parent).getName();
+		String folderName = tracks ? MusicDocument.folderName(context, stripLegacySuffix(item)) : "";
+		String folder = folderName.isEmpty() ? "" : "   ·   " + folderName;
 		sub.setText((index+1)+" / "+all.size()+folder);
 		View more=holder.itemView.findViewById(R.id.libMore);
 		more.setVisibility(editing ? View.GONE : View.VISIBLE);

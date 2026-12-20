@@ -396,6 +396,7 @@ void free_soft_queue(void)
 	free(base_buckets);
 	base_buckets = NULL;
     }
+    head = tail = allocated_bucket_list = NULL;
     allocated_bucket_size = 0;
 }
 

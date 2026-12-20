@@ -65,8 +65,8 @@ public class EffectsPrefsFragment extends StudioPreferences {
 			dspFreeverbReturn.setValue(JNIHandler.freeverbReturn(requireContext()));
 			dspFreeverbReturn.setOnPreferenceChangeListener((preference, newValue) -> {
 				if (!isAdded() || getContext() == null) return false;
-				int pct = newValue instanceof Number ? ((Number) newValue).intValue() : 100;
-				pct = Math.max(0, Math.min(100, pct));
+				if (!(newValue instanceof Number)) return false;
+				int pct = Math.max(0, Math.min(100, ((Number) newValue).intValue()));
 				JNIHandler.setFreeverbReturn(requireContext(), pct);
 				updateDspUi(dspFreeverbReturn, pct);
 				return true;
@@ -77,8 +77,10 @@ public class EffectsPrefsFragment extends StudioPreferences {
 			if (!applyingDspPreset && dspPreset != null) {
 				dspPreset.setValue("5"); // Custom
 			}
-			s.needRestart = true;
-			s.needUpdateSf = true;
+			if (s != null) {
+				s.needRestart = true;
+				s.needUpdateSf = true;
+			}
 			updateDspUi(preference, newValue);
 			return true;
 		};
@@ -123,15 +125,17 @@ public class EffectsPrefsFragment extends StudioPreferences {
 					if (dspChorusLevel != null) dspChorusLevel.setValue(v[3]);
 					if (dspDelay != null) dspDelay.setValue(Integer.toString(v[4]));
 					if (dspDelayMs != null) dspDelayMs.setValue(v[5]);
-					if (kind == 1) {
+					if (kind == 1 && isAdded() && getContext() != null) {
 						JNIHandler.setExtendedDspMask(requireContext(), 0);
 						syncExtendedDspToggles();
 					}
 				} finally {
 					applyingDspPreset = false;
 				}
-				s.needRestart = true;
-				s.needUpdateSf = true;
+				if (s != null) {
+					s.needRestart = true;
+					s.needUpdateSf = true;
+				}
 				updateDspUi(dspPreset, newValue);
 				return true;
 			});
@@ -182,10 +186,16 @@ public class EffectsPrefsFragment extends StudioPreferences {
 			if (!isAdded() || getContext() == null) return false;
 			boolean enabled = Boolean.TRUE.equals(newValue);
 			JNIHandler.setExtendedDspOption(requireContext(), flag, enabled);
-			s.needRestart = true;
+			if (s != null) s.needRestart = true;
 			updateDspUi(preference, enabled);
 			return true;
 		});
+	}
+
+	@Override
+	public void onDetach() {
+		s = null;
+		super.onDetach();
 	}
 
 	private void syncExtendedDspToggles() {

@@ -63,6 +63,7 @@ A `.cfg` file tells SynthDeck which sounds to use and how loud to play them. Syn
 Open **SoundFont manager → CFG Studio**, load `data030403.zip` (or `vol8p.csv`) once, choose one or more SoundFonts, and tap **Adjust and save CFG**. SynthDeck runs the same TiMidity++ precision measurement as the desktop tool, then lets you switch to the saved CFG immediately. Several selected SF2s are combined into one CFG: entries lower in the list take priority and override the same tone, and you can reorder them before saving. The selected SoundFonts stay referenced by SynthDeck on that device. If you move the CFG to another device, keep the SF2 files it names in the same relative position.
 
 「サウンドフォント管理」右上の「CFG Studio」を開き、先に「SC-88Pro音量データを読み込む…」から `data030403.zip`（または `vol8p.csv`）を読み込みます。SoundFont を1つ以上選んで「精密調整して保存」を押すと、Windows 版と同じ TiMidity++ 精密測定を端末内で実行します。SF2 を複数選ぶと1つの CFG にまとめて保存します。上にある SF2 が基本となり、下の SF2 ほど優先されて同じ音色を上書きします（TiMidity++ の重ね読みと同じ）。並び順は上下ボタンで変更できます。保存後にそのまま CFG へ切り替えられ、次回以降も選んだ SoundFont を参照して再生できます。別の端末へ CFG を移すときは、CFG と参照先の SF2 を同じ相対位置に置いてください。
+全体音量の基準は「全体音量の基準」欄で標準からの差を dB 指定できます。0 dB で従来どおり（フル構成 −23.68 LUFS / 一部構成 −9.52 dB）、＋で大きく、−で小さくなり、音色間のバランスは保たれます。指定値は次回起動時にも引き継がれます。
 
 ![SynthDeck CFG Studio の「おまかせ」画面。音量表とエンジンを設定し、SF2 または CFG を選んで保存します。](tools/cfg-studio/quick-start.png)
 

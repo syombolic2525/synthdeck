@@ -164,6 +164,7 @@ public partial class MainWindow {
 
     async void RunQuick(object sender, RoutedEventArgs e) {
         if (work != null || !QuickBtn.IsEnabled) return;
+        if (!TryGetLevelShift(QuickLevelShift, out double levelShift)) return;
         var pending = queue.Where(file => file.Output == null).ToArray();
         using var cancel = work = new CancellationTokenSource();
         StopPlayer();
@@ -190,10 +191,12 @@ public partial class MainWindow {
                 try {
                     string output = file.NewOutput();
                     var (report, skipped) = await Task.Run(async () => {
+                        cancel.Token.ThrowIfCancellationRequested();
                         var doc = App.OpenDoc(file.Source);
                         cancel.Token.ThrowIfCancellationRequested();
                         var result = await PrecisionFit.Export(doc, prefs.Engine, output, progress,
-                            cancel.Token, allowReplace: false);
+                            cancel.Token, anchorTarget: CfgLevel.TargetAnchorDb(levelShift),
+                            allowReplace: false, targetLufs: CfgLevel.TargetLufs(levelShift));
                         return (result, doc.Skipped);
                     });
                     string status = $"保存済み　{Path.GetFileName(output)}　·　個別測定 {report.Measured} / {report.Rows.Count} 音色";

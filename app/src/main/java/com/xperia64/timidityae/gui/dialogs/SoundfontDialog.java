@@ -59,6 +59,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 
 	private ArrayList<String> sfList;
 	private ArrayList<String> tmpList = new ArrayList<>();
+	private final java.util.concurrent.atomic.AtomicBoolean addingBuiltIn = new java.util.concurrent.atomic.AtomicBoolean(false);
 	private Context context;
 	private Activity activity;
 	private LifecycleOwner lifecycleOwner;
@@ -114,7 +115,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		b.setPositiveButton(c.getResources().getString(R.string.done), new DialogInterface.OnClickListener() {
 			@Override
 			public void onClick(DialogInterface dialog, int which) {
-				mCallback.writeSoundfonts(sfList);
+				if (mCallback != null) mCallback.writeSoundfonts(new ArrayList<>(sfList));
 			}
 		});
 		b.setNeutralButton(c.getResources().getString(R.string.addcon), new DialogInterface.OnClickListener() {
@@ -192,7 +193,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 	}
 
 	private void addStudioResult(String uri, boolean use) {
-		if (!dialog.isShowing()) return;
+		if (dialog == null || !dialog.isShowing()) return;
 		if (use) {
 			ArrayList<String> updated = QuickSoundfontPickerDialog.buildSingleActiveList(sfList, uri);
 			sfList.clear();
@@ -202,7 +203,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		}
 		refreshList();
 		int index = findEntryIndex(uri);
-		if (index >= 0) mList.scrollToPosition(index);
+		if (index >= 0 && mList != null) mList.scrollToPosition(index);
 		Toast.makeText(context, R.string.cfg_studio_confirm, Toast.LENGTH_LONG).show();
 	}
 
@@ -234,15 +235,21 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 
 	private void addBuiltIn() {
 		String path = Globals.getDefaultSoundfontFile(context).getAbsolutePath();
-		if (findEntryIndex(path) >= 0) return;
+		if (findEntryIndex(path) >= 0 || !addingBuiltIn.compareAndSet(false, true)) return;
 		new Thread(() -> {
-			boolean ok = Globals.installDefaultSoundfont(context).isSuccess();
+			boolean ok = false;
+			try {
+				ok = Globals.installDefaultSoundfont(context).isSuccess();
+			} finally {
+				addingBuiltIn.set(false);
+			}
+			final boolean installed = ok;
 			activity.runOnUiThread(() -> {
 				if (activity.isFinishing() || activity.isDestroyed() || dialog == null || !dialog.isShowing()) return;
-				if (ok && findEntryIndex(path) < 0) {
+				if (installed && findEntryIndex(path) < 0) {
 					sfList.add(path);
 					refreshList();
-				} else if (!ok) {
+				} else if (!installed) {
 					Toast.makeText(context, R.string.sett_resf_err, Toast.LENGTH_LONG).show();
 				}
 			});
@@ -447,7 +454,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 									continue;
 								}
 								if (lower.endsWith(".sf3") && !isFluid) {
-									warnedSf3 = true;
+									if (idx < 0) warnedSf3 = true;
 									continue;
 								}
 								if (idx < 0) {
