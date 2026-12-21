@@ -1,0 +1,3 @@
+• Redesigned player controls into a unified 2-tier console deck with Stop beside Play across portrait, landscape, and tablet layouts.
+• Added Material 3 teal surfaces, A-B markers on the seek bar, FFT display/palette chips with touch readout, lyric size controls, and improved search across pickers and library.
+• Removed sideways swipe drag-pulling to prevent accidental switches while scrubbing FFT, and fixed TiMidity++ dialog truncation/alignment, metadata height drift, and WAV abort safety.
