@@ -49,7 +49,7 @@ static class PrecisionFit {
         var measured = new Dictionary<int, double>();
         async Task<double> Read(int a) {
             if (!measured.TryGetValue(a, out double v)) {
-                var result = await session.Render(font, p.Row, a, p.Phrase, false, ct);
+                var result = await session.Render(font, p.Row, a, p.Phrase, false, ct, requireAllBands: p.UseKWeighted);
                 double val = p.UseKWeighted ? result.Reading!.Level : result.Reading!.PeakDb;
                 if (!double.IsFinite(val)) throw new InvalidDataException("無音のため測定できません。");
                 measured[a] = v = val;
@@ -189,7 +189,7 @@ static class PrecisionFit {
                         try {
                             if (!fitting) {
                                 if (p.Phrase.Count == 0) throw new InvalidDataException("発音鍵域なし");
-                                var result = await session.Render(sf, p.Row, p.Row.Original, p.Phrase, false, passCt);
+                                var result = await session.Render(sf, p.Row, p.Row.Original, p.Phrase, false, passCt, requireAllBands: p.UseKWeighted);
                                 var reading = result.Reading!;
                                 double val = p.UseKWeighted ? reading.Level : reading.PeakDb;
                                 if (!double.IsFinite(val)) throw new InvalidDataException("無音のため測定できません。");

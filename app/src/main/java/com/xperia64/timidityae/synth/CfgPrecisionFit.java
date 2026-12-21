@@ -481,7 +481,7 @@ public final class CfgPrecisionFit {
                             try {
                                 if (!fitting) {
                                     if (p.phrase.isEmpty()) throw new IOException("発音鍵域なし");
-                                    Reading r = session.render(p.row, p.row.original, p.phrase);
+                                    Reading r = session.render(p.row, p.row.original, p.phrase, false);
                                     if (!Double.isFinite(r.peakDb)) throw new IOException("無音");
                                     p.before = r.peakDb;
                                     p.after = r.peakDb;
@@ -601,7 +601,7 @@ public final class CfgPrecisionFit {
                                       CfgRenderSession session, AtomicBoolean cancelled) throws IOException {
         Double known = peaks.get(amp);
         if (known != null) return known;
-        Reading reading = session.render(p.row, amp, p.phrase);
+        Reading reading = session.render(p.row, amp, p.phrase, false);
         if (!Double.isFinite(reading.peakDb)) throw new IOException("無音");
         peaks.put(amp, reading.peakDb);
         return reading.peakDb;

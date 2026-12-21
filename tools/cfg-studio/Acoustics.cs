@@ -126,7 +126,7 @@ static class Acoustics {
     public static double Median(IEnumerable<double> src) {
         var a=src.Order().ToArray();return a.Length==0?double.NaN:(a[(a.Length-1)/2]+a[a.Length/2])/2;
     }
-    public static Reading Measure(string file,List<Hit> hits,bool drum) {
+    public static Reading Measure(string file,List<Hit> hits,bool drum,bool requireAllBands=true) {
         using var r=new BinaryReader(File.OpenRead(file));
         string Id()=>Encoding.ASCII.GetString(r.ReadBytes(4));
         if(Id()!="RIFF")throw new InvalidDataException("WAV を読み込めません。");
@@ -140,9 +140,9 @@ static class Acoustics {
             r.BaseStream.Position=p+size+(size&1);
         }
         if(!format||data==null)throw new InvalidDataException("測定用ステレオ48 kHz WAV の形式が不正です。");
-        return MeasurePcm(data,hits,drum);
+        return MeasurePcm(data,hits,drum,requireAllBands);
     }
-    internal static Reading MeasurePcm(byte[] data,List<Hit> hits,bool drum) {
+    internal static Reading MeasurePcm(byte[] data,List<Hit> hits,bool drum,bool requireAllBands=true) {
         if(hits.Count==0||data.Length%4!=0||data.Length/4<(long)(hits.Count-1)*Slot+Rate/2)throw new InvalidDataException("測定用ステレオ48 kHz WAV の長さが不正です。");
         int window=drum?Rate/10:Rate*4/10,peak=0;
         var left=new KFilter();var right=new KFilter();double[] ring=new double[window],maxima=new double[hits.Count];double sum=0;
@@ -156,7 +156,13 @@ static class Acoustics {
         }
         var db=maxima.Select(x=>10*Math.Log10(Math.Max(x,1e-16))).ToArray();
         var bands=new[]{64,96,127}.Select(v=>Median(hits.Select((h,i)=>(h,i)).Where(x=>x.h.Velocity==v).Select(x=>db[x.i]))).ToArray();
-        if(bands.Any(v=>!double.IsFinite(v)||v < -70))throw new InvalidDataException("無音または薄いレイヤー（測定保留）");
-        return new(Median(bands),20*Math.Log10(Math.Max(1,peak)/32768d),bands,db.Max()-db.Min());
+        double peakDb=20*Math.Log10(Math.Max(1,peak)/32768d);
+        if(requireAllBands){
+            if(bands.Any(v=>!double.IsFinite(v)||v < -70))throw new InvalidDataException("無音または薄いレイヤー（測定保留）");
+            return new(Median(bands),peakDb,bands,db.Max()-db.Min());
+        }
+        var audibleBands=bands.Where(v=>double.IsFinite(v)&&v >= -70).ToArray();
+        if(audibleBands.Length==0||!double.IsFinite(peakDb)||peakDb < -60)throw new InvalidDataException("無音または薄いレイヤー（測定保留）");
+        return new(Median(audibleBands),peakDb,bands,db.Max()-db.Min());
     }
 }

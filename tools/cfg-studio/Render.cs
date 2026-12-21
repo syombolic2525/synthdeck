@@ -37,7 +37,7 @@ sealed class RenderSession : IDisposable {
         }
         fonts.Add(sf,basename);return basename;
     }
-    public async Task<(Reading? Reading,byte[]? Wave)> Render(string sf,Row row,int? amp,List<Hit> phrase,bool preview,CancellationToken ct) {
+    public async Task<(Reading? Reading,byte[]? Wave)> Render(string sf,Row row,int? amp,List<Hit> phrase,bool preview,CancellationToken ct,bool requireAllBands=true) {
         ct.ThrowIfCancellationRequested();
         string font=await Stage(sf,ct);
         string cfg=(row.Addr.Drum?"drumset 0\n"+row.Addr.Number:"bank 0\n0")+" "+row.Mapping(font,amp)+"\n";
@@ -45,7 +45,7 @@ sealed class RenderSession : IDisposable {
         Acoustics.Midi(Name("probe.mid"),row.Addr.Drum,phrase);
         await Run(ct);
         if(preview)return (null,await File.ReadAllBytesAsync(Name("probe.wav"),ct));
-        return (Acoustics.Measure(Name("probe.wav"),phrase,row.Addr.Drum),null);
+        return (Acoustics.Measure(Name("probe.wav"),phrase,row.Addr.Drum,requireAllBands),null);
     }
     public async Task<byte[]> SongClip(Cfg doc,bool corrected,string midi,int seconds,CancellationToken ct) {
         if(doc.OtherPaths||doc.Skipped>0)throw new InvalidDataException("他の音源や source を含むCFGは、音色単位で試聴してください。曲試聴には単一SF2の直接割当を使用します。");

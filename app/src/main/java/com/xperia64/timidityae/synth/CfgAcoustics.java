@@ -190,12 +190,20 @@ public final class CfgAcoustics {
     }
 
     public static Reading measure(File wav, List<Hit> hits, boolean drum) throws IOException {
+        return measure(wav, hits, drum, true);
+    }
+
+    public static Reading measure(File wav, List<Hit> hits, boolean drum, boolean requireAllBands) throws IOException {
         byte[] bytes = readAll(wav);
         byte[] data = readWavData(bytes, false);
-        return measurePcm(data, hits, drum);
+        return measurePcm(data, hits, drum, requireAllBands);
     }
 
     public static Reading measurePcm(byte[] data, List<Hit> hits, boolean drum) throws IOException {
+        return measurePcm(data, hits, drum, true);
+    }
+
+    public static Reading measurePcm(byte[] data, List<Hit> hits, boolean drum, boolean requireAllBands) throws IOException {
         if (hits.isEmpty() || data.length % 4 != 0
                 || data.length / 4 < (hits.size() - 1) * SLOT + RATE / 2) {
             throw new IOException("測定用 WAV の長さが不正です。");
@@ -227,20 +235,28 @@ public final class CfgAcoustics {
         for (int i = 0; i < db.length; i++) db[i] = 10.0 * Math.log10(Math.max(maxima[i], 1e-16));
         double[] bands = new double[3];
         int[] velocities = {64, 96, 127};
+        List<Double> audibleBands = new ArrayList<>();
         for (int bi = 0; bi < 3; bi++) {
             List<Double> values = new ArrayList<>();
             for (int i = 0; i < hits.size(); i++) {
                 if (hits.get(i).velocity == velocities[bi]) values.add(db[i]);
             }
             bands[bi] = median(values);
-            if (!Double.isFinite(bands[bi]) || bands[bi] < -70) {
+            if (requireAllBands && (!Double.isFinite(bands[bi]) || bands[bi] < -70)) {
                 throw new IOException("無音または薄いレイヤー（測定保留）");
             }
+            if (Double.isFinite(bands[bi]) && bands[bi] >= -70) {
+                audibleBands.add(bands[bi]);
+            }
+        }
+        double peakDb = 20.0 * Math.log10(Math.max(1, peak) / 32768.0);
+        if (!requireAllBands && (audibleBands.isEmpty() || !Double.isFinite(peakDb) || peakDb < -60)) {
+            throw new IOException("無音または薄いレイヤー（測定保留）");
         }
         double maxDb = db[0], minDb = db[0];
         for (double v : db) { maxDb = Math.max(maxDb, v); minDb = Math.min(minDb, v); }
-        return new Reading(median(bands), 20.0 * Math.log10(Math.max(1, peak) / 32768.0),
-                bands, maxDb - minDb);
+        double level = requireAllBands ? median(bands) : median(audibleBands);
+        return new Reading(level, peakDb, bands, maxDb - minDb);
     }
 
     private static long[] locateWavData(RandomAccessFile raf, boolean limit) throws IOException {

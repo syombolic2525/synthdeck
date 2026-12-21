@@ -46,6 +46,11 @@ public final class CfgRenderSession implements AutoCloseable {
 
     public Reading render(Row row, Integer amp, List<CfgAcoustics.Hit> phrase)
             throws IOException {
+        return render(row, amp, phrase, true);
+    }
+
+    public Reading render(Row row, Integer amp, List<CfgAcoustics.Hit> phrase, boolean requireAllBands)
+            throws IOException {
         checkCancelled();
         if (phrase.isEmpty()) throw new IOException("発音鍵域なし");
         File source = fontFileFor(row);
@@ -59,7 +64,7 @@ public final class CfgRenderSession implements AutoCloseable {
         CfgAcoustics.writeMidi(midiFile, row.drum, phrase);
         try {
             run(cfgFile.getName(), midiFile.getName(), wavFile.getName());
-            return CfgAcoustics.measure(wavFile, phrase, row.drum);
+            return CfgAcoustics.measure(wavFile, phrase, row.drum, requireAllBands);
         } finally {
             wavFile.delete();
         }
