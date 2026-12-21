@@ -73,9 +73,11 @@
     <string name="cfg_studio_native_replace">拡張音色データを変更…</string>
     <string name="cfg_studio_native_unset">未設定（通常は不要です）</string>
     <string name="cfg_studio_native_loaded">読み込み済み: %1$s</string>
+    <string name="cfg_studio_native_clear">解除</string>
     <string name="cfg_studio_level_title">全体音量の基準</string>
-    <string name="cfg_studio_level_desc">標準からの差をdBで指定します。0で従来どおり、＋で大きく、－で小さく。音色間のバランスは保ちます。（標準: フル構成 -23.68 LUFS / 一部構成 -9.52 dB）</string>
-    <string name="cfg_studio_level_reset">標準に戻す</string>
+    <string name="cfg_studio_level_desc">標準からの差をdBで指定します。0で標準、＋で大きく、－で小さく。音色間のバランスは保ちます。</string>
+    <string name="cfg_studio_level_hint">目標: %1$.2f LUFS（フル構成） / %2$+.2f dB（一部構成）</string>
+    <string name="cfg_studio_level_reset">0 (標準)</string>
     <string name="cfg_studio_bad_level">基準音量は %1$s〜%2$s dB の数値で入力してください。</string>
     <string name="cfg_studio_site">配布元から音量データを入手 ↗</string>
     <string name="cfg_studio_start">精密調整して保存</string>
@@ -99,7 +101,9 @@
     <string name="cfg_studio_failed">精密調整に失敗しました: %1$s</string>
     <string name="cfg_studio_save_failed">CFGを保存できませんでした。端末内の別の保存先を選んでください。</string>
     <string name="cfg_studio_done">CFG を保存しました</string>
-    <string name="cfg_studio_report">%1$s\n精密調整: %2$d / %3$d 行を測定・補正\n全体音量: %4$s\n\nこのCFGに切り替えるか、今の音源のままクイック切り替えに追加できます。</string>
+    <string name="cfg_studio_report">%1$s\n精密調整: %2$d / %3$d 行を測定・補正%5$s\n全体音量: %4$s\n\nこのCFGに切り替えるか、今の音源のままクイック切り替えに追加できます。</string>
+    <string name="cfg_studio_report_accuracy">\n精度: 中央誤差 %1$.2f dB・最大 %2$.2f dB</string>
+    <string name="cfg_studio_report_inherited">（ドラム継承 %1$d 行）</string>
     <string name="cfg_studio_report_multi">%1$d件のSF2をまとめたCFGです。\n\n%2$s</string>
     <string name="cfg_studio_use">切り替える</string>
     <string name="cfg_studio_add">追加のみ</string>

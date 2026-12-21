@@ -6,10 +6,13 @@ namespace CfgStudio;
 
 sealed class Preferences {
     public string Engine {get;set;}="";
+    public string TablePath {get;set;}="";
+    public string NativePath {get;set;}="";
     public string Last {get;set;}="";
     public double Strength {get;set;}=.6;
     public int Mode {get;set;}=3;
-    public bool UseCapture {get;set;}=true;
+    public bool UseCapture {get;set;}=false;
+    public bool CombineMultiple {get;set;}=true;
     public double LevelShiftDb {get;set;}=0;
     public static string FilePath=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SynthDeck CFG Studio","settings.json");
     public static Preferences Load(){try{var p=JsonSerializer.Deserialize<Preferences>(File.ReadAllText(FilePath))??new();p.LevelShiftDb=CfgLevel.SanitizeLevelShift(p.LevelShiftDb);return p;}catch{return new();}}
@@ -22,11 +25,28 @@ public partial class App:Application {
     internal static Cfg OpenDoc(string path,string? sf=null) {
         path=Path.GetFullPath(path);
         if(path.EndsWith(".sf2",StringComparison.OrdinalIgnoreCase))return Cfg.FromFont(SoundFont.Open(path));
+        if(path.EndsWith(".sf3",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("SF3（Ogg 圧縮 SoundFont）は TiMidity++ 測定エンジン非対応のため CFG を生成できません。Polyphone 等で SF2 に変換してから読み込んでください。");
         if(!path.EndsWith(".cfg",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("SF2 または CFG を選んでください。");
         if(sf!=null)return Cfg.Import(SoundFont.Open(sf),path);
         var files=Cfg.NearbyFonts(path);
-        if(files.Count==0)throw new FileNotFoundException("参照先の SF2 を CFG と同じフォルダーに置いてください。source でまとめた CFG は参照先の子 CFG を選んでください。");
-        return Cfg.Import(files.Select(SoundFont.Open).ToList(),path);
+        if(files.Count>0)return Cfg.Import(files.Select(SoundFont.Open).ToList(),path);
+        var expanded=Cfg.TryImportExpandedSources(path);
+        if(expanded!=null)return expanded;
+        throw new FileNotFoundException("参照先の SF2 が見つかりません。CFG と同じフォルダーに SF2 を置くか、SF2 ファイルを直接選んでください。");
+    }
+    internal static Cfg OpenCombinedFonts(IReadOnlyList<string> paths) {
+        if(paths.Count==0)throw new InvalidDataException("SF2 ファイルを選んでください。");
+        var fonts=new List<SoundFont>();
+        foreach(string raw in paths){
+            string full=Path.GetFullPath(raw);
+            if(full.EndsWith(".sf3",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"SF3 は非対応です（{Path.GetFileName(full)}）。SF2 に変換してから重ねてください。");
+            if(!full.EndsWith(".sf2",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"重ね合わせ統合は SF2 ファイル同士で行えます（非対応: {Path.GetFileName(full)}）。CFG を含める場合は「ファイルごとに個別出力」を使ってください。");
+            fonts.Add(SoundFont.Open(full));
+        }
+        return Cfg.FromFonts(fonts);
     }
     protected override async void OnStartup(StartupEventArgs e) {
         base.OnStartup(e);
@@ -59,8 +79,18 @@ public partial class App:Application {
                     if(File.Exists(referenceMidi))throw new IOException("出力先が存在します。");
                     ReferenceMix.WriteMidi(referenceMidi);return;
                 }
-                string inputPath=Arg("--input")??throw new ArgumentException("--input を指定してください。");
-                var doc=OpenDoc(inputPath,Arg("--sf"));string engine=Arg("--engine")??Preferences.Load().Engine;
+                List<string> AllArgs(string n){
+                    var list=new List<string>();
+                    for(int i=0;i+1<e.Args.Length;i++)if(e.Args[i]==n)list.Add(e.Args[i+1]);
+                    return list;
+                }
+                var inputArgs=AllArgs("--input");
+                if(inputArgs.Count==0)throw new ArgumentException("--input を指定してください。");
+                var doc=inputArgs.Count>1||e.Args.Contains("--combine")?OpenCombinedFonts(inputArgs):OpenDoc(inputArgs[0],Arg("--sf"));
+                var savedPrefs=Preferences.Load();
+                string engine=Arg("--engine")??savedPrefs.Engine;
+                string? tableArg=Arg("--table")??(string.IsNullOrWhiteSpace(savedPrefs.TablePath)?null:savedPrefs.TablePath);
+                string? nativeArg=Arg("--native")??(string.IsNullOrWhiteSpace(savedPrefs.NativePath)?null:savedPrefs.NativePath);
                 if(!File.Exists(engine))throw new FileNotFoundException("測定用の timidity.exe を --engine で指定してください。",engine);
                 engine=Path.GetFullPath(engine);
                 double? ParseFiniteArg(string name,double min,double max){
@@ -73,17 +103,18 @@ public partial class App:Application {
                         throw new ArgumentException($"{name} の値が不正です。");
                     return value;
                 }
-                double? RequestedAnchor()=>ParseFiniteArg("--anchor",-120.0,24.0);
-                double? RequestedLufs()=>ParseFiniteArg("--lufs",-120.0,0.0);
+                double? levelShiftArg=ParseFiniteArg("--level-shift",CfgLevel.MinLevelShiftDb,CfgLevel.MaxLevelShiftDb);
+                double? RequestedAnchor()=>ParseFiniteArg("--anchor",-120.0,24.0)??(levelShiftArg.HasValue?CfgLevel.TargetAnchorDb(levelShiftArg.Value):null);
+                double? RequestedLufs()=>ParseFiniteArg("--lufs",-120.0,0.0)??(levelShiftArg.HasValue?CfgLevel.TargetLufs(levelShiftArg.Value):null);
                 if(e.Args.Contains("--measure-anchor")){
-                    var info=await CfgLevel.Measure(doc,engine,CancellationToken.None);
+                    var info=await CfgLevel.Measure(doc,engine,CancellationToken.None,null,null,tableArg,nativeArg);
                     if(report!=null)WriteReportText(report,JsonSerializer.Serialize(info));
                     return;
                 }
                 if(e.Args.Contains("--measure-loudness")){
                     bool full=CfgLevel.IsFullMix(doc);
                     (double Lufs,double PeakDb)? mix=full?await CfgLevel.MeasureMixLoudness(doc,engine,CancellationToken.None):null;
-                    double? peakAnchor=full?null:(await CfgLevel.Measure(doc,engine,CancellationToken.None)).Anchor;
+                    double? peakAnchor=full?null:(await CfgLevel.Measure(doc,engine,CancellationToken.None,null,null,tableArg,nativeArg)).Anchor;
                     if(report!=null)WriteReportText(report,JsonSerializer.Serialize(new{
                         FullMix=full,Lufs=mix?.Lufs,MixPeakDb=mix?.PeakDb,PeakAnchor=peakAnchor}));
                     return;
@@ -92,19 +123,20 @@ public partial class App:Application {
                     string outputPath=Path.GetFullPath(Arg("--out")??throw new ArgumentException("--out が必要です。"));
                     if(File.Exists(outputPath))throw new IOException("出力先が存在します。");
                     var result=await CfgLevel.Align(doc,engine,outputPath,null,CancellationToken.None,
-                        RequestedAnchor()??CfgLevel.SharedAnchorDb,RequestedLufs());
+                        RequestedAnchor()??CfgLevel.SharedAnchorDb,RequestedLufs(),tableArg,nativeArg);
                     if(report!=null)WriteReportText(report,JsonSerializer.Serialize(result));
                     return;
                 }
                 if(e.Args.Contains("--precise")){
                     string outputPath=Path.GetFullPath(Arg("--out")??throw new ArgumentException("--out が必要です。"));
                     if(File.Exists(outputPath))throw new IOException("出力先が存在します。");
+                    Sc88Recording? rec=Arg("--sc88-recording") is string capPath?Sc88Recording.Load(capPath):null;
                     var result=await PrecisionFit.Export(doc,engine,outputPath,null,CancellationToken.None,
-                        RequestedAnchor(),false,true,RequestedLufs());
+                        RequestedAnchor(),false,true,RequestedLufs(),tableArg,nativeArg,rec);
                     if(report!=null)WriteReportText(report,JsonSerializer.Serialize(result));
                     return;
                 }
-                var b=new Balance(engine);
+                var b=new Balance(engine,tableArg);
                 if(Arg("--sc88-recording") is string captured)b.SetRecording(Sc88Recording.Load(captured)??throw new FileNotFoundException("指定の録音基準がありません。",captured));
                 Cfg? reference=Arg("--reference") is string f?OpenDoc(f,Arg("--reference-sf")):null;
                 var profile=Enum.Parse<Profile>(Arg("--profile")??"Family",true);

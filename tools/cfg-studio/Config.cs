@@ -33,6 +33,8 @@ sealed class Row {
     public Reading? Reference {get;set;}
     public Reading? Verified {get;set;}
     public int? VerifiedAmp {get;set;}
+    public double? TargetDb {get;set;}
+    public double? AfterPeakDb {get;set;}
     public string Basis {get;set;}="";
     public string DisplayBasis=>KeepOriginal?"元に固定":Manual.HasValue?"手動設定":Basis;
     public string Detail {get;set;}="未測定";
@@ -44,10 +46,21 @@ sealed class Row {
     public string NewAmp => Final?.ToString()??"SF2";
     public string Level => Input?.Level.ToString("0.0")??"—";
     public string Peak => Input?.PeakDb.ToString("0.0")??"—";
+    public double? ResidualErrorDb => AfterPeakDb.HasValue && TargetDb.HasValue ? AfterPeakDb.Value - TargetDb.Value : null;
+    public string ErrorLabel => ResidualErrorDb is double err && double.IsFinite(err) ? err.ToString("+0.00;-0.00;0.00") : "—";
     public string Status => KeepOriginal ? "元の設定を固定" : Verified!=null&&VerifiedAmp==Final ?
-        (Verified.PeakDb>=-0.1?"ピーク注意":Input!=null && double.TryParse(Change,out double predicted) && Math.Abs(Verified.Level-Input.Level-predicted)>1?"検算差あり":"検算済み") : Manual.HasValue?"手動":Detail;
-    public string Change => Final is int a && At100 is { } raw && Input is { } b && a>0 ?
-        (Original is >0 ? 20*Math.Log10((double)a/Original.Value) : raw.Level+20*Math.Log10(a/100d)-b.Level).ToString("+0.0;-0.0;0.0"):"—";
+        (Verified.PeakDb>=-0.1?"ピーク注意":Input!=null && double.TryParse(Change,out double predicted) && Math.Abs(Verified.Level-Input.Level-predicted)>1?"検算差あり":"検算済み") : Manual.HasValue&&Basis==""?"手動":Detail;
+    public string Change {
+        get {
+            if (Final is int a && a > 0) {
+                if (Original is > 0) return (20 * Math.Log10((double)a / Original.Value)).ToString("+0.0;-0.0;0.0");
+                if (At100 is { } raw && Input is { } b) return (raw.Level + 20 * Math.Log10(a / 100d) - b.Level).ToString("+0.0;-0.0;0.0");
+                if (AfterPeakDb is double after && Input is { } inp && double.IsFinite(after) && double.IsFinite(inp.PeakDb))
+                    return (after - inp.PeakDb).ToString("+0.0;-0.0;0.0");
+            }
+            return "—";
+        }
+    }
     public string Mapping(string filename,int? amp) => $"%font {Cfg.Quote(filename)} {Preset.Bank} {Preset.Program}"+
         (SourceKey is int k?$" {k}":"")+(string.IsNullOrEmpty(Options)?"":Options)+(amp is int n?$" amp={n}":"");
 }
@@ -60,6 +73,7 @@ sealed class Cfg {
     public IReadOnlyList<SoundFont> LoadedFonts {get;init;}=[];
     public string FontFor(Row row)=>row.FontPath??Font.Path;
     public Cfg Reimport(string path)=>Import(LoadedFonts.Count>0?LoadedFonts:[Font],path);
+    public Cfg CloneFresh()=>Template!=null?Reimport(Template):(LoadedFonts.Count>1?FromFonts(LoadedFonts):FromFont(Font));
     public required List<Row> Rows {get;init;}
     public string? Template {get;init;}
     public string? OriginalText {get;init;}
@@ -70,15 +84,104 @@ sealed class Cfg {
     public int Relinked {get;private set;}
     public bool OtherPaths {get;private set;}
     public static string Quote(string s) => "\""+s.Replace('\\','/')+"\"";
-    public static Cfg FromFont(SoundFont sf) {
-        List<Row> rows=[];
-        foreach(var p in sf.Presets.Values.OrderBy(x=>x.Bank).ThenBy(x=>x.Program)) {
-            if(p.Program>127 || p.Bank>128) continue;
-            if(p.Bank!=128) rows.Add(new(){Addr=new(false,p.Bank,p.Program),Preset=p});
-            else foreach(int k in Enumerable.Range(0,128).Where(k=>p.Zones.Any(z=>z.Low<=k&&z.High>=k)))
-                rows.Add(new(){Addr=new(true,p.Program,k),Preset=p,SourceKey=k,Label=$"{p.Name} · {k}"});
+    public static Cfg FromFont(SoundFont sf)=>FromFonts([sf]);
+    public static Cfg FromFonts(IReadOnlyList<SoundFont> fonts) {
+        if (fonts.Count == 0) throw new InvalidDataException("SoundFont が指定されていません。");
+        var byAddress = new Dictionary<Address, Row>();
+        foreach (var sf in fonts) {
+            foreach (var p in sf.Presets.Values.OrderBy(x => x.Bank).ThenBy(x => x.Program)) {
+                if (p.Program > 127 || p.Bank > 128) continue;
+                if (p.Bank != 128) {
+                    var addr = new Address(false, p.Bank, p.Program);
+                    byAddress[addr] = new Row { Addr = addr, FontPath = sf.Path, Preset = p };
+                } else {
+                    foreach (int k in Enumerable.Range(0, 128).Where(k => p.Zones.Any(z => z.Low <= k && z.High >= k))) {
+                        var addr = new Address(true, p.Program, k);
+                        byAddress[addr] = new Row { Addr = addr, FontPath = sf.Path, Preset = p, SourceKey = k, Label = $"{p.Name} · {k}" };
+                    }
+                }
+            }
         }
-        return new(){Font=sf,Rows=rows};
+        var rows = byAddress.Values.OrderBy(r => r.Addr.Drum ? 1 : 0).ThenBy(r => r.Addr.Bank).ThenBy(r => r.Addr.Number).ToList();
+        return new Cfg { Font = fonts[0], LoadedFonts = fonts.ToList(), Rows = rows };
+    }
+    static readonly Regex Directive = new(@"^\s*(source|dir)\s+(""[^""]+""|[^\s#]+)", RegexOptions.IgnoreCase);
+    static void CollectExpandedLines(string cfgPath, HashSet<string> visited, int depth, List<(string Dir, string Line)> output) {
+        string full = Path.GetFullPath(cfgPath);
+        if (depth > 4 || !visited.Add(full) || !File.Exists(full)) return;
+        string currentDir = Path.GetDirectoryName(full)!;
+        var searchDirs = new List<string> { currentDir };
+        var (text, _) = ReadText(full);
+        foreach (string raw in Regex.Split(text, "\r\n|\n|\r")) {
+            var d = Directive.Match(raw);
+            if (d.Success) {
+                string kind = d.Groups[1].Value;
+                string arg = d.Groups[2].Value.Trim('"');
+                if (kind.Equals("dir", StringComparison.OrdinalIgnoreCase)) {
+                    try {
+                        string resolvedDir = Path.GetFullPath(arg, currentDir);
+                        if (Directory.Exists(resolvedDir)) searchDirs.Insert(0, resolvedDir);
+                    } catch { }
+                    continue;
+                }
+                foreach (string baseDir in searchDirs) {
+                    try {
+                        string candidate = Path.GetFullPath(arg, baseDir);
+                        if (File.Exists(candidate)) {
+                            CollectExpandedLines(candidate, visited, depth + 1, output);
+                            break;
+                        }
+                    } catch { }
+                }
+                continue;
+            }
+            output.Add((searchDirs[0], raw));
+        }
+    }
+    public static Cfg? TryImportExpandedSources(string file) {
+        var expanded = new List<(string Dir, string Line)>();
+        CollectExpandedLines(file, new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0, expanded);
+        var loadedFonts = new Dictionary<string, SoundFont>(StringComparer.OrdinalIgnoreCase);
+        var byAddress = new Dictionary<Address, Row>();
+        int bank = -1; bool drum = false;
+        foreach (var (baseDir, l) in expanded) {
+            var h = Header.Match(l);
+            if (h.Success) {
+                if (!int.TryParse(h.Groups[2].Value, out bank)) { bank = -1; continue; }
+                drum = h.Groups[1].Value.Equals("drumset", StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+            var m = Map.Match(l);
+            if (!m.Success || bank < 0 || bank > 127) continue;
+            string name = m.Groups["file"].Value.Trim('"');
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            string? resolved = null;
+            foreach (string candidate in new[] { Path.GetFullPath(name, baseDir), Path.Combine(baseDir, Path.GetFileName(name)) }) {
+                if (File.Exists(candidate)) { resolved = candidate; break; }
+            }
+            if (resolved == null) continue;
+            if (!loadedFonts.TryGetValue(resolved, out var sf)) {
+                try { sf = SoundFont.Open(resolved); loadedFonts[resolved] = sf; } catch { continue; }
+            }
+            var opts = m.Groups["opts"].Value; var amp = Amp.Matches(opts);
+            if (!int.TryParse(m.Groups["slot"].Value, out int slot) || slot > 127) continue;
+            if (!int.TryParse(m.Groups["b"].Value, out int pb) || !int.TryParse(m.Groups["p"].Value, out int pp)) continue;
+            if (amp.Count > 1 || (amp.Count > 0 && (!int.TryParse(amp[0].Groups[1].Value, out int g) || g > 800))) continue;
+            int? sk = null;
+            if (m.Groups["k"].Success) { if (!int.TryParse(m.Groups["k"].Value, out int k) || k > 127) continue; sk = k; }
+            if (!sf.Presets.TryGetValue((pb, pp), out var p)) continue;
+            var addr = new Address(drum, bank, slot);
+            byAddress[addr] = new Row {
+                FontPath = sf.Path, Addr = addr, Preset = p,
+                Original = amp.Count > 0 ? int.Parse(amp[0].Groups[1].Value) : null,
+                SourceKey = sk, Options = " " + Amp.Replace(opts, "").Trim(),
+                Label = m.Groups["comment"].Value.TrimStart('#', ' ')
+            };
+        }
+        if (byAddress.Count == 0 || loadedFonts.Count == 0) return null;
+        var fontList = loadedFonts.Values.ToList();
+        var rows = byAddress.Values.OrderBy(r => r.Addr.Drum ? 1 : 0).ThenBy(r => r.Addr.Bank).ThenBy(r => r.Addr.Number).ToList();
+        return new Cfg { Font = fontList[0], LoadedFonts = fontList, Rows = rows };
     }
     public static (string Text,Encoding Enc) ReadText(string path) {
         byte[] bytes=File.ReadAllBytes(path);
@@ -150,7 +253,6 @@ sealed class Cfg {
         }
         int shadowed=doc.Rows.RemoveAll(r=>lastAssignments[r.Addr]!=r.Line);
         doc.Skipped+=shadowed;
-        if(shadowed>0)doc.OtherPaths=true;
         if(doc.Rows.Count==0) throw new InvalidDataException("このSF2を直接参照する %font 行が見つかりません。source の場合は参照先のCFGを開いてください。");
         return doc;
     }
@@ -184,7 +286,10 @@ sealed class Cfg {
             var sb=new StringBuilder();
             foreach(var g in Rows.GroupBy(r=>(r.Addr.Drum,r.Addr.Bank))) {
                 sb.AppendLine((g.Key.Drum?"drumset ":"bank ")+g.Key.Bank);
-                foreach(var r in g)sb.AppendLine($"{r.Addr.Number,3} {r.Mapping(relative,r.Final)}  # {r.Name.Replace('\r',' ').Replace('\n',' ')}");
+                foreach(var r in g) {
+                    string rowRel=Path.GetRelativePath(dir,FontFor(r)).Replace('\\','/');
+                    sb.AppendLine($"{r.Addr.Number,3} {r.Mapping(rowRel,r.Final)}  # {r.Name.Replace('\r',' ').Replace('\n',' ')}");
+                }
                 sb.AppendLine();
             }
             result=sb.ToString();

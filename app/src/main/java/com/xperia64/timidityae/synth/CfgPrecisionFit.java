@@ -32,6 +32,8 @@ public final class CfgPrecisionFit {
     public static final double SHARED_LUFS = -23.68;
     public static final double MIN_LEVEL_SHIFT_DB = -60.0;
     public static final double MAX_LEVEL_SHIFT_DB = 24.0;
+    private static final double SAFE_FIT_CEILING_DB = -3.5;
+    private static final double SILENT_TABLE_INVERSE_LIMIT = 100.0;
 
     /** Validates the user-selected offset from the standard overall reference. */
     public static double validateLevelShiftDb(double levelShiftDb) {
@@ -71,6 +73,10 @@ public final class CfgPrecisionFit {
         public final int measured;
         public final int totalRows;
         public final int changed;
+        public final int inherited;
+        public final int clampedCount;
+        public final Double medianErrorDb;
+        public final Double maxErrorDb;
         public final boolean peakLimited;
         public final String levelMode;
         public final Double mixLufs;
@@ -79,13 +85,18 @@ public final class CfgPrecisionFit {
         public final double targetAnchorDb;
         public final Double targetLufs;
 
-        Result(byte[] cfg, int measured, int totalRows, int changed, boolean peakLimited,
+        Result(byte[] cfg, int measured, int totalRows, int changed, int inherited,
+               int clampedCount, Double medianErrorDb, Double maxErrorDb, boolean peakLimited,
                String levelMode, Double mixLufs, double masterShift,
                double levelShiftDb, double targetAnchorDb, Double targetLufs) {
             this.cfg = cfg;
             this.measured = measured;
             this.totalRows = totalRows;
             this.changed = changed;
+            this.inherited = inherited;
+            this.clampedCount = clampedCount;
+            this.medianErrorDb = medianErrorDb;
+            this.maxErrorDb = maxErrorDb;
             this.peakLimited = peakLimited;
             this.levelMode = levelMode;
             this.mixLufs = mixLufs;
@@ -188,7 +199,7 @@ public final class CfgPrecisionFit {
             Probe probe = unique.get(key);
             if (probe == null) {
                 double inv = table.inverse(bank, row.number);
-                if (!Double.isFinite(inv) || inv <= 0.0) continue;
+                if (!Double.isFinite(inv) || inv <= 0.0 || inv >= SILENT_TABLE_INVERSE_LIMIT) continue;
                 double ref = -20.0 * Math.log10(inv);
                 if (!Double.isFinite(ref)) continue;
                 probe = new Probe(row, CfgAcoustics.phrase(row), ref);
@@ -208,21 +219,114 @@ public final class CfgPrecisionFit {
         else if (baseline.size() == 1) sourceAnchor = baseline.get(0);
         else sourceAnchor = SHARED_ANCHOR_DB;
         double requestedAnchor = targetAnchorDb(shiftDb);
-        pass(true, requestedAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected);
+
+        // Headroom-safe fitAnchor: prevent per-voice -3 dBFS clipping during relative fitting.
+        double maxRef = -3.5;
+        boolean hasMaxRef = false;
+        for (Probe p : jobs) {
+            if (p.before != null && (!hasMaxRef || p.reference > maxRef)) {
+                maxRef = p.reference;
+                hasMaxRef = true;
+            }
+        }
+        double fitAnchor = Math.min(requestedAnchor, SAFE_FIT_CEILING_DB - maxRef);
+
+        pass(true, fitAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected);
         for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
             if (entry.getValue().finalAmp != null) entry.getKey().manual = entry.getValue().finalAmp;
         }
-        double masterDelta = requestedAnchor - sourceAnchor;
-        List<Row> masterRows = new ArrayList<>();
+
+        // Shared-sample drum inheritance (SameDrum), preferring Standard Kit (bank 0).
+        final Set<Row> inheritedRows = new HashSet<>();
+        List<Map.Entry<Row, Probe>> measuredDrums = new ArrayList<>();
+        for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
+            Row r = entry.getKey();
+            Probe p = entry.getValue();
+            if (r.drum && p.after != null && p.finalAmp != null && p.finalAmp > 0
+                    && r.preset != null && r.preset.drumSound != null) {
+                measuredDrums.add(entry);
+            }
+        }
+        Collections.sort(measuredDrums, (a, b) -> {
+            int ap = a.getKey().bank == 0 ? 0 : 1;
+            int bp = b.getKey().bank == 0 ? 0 : 1;
+            if (ap != bp) return Integer.compare(ap, bp);
+            return Integer.compare(a.getKey().bank, b.getKey().bank);
+        });
         for (Row row : doc.rows) {
-            if (!selected.containsKey(row) && (row.finalAmp() == null || row.finalAmp() != 0)) masterRows.add(row);
+            if (selected.containsKey(row) || (row.original != null && row.original == 0)
+                    || !row.drum || row.preset == null || row.preset.drumSound == null) continue;
+            int targetKey = row.sourceKey != null ? row.sourceKey : row.number;
+            String fKey = fontKey(row);
+            for (Map.Entry<Row, Probe> cand : measuredDrums) {
+                Row src = cand.getKey();
+                if (!fKey.equalsIgnoreCase(fontKey(src))) continue;
+                int srcKey = src.sourceKey != null ? src.sourceKey : src.number;
+                if (targetKey == srcKey && row.preset.drumSound.matches(targetKey, src.preset.drumSound, srcKey)) {
+                    row.manual = cand.getValue().finalAmp;
+                    inheritedRows.add(row);
+                    break;
+                }
+            }
         }
-        if (Math.abs(masterDelta) > 1e-9 && !masterRows.isEmpty()) {
-            scaleRows(fallbackFont, cliPath, workBase, masterRows, masterDelta, cancelled, progress);
+
+        // Per-(Font, IsDrum) baseline anchors for unmeasured rows so stacked multi-SF2 configs scale accurately.
+        Map<String, List<Double>> bucketGroups = new LinkedHashMap<>();
+        Map<String, List<Double>> fontMelGroups = new LinkedHashMap<>();
+        List<Double> globalDrumOffsets = new ArrayList<>();
+        for (Probe p : jobs) {
+            if (p.before == null) continue;
+            double off = p.before - p.reference;
+            String fk = fontKey(p.row).toLowerCase(java.util.Locale.ROOT);
+            String bkey = fk + "|" + (p.row.drum ? "D" : "M");
+            List<Double> list = bucketGroups.get(bkey);
+            if (list == null) { list = new ArrayList<>(); bucketGroups.put(bkey, list); }
+            list.add(off);
+            if (p.row.drum) {
+                globalDrumOffsets.add(off);
+            } else if (p.row.bank == 0) {
+                List<Double> mlist = fontMelGroups.get(fk);
+                if (mlist == null) { mlist = new ArrayList<>(); fontMelGroups.put(fk, mlist); }
+                mlist.add(off);
+            }
         }
+        Map<String, Double> bucketAnchors = new LinkedHashMap<>();
+        for (Map.Entry<String, List<Double>> e : bucketGroups.entrySet()) {
+            if (e.getValue().size() >= 2) bucketAnchors.put(e.getKey(), CfgAcoustics.median(e.getValue()));
+        }
+        Map<String, Double> fontMelAnchors = new LinkedHashMap<>();
+        for (Map.Entry<String, List<Double>> e : fontMelGroups.entrySet()) {
+            if (e.getValue().size() >= 2) fontMelAnchors.put(e.getKey(), CfgAcoustics.median(e.getValue()));
+        }
+        Double globalDrumAnchor = globalDrumOffsets.size() >= 2 ? CfgAcoustics.median(globalDrumOffsets) : null;
+
+        double masterDelta = fitAnchor - sourceAnchor;
+        Map<Long, List<Row>> masterByDelta = new LinkedHashMap<>();
+        for (Row row : doc.rows) {
+            if (selected.containsKey(row) || inheritedRows.contains(row)
+                    || (row.finalAmp() != null && row.finalAmp() == 0)) continue;
+            String fk = fontKey(row).toLowerCase(java.util.Locale.ROOT);
+            Double rowSrc = bucketAnchors.get(fk + "|" + (row.drum ? "D" : "M"));
+            if (rowSrc == null && row.drum) rowSrc = globalDrumAnchor;
+            if (rowSrc == null) rowSrc = fontMelAnchors.get(fk);
+            if (rowSrc == null) rowSrc = sourceAnchor;
+            double delta = fitAnchor - rowSrc;
+            long bucket = Math.round(delta * 10000.0);
+            List<Row> grp = masterByDelta.get(bucket);
+            if (grp == null) { grp = new ArrayList<>(); masterByDelta.put(bucket, grp); }
+            grp.add(row);
+        }
+        for (Map.Entry<Long, List<Row>> entry : masterByDelta.entrySet()) {
+            double delta = entry.getKey() / 10000.0;
+            if (Math.abs(delta) > 1e-9 && !entry.getValue().isEmpty()) {
+                scaleRows(fallbackFont, cliPath, workBase, entry.getValue(), delta, cancelled, progress);
+            }
+        }
+
         File referenceMidi = new File(workBase, "reference-mix.mid");
         CfgAcoustics.writeReferenceMix(referenceMidi);
         double totalMasterShift = masterDelta;
+        double finalAnchor = fitAnchor;
         String levelMode = "dB";
         Double mixLufs = null;
         boolean peakLimited = false;
@@ -233,8 +337,19 @@ public final class CfgPrecisionFit {
             try {
                 CfgAcoustics.MixResult mix = mixSession.renderMix(doc, referenceMidi);
                 if (!Double.isFinite(mix.lufs)) throw new IOException("基準曲のラウドネスを測定できません。");
+
+                // Snapshot base amps before LUFS iterations to eliminate cumulative integer rounding drift.
+                Map<Row, Integer> baseAmps = new LinkedHashMap<>();
+                List<Row> unresolvedImplicit = new ArrayList<>();
+                for (Row row : doc.rows) {
+                    Integer a = row.finalAmp();
+                    if (a != null && a == 0) continue;
+                    if (a != null) baseAmps.put(row, a);
+                    else unresolvedImplicit.add(row);
+                }
+
                 double loudnessTotal = 0;
-                for (int iteration = 0; iteration < 5; iteration++) {
+                for (int iteration = 0; iteration < 6; iteration++) {
                     double loudnessDelta = requestedLufs - mix.lufs;
                     if (Math.abs(loudnessDelta) <= 0.03) break;
                     if (loudnessDelta > 0 && Double.isFinite(mix.peakDb)) {
@@ -245,38 +360,103 @@ public final class CfgPrecisionFit {
                         }
                     }
                     if (Math.abs(loudnessDelta) <= 1e-9) break;
-                    List<Row> lufsRows = new ArrayList<>();
-                    for (Row row : doc.rows) {
-                        if (row.finalAmp() == null || row.finalAmp() != 0) lufsRows.add(row);
+                    if (baseAmps.isEmpty() && unresolvedImplicit.isEmpty()) break;
+
+                    if (!unresolvedImplicit.isEmpty()) {
+                        scaleRows(fallbackFont, cliPath, workBase, unresolvedImplicit, loudnessDelta, cancelled, progress);
+                        double invFactor = Math.pow(10.0, -loudnessDelta / 20.0);
+                        for (Row row : unresolvedImplicit) {
+                            if (row.manual != null) {
+                                baseAmps.put(row, clamp((int) Math.rint(row.manual * invFactor), 1, 800));
+                            }
+                        }
+                        unresolvedImplicit.clear();
                     }
-                    scaleRows(fallbackFont, cliPath, workBase, lufsRows, loudnessDelta, cancelled, progress);
-                    for (Probe p : jobs) {
-                        if (p.after != null) p.after += loudnessDelta;
+
+                    double nextTotal = loudnessTotal + loudnessDelta;
+                    double totalFactor = Math.pow(10.0, nextTotal / 20.0);
+                    int changedCount = 0;
+                    for (Map.Entry<Row, Integer> kv : baseAmps.entrySet()) {
+                        int nextAmp = clamp((int) Math.rint(kv.getValue() * totalFactor), 1, 800);
+                        Integer cur = kv.getKey().finalAmp();
+                        if (cur == null || cur != nextAmp) {
+                            kv.getKey().manual = nextAmp;
+                            changedCount++;
+                        }
                     }
-                    loudnessTotal += loudnessDelta;
-                    if (progress != null) progress.update("lufs", iteration + 1, 5);
+                    if (changedCount == 0) break;
+                    loudnessTotal = nextTotal;
+                    if (progress != null) progress.update("lufs", iteration + 1, 6);
                     mix = mixSession.renderMix(doc, referenceMidi);
                     if (!Double.isFinite(mix.lufs)) throw new IOException("補正後の全体音量を確認できません。");
                 }
+                for (Probe p : jobs) {
+                    if (p.after != null) p.after += loudnessTotal;
+                }
                 mixLufs = mix.lufs;
                 totalMasterShift += loudnessTotal;
+                finalAnchor += loudnessTotal;
                 levelMode = "LUFS";
             } finally {
                 mixSession.close();
             }
+        } else {
+            double remainingDelta = requestedAnchor - fitAnchor;
+            if (remainingDelta > 1e-9) {
+                double maxAfter = -12.0;
+                boolean hasAfter = false;
+                for (Probe p : jobs) {
+                    if (p.after != null && (!hasAfter || p.after > maxAfter)) {
+                        maxAfter = p.after;
+                        hasAfter = true;
+                    }
+                }
+                double headroom = -3.0 - maxAfter;
+                if (remainingDelta > headroom) {
+                    remainingDelta = Math.max(0, headroom);
+                    peakLimited = true;
+                }
+                if (remainingDelta > 1e-9) {
+                    List<Row> shiftRows = new ArrayList<>();
+                    for (Row row : doc.rows) {
+                        if (row.finalAmp() == null || row.finalAmp() != 0) shiftRows.add(row);
+                    }
+                    scaleRows(fallbackFont, cliPath, workBase, shiftRows, remainingDelta, cancelled, progress);
+                    for (Probe p : jobs) {
+                        if (p.after != null) p.after += remainingDelta;
+                    }
+                    totalMasterShift += remainingDelta;
+                    finalAnchor += remainingDelta;
+                }
+            }
         }
         int measured = 0;
         int changed = 0;
+        int clampedCount = 0;
+        List<Double> absErrors = new ArrayList<>();
+        double maxErr = 0.0;
         for (Row row : doc.rows) {
             Probe p = selected.get(row);
-            if (p != null && p.before != null) measured++;
-            if (row.original == null ? row.finalAmp() != null : !row.original.equals(row.finalAmp())) changed++;
+            Integer fin = row.finalAmp();
+            if (p != null && p.before != null) {
+                measured++;
+                if (p.after != null && Double.isFinite(p.after)) {
+                    double err = Math.abs(p.after - (finalAnchor + p.reference));
+                    absErrors.add(err);
+                    if (err > maxErr) maxErr = err;
+                }
+                if (fin != null && (fin == 1 || fin == 800) && !fin.equals(row.original)) clampedCount++;
+            }
+            if (row.original == null ? fin != null : !row.original.equals(fin)) changed++;
         }
         if (measured == 0) throw new IOException("測定できる基準音色がありません。");
+        Double medianErr = absErrors.isEmpty() ? null : CfgAcoustics.median(absErrors);
+        Double maxErrObj = absErrors.isEmpty() ? null : maxErr;
         if (progress != null) progress.update("verify", 1, 1);
         byte[] cfg = doc.saveCfg(inputs.fonts.size() > 1 ? null : fontName);
-        return new Result(cfg, measured, doc.rows.size(), changed, peakLimited, levelMode,
-                mixLufs, totalMasterShift, shiftDb, requestedAnchor, requestedLufs);
+        return new Result(cfg, measured, doc.rows.size(), changed, inheritedRows.size(),
+                clampedCount, medianErr, maxErrObj, peakLimited, levelMode,
+                mixLufs, totalMasterShift, shiftDb, finalAnchor, requestedLufs);
     }
 
     private static void pass(final boolean fitting, final double anchor, final CfgDoc doc,
@@ -306,7 +486,7 @@ public final class CfgPrecisionFit {
                                     p.before = r.peakDb;
                                     p.after = r.peakDb;
                                 } else if (p.before != null) {
-                                    fitOne(p, Math.min(-3.0, anchor + p.reference), session, cancelled);
+                                    fitOne(p, anchor + p.reference, session, cancelled);
                                 }
                             } catch (CfgCancelledException e) {
                                 throw e;
@@ -384,7 +564,9 @@ public final class CfgPrecisionFit {
             amp = next;
         }
         int center = closestAmp(peaks, target);
+        double centerVal = peaks.get(center);
         for (int direction : new int[]{-1, 1}) {
+            double prevErr = Math.abs(centerVal - target);
             for (int j = 1; j <= 8; j++) {
                 int a = center + j * direction;
                 if (a < 1 || a > 800) break;
@@ -397,7 +579,12 @@ public final class CfgPrecisionFit {
                     if (isMeasurementError(e)) break;
                     throw e;
                 }
-                if (Math.abs(pk - peaks.get(center)) > 0.001) break;
+                double err = Math.abs(pk - target);
+                boolean flat = Math.abs(pk - centerVal) <= 0.001;
+                boolean improving = err + 1e-6 < prevErr;
+                if (!flat && !improving) break;
+                if (!flat && j >= 4) break;
+                prevErr = Math.min(prevErr, err);
             }
         }
         int best = closestAmp(peaks, target);
@@ -570,14 +757,16 @@ public final class CfgPrecisionFit {
             if (row.bank == 0 || nativeAddresses.contains(row.bank * 128 + row.number)) return row.bank;
             return null;
         }
-        if (row.number < 35 || row.number > 81 || row.sourceKey == null || row.sourceKey != row.number) return null;
+        if (row.number < 25 || row.number > 88 || row.sourceKey == null || row.sourceKey != row.number) return null;
         if (row.preset == null) return null;
         int program = row.preset.program;
         if (program == 9 && row.preset.name != null && row.preset.name.toLowerCase(java.util.Locale.ROOT).contains("room")) program = 8;
         if (program == 0 || program == 1 || program == 2 || program == 8 || program == 9
                 || program == 10 || program == 11 || program == 16 || program == 24 || program == 25
                 || program == 26 || program == 27 || program == 28 || program == 29 || program == 30
-                || program == 32 || program == 40 || program == 48 || program == 56) {
+                || program == 32 || program == 40 || program == 48 || program == 49 || program == 50
+                || program == 52 || program == 53 || program == 56 || program == 57 || program == 58
+                || program == 127) {
             return 128 + program;
         }
         return null;

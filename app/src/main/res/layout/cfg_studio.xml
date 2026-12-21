@@ -43,10 +43,18 @@
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="2dp" android:textSize="13sp"
             android:text="@string/cfg_studio_native_desc" />
-        <Button android:id="@+id/cfgNative" style="?android:attr/borderlessButtonStyle"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:gravity="start|center_vertical" android:textAllCaps="false"
-            android:text="@string/cfg_studio_native" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_vertical" android:orientation="horizontal">
+            <Button android:id="@+id/cfgNative" style="?android:attr/borderlessButtonStyle"
+                android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:gravity="start|center_vertical" android:textAllCaps="false"
+                android:text="@string/cfg_studio_native" />
+            <Button android:id="@+id/cfgNativeClear" style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:minWidth="0dp" android:paddingStart="8dp" android:paddingEnd="8dp"
+                android:textAllCaps="false" android:text="@string/cfg_studio_native_clear"
+                android:visibility="gone" />
+        </LinearLayout>
         <TextView android:id="@+id/cfgNativeState" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:paddingStart="12dp"
             android:paddingEnd="12dp" android:textSize="12sp"
@@ -60,7 +68,7 @@
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="5dp" android:gravity="center_vertical"
             android:orientation="horizontal">
-            <EditText android:id="@+id/cfgLevelShift" android:layout_width="112dp"
+            <EditText android:id="@+id/cfgLevelShift" android:layout_width="86dp"
                 android:layout_height="wrap_content" android:digits="0123456789+-.,"
                 android:hint="@string/cfg_studio_level_default"
                 android:imeOptions="actionDone" android:importantForAutofill="no"
@@ -68,14 +76,24 @@
                 android:maxLength="8" android:maxLines="1" android:selectAllOnFocus="true"
                 android:text="@string/cfg_studio_level_default" android:textSize="14sp" />
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:layout_marginStart="6dp" android:text="@string/cfg_studio_level_unit"
+                android:layout_marginStart="4dp" android:text="@string/cfg_studio_level_unit"
                 android:textSize="14sp" />
+            <Button android:id="@+id/cfgLevelMinus3" style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="6dp" android:minWidth="0dp" android:paddingStart="8dp"
+                android:paddingEnd="8dp" android:textAllCaps="false" android:text="-3" />
             <Button android:id="@+id/cfgLevelReset" style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:layout_marginStart="10dp" android:minWidth="0dp" android:paddingStart="8dp"
-                android:paddingEnd="8dp" android:textAllCaps="false"
-                android:text="@string/cfg_studio_level_reset" />
+                android:minWidth="0dp" android:paddingStart="8dp" android:paddingEnd="8dp"
+                android:textAllCaps="false" android:text="@string/cfg_studio_level_reset" />
+            <Button android:id="@+id/cfgLevelPlus3" style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:minWidth="0dp" android:paddingStart="8dp" android:paddingEnd="8dp"
+                android:textAllCaps="false" android:text="+3" />
         </LinearLayout>
+        <TextView android:id="@+id/cfgLevelHint" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:paddingStart="4dp" android:paddingEnd="4dp"
+            android:textSize="12sp" />
         <ProgressBar android:id="@+id/cfgProgress" style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="10dp" android:visibility="gone" />

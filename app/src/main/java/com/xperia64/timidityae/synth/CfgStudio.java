@@ -53,17 +53,71 @@ public final class CfgStudio {
         }
     }
 
+    public static final class DrumLayer {
+        public final Zone zone;
+        public final int sample;
+        public final String presetSettings;
+        public final String instSettings;
+
+        DrumLayer(Zone zone, int sample, String presetSettings, String instSettings) {
+            this.zone = zone;
+            this.sample = sample;
+            this.presetSettings = presetSettings;
+            this.instSettings = instSettings;
+        }
+    }
+
+    public static final class DrumSound {
+        public final Object owner;
+        public final List<DrumLayer> layers;
+
+        DrumSound(Object owner, List<DrumLayer> layers) {
+            this.owner = owner;
+            this.layers = layers;
+        }
+
+        private String signature(int key) {
+            List<String> items = new ArrayList<>();
+            for (DrumLayer l : layers) {
+                if (l.zone.low <= key && l.zone.high >= key) {
+                    items.add(l.sample + ":" + l.zone.soft + "-" + l.zone.loud + ":" + l.presetSettings + ":" + l.instSettings);
+                }
+            }
+            if (items.isEmpty()) return null;
+            Collections.sort(items);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < items.size(); i++) {
+                if (i > 0) sb.append(';');
+                sb.append(items.get(i));
+            }
+            return sb.toString();
+        }
+
+        public boolean matches(int key, DrumSound other, int otherKey) {
+            if (other == null || owner != other.owner) return false;
+            String a = signature(key);
+            if (a == null) return false;
+            return a.equals(other.signature(otherKey));
+        }
+    }
+
     public static final class Preset {
         public final int bank;
         public final int program;
         public final String name;
         public final List<Zone> zones;
+        public final DrumSound drumSound;
 
         Preset(int bank, int program, String name, List<Zone> zones) {
+            this(bank, program, name, zones, null);
+        }
+
+        Preset(int bank, int program, String name, List<Zone> zones, DrumSound drumSound) {
             this.bank = bank;
             this.program = program;
             this.name = name;
             this.zones = Collections.unmodifiableList(zones);
+            this.drumSound = drumSound;
         }
     }
 
@@ -105,8 +159,8 @@ public final class CfgStudio {
                     raf.readFully(type);
                     if (!tag(type, 0, "pdta")) continue;
                     for (Chunk t : chunks(raf, c.start + 4, c.start + c.length)) {
-                        if (!(t.id.equals("phdr") || t.id.equals("pbag") || t.id.equals("pgen")
-                                || t.id.equals("inst") || t.id.equals("ibag") || t.id.equals("igen")
+                        if (!(t.id.equals("phdr") || t.id.equals("pbag") || t.id.equals("pmod") || t.id.equals("pgen")
+                                || t.id.equals("inst") || t.id.equals("ibag") || t.id.equals("imod") || t.id.equals("igen")
                                 || t.id.equals("shdr"))) continue;
                         if (t.length > MAX_SF2_TABLE_BYTES) throw new IOException("SoundFont のテーブルが大きすぎます。");
                         raf.seek(t.start);
@@ -122,9 +176,14 @@ public final class CfgStudio {
                 byte[] ibag = table(tables, "ibag", 4);
                 byte[] igen = table(tables, "igen", 4);
                 byte[] shdr = table(tables, "shdr", 46);
+                byte[] pmod = tables.get("pmod");
+                byte[] imod = tables.get("imod");
+                boolean haveMods = pmod != null && imod != null && pmod.length % 10 == 0 && imod.length % 10 == 0;
                 int sampleCount = shdr.length / 46 - 1;
                 TreeMap<Integer, Preset> result = new TreeMap<>();
+                Object owner = new Object();
                 Map<Integer, List<InstrumentZone>> instrumentZones = new HashMap<>();
+                Map<Integer, List<InstrumentZone>> detailedInstrumentZones = new HashMap<>();
                 int presetCount = phdr.length / 38 - 1;
                 int instCount = inst.length / 22 - 1;
                 for (int i = 0; i < presetCount; i++) {
@@ -134,21 +193,26 @@ public final class CfgStudio {
                     int firstBag = u16(phdr, base + 24);
                     int lastBag = u16(phdr, base + 62);
                     List<Zone> zones = new ArrayList<>();
-                    for (ChainZone pz : readZones(firstBag, lastBag, pbag, pgen, 41, instCount)) {
-                        List<InstrumentZone> izs = instrumentZones.get(pz.target);
+                    List<DrumLayer> layers = (bank == 128 && haveMods) ? new ArrayList<>() : null;
+                    for (ChainZone pz : readZones(firstBag, lastBag, pbag, pgen, 41, instCount, layers != null ? pmod : null)) {
+                        Map<Integer, List<InstrumentZone>> cache = layers != null ? detailedInstrumentZones : instrumentZones;
+                        List<InstrumentZone> izs = cache.get(pz.target);
                         if (izs == null) {
                             izs = new ArrayList<>();
                             int ibase = pz.target * 22;
                             int firstIbag = u16(inst, ibase + 20);
                             int lastIbag = u16(inst, ibase + 42);
-                            for (ChainZone iz : readZones(firstIbag, lastIbag, ibag, igen, 53, sampleCount)) {
-                                izs.add(new InstrumentZone(iz.target, iz.range));
+                            for (ChainZone iz : readZones(firstIbag, lastIbag, ibag, igen, 53, sampleCount, layers != null ? imod : null)) {
+                                izs.add(new InstrumentZone(iz.target, iz.range, iz.settings));
                             }
-                            instrumentZones.put(pz.target, izs);
+                            cache.put(pz.target, izs);
                         }
                         for (InstrumentZone iz : izs) {
                             Zone z = pz.range.intersect(iz.range);
-                            if (z.low <= z.high && z.soft <= z.loud) zones.add(z);
+                            if (z.low <= z.high && z.soft <= z.loud) {
+                                zones.add(z);
+                                if (layers != null) layers.add(new DrumLayer(z, iz.target, pz.settings, iz.settings));
+                            }
                         }
                     }
                     String name = new String(phdr, base, 20, StandardCharsets.ISO_8859_1);
@@ -156,7 +220,8 @@ public final class CfgStudio {
                     if (nul >= 0) name = name.substring(0, nul);
                     name = name.trim();
                     if (bank <= 128 && program <= 127) {
-                        result.put(bank * 128 + program, new Preset(bank, program, name, zones));
+                        DrumSound ds = layers != null ? new DrumSound(owner, layers) : null;
+                        result.put(bank * 128 + program, new Preset(bank, program, name, zones, ds));
                     }
                 }
                 if (result.isEmpty()) throw new IOException("プリセットがありません。");
@@ -211,20 +276,32 @@ public final class CfgStudio {
         private static final class ChainZone {
             final int target;
             final Zone range;
-            ChainZone(int target, Zone range) { this.target = target; this.range = range; }
+            final String settings;
+            ChainZone(int target, Zone range, String settings) { this.target = target; this.range = range; this.settings = settings; }
         }
 
         private static final class InstrumentZone {
             final int target;
             final Zone range;
-            InstrumentZone(int target, Zone range) { this.target = target; this.range = range; }
+            final String settings;
+            InstrumentZone(int target, Zone range, String settings) { this.target = target; this.range = range; this.settings = settings; }
+        }
+
+        private static final char[] HEX = "0123456789ABCDEF".toCharArray();
+
+        private static void appendHex(StringBuilder sb, byte[] bytes, int off, int len) {
+            for (int i = off; i < off + len; i++) {
+                int v = bytes[i] & 0xff;
+                sb.append(HEX[v >>> 4]).append(HEX[v & 0x0f]);
+            }
         }
 
         private static List<ChainZone> readZones(int first, int last, byte[] bags, byte[] gens,
-                                                 int link, int limit) throws IOException {
+                                                 int link, int limit, byte[] mods) throws IOException {
             if (first > last || last >= bags.length / 4) throw new IOException("不正なゾーン番号です。");
             List<ChainZone> out = new ArrayList<>();
             Zone global = Zone.ALL;
+            String globalSettings = "";
             for (int n = first; n < last; n++) {
                 int lo = u16(bags, n * 4);
                 int hi = u16(bags, (n + 1) * 4);
@@ -239,9 +316,23 @@ public final class CfgStudio {
                     else if (op == 44) range = new Zone(range.low, range.high, a, b);
                     else if (op == link) target = u16(gens, i * 4 + 2);
                 }
-                if (target < 0 && n == first) global = range;
+                String local = "";
+                if (mods != null) {
+                    int start = u16(bags, n * 4 + 2);
+                    int stop = u16(bags, (n + 1) * 4 + 2);
+                    if (stop < start || stop > mods.length / 10) throw new IOException("不正なモジュレータ番号です。");
+                    StringBuilder settings = new StringBuilder();
+                    for (int i = lo; i < hi; i++) {
+                        int op = u16(gens, i * 4);
+                        if (op != 43 && op != 44 && op != link) appendHex(settings, gens, i * 4, 4);
+                    }
+                    settings.append('/');
+                    appendHex(settings, mods, start * 10, (stop - start) * 10);
+                    local = settings.toString();
+                }
+                if (target < 0 && n == first) { global = range; globalSettings = local; }
                 if (target >= limit) throw new IOException("参照先の楽器・サンプルがありません。");
-                if (target >= 0) out.add(new ChainZone(target, range));
+                if (target >= 0) out.add(new ChainZone(target, range, globalSettings + "|" + local));
             }
             return out;
         }

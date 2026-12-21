@@ -28,18 +28,43 @@ static class CfgLevel {
     sealed record Probe(Row Row, List<Hit> Phrase, double Reference, int? Amp);
     sealed record ImplicitKey(string Font, string Mapping, bool Drum, int Number);
 
-    internal static Dictionary<(int, int), double> LoadTable(string engine) {
-        var balance = new Balance(engine);
+    internal static Dictionary<(int, int), double> LoadTable(string engine, string? tablePath = null) {
+        var balance = new Balance(engine, tablePath);
         if (balance.TableError != null) throw new InvalidDataException(balance.TableError);
         return balance.Table;
     }
 
-    // Only the SC-88Pro melodic sections define variation bank/program pairs.
-    // Other sections describe user banks, earlier models and drum maps.
-    internal static HashSet<(int, int)> LoadNative(string engine) {
+    internal static string? ResolveNativePath(string engine, string? explicitNativePath = null) {
+        if (!string.IsNullOrWhiteSpace(explicitNativePath) && File.Exists(explicitNativePath))
+            return Path.GetFullPath(explicitNativePath);
+        if (string.IsNullOrWhiteSpace(engine) || !File.Exists(engine)) return null;
+        string dir = Path.GetDirectoryName(Path.GetFullPath(engine))!;
+        foreach (string name in new[] { "Sc88pro.imd", "SC88Pro-native-addresses.csv" }) {
+            string p = Path.Combine(dir, name);
+            if (File.Exists(p)) return p;
+        }
+        return null;
+    }
+
+    // Supports both Sc88pro.imd ([1To8]..[121To128] melodic sections) and CSV (bank,program) matching Android.
+    internal static HashSet<(int, int)> LoadNative(string engine, string? explicitNativePath = null) {
         var addresses = new HashSet<(int, int)>();
-        string path = Path.Combine(Path.GetDirectoryName(engine)!, "Sc88pro.imd");
-        if (!File.Exists(path)) return addresses;
+        string? path = ResolveNativePath(engine, explicitNativePath);
+        if (path == null) return addresses;
+        if (path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) {
+            foreach (string raw in File.ReadLines(path, System.Text.Encoding.UTF8)) {
+                string line = raw.Trim().TrimStart('\uFEFF');
+                if (line.Length == 0 || line.StartsWith('#')) continue;
+                var parts = line.Split(',');
+                if (parts.Length >= 2 &&
+                    int.TryParse(parts[0].Trim(), out int bank) && bank is > 0 and < 128 &&
+                    int.TryParse(parts[1].Trim(), out int program) && program is >= 0 and < 128)
+                    addresses.Add((bank, program));
+            }
+            if (addresses.Count == 0)
+                throw new InvalidDataException("拡張音色 CSV からアドレスを読み取れません。bank,program 形式を確認してください。");
+            return addresses;
+        }
         var sections = Enumerable.Range(0, 16).Select(n => $"[{8*n+1}To{8*n+8}]")
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool melodic = false;
@@ -86,14 +111,15 @@ static class CfgLevel {
     }
 
     public static async Task<AnchorInfo> Measure(Cfg doc, string engine, CancellationToken ct = default,
-        IProgress<(int Done, int Total, string Phase)>? progress = null, Func<Row, int?>? ampOf = null) {
+        IProgress<(int Done, int Total, string Phase)>? progress = null, Func<Row, int?>? ampOf = null,
+        string? tablePath = null, string? nativePath = null) {
         ampOf ??= r => r.Final;
-        var table = LoadTable(engine);
-        var native = LoadNative(engine);
+        var table = LoadTable(engine, tablePath);
+        var native = LoadNative(engine, nativePath);
         var unique = new Dictionary<Key, Probe>();
         foreach (var row in doc.Rows) {
             int? bank = PrecisionFit.ReferenceBank(row, native);
-            if (bank == null || !table.TryGetValue((bank.Value, row.Addr.Number), out double inverse)) continue;
+            if (bank == null || !table.TryGetValue((bank.Value, row.Addr.Number), out double inverse) || !double.IsFinite(inverse) || inverse <= 0 || inverse >= 100.0) continue;
             int? amp = ampOf(row);
             if (amp == 0) continue;
             var key = new Key(doc.FontFor(row), row.Mapping("", amp), row.Addr.Number, bank.Value, row.Addr.Number);
@@ -113,7 +139,7 @@ static class CfgLevel {
         var offsets = new double?[primary.Length];
         var peaks = new double?[primary.Length];
         int completed = 0;
-        int workers = Math.Min(Math.Min(6, Environment.ProcessorCount), primary.Length);
+        int workers = Math.Min(Math.Clamp(Environment.ProcessorCount, 1, 12), primary.Length);
         await Task.WhenAll(Enumerable.Range(0, workers).Select(async worker => {
             using var session = new RenderSession(engine);
             for (int i = worker; i < primary.Length; i += workers) {
@@ -141,16 +167,18 @@ static class CfgLevel {
 
     public static async Task<LevelReport> Align(Cfg source, string engine, string output,
         IProgress<(int Done, int Total, string Phase)>? progress, CancellationToken ct,
-        double targetAnchor = SharedAnchorDb, double? targetLufs = null) {
+        double targetAnchor = SharedAnchorDb, double? targetLufs = null,
+        string? tablePath = null, string? nativePath = null) {
         if (!Path.GetExtension(output).Equals(".cfg", StringComparison.OrdinalIgnoreCase))
             throw new IOException("書き出し先には .cfg を指定してください。");
         if (!double.IsFinite(targetAnchor)) throw new ArgumentException("目標音量が不正です。", nameof(targetAnchor));
         if (targetLufs.HasValue && !double.IsFinite(targetLufs.Value))
             throw new ArgumentException("目標ラウドネスが不正です。", nameof(targetLufs));
 
-        var doc = source.Template != null ? source.Reimport(source.Template) : Cfg.FromFont(source.Font);
+        var doc = source.CloneFresh();
         if (doc.Rows.Count != source.Rows.Count)
             throw new IOException("入力CFGが変更されています。開き直してください。");
+        var lockedRows = new HashSet<Row>();
         for (int i = 0; i < doc.Rows.Count; i++) {
             var current = doc.Rows[i];
             var edited = source.Rows[i];
@@ -159,11 +187,13 @@ static class CfgLevel {
                 current.Options.Trim() != edited.Options.Trim() ||
                 !string.Equals(doc.FontFor(current), source.FontFor(edited), StringComparison.OrdinalIgnoreCase))
                 throw new IOException("入力CFGが変更されています。開き直してください。");
-            current.Manual = edited.Final;
-            current.KeepOriginal = false;
+            current.KeepOriginal = edited.KeepOriginal;
+            current.Manual = edited.KeepOriginal ? null : edited.Final;
+            if (edited.KeepOriginal) lockedRows.Add(current);
             current.Input = edited.Input;
             current.At100 = edited.At100;
         }
+        var scalableRows = doc.Rows.Where(r => !lockedRows.Contains(r)).ToList();
 
         var initialFinal = doc.Rows.Select(r => r.Final).ToArray();
         bool fullMix = IsFullMix(doc);
@@ -191,7 +221,7 @@ static class CfgLevel {
                     }
                 }
                 if (Math.Abs(step) <= 1e-9) break;
-                var result = await ScaleRows(doc, doc.Rows.ToList(), step, engine, ct, progress);
+                var result = await ScaleRows(doc, scalableRows, step, engine, ct, progress);
                 held = Math.Max(held, result.Held);
                 if (result.Shifted == 0) break;
                 totalDelta += step;
@@ -202,7 +232,7 @@ static class CfgLevel {
             applied = totalDelta;
             shifted = doc.Rows.Where((r, i) => r.Final != initialFinal[i]).Count();
         } else {
-            var measurement = await Measure(doc, engine, ct, progress, r => r.Final);
+            var measurement = await Measure(doc, engine, ct, progress, r => r.Final, tablePath, nativePath);
             sourceLevel = measurement.Anchor;
             targetLevel = targetAnchor;
             applied = targetLevel - sourceLevel;
@@ -217,7 +247,7 @@ static class CfgLevel {
             }
             var result = Math.Abs(applied) < 1e-9
                 ? (Shifted: 0, Held: 0)
-                : await ScaleRows(doc, doc.Rows.ToList(), applied, engine, ct, progress);
+                : await ScaleRows(doc, scalableRows, applied, engine, ct, progress);
             shifted = result.Shifted;
             held = result.Held;
         }
@@ -298,7 +328,7 @@ static class CfgLevel {
         var work = pending.ToArray();
         if (work.Length > 0) {
             int completed = 0;
-            int workers = Math.Min(Math.Min(6, Environment.ProcessorCount), work.Length);
+            int workers = Math.Min(Math.Clamp(Environment.ProcessorCount, 1, 12), work.Length);
             var results = await Task.WhenAll(Enumerable.Range(0, workers).Select(async worker => {
                 using var session = new RenderSession(engine);
                 int localShifted = 0, localHeld = 0;

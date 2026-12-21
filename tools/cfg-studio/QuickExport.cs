@@ -3,226 +3,483 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace CfgStudio;
 
-sealed class QuickFile(string source) : INotifyPropertyChanged {
-    public string Source { get; } = source;
+sealed class QueuedFile(string path) : INotifyPropertyChanged {
+    static readonly Brush NeutralBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+    static readonly Brush SuccessBrush = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+    static readonly Brush ErrorBrush = new SolidColorBrush(Color.FromRgb(251, 191, 36));
+    static readonly Brush AccentBg = new SolidColorBrush(Color.FromRgb(18, 53, 45));
+    static readonly Brush AccentFg = new SolidColorBrush(Color.FromRgb(45, 212, 191));
+    static readonly Brush MutedBg = new SolidColorBrush(Color.FromRgb(30, 41, 59));
+    static readonly Brush MutedFg = new SolidColorBrush(Color.FromRgb(203, 213, 225));
+
+    string detail = Path.GetDirectoryName(path) ?? "";
+    string? output;
+    bool error;
+    string badgeText = "";
+    bool highlightBadge;
+    bool showReorder;
+
+    public string Source { get; } = Path.GetFullPath(path);
     public string Name => Path.GetFileName(Source);
-    public string Format => Path.GetExtension(Source).TrimStart('.').ToUpperInvariant();
-    public string? Output { get; private set; }
-    public string Message { get; private set; } = $"待機中　·　{Path.GetDirectoryName(source)}";
-    public string Color { get; private set; } = "#AEC0CB";
-    public string Detail => Output ?? Source + Environment.NewLine + Message;
-    public Visibility SavedVisibility => Output == null ? Visibility.Collapsed : Visibility.Visible;
+    public bool IsSf2 => Source.EndsWith(".sf2", StringComparison.OrdinalIgnoreCase);
+
+    public string Detail {
+        get => detail;
+        set { detail = value; Notify(nameof(Detail)); }
+    }
+    public string? Output {
+        get => output;
+        set { output = value; Notify(nameof(Output)); Notify(nameof(OutputVisibility)); Notify(nameof(DetailBrush)); }
+    }
+    public bool Failed {
+        get => error;
+        set { error = value; Notify(nameof(Failed)); Notify(nameof(DetailBrush)); }
+    }
+    public string BadgeText {
+        get => badgeText;
+        set { badgeText = value; Notify(nameof(BadgeText)); Notify(nameof(BadgeVisibility)); }
+    }
+    public bool HighlightBadge {
+        get => highlightBadge;
+        set { highlightBadge = value; Notify(nameof(BadgeBg)); Notify(nameof(BadgeFg)); }
+    }
+    public bool ShowReorder {
+        get => showReorder;
+        set { showReorder = value; Notify(nameof(ReorderVisibility)); }
+    }
+
+    public Visibility OutputVisibility => Output != null ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility BadgeVisibility => string.IsNullOrEmpty(BadgeText) ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility ReorderVisibility => showReorder ? Visibility.Visible : Visibility.Collapsed;
+    public Brush DetailBrush => Failed ? ErrorBrush : Output != null ? SuccessBrush : NeutralBrush;
+    public Brush BadgeBg => HighlightBadge ? AccentBg : MutedBg;
+    public Brush BadgeFg => HighlightBadge ? AccentFg : MutedFg;
+
     public event PropertyChangedEventHandler? PropertyChanged;
-
-    public void Update(string message, string? output = null, bool error = false) {
-        Message = message;
-        Output = output;
-        Color = error ? "#FFBC95" : "#91E5CE";
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
-    }
-
-    public string NewOutput() {
-        string stem = Path.GetFileNameWithoutExtension(Source);
-        if (!stem.EndsWith("_SC88Pro", StringComparison.OrdinalIgnoreCase))
-            stem += "_SC88Pro";
-        string prefix = Path.Combine(Path.GetDirectoryName(Source)!, stem);
-        string path = prefix + ".cfg";
-        for (int n = 2; File.Exists(path) || Directory.Exists(path); n++)
-            path = $"{prefix} ({n}).cfg";
-        return path;
-    }
+    void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
 public partial class MainWindow {
-    readonly ObservableCollection<QuickFile> queue = [];
+    readonly ObservableCollection<QueuedFile> queue = [];
+    string? lastSavedOutputPath;
+    Cfg? lastExportedDoc;
+    PrecisionReport? lastExportedReport;
 
-    void PageChanged(object sender, RoutedEventArgs e) {
+    bool IsCombineMode => queue.Count >= 2 && ModeCombineRadio.IsChecked == true && queue.All(f => f.IsSf2);
+
+    static string NextOutput(string source) {
+        string dir = Path.GetDirectoryName(source)!;
+        string stem = Path.GetFileNameWithoutExtension(source);
+        string first = Path.Combine(dir, stem + "_SC88Pro.cfg");
+        if (!File.Exists(first)) return first;
+        for (int n = 2; n < 1000; n++) {
+            string candidate = Path.Combine(dir, $"{stem}_SC88Pro ({n}).cfg");
+            if (!File.Exists(candidate)) return candidate;
+        }
+        throw new IOException("保存先のファイル名を決められません。");
+    }
+
+    static string CombinedOutputName(IReadOnlyList<QueuedFile> items) {
+        string stem = Path.GetFileNameWithoutExtension(items[0].Source);
+        return $"{stem}_SC88Pro_{items.Count}fonts.cfg";
+    }
+
+    static string NextCombinedOutput(IReadOnlyList<QueuedFile> items) {
+        string dir = Path.GetDirectoryName(items[0].Source)!;
+        string stem = Path.GetFileNameWithoutExtension(items[0].Source);
+        string first = Path.Combine(dir, $"{stem}_SC88Pro_{items.Count}fonts.cfg");
+        if (!File.Exists(first)) return first;
+        for (int n = 2; n < 1000; n++) {
+            string candidate = Path.Combine(dir, $"{stem}_SC88Pro_{items.Count}fonts ({n}).cfg");
+            if (!File.Exists(candidate)) return candidate;
+        }
+        throw new IOException("保存先のファイル名を決められません。");
+    }
+
+    void SwitchPage(object s, RoutedEventArgs e) {
         if (!ready) return;
-        StopPlayer();
         bool quick = QuickTab.IsChecked == true;
         QuickPage.Visibility = quick ? Visibility.Visible : Visibility.Collapsed;
         EditPage.Visibility = quick ? Visibility.Collapsed : Visibility.Visible;
-        RefreshQuick();
-        if (quick) {
-            Notify(dirty ? "詳細調整の編集中です。おまかせでは元ファイルから調整します。" : QueueSummary());
+        Refresh();
+    }
+
+    void WindowDragOver(object s, DragEventArgs e) {
+        if (work != null || !e.Data.GetDataPresent(DataFormats.FileDrop)) {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
             return;
         }
-
-        // The editor keeps its own unsaved work across tab changes.
-        string? path = (FileList.SelectedItem as QuickFile)?.Source ?? queue.FirstOrDefault()?.Source;
-        if (!dirty && path != null && path != (document?.Template ?? document?.Font.Path))
-            LoadFile(path, false);
-        else if (document == null && File.Exists(prefs.Last))
-            LoadFile(prefs.Last, false);
-        else
-            Notify(dirty ? "詳細調整に未保存の変更があります。" : "音色ごとの試聴と調整ができます。");
+        e.Effects = DragDropEffects.Copy;
+        if (DropBorder != null) DropBorder.BorderBrush = new SolidColorBrush(Color.FromRgb(45, 212, 191));
+        e.Handled = true;
     }
 
-    void ChooseFiles(object sender, RoutedEventArgs e) {
-        if (work != null) return;
-        var picker = new OpenFileDialog {
-            Title = "音量を揃える SF2 または CFG を選択（複数可）",
-            Filter = Filter, Multiselect = true, CheckFileExists = true
-        };
-        if (Directory.Exists(Path.GetDirectoryName(prefs.Last)))
-            picker.InitialDirectory = Path.GetDirectoryName(prefs.Last);
-        if (picker.ShowDialog(this) == true) AddFiles(picker.FileNames);
+    void WindowDragLeave(object s, DragEventArgs e) {
+        if (DropBorder != null) DropBorder.BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85));
     }
 
-    void DropFiles(object sender, DragEventArgs e) {
-        if (work != null || e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
-        if (QuickTab.IsChecked == true) AddFiles(paths);
-        else if (paths.Length == 1) LoadFile(paths[0], false);
-        else Notify("詳細調整では1件ずつ開きます。まとめて処理するには「おまかせ」を選んでください。");
-    }
+    void DropFile(object s, DragEventArgs e) {
+        if (DropBorder != null) DropBorder.BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85));
+        if (work != null || e.Data.GetData(DataFormats.FileDrop) is not string[] dropped || dropped.Length == 0) return;
 
-    void AddLast(object sender, RoutedEventArgs e) => AddFiles([prefs.Last]);
+        // Expand any dropped directories into their .sf2 files.
+        var files = new List<string>();
+        foreach (string raw in dropped) {
+            if (Directory.Exists(raw)) {
+                files.AddRange(Directory.EnumerateFiles(raw, "*.sf2", SearchOption.TopDirectoryOnly).OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+            } else if (File.Exists(raw)) {
+                files.Add(raw);
+            }
+        }
+        if (files.Count == 0) { Notify("フォルダー内に SF2 ファイルが見つかりませんでした。"); return; }
+
+        if (EditTab.IsChecked == true) {
+            if (files.Count > 1) {
+                QuickTab.IsChecked = true;
+                AddFiles(files);
+                return;
+            }
+            string ext = Path.GetExtension(files[0]);
+            if (ext.Equals(".mid", StringComparison.OrdinalIgnoreCase) || ext.Equals(".midi", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".kar", StringComparison.OrdinalIgnoreCase)) {
+                SetAuditionSong(files[0]);
+                return;
+            }
+            LoadFile(files[0]);
+            return;
+        }
+        AddFiles(files);
+    }
 
     void AddFiles(IEnumerable<string> paths) {
-        if (work != null) return;
-        int skipped = 0;
-        var known = queue.Select(file => file.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (string path in paths) {
-            if (string.IsNullOrWhiteSpace(path)) { skipped++; continue; }
-            string full;
-            try { full = Path.GetFullPath(path); }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) {
-                skipped++;
-                continue;
-            }
-            string ext = Path.GetExtension(full).ToLowerInvariant();
-            if (ext is not (".sf2" or ".cfg") || !File.Exists(full) || !known.Add(full)) {
-                skipped++;
-                continue;
-            }
-            queue.Add(new QuickFile(full));
+        int added = 0, skippedSf3 = 0, skippedOther = 0;
+        foreach (string raw in paths) {
+            if (!File.Exists(raw)) continue;
+            string full = Path.GetFullPath(raw);
+            string ext = Path.GetExtension(full);
+            if (ext.Equals(".sf3", StringComparison.OrdinalIgnoreCase)) { skippedSf3++; continue; }
+            if (!ext.Equals(".sf2", StringComparison.OrdinalIgnoreCase) && !ext.Equals(".cfg", StringComparison.OrdinalIgnoreCase)) { skippedOther++; continue; }
+            if (queue.Any(x => x.Source.Equals(full, StringComparison.OrdinalIgnoreCase))) continue;
+            queue.Add(new QueuedFile(full));
+            prefs.Last = full;
+            added++;
         }
-        if (queue.Count > 0 && FileList.SelectedIndex < 0) FileList.SelectedIndex = 0;
+        if (added > 0) {
+            try { prefs.Save(); } catch (IOException) { }
+            if (queue.Count >= 2 && queue.All(f => f.IsSf2)) {
+                ModeCombineRadio.IsChecked = prefs.CombineMultiple;
+                ModeBatchRadio.IsChecked = !prefs.CombineMultiple;
+            } else if (queue.Count >= 2) {
+                ModeBatchRadio.IsChecked = true;
+            }
+            InvalidateQueueOutputs();
+            Notify(skippedSf3 > 0
+                ? $"{added} 件を追加しました（SF3 {skippedSf3} 件は非対応のため除外 — SF2 に変換してご利用ください）。"
+                : skippedOther > 0
+                    ? $"{added} 件を追加しました（SF2 / CFG 以外の {skippedOther} 件を除外）。"
+                    : queue.Count >= 2 && IsCombineMode
+                        ? $"{queue.Count} 件の SF2 を重ね合わせ統合モードで準備しました。"
+                        : $"{added} 件を追加しました。");
+        } else if (skippedSf3 > 0) {
+            Notify("SF3 は TiMidity++ 測定エンジン非対応です。Polyphone 等で SF2 に変換してから追加してください。");
+        } else if (skippedOther > 0) {
+            Notify("SF2 または CFG ファイルを選んでください。");
+        }
         RefreshQuick();
-        Notify(skipped == 0 ? QueueSummary() : $"重複・対象外・見つからないファイルを {skipped} 件除きました。");
     }
 
-    void ClearFiles(object sender, RoutedEventArgs e) {
+    void InvalidateQueueOutputs() {
+        foreach (var item in queue) {
+            item.Output = null;
+            item.Failed = false;
+            item.Detail = Path.GetDirectoryName(item.Source) ?? "";
+        }
+        QuickResultCard.Visibility = Visibility.Collapsed;
+    }
+
+    void MultiModeChanged(object s, RoutedEventArgs e) {
+        if (!ready) return;
+        if (queue.Count >= 2 && queue.All(f => f.IsSf2)) {
+            prefs.CombineMultiple = ModeCombineRadio.IsChecked == true;
+            try { prefs.Save(); } catch (IOException) { }
+        }
+        InvalidateQueueOutputs();
+        RefreshQuick();
+    }
+
+    void QuickAdd(object s, RoutedEventArgs e) {
+        var dlg = new OpenFileDialog {
+            Title = "SC-88Pro に揃える SF2 / CFG を選ぶ（複数可）",
+            Filter = Filter,
+            Multiselect = true,
+            CheckFileExists = true
+        };
+        if (Path.GetDirectoryName(prefs.Last) is string dir && Directory.Exists(dir)) dlg.InitialDirectory = dir;
+        if (dlg.ShowDialog(this) == true) AddFiles(dlg.FileNames);
+    }
+
+    void QuickAddLast(object s, RoutedEventArgs e) {
+        if (File.Exists(prefs.Last)) AddFiles([prefs.Last]);
+    }
+
+    void QuickRemove(object s, RoutedEventArgs e) {
+        if (work != null || s is not FrameworkElement { Tag: QueuedFile item }) return;
+        queue.Remove(item);
+        InvalidateQueueOutputs();
+        RefreshQuick();
+    }
+
+    void QuickMoveUp(object s, RoutedEventArgs e) {
+        if (work != null || s is not FrameworkElement { Tag: QueuedFile item }) return;
+        int idx = queue.IndexOf(item);
+        if (idx <= 0) return;
+        queue.Move(idx, idx - 1);
+        InvalidateQueueOutputs();
+        RefreshQuick();
+    }
+
+    void QuickMoveDown(object s, RoutedEventArgs e) {
+        if (work != null || s is not FrameworkElement { Tag: QueuedFile item }) return;
+        int idx = queue.IndexOf(item);
+        if (idx < 0 || idx >= queue.Count - 1) return;
+        queue.Move(idx, idx + 1);
+        InvalidateQueueOutputs();
+        RefreshQuick();
+    }
+
+    void QuickClear(object s, RoutedEventArgs e) {
         if (work != null) return;
         queue.Clear();
+        QuickResultCard.Visibility = Visibility.Collapsed;
         RefreshQuick();
-        Notify(QueueSummary());
     }
 
-    void RemoveFile(object sender, RoutedEventArgs e) {
-        if (work != null || sender is not FrameworkElement { DataContext: QuickFile file }) return;
-        queue.Remove(file);
-        RefreshQuick();
-        Notify(QueueSummary());
+    void QuickOpen(object s, RoutedEventArgs e) {
+        if (s is FrameworkElement { Tag: QueuedFile { Output: string path } } && File.Exists(path))
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
     }
 
-    void ShowResult(object sender, RoutedEventArgs e) {
-        if (sender is not FrameworkElement { DataContext: QuickFile { Output: string path } }) return;
-        try {
-            if (!File.Exists(path)) throw new FileNotFoundException("保存した CFG が見つかりません。");
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\""));
-        } catch (Exception ex) { Error(ex); }
-    }
-
-    string QueueSummary() {
-        if (queue.Count == 0) return "SF2 または CFG を選んでください。";
-        int done = queue.Count(file => file.Output != null);
-        if (done == 0) return queue.Count == 1 ? "調整の準備ができました。" : $"{queue.Count} 件をまとめて調整できます。";
-        if (done == queue.Count) return $"{done} 件の CFG を保存しました。";
-        return $"{queue.Count} 件中 {done} 件を保存しました。残り {queue.Count - done} 件";
+    void OpenLastOutputFolder(object s, RoutedEventArgs e) {
+        if (lastSavedOutputPath != null && File.Exists(lastSavedOutputPath))
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{lastSavedOutputPath}\"") { UseShellExecute = true });
     }
 
     void RefreshQuick() {
         bool idle = work == null;
-        int pending = queue.Count(file => file.Output == null);
-        string warning = !File.Exists(prefs.Engine) ? "初回の準備　音量表を用意して「エンジン設定」で timidity.exe を選びます。"
-            : balance.TableError ?? "";
-        EngineWarning.Visibility = warning == "" ? Visibility.Collapsed : Visibility.Visible;
-        EngineHint.Text = warning;
-        EngineBtn.ToolTip = prefs.Engine;
-        EmptyPanel.Visibility = queue.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        FilePanel.Visibility = queue.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        LastBtn.Visibility = File.Exists(prefs.Last) ? Visibility.Visible : Visibility.Collapsed;
-        LastName.Text = $"前回の {Path.GetFileName(prefs.Last)} を追加";
-        LastBtn.ToolTip = prefs.Last;
-        FileCount.Text = $"ファイル  {queue.Count} 件";
-        ChooseBtn.IsEnabled = AddBtn.IsEnabled = ClearBtn.IsEnabled = LastBtn.IsEnabled = idle;
-        QuickBtn.IsEnabled = idle && pending > 0 && warning == "";
-        if (!idle) QuickBtn.Content = "調整中…";
-        else if (queue.Count == 0) QuickBtn.Content = "SC-88Pro に揃えて保存";
-        else if (pending == 0) QuickBtn.Content = "保存済み";
-        else if (pending < queue.Count) QuickBtn.Content = $"残り {pending} 件を揃えて保存";
-        else QuickBtn.Content = $"{pending} 件を SC-88Pro に揃えて保存";
-        OutputName.Text = queue.Count == 1
-            ? Path.GetFileName(queue[0].Output ?? queue[0].NewOutput())
-            : "ファイル名_SC88Pro.cfg ・ 同名の場合は連番";
+        bool hasEngine = File.Exists(prefs.Engine);
+        bool hasTable = balance.Table.Count > 0;
+        bool engineReady = hasEngine && hasTable;
+
+        // Warning banner
+        EngineWarning.Visibility = engineReady ? Visibility.Collapsed : Visibility.Visible;
+        if (!hasEngine) EngineWarningText.Text = "測定用の timidity.exe が未設定です。「初期設定を開く」から選んでください。";
+        else if (!hasTable) EngineWarningText.Text = balance.TableError ?? "SC-88Pro 音量表（data030403.zip / vol8p.csv）が未設定です。";
+
+        // Drop area vs file list
+        bool any = queue.Count > 0;
+        DropArea.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+        FilePanel.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        FilePanel.IsEnabled = idle;
+
+        bool canCombine = queue.Count >= 2 && queue.All(f => f.IsSf2);
+        MultiModeBar.Visibility = queue.Count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+        ModeCombineRadio.IsEnabled = canCombine;
+        if (!canCombine && ModeCombineRadio.IsChecked == true) ModeBatchRadio.IsChecked = true;
+        bool combine = IsCombineMode;
+
+        // Update priority / role badges & reorder visibility
+        for (int i = 0; i < queue.Count; i++) {
+            var item = queue[i];
+            item.ShowReorder = combine;
+            if (combine) {
+                item.BadgeText = i == queue.Count - 1 ? $"#{i + 1} 最優先" : i == 0 ? "#1 ベース" : $"#{i + 1} 上書き";
+                item.HighlightBadge = i == queue.Count - 1;
+            } else {
+                item.BadgeText = item.IsSf2 ? "SF2" : "CFG";
+                item.HighlightBadge = false;
+            }
+        }
+
+        if (combine) {
+            QueueTitleText.Text = $"{queue.Count} 件の SF2 を 1 つの CFG に統合";
+            QueueSubtitleText.Text = "上から順に重ね、下の音源ほど優先されます（↑↓ で順番変更）";
+            CombinePreviewText.Text = $"出力: {CombinedOutputName(queue)}";
+        } else if (queue.Count >= 2) {
+            QueueTitleText.Text = $"{queue.Count} 件を一括変換（ファイルごと）";
+            QueueSubtitleText.Text = "各ファイルと同じフォルダーに *_SC88Pro.cfg を作成します";
+            CombinePreviewText.Text = "";
+        } else if (queue.Count == 1) {
+            QueueTitleText.Text = "対象の音源（1 件）";
+            QueueSubtitleText.Text = "さらに SF2 をドロップすると重ね合わせ統合もできます";
+        }
+
+        bool hasLast = File.Exists(prefs.Last);
+        QuickLastBtn.Visibility = hasLast ? Visibility.Visible : Visibility.Collapsed;
+        if (hasLast) QuickLastBtn.Content = "前回を追加: " + Path.GetFileName(prefs.Last);
+
+        QuickAddBtn.IsEnabled = QuickLastBtn.IsEnabled = QuickAddMoreBtn.IsEnabled = QuickClearBtn.IsEnabled = idle;
+        QuickLevelShift.IsEnabled = idle;
+
+        int pending = combine ? (queue.All(x => x.Output != null) ? 0 : 1) : queue.Count(x => x.Output == null);
+        QuickBtn.IsEnabled = idle && engineReady && any;
+        QuickBtn.Content = !any ? "SC-88Pro に揃えて CFG を作成"
+            : combine ? (pending == 0 ? "設定変更後に再作成" : $"{queue.Count} 音源を 1 つの CFG に作成")
+            : queue.Count == 1 ? (pending == 0 ? "もう 1 つ別名で作成" : "SC-88Pro に揃えて CFG を作成")
+            : pending == 0 ? "すべて再作成" : $"{pending} 件を SC-88Pro に揃えて作成";
     }
 
-    async void RunQuick(object sender, RoutedEventArgs e) {
-        if (work != null || !QuickBtn.IsEnabled) return;
+    async void QuickRun(object s, RoutedEventArgs e) {
+        if (work != null || queue.Count == 0 || !File.Exists(prefs.Engine) || balance.Table.Count == 0) return;
         if (!TryGetLevelShift(QuickLevelShift, out double levelShift)) return;
-        var pending = queue.Where(file => file.Output == null).ToArray();
-        using var cancel = work = new CancellationTokenSource();
+
+        bool combine = IsCombineMode;
+        double targetAnchor = CfgLevel.TargetAnchorDb(levelShift);
+        double targetLufs = CfgLevel.TargetLufs(levelShift);
+        string? tablePath = string.IsNullOrWhiteSpace(prefs.TablePath) ? null : prefs.TablePath;
+        string? nativePath = string.IsNullOrWhiteSpace(prefs.NativePath) ? null : prefs.NativePath;
+        Sc88Recording? rec = prefs.UseCapture ? balance.Recording : null;
+
+        // If all items were already saved and user clicked again, reset outputs so they re-run cleanly.
+        if ((combine && queue.All(x => x.Output != null)) || (!combine && queue.All(x => x.Output != null)))
+            InvalidateQueueOutputs();
+
+        var cancel = work = new();
         StopPlayer();
+        QuickResultCard.Visibility = Visibility.Collapsed;
         Refresh();
-        int errors = 0;
+
         try {
-            for (int index = 0; index < pending.Length; index++) {
-                if (cancel.IsCancellationRequested) break;
-                var file = pending[index];
-                FileList.SelectedItem = file;
-                FileList.ScrollIntoView(file);
-                ProgressBar.IsIndeterminate = true;
-                file.Update("音源を読み込み中…");
-                string label = $"{index + 1} / {pending.Length}   {file.Name}";
-                Notify(label);
-                bool active = true;
-                var progress = new Progress<(int Done, int Total, string Phase)>(p => {
-                    if (!active || work != cancel || cancel.IsCancellationRequested) return;
-                    ProgressBar.IsIndeterminate = p.Total <= 0;
+            if (combine) {
+                var items = queue.ToList();
+                string output = NextCombinedOutput(items);
+                foreach (var it in items) { it.Failed = false; it.Detail = "重ね合わせて測定中…"; }
+                var prog = new Progress<(int Done, int Total, string Phase)>(p => {
+                    if (work != cancel) return;
                     ProgressBar.Maximum = Math.Max(1, p.Total);
-                    ProgressBar.Value = Math.Clamp(p.Done, 0, p.Total);
-                    file.Update(p.Total > 0 ? $"{p.Phase}   {p.Done} / {p.Total}" : p.Phase);
+                    ProgressBar.Value = Math.Min(ProgressBar.Maximum, p.Done);
+                    string text = p.Total > 0 ? $"{p.Phase}  {p.Done}/{p.Total}" : p.Phase;
+                    Notify($"統合中（{items.Count} 音源）  {text}");
                 });
-                try {
-                    string output = file.NewOutput();
-                    var (report, skipped) = await Task.Run(async () => {
-                        cancel.Token.ThrowIfCancellationRequested();
-                        var doc = App.OpenDoc(file.Source);
-                        cancel.Token.ThrowIfCancellationRequested();
-                        var result = await PrecisionFit.Export(doc, prefs.Engine, output, progress,
-                            cancel.Token, anchorTarget: CfgLevel.TargetAnchorDb(levelShift),
-                            allowReplace: false, targetLufs: CfgLevel.TargetLufs(levelShift));
-                        return (result, doc.Skipped);
+
+                var (doc, result) = await Task.Run(async () => {
+                    var combined = App.OpenCombinedFonts(items.Select(x => x.Source).ToList());
+                    var rep = await PrecisionFit.Export(combined, prefs.Engine, output, prog, cancel.Token,
+                        targetAnchor, false, false, targetLufs, tablePath, nativePath, rec, applyToSource: true);
+                    return (combined, rep);
+                });
+
+                foreach (var it in items) {
+                    it.Output = output;
+                    it.Detail = $"統合完了 → {Path.GetFileName(output)}";
+                }
+                ShowQuickResult(doc, result, output, items.Count);
+            } else {
+                var todo = queue.Where(x => x.Output == null).ToList();
+                int index = 0, okCount = 0;
+                Cfg? finalDoc = null;
+                PrecisionReport? finalRep = null;
+                string? finalOut = null;
+
+                foreach (var item in todo) {
+                    cancel.Token.ThrowIfCancellationRequested();
+                    index++;
+                    item.Failed = false;
+                    item.Detail = "SC-88Pro 基準で精密測定中…";
+                    ProgressBar.Value = 0;
+                    var prog = new Progress<(int Done, int Total, string Phase)>(p => {
+                        if (work != cancel) return;
+                        ProgressBar.Maximum = Math.Max(1, p.Total);
+                        ProgressBar.Value = Math.Min(ProgressBar.Maximum, p.Done);
+                        string text = p.Total > 0 ? $"{p.Phase}  {p.Done}/{p.Total}" : p.Phase;
+                        item.Detail = text;
+                        Notify($"{index}/{todo.Count}  {item.Name}  {text}");
                     });
-                    string status = $"保存済み　{Path.GetFileName(output)}　·　個別測定 {report.Measured} / {report.Rows.Count} 音色";
-                    if (skipped > 0) status += $"　·　対象外 {skipped} 行は原文を保持";
-                    if (report.PeakLimited) status += "　·　ピーク保護で音量を制限";
-                    file.Update(status, output);
-                    prefs.Last = file.Source;
-                } catch (OperationCanceledException) {
-                    file.Update("中止しました。もう一度実行できます。");
-                    break;
-                } catch (Exception ex) {
-                    errors++;
-                    file.Update($"保存できませんでした　{ex.Message}", error: true);
-                } finally {
-                    active = false;
+
+                    try {
+                        string? sfOverride = null;
+                        if (item.Source.EndsWith(".cfg", StringComparison.OrdinalIgnoreCase) && Cfg.NearbyFonts(item.Source).Count == 0) {
+                            // Try source expansion silently before prompting user
+                            if (Cfg.TryImportExpandedSources(item.Source) == null) {
+                                sfOverride = Pick($"「{item.Name}」が参照する SF2 を選択", "SoundFont|*.sf2", Path.GetDirectoryName(item.Source));
+                                if (sfOverride == null) { item.Failed = true; item.Detail = "SF2 が未選択のためスキップ"; continue; }
+                            }
+                        }
+                        string output = NextOutput(item.Source);
+                        var (doc, result) = await Task.Run(async () => {
+                            var d = App.OpenDoc(item.Source, sfOverride);
+                            var rep = await PrecisionFit.Export(d, prefs.Engine, output, prog, cancel.Token,
+                                targetAnchor, false, false, targetLufs, tablePath, nativePath, rec, applyToSource: true);
+                            return (d, rep);
+                        });
+                        item.Output = output;
+                        string errSummary = result.MedianErrorDb.HasValue ? $" / 中央誤差 {result.MedianErrorDb.Value:0.00} dB" : "";
+                        item.Detail = $"保存完了: {Path.GetFileName(output)}（{result.Measured} 音色測定{errSummary}）";
+                        finalDoc = doc; finalRep = result; finalOut = output;
+                        okCount++;
+                    } catch (OperationCanceledException) {
+                        item.Detail = "中止しました";
+                        throw;
+                    } catch (Exception ex) {
+                        item.Failed = true;
+                        item.Detail = ex.Message;
+                    }
+                }
+
+                if (finalDoc != null && finalRep != null && finalOut != null) {
+                    ShowQuickResult(finalDoc, finalRep, finalOut, 1);
+                    Notify(okCount == todo.Count
+                        ? $"完了しました（{okCount} 件保存）。音色チェックで元の音と聴き比べできます。"
+                        : $"{okCount} 件を保存、{todo.Count - okCount} 件は失敗しました。");
+                } else {
+                    Notify("保存できたファイルがありません。一覧のエラーを確認してください。");
                 }
             }
-            string summary = QueueSummary();
-            if (cancel.IsCancellationRequested) summary = "中止しました。 " + summary;
-            else if (errors > 0) summary = $"保存できなかったファイルが {errors} 件あります。該当行を確認して再実行してください。";
-            Notify(summary);
+        } catch (OperationCanceledException) {
+            Notify("処理を中止しました。");
+        } catch (Exception ex) {
+            Error(ex);
         } finally {
-            ProgressBar.IsIndeterminate = false;
             work = null;
+            cancel.Dispose();
             Refresh();
             if (closePending) { closePending = false; Close(); }
         }
+    }
+
+    void ShowQuickResult(Cfg doc, PrecisionReport result, string outputPath, int fontCount) {
+        lastExportedDoc = doc;
+        lastExportedReport = result;
+        lastSavedOutputPath = outputPath;
+
+        string levelText = result.LevelMode == "LUFS" && result.MixLufs.HasValue
+            ? $"{result.MixLufs.Value:0.00} LUFS" + (result.TargetLufs.HasValue ? $"（目標 {result.TargetLufs.Value:0.00}）" : "")
+            : $"{result.Anchor:+0.00;-0.00;0.00} dB";
+        string errText = result.MedianErrorDb.HasValue && result.MaxErrorDb.HasValue
+            ? $"中央誤差 {result.MedianErrorDb.Value:0.00} dB・最大 {result.MaxErrorDb.Value:0.00} dB"
+            : "測定完了";
+        string extras = "";
+        if (result.Inherited > 0) extras += $"・ドラム継承 {result.Inherited} 行";
+        if (result.ClampedCount > 0) extras += $"・amp上限/下限到達 {result.ClampedCount} 行";
+        if (result.PeakLimited) extras += "・ピーク保護あり";
+
+        QuickResultHeadline.Text = fontCount > 1
+            ? $"完了: {fontCount} 音源を統合 → {Path.GetFileName(outputPath)}"
+            : $"完了: {Path.GetFileName(outputPath)}";
+        QuickResultDetail.Text = $"精密測定 {result.Measured} / {result.Rows.Count} 行（変更 {result.Changed} 行{extras}）  ·  SC-88Pro 精度: {errText}  ·  最終音量: {levelText}  ·  基準: {result.ReferenceSource}";
+        QuickResultCard.Visibility = Visibility.Visible;
+        Notify($"保存完了: {outputPath}");
+    }
+
+    void InspectLastResult(object s, RoutedEventArgs e) {
+        if (work != null || lastExportedDoc == null) return;
+        LoadInspectedDoc(lastExportedDoc, lastExportedReport, lastSavedOutputPath);
+        EditTab.IsChecked = true;
     }
 }

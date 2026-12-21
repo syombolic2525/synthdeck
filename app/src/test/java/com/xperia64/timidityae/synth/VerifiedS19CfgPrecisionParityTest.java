@@ -47,10 +47,16 @@ public class VerifiedS19CfgPrecisionParityTest {
         Assume.assumeTrue("Local timidity.exe + vol8p.csv + TimGM6mb.sf2 required",
                 engine.isFile() && volCsv.isFile() && sf2.isFile());
 
-        byte[] csvBytes = readAll(volCsv);
-        Table table = Table.parse(csvBytes);
+        String rawCsv = new String(readAll(volCsv), StandardCharsets.UTF_8);
+        Table fullTable = Table.parse(rawCsv.getBytes(StandardCharsets.UTF_8));
+        // Omit (128, 82) from the table for S19 unmeasured-row scaling verification (since GS key 82 is now calibrated by default)
+        StringBuilder trimmedCsv = new StringBuilder();
+        for (String line : rawCsv.split("\\r?\\n")) {
+            if (!line.startsWith("128,82,")) trimmedCsv.append(line).append('\n');
+        }
+        Table trimmedTable = Table.parse(trimmedCsv.toString().getBytes(StandardCharsets.UTF_8));
 
-        // Drum-only SoundFont (no bank-0 melodic rows): measured keys 35 & 38, unmeasured key 82 (Shaker, > 81)
+        // Drum-only SoundFont (no bank-0 melodic rows): keys 35 & 38 measured, audible key 82 unmeasured under trimmedTable
         TreeMap<Integer, Preset> presets = new TreeMap<>();
         Preset kit = new Preset(128, 0, "Standard", Arrays.asList(
                 new Zone(35, 35, 0, 127),
@@ -58,20 +64,22 @@ public class VerifiedS19CfgPrecisionParityTest {
                 new Zone(82, 82, 0, 127)));
         presets.put(kit.bank * 128 + kit.program, kit);
         SoundFont font = new SoundFont(sf2, presets, "TimGM6mb.sf2");
-        Inputs inputs = new Inputs(Collections.singletonList(font), table, Collections.emptySet());
+        Inputs trimmedInputs = new Inputs(Collections.singletonList(font), trimmedTable, Collections.emptySet());
 
         Map<Double, Map<Integer, Integer>> ampsByShift = new HashMap<>();
         for (double shift : new double[]{0.0, 3.0, -3.0}) {
             File work = tmp.newFolder("s19_" + (int) shift);
             CfgPrecisionFit.Result res = CfgPrecisionFit.export(
-                    inputs, "TimGM6mb.sf2", engine.getAbsolutePath(),
+                    trimmedInputs, "TimGM6mb.sf2", engine.getAbsolutePath(),
                     work, null, new AtomicBoolean(false), shift);
             assertEquals("Measured drum probes should be 2 (keys 35 and 38)", 2, res.measured);
+            assertNotNull("Median error should be reported", res.medianErrorDb);
+            assertNotNull("Max error should be reported", res.maxErrorDb);
             String cfgText = new String(res.cfg, StandardCharsets.UTF_8);
             Map<Integer, Integer> amps = parseDrumAmps(cfgText);
             assertNotNull("Measured drum key 35 must have amp", amps.get(35));
             assertNotNull("Measured drum key 38 must have amp", amps.get(38));
-            assertNotNull("Unmeasured drum key 82 must be scaled via drum baseline anchor", amps.get(82));
+            assertNotNull("Unmeasured audible drum key 82 must be scaled via drum baseline anchor", amps.get(82));
             ampsByShift.put(shift, amps);
         }
 
@@ -87,6 +95,15 @@ public class VerifiedS19CfgPrecisionParityTest {
         assertEquals(Integer.valueOf(55), ampsByShift.get(0.0).get(35));
         assertEquals(Integer.valueOf(78), ampsByShift.get(3.0).get(35));
         assertEquals(Integer.valueOf(39), ampsByShift.get(-3.0).get(35));
+
+        // With the full vol8p.csv table, GS key 82 (Shaker) is now measured directly!
+        Inputs fullInputs = new Inputs(Collections.singletonList(font), fullTable, Collections.emptySet());
+        CfgPrecisionFit.Result fullRes = CfgPrecisionFit.export(
+                fullInputs, "TimGM6mb.sf2", engine.getAbsolutePath(),
+                tmp.newFolder("s19_full_gs"), null, new AtomicBoolean(false), 0.0);
+        assertEquals("Full vol8p.csv must measure GS key 82 directly (3 probes)", 3, fullRes.measured);
+        assertTrue("Median calibration error should be tight (< 0.25 dB), got " + fullRes.medianErrorDb,
+                fullRes.medianErrorDb != null && fullRes.medianErrorDb < 0.25);
     }
 
     private static Map<Integer, Integer> parseDrumAmps(String cfg) {

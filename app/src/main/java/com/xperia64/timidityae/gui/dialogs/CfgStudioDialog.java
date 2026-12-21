@@ -1,7 +1,7 @@
 package com.xperia64.timidityae.gui.dialogs;
 
-import android.app.AlertDialog;
 import android.content.ContentResolver;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
@@ -22,9 +22,12 @@ import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
+
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.synth.CfgPrecisionFit;
@@ -75,11 +78,11 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     private final AtomicFile tableFile;
     private final AtomicFile nativeFile;
     private final AlertDialog dialog;
-    private final Button choose, loadTable, loadNative, site, cancel;
+    private final Button choose, loadTable, loadNative, clearNative, site, cancel;
     private final EditText levelShift;
-    private final Button levelReset;
+    private final Button levelReset, levelMinus3, levelPlus3;
     private final LinearLayout sourceList;
-    private final TextView sourceHint, tableState, nativeState, status;
+    private final TextView sourceHint, tableState, nativeState, levelHint, status;
     private final ProgressBar progress;
     private final ActivityResultLauncher<String[]> pickSf, pickTable, pickNative;
     private final ActivityResultLauncher<String> save;
@@ -107,8 +110,12 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         choose = content.findViewById(R.id.cfgChoose);
         loadTable = content.findViewById(R.id.cfgTable);
         loadNative = content.findViewById(R.id.cfgNative);
+        clearNative = content.findViewById(R.id.cfgNativeClear);
         levelShift = content.findViewById(R.id.cfgLevelShift);
         levelReset = content.findViewById(R.id.cfgLevelReset);
+        levelMinus3 = content.findViewById(R.id.cfgLevelMinus3);
+        levelPlus3 = content.findViewById(R.id.cfgLevelPlus3);
+        levelHint = content.findViewById(R.id.cfgLevelHint);
         site = content.findViewById(R.id.cfgSite);
         sourceList = content.findViewById(R.id.cfgSourceList);
         sourceHint = content.findViewById(R.id.cfgSourceHint);
@@ -117,7 +124,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         status = content.findViewById(R.id.cfgStatus);
         progress = content.findViewById(R.id.cfgProgress);
         cancel = content.findViewById(R.id.cfgCancel);
-        dialog = new AlertDialog.Builder(host).setTitle(R.string.cfg_studio_name)
+        dialog = new MaterialAlertDialogBuilder(host).setTitle(R.string.cfg_studio_name)
                 .setView(content).setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.cfg_studio_start, null).create();
         sessionGate = new CfgStudioSessionGate(
@@ -146,26 +153,23 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         choose.setOnClickListener(v -> chooseSource());
         loadTable.setOnClickListener(v -> browse(pickTable));
         loadNative.setOnClickListener(v -> browse(pickNative));
+        clearNative.setOnClickListener(v -> clearNativeData());
         cancel.setOnClickListener(v -> requestCancel());
-        levelReset.setOnClickListener(v -> {
-            if (!busy) {
-                updatingLevelShift = true;
-                levelShift.setText("0.0");
-                levelShift.setError(null);
-                updatingLevelShift = false;
-                invalidateResultForLevelChange();
-            }
-        });
+        levelReset.setOnClickListener(v -> setLevelPreset(0.0));
+        levelMinus3.setOnClickListener(v -> setLevelPreset(-3.0));
+        levelPlus3.setOnClickListener(v -> setLevelPreset(3.0));
         levelShift.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
             @Override public void afterTextChanged(Editable s) {
                 if (!updatingLevelShift) {
                     levelShift.setError(null);
+                    updateLevelHint();
                     if (ready) invalidateResultForLevelChange();
                 }
             }
         });
+        updateLevelHint();
         site.setOnClickListener(v -> {
             try {
                 host.startActivity(new Intent(Intent.ACTION_VIEW,
@@ -182,7 +186,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             return;
         }
         dialog.show();
-        create = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        create = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
         if (create != null) {
             create.setOnClickListener(v -> {
                 if (result == null) startPrecision();
@@ -261,8 +265,13 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         rebuildSourceList();
         loadTable.setEnabled(!busy);
         loadNative.setEnabled(!busy);
+        clearNative.setEnabled(!busy);
+        clearNative.setVisibility(nativeLabel != null ? View.VISIBLE : View.GONE);
         levelShift.setEnabled(!busy);
         levelReset.setEnabled(!busy);
+        levelMinus3.setEnabled(!busy);
+        levelPlus3.setEnabled(!busy);
+        updateLevelHint();
         site.setEnabled(!busy);
         site.setVisibility(table == null ? View.VISIBLE : View.GONE);
         loadTable.setText(table == null ? R.string.cfg_studio_table : R.string.cfg_studio_table_replace);
@@ -281,6 +290,39 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         if (!ready && !busy) {
             status.setText(table == null ? R.string.cfg_studio_table_missing : R.string.cfg_studio_ready);
         }
+    }
+
+    private void setLevelPreset(double shiftDb) {
+        if (busy) return;
+        updatingLevelShift = true;
+        levelShift.setText(formatLevelShift(shiftDb));
+        levelShift.setError(null);
+        updatingLevelShift = false;
+        updateLevelHint();
+        invalidateResultForLevelChange();
+    }
+
+    private void updateLevelHint() {
+        double shift = 0.0;
+        try {
+            shift = CfgPrecisionFit.parseLevelShift(levelShift.getText().toString());
+        } catch (IllegalArgumentException ignored) {
+            return;
+        }
+        levelHint.setText(host.getString(R.string.cfg_studio_level_hint,
+                CfgPrecisionFit.targetLufs(shift), CfgPrecisionFit.targetAnchorDb(shift)));
+    }
+
+    private void clearNativeData() {
+        if (busy) return;
+        nativeFile.delete();
+        host.getSharedPreferences("cfg_studio", android.content.Context.MODE_PRIVATE)
+                .edit().remove("native_label").apply();
+        nativeAddresses = Collections.emptySet();
+        nativeLabel = null;
+        result = null;
+        refresh();
+        resetSelectionStatus();
     }
 
     private void invalidateResultForLevelChange() {
@@ -480,7 +522,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             try { sourceDialog.dismiss(); } catch (RuntimeException ignored) { }
             sourceDialog = null;
         }
-        AlertDialog chooser = new AlertDialog.Builder(host).setTitle(R.string.cfg_studio_source)
+        AlertDialog chooser = new MaterialAlertDialogBuilder(host).setTitle(R.string.cfg_studio_source)
                 .setMultiChoiceItems(labels.toArray(new String[0]), checked,
                         (d, which, isChecked) -> checked[which] = isChecked)
                 .setPositiveButton(android.R.string.ok, (d, which) -> {
@@ -846,15 +888,23 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 if (Math.abs(generated.levelShiftDb) > 0.0005) {
                     level += String.format(Locale.ROOT, " (%+.2f dB)", generated.levelShiftDb);
                 }
+                StringBuilder extra = new StringBuilder();
+                if (generated.inherited > 0) {
+                    extra.append(host.getString(R.string.cfg_studio_report_inherited, generated.inherited));
+                }
+                if (generated.medianErrorDb != null && generated.maxErrorDb != null) {
+                    extra.append(host.getString(R.string.cfg_studio_report_accuracy,
+                            generated.medianErrorDb, generated.maxErrorDb));
+                }
                 String report = host.getString(R.string.cfg_studio_report, fileName,
-                        generated.measured, generated.totalRows, level);
+                        generated.measured, generated.totalRows, level, extra.toString());
                 final String message = chosen.size() > 1
                         ? host.getString(R.string.cfg_studio_report_multi, chosen.size(), report)
                         : report;
                 post(() -> {
                     dialog.dismiss();
                     if (host.isFinishing() || host.isDestroyed()) return;
-                    AlertDialog doneDialog = new AlertDialog.Builder(host).setTitle(R.string.cfg_studio_done)
+                    AlertDialog doneDialog = new MaterialAlertDialogBuilder(host).setTitle(R.string.cfg_studio_done)
                             .setMessage(message)
                             .setPositiveButton(R.string.cfg_studio_use, (d, i) -> {
                                 if (onSaved != null) onSaved.saved(uri.toString(), true);

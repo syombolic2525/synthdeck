@@ -122,38 +122,57 @@ enum Profile { Family, Reference, Legacy, Sc88Pro }
 sealed class Balance {
     public Dictionary<(int,int),double> Table {get;}=[];
     public string? TableError {get;}
+    public string? TableSource {get;}
     public Sc88Recording? Recording {get;private set;}
     Dictionary<Address,Reading> recorded=[];
     public bool UseRecording {get;set;}=true;
     public void SetRecording(Sc88Recording? value) {
         Recording=value;recorded=value?.Levels.ToDictionary(x=>x.Address,x=>x.Value)??[];
     }
-    public Balance(string engine) {
-        if (!File.Exists(engine)) {
-            TableError = "「エンジン設定」で timidity.exe を選んでください。";
+    public Balance(string engine, string? explicitTablePath = null) {
+        string? chosen = !string.IsNullOrWhiteSpace(explicitTablePath) && File.Exists(explicitTablePath)
+            ? Path.GetFullPath(explicitTablePath) : null;
+        if (chosen == null && !File.Exists(engine)) {
+            TableError = "「初期設定」で timidity.exe と音量表を選んでください。";
             return;
         }
-        var dir = Path.GetDirectoryName(Path.GetFullPath(engine))!;
-        var csv = Path.Combine(dir, "vol8p.csv");
-        var zip = Path.Combine(dir, "data030403.zip");
         try {
-            if (File.Exists(csv)) {
-                using var file = File.OpenRead(csv);
-                ReadTable(file);
-            } else if (File.Exists(zip)) {
-                // Read only this member. No files are extracted or executed from the archive.
-                using var archive = ZipFile.OpenRead(zip);
-                var entry = archive.GetEntry("vol8p.csv");
-                if (entry == null || entry.Length > 1024 * 1024)
-                    throw new InvalidDataException("ZIP 内の vol8p.csv を確認してください。");
-                using var file = entry.Open();
-                ReadTable(file);
+            if (chosen != null) {
+                ReadTableFromPath(chosen);
+                TableSource = chosen;
             } else {
-                TableError = "timidity.exe の隣に data030403.zip または vol8p.csv を置き、エンジンを選び直してください。";
+                var dir = Path.GetDirectoryName(Path.GetFullPath(engine))!;
+                var csv = Path.Combine(dir, "vol8p.csv");
+                var zip = Path.Combine(dir, "data030403.zip");
+                if (File.Exists(csv)) {
+                    ReadTableFromPath(csv);
+                    TableSource = csv;
+                } else if (File.Exists(zip)) {
+                    ReadTableFromPath(zip);
+                    TableSource = zip;
+                } else {
+                    TableError = "SC-88Pro 音量表（data030403.zip または vol8p.csv）が見つかりません。「初期設定」から選択するか、timidity.exe と同じフォルダーに置いてください。";
+                }
             }
         } catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) {
             Table.Clear();
+            TableSource = null;
             TableError = $"音量表を読み込めません。{ex.Message}";
+        }
+    }
+
+    void ReadTableFromPath(string path) {
+        if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) {
+            using var archive = ZipFile.OpenRead(path);
+            var entry = archive.GetEntry("vol8p.csv")
+                ?? archive.Entries.FirstOrDefault(e => Path.GetFileName(e.FullName).Equals("vol8p.csv", StringComparison.OrdinalIgnoreCase));
+            if (entry == null || entry.Length > 1024 * 1024)
+                throw new InvalidDataException("ZIP 内の vol8p.csv を確認してください。");
+            using var file = entry.Open();
+            ReadTable(file);
+        } else {
+            using var file = File.OpenRead(path);
+            ReadTable(file);
         }
     }
 

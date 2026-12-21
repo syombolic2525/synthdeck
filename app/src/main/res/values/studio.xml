@@ -73,9 +73,11 @@
     <string name="cfg_studio_native_replace">Change extension tone data…</string>
     <string name="cfg_studio_native_unset">Not set (usually not needed)</string>
     <string name="cfg_studio_native_loaded">Loaded: %1$s</string>
+    <string name="cfg_studio_native_clear">Clear</string>
     <string name="cfg_studio_level_title">Overall level reference</string>
-    <string name="cfg_studio_level_desc">Enter the offset from the standard in dB. 0 keeps the current default, + makes it louder, - makes it quieter. Instrument balance is preserved. Standard: -23.68 LUFS for a full mix, -9.52 dB for a partial mix.</string>
-    <string name="cfg_studio_level_reset">Reset</string>
+    <string name="cfg_studio_level_desc">Offset from the standard in dB. 0 keeps the standard, + louder, - quieter. Instrument balance is preserved.</string>
+    <string name="cfg_studio_level_hint">Target: %1$.2f LUFS (full mix) / %2$+.2f dB (partial)</string>
+    <string name="cfg_studio_level_reset">0 (Std)</string>
     <string name="cfg_studio_level_default" translatable="false">0.0</string>
     <string name="cfg_studio_level_unit" translatable="false">dB</string>
     <string name="cfg_studio_bad_level">Enter an overall reference from %1$s to %2$s dB.</string>
@@ -101,7 +103,9 @@
     <string name="cfg_studio_failed">Precision adjustment failed: %1$s</string>
     <string name="cfg_studio_save_failed">Could not save the CFG. Choose another local save location.</string>
     <string name="cfg_studio_done">CFG saved</string>
-    <string name="cfg_studio_report">%1$s\nPrecision adjustment: %2$d measured / %3$d rows\nOverall level: %4$s\n\nSwitch to this CFG or add it to quick switching without changing the current selection.</string>
+    <string name="cfg_studio_report">%1$s\nPrecision adjustment: %2$d measured / %3$d rows%5$s\nOverall level: %4$s\n\nSwitch to this CFG or add it to quick switching without changing the current selection.</string>
+    <string name="cfg_studio_report_accuracy">\nAccuracy: median %1$.2f dB / max %2$.2f dB</string>
+    <string name="cfg_studio_report_inherited"> (+%1$d drum inherited)</string>
     <string name="cfg_studio_report_multi">Combined CFG from %1$d SoundFonts.\n\n%2$s</string>
     <string name="cfg_studio_use">Switch to this CFG</string>
     <string name="cfg_studio_add">Add only</string>
