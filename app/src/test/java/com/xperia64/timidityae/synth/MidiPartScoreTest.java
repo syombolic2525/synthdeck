@@ -39,8 +39,44 @@ public class MidiPartScoreTest {
         assertEquals(40, p.program(46));
         assertTrue(p.level(p.step(40), 40) > p.level(p.step(30), 30));
         assertTrue(p.level(p.step(150), 150) < p.level(p.step(52), 52));
+        assertEquals(120, p.velocityAt(p.step(40)));
+        assertEquals(0, p.velocityAt(p.step(51)));
         assertEquals(20, p.velocityAt(p.step(10)));
         assertEquals(0, p.countAt(p.step(9)));
+    }
+
+    @Test
+    public void barCatchesHitsBetweenFramesWithoutExtendingTheNotes() throws Exception {
+        MidiPartScore.Part p = score(false, 1, 0x90, 60, 127, 4, 0x80, 60, 0,
+            16, 0x90, 60, 127, 4, 0x80, 60, 0).parts[0];
+        assertEquals(0f, p.level(p.step(0), 0), 0f);
+        assertEquals(0, p.velocityAt(p.step(16)));
+        assertEquals(0, p.velocityAt(p.step(5)));
+        float afterHit = p.level(p.step(16), 16);
+        assertEquals((1 - Math.exp(-4.0 / 18)) * Math.exp(-11.0 / 145), afterHit, 0.00001);
+        assertTrue(p.level(p.step(32), 32) > afterHit);
+        assertEquals(0f, p.level(p.step(1500), 1500), 0.0001f);
+        assertEquals(afterHit, p.level(p.step(16), 16), 0f);
+    }
+
+    @Test
+    public void activeLevelFollowsChordPowerAndChannelExpression() throws Exception {
+        MidiPartScore.Part p = score(false,
+            0, 0x90, 60, 64,
+            5, 0x90, 64, 64,
+            10, 0xb0, 11, 64,
+            10, 0x80, 60, 0,
+            10, 0x80, 64, 0).parts[0];
+        float single = p.activeLevel(p.step(2), 2);
+        float chord = p.activeLevel(p.step(7), 7);
+        float quietChord = p.activeLevel(p.step(17), 17);
+        float quietSingle = p.activeLevel(p.step(27), 27);
+
+        assertEquals(64f / 127f, single, 0.0001f);
+        assertTrue(chord > single * 1.35f);
+        assertEquals(chord * 64f / 127f, quietChord, 0.002f);
+        assertEquals(single * 64f / 127f, quietSingle, 0.002f);
+        assertEquals(0f, p.activeLevel(p.step(37), 37), 0.0001f);
     }
 
     @Test

@@ -7,7 +7,6 @@ import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.View;
 import com.xperia64.timidityae.JNIHandler;
-import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.synth.AudioLatencyMonitor;
 import com.xperia64.timidityae.util.SettingsStorage;
 
@@ -24,7 +23,6 @@ public abstract class PlaybackAnalysisView extends View {
     private boolean running, hadAudio, consumerHeld;
     private int epoch = -1, delayMs;
     private long sampledAt, previousFrame = -1, lastRawAudible = Long.MIN_VALUE, lastPausedMs;
-    private String route = "";
 
     protected PlaybackAnalysisView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -95,6 +93,7 @@ public abstract class PlaybackAnalysisView extends View {
     protected boolean decayWhilePaused() { return false; }
     protected boolean decayStep(float dt) { return false; }
     protected boolean usesStickyHeader() { return false; }
+    protected boolean showsHeader() { return true; }
     protected void drawStickyOverlay(Canvas canvas, float width, float top) {}
     protected final int parentScrollY() {
         return getParent() instanceof View ? Math.max(0, ((View) getParent()).getScrollY() - getTop()) : 0;
@@ -119,9 +118,6 @@ public abstract class PlaybackAnalysisView extends View {
         if (sampledAt == 0 || now - sampledAt >= 1500) {
             AudioLatencyMonitor.Snapshot snap = JNIHandler.getAudioLatencySnapshot(getContext());
             delayMs = AudioLatencyMonitor.calibratedLatency(snap, SettingsStorage.prefs(getContext()));
-            route = getResources().getString(
-                snap.isBluetooth ? R.string.piano_latency_chip_bt : R.string.piano_latency_chip_local,
-                delayMs);
             sampledAt = now;
         }
         boolean isPlaying = active && JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING;
@@ -167,16 +163,21 @@ public abstract class PlaybackAnalysisView extends View {
         }
         canvas.drawColor(0xff09111e);
         if (usesStickyHeader()) {
-            plot(canvas, getWidth(), 27 * dp, getHeight() - 4 * dp);
+            float headerHeight = showsHeader() ? 27 * dp : 0f;
+            plot(canvas, getWidth(), headerHeight, getHeight() - 4 * dp);
             int sy = parentScrollY();
-            box(canvas, 0, sy, getWidth(), sy + 27 * dp, 0xff09111e);
-            text(canvas, title(), 10 * dp, sy + 17 * dp, 12, 0xffe5eff5, Paint.Align.LEFT);
-            text(canvas, route, getWidth() - 10 * dp, sy + 17 * dp, 11, 0xff84decd, Paint.Align.RIGHT);
-            drawStickyOverlay(canvas, getWidth(), sy + 27 * dp);
+            if (showsHeader()) {
+                box(canvas, 0, sy, getWidth(), sy + headerHeight, 0xff09111e);
+                text(canvas, title(), 10 * dp, sy + 17 * dp, 12, 0xffe5eff5, Paint.Align.LEFT);
+            }
+            if (sy > 0 || showsHeader()) {
+                drawStickyOverlay(canvas, getWidth(), sy + headerHeight);
+            }
+        } else if (!showsHeader()) {
+            plot(canvas, getWidth(), 0f, getHeight() - 4 * dp);
         } else {
-        text(canvas, title(), 10 * dp, 17 * dp, 12, 0xffe5eff5, Paint.Align.LEFT);
-        text(canvas, route, getWidth() - 10 * dp, 17 * dp, 11, 0xff84decd, Paint.Align.RIGHT);
-        plot(canvas, getWidth(), 27 * dp, getHeight() - 4 * dp);
+            text(canvas, title(), 10 * dp, 17 * dp, 12, 0xffe5eff5, Paint.Align.LEFT);
+            plot(canvas, getWidth(), 27 * dp, getHeight() - 4 * dp);
         }
         if (running && isShown()) {
             if (isPlaying || pausedDecaying) {

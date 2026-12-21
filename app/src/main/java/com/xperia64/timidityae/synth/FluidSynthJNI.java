@@ -40,7 +40,7 @@ final class FluidSynthJNI {
 
 	static native long nativeCreate(int rate, int gainPermille, int blockBankSelect);
 
-	static native void nativeConfigureDsp(long handle, int polyphony,
+	static native int nativeConfigureDsp(long handle, int polyphony,
 										  int reverbMode, int reverbLevel,
 										  int chorusActive, int chorusLevelPermille);
 

@@ -1,5 +1,13 @@
 <resources>
     <string name="lib_pick">選択</string>
+    <string name="fb_pick_songs">曲を選ぶ</string>
+    <string name="fb_pick_hint">曲をタップして選択</string>
+    <string name="fb_picked_count">%1$d曲を選択中</string>
+    <string name="fb_review">確認</string>
+    <string name="fb_clear_picks">すべて解除</string>
+    <string name="fb_play_picks">再生</string>
+    <string name="fb_add_picks">リストに追加…</string>
+    <string name="fb_pick_target">追加先候補　%1$s</string>
     <string name="lib_all">表示分を選択</string>
     <string name="lib_done">完了</string>
     <string name="lib_save">プレイリストへ追加／新規作成…</string>
@@ -34,7 +42,7 @@
     <string name="lib_add">＋ 曲を追加</string>
     <string name="lib_choose">追加先を選択</string>
     <string name="lib_refresh">リストが変更されました。開き直してください</string>
-    <string name="fb_tree_play">以下を再生</string>
+    <string name="fb_tree_play">フォルダごと再生</string>
     <string name="fb_tree_label">このフォルダ以下を再生</string>
     <string name="fb_tree_progress">曲を検索中… %1$d曲</string>
     <string name="fb_tree_empty">再生できる曲がありません</string>

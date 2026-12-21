@@ -126,10 +126,11 @@ public class WavWriter {
 		filesize = 0;
 		outFile = null;
 		File target = new File(fileToWrite);
-		File tmp = new File(fileToWrite + ".tmp");
-		File parent = target.getParentFile();
+		File tmp = null;
+		File parent = target.getAbsoluteFile().getParentFile();
 		if (parent != null && !parent.exists()) parent.mkdirs();
 		try {
+			tmp = File.createTempFile(".synthdeck-wav-", ".tmp", parent);
 			OutputStream os = new FileOutputStream(tmp);
 			BufferedOutputStream bos = new BufferedOutputStream(os);
 			outFile = new DataOutputStream(bos);
@@ -144,7 +145,7 @@ public class WavWriter {
 				} catch (IOException ignored) {}
 				outFile = null;
 			}
-			tmp.delete();
+			if (tmp != null) tmp.delete();
 			tempFile = null;
 			finishedWriting = true;
 			return false;
@@ -206,6 +207,19 @@ public class WavWriter {
 			tempFile.delete();
 			tempFile = null;
 		}
+	}
+
+	/** A partial recording may be kept in a new document, never over a previous local recording. */
+	public boolean canKeepPartial() {
+		return filesize > 0 && (fd != null || !new File(fileToWrite).exists());
+	}
+
+	/** Aborts an in-progress export without committing any staged temp file over an existing target. */
+	public void abortOutput() {
+		closeExistingOutput();
+		this.fd = null;
+		failed = true;
+		finishedWriting = true;
 	}
 
 	public void finishOutput() {

@@ -366,11 +366,16 @@ public class TimidityPrefsFragment extends StudioPreferences {
 	}
 
 	private void updatePolyphonySummary(int polyVal) {
+		updatePolyphonySummary(polyVal, synthEngine != null ? synthEngine.getValue() : null);
+	}
+
+	private void updatePolyphonySummary(int polyVal, String engineId) {
 		if (!isAdded() || dspPolyphony == null) return;
 		if (polyVal <= 0) {
 			dspPolyphony.setSummary(R.string.dsp_polyphony_auto);
 		} else {
-			dspPolyphony.setSummary(getString(R.string.dsp_polyphony_fixed, polyVal));
+			int min = EngineManager.ID_FLUIDSYNTH.equals(engineId) ? 16 : 8;
+			dspPolyphony.setSummary(getString(R.string.dsp_polyphony_fixed, Math.max(min, polyVal)));
 		}
 	}
 
@@ -436,6 +441,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 					updateLiveMidiSummary();
 				}
 				updateSynthEngineSummary(String.valueOf(value));
+				if (dspPolyphony != null) updatePolyphonySummary(dspPolyphony.getValue(), String.valueOf(value));
 				s.needRestart = true;
 				return true;
 			}

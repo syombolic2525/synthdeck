@@ -7239,11 +7239,12 @@ static int apply_controls(void)
 	  case RC_VOICEDECR:
 		jumping=1;
 	    restore_voices(0);
+	    if (val < 0) val = 0;
+	    if (val >= voices) val = voices > 0 ? voices - 1 : 0;
 	    if(sync_restart(1) != -1)
 	    {
 		voices -= val;
-		if(voices < 0)
-		    voices = 0;
+		ctl_mode_event(CTLE_MAXVOICES, 1, voices, 0);
 		jump_flag = 1;
 	    }
 	    else

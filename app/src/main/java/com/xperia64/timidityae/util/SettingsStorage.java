@@ -243,6 +243,44 @@ public class SettingsStorage {
 		prefs(ctx).edit().putInt(Constants.sett_last_player_view, mode).apply();
 	}
 
+	public static boolean getMeterKeyboardMode(Context c) {
+		if (c == null) return false;
+		try {
+			return prefs(c).getBoolean(Constants.sett_meter_keyboard_mode, false);
+		} catch (ClassCastException ignored) {
+			return false;
+		}
+	}
+
+	public static void setMeterKeyboardMode(Context c, boolean keyboard) {
+		if (c == null) return;
+		prefs(c).edit().putBoolean(Constants.sett_meter_keyboard_mode, keyboard).apply();
+	}
+
+	public static int getChannelGridColumns(Context c, boolean keyboardMode) {
+		if (!keyboardMode) return 2;
+		boolean portrait = c != null
+				&& c.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+		int fallback = portrait ? 1 : 2;
+		if (c == null) return fallback;
+		String key = portrait ? Constants.sett_keyboard_grid_columns_portrait
+				: Constants.sett_keyboard_grid_columns_landscape;
+		try {
+			int columns = prefs(c).getInt(key, fallback);
+			return columns == 1 || columns == 2 ? columns : fallback;
+		} catch (ClassCastException ignored) {
+			return fallback;
+		}
+	}
+
+	public static void setChannelGridColumns(Context c, boolean keyboardMode, int columns) {
+		if (!keyboardMode || c == null || (columns != 1 && columns != 2)) return;
+		boolean portrait = c.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+		String key = portrait ? Constants.sett_keyboard_grid_columns_portrait
+				: Constants.sett_keyboard_grid_columns_landscape;
+		prefs(c).edit().putInt(key, columns).apply();
+	}
+
 	public static final String PREF_LIST_FONT_SIZE_SP = "listFontSizeSp";
 	public static final int DEFAULT_LIST_FONT_SIZE_SP = 18;
 	public static final String PREF_APP_FONT_SCALE = "appFontScale";

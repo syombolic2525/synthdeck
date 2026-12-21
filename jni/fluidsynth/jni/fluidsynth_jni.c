@@ -1916,7 +1916,7 @@ fail:
     return 0;
 }
 
-JNIEXPORT void JNICALL
+JNIEXPORT jint JNICALL
 Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeConfigureDsp(JNIEnv *env, jclass clazz,
                                                                     jlong handle,
                                                                     jint polyphony,
@@ -1928,7 +1928,8 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeConfigureDsp(JNIEnv *env,
     (void) env;
     (void) clazz;
     fs_handle_t *h = as_handle(handle);
-    if (h == NULL) return;
+    if (h == NULL) return 0;
+    int actual_polyphony = 0;
     pthread_mutex_lock(&h->lock);
     if (h->synth != NULL)
     {
@@ -1937,6 +1938,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeConfigureDsp(JNIEnv *env,
             int p = polyphony < 16 ? 16 : (polyphony > 1024 ? 1024 : polyphony);
             fluid_synth_set_polyphony(h->synth, p);
         }
+        actual_polyphony = fluid_synth_get_polyphony(h->synth);
         h->reverb_mode = (reverbMode < 0 || reverbMode > 4) ? 3 : reverbMode;
         h->reverb_level_setting = reverbLevel < 0 ? 0 : (reverbLevel > 127 ? 127 : reverbLevel);
         apply_reverb_preset(h);
@@ -1950,6 +1952,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeConfigureDsp(JNIEnv *env,
         apply_chorus_preset(h);
     }
     pthread_mutex_unlock(&h->lock);
+    return actual_polyphony;
 }
 
 JNIEXPORT void JNICALL

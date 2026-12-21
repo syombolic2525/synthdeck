@@ -202,12 +202,7 @@ public final class CfgPrecisionFit {
                 Math.max(1, jobs.length))));
 
         pass(false, 0, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected);
-        List<Double> baseline = new ArrayList<>();
-        for (Probe p : jobs) {
-            if (!p.row.drum && p.row.bank == 0 && p.before != null) {
-                baseline.add(p.before - p.reference);
-            }
-        }
+        List<Double> baseline = baselineOffsets(jobs);
         double sourceAnchor;
         if (baseline.size() >= 2) sourceAnchor = CfgAcoustics.median(baseline);
         else if (baseline.size() == 1) sourceAnchor = baseline.get(0);
@@ -545,6 +540,29 @@ public final class CfgPrecisionFit {
                 if (interrupted) Thread.currentThread().interrupt();
             }
         }
+    }
+
+    private static List<Double> baselineOffsets(Probe[] jobs) {
+        List<Probe> primary = new ArrayList<>();
+        for (Probe p : jobs) {
+            if (!p.row.drum && p.row.bank == 0 && p.before != null) primary.add(p);
+        }
+        if (primary.size() < 2) {
+            List<Probe> melodic = new ArrayList<>();
+            for (Probe p : jobs) {
+                if (!p.row.drum && p.before != null) melodic.add(p);
+            }
+            if (!melodic.isEmpty()) primary = melodic;
+            else {
+                primary.clear();
+                for (Probe p : jobs) {
+                    if (p.row.drum && p.before != null) primary.add(p);
+                }
+            }
+        }
+        List<Double> offsets = new ArrayList<>(primary.size());
+        for (Probe p : primary) offsets.add(p.before - p.reference);
+        return offsets;
     }
 
     public static Integer referenceBank(Row row, Set<Integer> nativeAddresses) {

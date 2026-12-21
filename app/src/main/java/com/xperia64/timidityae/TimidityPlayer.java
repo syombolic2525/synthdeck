@@ -194,6 +194,10 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 		return Futures.immediateVoidFuture();
 	}
 
+	static boolean canHandleTimelineSeek(boolean engineActive, boolean reloadRunning, boolean exportingWav) {
+		return engineActive && !reloadRunning && !exportingWav;
+	}
+
 	@Override
 	protected ListenableFuture<?> handleSeek(int mediaItemIndex, long positionMs, int seekCommand) {
 		if (released) return Futures.immediateVoidFuture();
@@ -209,7 +213,7 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 				service.previous();
 				break;
 			default:
-				if (!JNIHandler.isActive()) break;
+				if (!canHandleTimelineSeek(JNIHandler.isActive(), service.reloadCoord.reloadRunning, JNIHandler.isExportingWav())) break;
 				long effectiveMs = (positionMs == C.TIME_UNSET) ? 0L : positionMs;
 				boolean mediaPlayer = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER;
 				long target = mediaPlayer ? effectiveMs : effectiveMs / 1000L;

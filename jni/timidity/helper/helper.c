@@ -32,6 +32,7 @@ extern void timidity_reset_options(void);
 extern int timidity_pre_load_configuration(void);
 extern int timidity_post_load_configuration(void);
 extern void timidity_init_player(void);
+extern void restore_voices(int save_voices);
 extern int timidity_play_main(int nfiles, char **files);
 extern int play_list(int number_of_files, char *list_of_files[]);
 extern void droid_queue_clear(void);
@@ -294,7 +295,7 @@ Java_com_xperia64_timidityae_JNIHandler_unloadLib(JNIEnv * env, jobject  obj)
 }
 
 	JNIEXPORT int JNICALL
-Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  obj, jstring config, jstring config2, jint jmono, jint jcustResamp, jint jPresSil, jint jreloading, jint jfreeInsts, jint jverbosity, jint volume)
+Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  obj, jstring config, jstring config2, jint jmono, jint jcustResamp, jint jPresSil, jint jreloading, jint jfreeInsts, jint jverbosity, jint volume, jint polyphony)
 {
 	set_prepare_result(TIMIDITY_NOT_PREPARED);
 	outputOpen = 0;
@@ -395,7 +396,14 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 		}
 	}
 	opt_preserve_silence = (int)jPresSil;
+	/* Zero follows the loaded cfg (or engine default). A positive UI limit
+	 * also works with a hand-written cfg, without changing that file. */
+	if (polyphony > 0)
+		voices = max_voices = polyphony < 8 ? 8 : (polyphony > 1024 ? 1024 : polyphony);
 	timidity_init_player();
+	/* The adaptive voice reducer remembers its baseline across reloads. */
+	restore_voices(1);
+	sendMaxVoice(voices);
 	set_current_resampler((int)jcustResamp);
 
 	return set_prepare_result(0);

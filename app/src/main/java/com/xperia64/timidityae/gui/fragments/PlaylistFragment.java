@@ -41,6 +41,7 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.TimidityActivity;
 import com.xperia64.timidityae.gui.PlaylistAdapter;
@@ -72,7 +73,8 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	private ActionPlaylistBackListener mCallback;
 	private ArrayList<String> path;
 	private ArrayList<String> fname;
-	public ArrayList<String> currPlist;
+	private ArrayList<String> currPlist;
+	private boolean queueChangedDuringEdit;
 	private ArrayList<String> vola;
 	public String plistName;
 	private String tmpName;
@@ -208,6 +210,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		if (isPlaylist && "HISTORY".equals(plistName)) {
 			getPlaylists("HISTORY");
 		} else if (ada != null) {
+			refreshPlayback();
 			ada.notifyDataSetChanged();
 		}
 	}
@@ -373,6 +376,8 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 					return;
 				ada = new PlaylistAdapter(getActivity(), items, highlight, showHandle, rowListener);
 				ada.tracks=isPlaylist;
+				queueChangedDuringEdit = false;
+				refreshPlayback();
 				tools();
 				recycler.setAdapter(ada);
 				if (scrollPosition >= 0) {
@@ -437,6 +442,10 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
             LibraryActions.button(bar,R.string.lib_done,false,()->{
                 ada.selected.clear();
                 ada.editing=false;
+                if (queueChangedDuringEdit) {
+                    reloadQueueRows();
+                    return;
+                }
                 ada.notifyDataSetChanged();
                 tools();
             });
@@ -613,12 +622,50 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 			recycler.scrollToPosition(position);
 	}
 
-	public boolean isViewingCurrentPlaylist() {
-		return isPlaylist && "CURRENT".equals(plistName);
+	public void updateQueue(ArrayList<String> queue) {
+		boolean changed = !java.util.Objects.equals(currPlist, queue);
+		currPlist = queue;
+		if (changed && isPlaylist && "CURRENT".equals(plistName) && ada != null) {
+			if (!ada.editing) {
+				reloadQueueRows();
+				return;
+			}
+			queueChangedDuringEdit = true;
+		}
+		refreshPlayback();
 	}
 
-	public boolean isEditingOrDragging() {
-		return dragMoved || (ada != null && ada.editing);
+	private void reloadQueueRows() {
+		int first = getListPosition();
+		getPlaylists(plistName);
+		setListPosition(first);
+	}
+
+	public void refreshPlayback() {
+		showPlayback(JNIHandler.isActive(), JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED
+				|| JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSING);
+	}
+
+	public void showPlayback(boolean active, boolean paused) {
+		if (ada == null || !ada.tracks) return;
+		String song = active && !JNIHandler.isExportingWav()
+				? playbackSongForQueue(JNIHandler.currentSongPath, currPlist, Globals.highlightMe, queueChangedDuringEdit)
+				: null;
+		ada.setPlayback(song, queueChangedDuringEdit ? -1 : Globals.highlightMe, paused);
+	}
+
+	/**
+	 * The queue keeps the original playlist entry (raw /sdcard path, SAF URI or
+	 * registered cache path). JNIHandler.currentSongPath may be a different
+	 * staging path after MusicService resolves it.
+	 */
+	static String playbackSongForQueue(String fallback, ArrayList<String> queue, int highlight,
+			boolean queueChangedDuringEdit) {
+		if (!queueChangedDuringEdit && queue != null && highlight >= 0 && highlight < queue.size()) {
+			String entry = queue.get(highlight);
+			if (entry != null && !entry.isEmpty()) return entry;
+		}
+		return fallback;
 	}
 
 	public ArrayList<String> parsePlist(String path) {
@@ -701,13 +748,11 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 			Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
 			return false;
 		}
-		tmpName = target.getAbsolutePath();
-		vola = lines;
-		refreshAfterWrite = refreshNow;
-		boolean ok = writeInternal();
-		refreshAfterWrite = true;
+		boolean ok = writeListTo(target.getAbsolutePath(), lines, refreshNow);
 		if (!ok) return false;
-		Toast.makeText(getActivity(), getString(R.string.plist_import_done, target.getName(), lines.size()), Toast.LENGTH_SHORT).show();
+		if (isAdded() && getActivity() != null) {
+			Toast.makeText(getActivity(), getString(R.string.plist_import_done, target.getName(), lines.size()), Toast.LENGTH_SHORT).show();
+		}
 		return true;
 	}
 
@@ -853,6 +898,22 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	public void ignore() {
 		vola = parsePlist(plistName);
 		loki = vola.size();
+	}
+
+	private boolean writeListTo(String destPath, ArrayList<String> list, boolean refresh) {
+		String prevTmpName = tmpName;
+		ArrayList<String> prevVola = vola;
+		boolean prevRefresh = refreshAfterWrite;
+		try {
+			tmpName = destPath;
+			vola = list;
+			refreshAfterWrite = refresh;
+			return writeInternal();
+		} finally {
+			tmpName = prevTmpName;
+			vola = prevVola;
+			refreshAfterWrite = prevRefresh;
+		}
 	}
 
 	public void write() {
@@ -1313,12 +1374,9 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 						if (!isAdded() || getActivity() == null) return; if (which < 0 || which >= paths.size()) return;
 						String destPath = paths.get(which);
 						String destName = names.get(which);
-						vola = parsePlist(destPath);
-						vola.add(songPath);
-						tmpName = destPath;
-						refreshAfterWrite = false;
-						boolean saved = writeInternal();
-						refreshAfterWrite = true;
+						ArrayList<String> updated = parsePlist(destPath);
+						updated.add(songPath);
+						boolean saved = writeListTo(destPath, updated, false);
 						if (saved && getActivity() != null) {
 							Toast.makeText(getActivity(), getString(R.string.plist_added_to, destName), Toast.LENGTH_SHORT).show();
 						}
@@ -1353,9 +1411,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 							Toast.makeText(getActivity(), R.string.plist_ex, Toast.LENGTH_SHORT).show();
 							return;
 						}
-						tmpName = target.getAbsolutePath();
-						vola = currPlist;
-						write();
+						writeListTo(target.getAbsolutePath(), currPlist, true);
 					}
 				})
 				.show();
@@ -1521,9 +1577,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 							Toast.makeText(getActivity(), R.string.plist_ex, Toast.LENGTH_SHORT).show();
 							return;
 						}
-						tmpName = target.getAbsolutePath();
-						vola = currPlist;
-						write();
+						writeListTo(target.getAbsolutePath(), currPlist, true);
 					}
 				});
 			}

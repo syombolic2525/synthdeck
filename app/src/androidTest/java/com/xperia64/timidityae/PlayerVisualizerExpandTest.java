@@ -22,6 +22,7 @@ import static androidx.test.espresso.assertion.ViewAssertions.matches;
 import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
 import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
+import static org.hamcrest.Matchers.not;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -30,9 +31,11 @@ import static org.junit.Assert.assertTrue;
 public class PlayerVisualizerExpandTest {
 
     @Test
-    public void topBarShowsQuickSoundfontSwitchAndKeepsControlsAcrossModesAndRecreate() {
+    public void topBarKeepsControlsAcrossModesAndRecreate() {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         SharedPreferences prefs = SettingsStorage.prefs(context);
+        boolean hadKeyboardMode = prefs.contains(Constants.sett_meter_keyboard_mode);
+        boolean previousKeyboardMode = SettingsStorage.getMeterKeyboardMode(context);
         boolean hadLastView = prefs.contains(Constants.sett_last_player_view);
         int previousLastView = prefs.getInt(Constants.sett_last_player_view, 4);
 
@@ -51,13 +54,13 @@ public class PlayerVisualizerExpandTest {
             onView(withId(R.id.stopButton)).check(matches(isDisplayed()));
 
             screen.onActivity(activity -> {
-                View sfButton = activity.findViewById(R.id.soundfontQuickSwitchButton);
                 View midiContainer = activity.findViewById(R.id.midiContainer);
+                View quickButton = activity.findViewById(R.id.soundfontQuickSwitchButton);
                 View overflowButton = activity.findViewById(R.id.playerOverflowButton);
                 View mainToolbar = activity.findViewById(R.id.main_toolbar);
-                assertNotNull(sfButton);
+                assertNotNull(quickButton);
                 assertNotNull(overflowButton);
-                assertEquals(View.VISIBLE, sfButton.getVisibility());
+                assertEquals(View.VISIBLE, quickButton.getVisibility());
                 assertEquals(View.VISIBLE, overflowButton.getVisibility());
                 if (activity.findViewById(R.id.browse_pane) == null && mainToolbar != null) {
                     assertEquals(View.GONE, mainToolbar.getVisibility());
@@ -66,22 +69,47 @@ public class PlayerVisualizerExpandTest {
             });
 
             onView(withId(R.id.modeSpectrum)).perform(scrollTo(), click());
-            onView(withId(R.id.soundfontQuickSwitchButton)).check(matches(isDisplayed()));
             onView(withId(R.id.playButton)).check(matches(isDisplayed()));
 
             onView(withId(R.id.modeMeters)).perform(scrollTo(), click());
-            onView(withId(R.id.meterMixerBar)).check(matches(isDisplayed()));
-            onView(withId(R.id.soundfontQuickSwitchButton)).check(matches(isDisplayed()));
+            onView(withId(R.id.meterView)).check(matches(isDisplayed()));
+            onView(withId(R.id.keyboardColumnsToggle)).check(matches(not(isDisplayed())));
+            onView(withId(R.id.modeKeyboard)).perform(scrollTo(), click());
+            onView(withId(R.id.keyboardColumnsToggle)).check(matches(isDisplayed()));
+            screen.onActivity(activity -> activity.findViewById(R.id.expandStage).performClick());
+            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_restore)));
+            onView(withId(R.id.stagePlaybackStrip)).check(matches(isDisplayed()));
+            onView(withId(R.id.modeMeters)).perform(scrollTo(), click());
+            onView(withId(R.id.keyboardColumnsToggle)).check(matches(not(isDisplayed())));
+            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_expand)));
+            onView(withId(R.id.stagePlaybackStrip)).check(matches(not(isDisplayed())));
 
+            // Keyboard keeps its own expanded state when returning from Meters.
+            onView(withId(R.id.modeKeyboard)).perform(scrollTo(), click());
+            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_restore)));
+            onView(withId(R.id.stagePlaybackStrip)).check(matches(isDisplayed()));
+            screen.onActivity(activity -> activity.findViewById(R.id.expandStage).performClick());
+            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_expand)));
+
+            // Expand Spectrum and verify independent states survive recreation.
+            onView(withId(R.id.modeSpectrum)).perform(scrollTo(), click());
+            screen.onActivity(activity -> activity.findViewById(R.id.expandStage).performClick());
+            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_restore)));
             onView(withId(R.id.modeLyrics)).perform(scrollTo(), click());
-            onView(withId(R.id.soundfontQuickSwitchButton)).check(matches(isDisplayed()));
             onView(withId(R.id.playButton)).check(matches(isDisplayed()));
 
             screen.recreate();
-            onView(withId(R.id.soundfontQuickSwitchButton)).check(matches(isDisplayed()));
             onView(withId(R.id.songTitle)).check(matches(isDisplayed()));
-            onView(withId(R.id.playButton)).check(matches(isDisplayed()));
+            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_expand)));
+            onView(withId(R.id.modeMeters)).perform(scrollTo(), click());
+            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_expand)));
+            onView(withId(R.id.modeSpectrum)).perform(scrollTo(), click());
+            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_restore)));
+            onView(withId(R.id.modeKeyboard)).perform(scrollTo(), click());
+            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_expand)));
         } finally {
+            if (hadKeyboardMode) SettingsStorage.setMeterKeyboardMode(context, previousKeyboardMode);
+            else prefs.edit().remove(Constants.sett_meter_keyboard_mode).apply();
             if (hadLastView) {
                 prefs.edit().putInt(Constants.sett_last_player_view, previousLastView).apply();
             } else {

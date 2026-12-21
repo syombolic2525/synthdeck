@@ -18,6 +18,16 @@ static class PrecisionFit {
         public string Status = "測定済み";
     }
 
+    static double[] BaselineOffsets(Probe[] jobs) {
+        var primary=jobs.Where(p=>!p.Row.Addr.Drum&&p.Row.Addr.Bank==0&&p.Before.HasValue).ToArray();
+        if(primary.Length<2) {
+            var melodic=jobs.Where(p=>!p.Row.Addr.Drum&&p.Before.HasValue).ToArray();
+            if(melodic.Length>0) primary=melodic;
+            else primary=jobs.Where(p=>p.Row.Addr.Drum&&p.Before.HasValue).ToArray();
+        }
+        return primary.Select(p=>p.Before!.Value-p.Reference).ToArray();
+    }
+
     internal static int? ReferenceBank(Row r, HashSet<(int,int)> native) {
         var a=r.Addr;
         if (!a.Drum) return a.Bank==0 || native.Contains((a.Bank,a.Number)) ? a.Bank : null;
@@ -132,9 +142,9 @@ static class PrecisionFit {
             }));
         }
         await Pass(false,0);
-        var baseline=jobs.Where(p=>!p.Row.Addr.Drum&&p.Row.Addr.Bank==0&&p.Before.HasValue).Select(p=>p.Before!.Value-p.Reference).ToArray();
+        var baseline=BaselineOffsets(jobs);
         double sourceAnchor=baseline.Length>=2?Acoustics.Median(baseline):
-            baseline.Length==1?baseline[0]:anchorTarget??CfgLevel.SharedAnchorDb;
+            baseline.Length==1?baseline[0]:CfgLevel.SharedAnchorDb;
         double requestedAnchor=preserveSourceLevel?sourceAnchor:anchorTarget??CfgLevel.SharedAnchorDb;
         await Pass(true,requestedAnchor);ct.ThrowIfCancellationRequested();
         foreach(var pair in selected)pair.Key.Manual=pair.Value.Final;

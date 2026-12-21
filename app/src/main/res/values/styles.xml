@@ -30,6 +30,13 @@
         <item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
     </style>
 
+    <!-- Slim bottom tabs while keeping a 60dp touch height. -->
+    <style name="Widget.SynthDeck.BottomNav" parent="Widget.Material3.BottomNavigationView">
+        <item name="android:minHeight">60dp</item>
+        <item name="itemPaddingTop">6dp</item>
+        <item name="itemPaddingBottom">8dp</item>
+    </style>
+
     <!-- Optional pure-black (AMOLED) overlay merged at runtime when enabled. -->
     <style name="ThemeOverlay.TimidityAE.Amoled" parent="">
         <item name="android:colorBackground">#FF000000</item>

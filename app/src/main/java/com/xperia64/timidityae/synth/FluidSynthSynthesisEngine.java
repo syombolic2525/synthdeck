@@ -248,9 +248,9 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 		int choPermille = SettingsStorage.chorusLevel > 0
 				? (int) Math.round(SettingsStorage.chorusLevel / 127.0 * 1000.0)
 				: 500;
-		FluidSynthJNI.nativeConfigureDsp(h, poly, revMode, revLevel, choOn, choPermille);
+		int actual = FluidSynthJNI.nativeConfigureDsp(h, poly, revMode, revLevel, choOn, choPermille);
 		FluidSynthJNI.nativeSetReverbReturn(h, reverbReturnPercent);
-		JNIHandler.updateMaxVoice(poly);
+		if (actual > 0) JNIHandler.updateMaxVoice(actual);
 	}
 
 	@Override

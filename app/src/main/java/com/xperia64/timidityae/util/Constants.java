@@ -101,6 +101,9 @@ public class Constants {
 	public static final String sett_theme = "fbTheme";
 	public static final String sett_default_player_view = "defaultPlayerView";
 	public static final String sett_last_player_view = "lastPlayerView";
+	public static final String sett_meter_keyboard_mode = "meterKeyboardMode";
+	public static final String sett_keyboard_grid_columns_portrait = "keyboardGridColumnsPortrait";
+	public static final String sett_keyboard_grid_columns_landscape = "keyboardGridColumnsLandscape";
 	public static final String sett_show_hidden_files = "hiddenSwitch";
 	public static final String sett_home_folder = "defaultPath";
 	public static final String sett_data_folder = "dataDir";

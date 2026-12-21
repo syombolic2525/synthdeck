@@ -42,7 +42,7 @@ public class JNIHandler {
 
 	public static native int loadLib(String libPath);
 	public static native int unloadLib();
-	private static native int prepareTimidity(String config, String config2, int jmono, int jcustResamp, int jPresSil, int jreloading, int jfreeInsts, int jverbosity, int jvolume);
+	private static native int prepareTimidity(String config, String config2, int jmono, int jcustResamp, int jPresSil, int jreloading, int jfreeInsts, int jverbosity, int jvolume, int polyphony);
 	private static native int loadSongTimidity(String filename);
 	private static native void setFreeverbReturnNative(int percent);
 	private static native void setExtendedDspNative(int enabled);
@@ -1013,11 +1013,24 @@ public class JNIHandler {
 			currentWavWriter = null;
 			if (w != null && !w.finishedWriting) {
 				try {
-					w.finishOutput();
+					w.abortOutput();
 				} catch (Exception ignored) {}
 			}
 			closeOutputPfd();
 		}
+	}
+
+	static boolean finishWavOutput(WavWriter w, PlaybackState endState, boolean keepPartial) {
+		if (w == null) return true;
+		if (w.finishedWriting) return !w.hasFailed();
+		if (endState == STATE_ERROR || (endState == STATE_REQSTOP && !(keepPartial && w.canKeepPartial()))) {
+			// A requested discard isn't an I/O failure. Preserve the original engine error, if any.
+			boolean ok = !w.hasFailed();
+			w.abortOutput();
+			return ok;
+		}
+		w.finishOutput();
+		return !w.hasFailed();
 	}
 
 	private static volatile int lastOutRate = 0;
@@ -1509,7 +1522,8 @@ public class JNIHandler {
 				restoreFreeverbReturn(appContext);
 				restoreExtendedDsp(appContext);
 				int timCode = prepareTimidity(path, path + file, (channelMode == 1) ? 1 : 0, safeResamp,
-						preserveSilence ? 1 : 0, reloading ? 1 : 0, freeInsts ? 1 : 0, verbosity, v);
+						preserveSilence ? 1 : 0, reloading ? 1 : 0, freeInsts ? 1 : 0, verbosity, v,
+						SettingsStorage.polyphony);
 				soxInit(reloading ? 1 : 0, rate);
 				code = timCode;
 				Log.i(TAG, "prepareTimidity returned " + code + " for " + path + file);
@@ -1885,12 +1899,10 @@ public class JNIHandler {
 										if (serial == playbackSerial.get()) {
 											WavWriter w = currentWavWriter;
 											switchedToWav = (w != null);
-											if (w != null && !w.finishedWriting) {
-												w.finishOutput();
-											}
+											boolean written = finishWavOutput(w, state, SettingsStorage.keepPartialWav);
 											currentWavWriter = null;
 											boolean closed = closeOutputPfd();
-											if (!closed || (w != null && w.hasFailed())) {
+											if (!closed || !written) {
 												errorReason = "WAV output failed";
 												state = STATE_ERROR;
 											}

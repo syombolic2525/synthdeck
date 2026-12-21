@@ -15,7 +15,7 @@
         android:minWidth="64dp"
         android:background="?attr/colorSurface"
         app:itemIconTint="?attr/colorOnSurface"
-        app:itemMinHeight="52dp"
+        app:itemMinHeight="46dp"
         app:itemTextColor="?attr/colorOnSurface"
         app:labelVisibilityMode="labeled"
         app:menu="@menu/bottom_nav_menu"
@@ -39,7 +39,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="?attr/colorSurface"
-            android:minHeight="44dp"
+            android:minHeight="40dp"
             app:navigationIconTint="?attr/colorOnSurface"
             app:subtitleTextAppearance="?attr/textAppearanceLabelSmall"
             app:subtitleTextColor="?attr/colorOnSurfaceVariant"
@@ -69,24 +69,24 @@
             <LinearLayout
                 android:id="@+id/mini_player"
                 android:layout_width="348dp"
-                android:layout_height="50dp"
+                android:layout_height="46dp"
                 android:layout_gravity="bottom|end"
-                android:layout_marginEnd="12dp"
-                android:layout_marginBottom="8dp"
+                android:layout_marginEnd="8dp"
+                android:layout_marginBottom="6dp"
                 android:background="@drawable/bg_studio_mini_player"
                 android:clickable="true"
                 android:elevation="4dp"
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="10dp"
-                android:paddingEnd="4dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="2dp"
                 android:visibility="gone">
 
                 <ImageView
                     android:id="@+id/mini_art"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
                     android:contentDescription="@string/app_name"
                     android:scaleType="centerCrop"
                     android:src="@drawable/timidity" />
@@ -94,7 +94,7 @@
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="8dp"
+                    android:layout_marginHorizontal="6dp"
                     android:layout_weight="1"
                     android:orientation="vertical">
 
@@ -120,8 +120,8 @@
 
                 <ImageButton
                     android:id="@+id/mini_prev"
-                    android:layout_width="38dp"
-                    android:layout_height="44dp"
+                    android:layout_width="34dp"
+                    android:layout_height="38dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/previous"
                     android:scaleType="centerInside"
@@ -130,8 +130,8 @@
 
                 <ImageButton
                     android:id="@+id/mini_play_pause"
-                    android:layout_width="40dp"
-                    android:layout_height="44dp"
+                    android:layout_width="36dp"
+                    android:layout_height="38dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/play_pause"
                     android:scaleType="centerInside"
@@ -140,8 +140,8 @@
 
                 <ImageButton
                     android:id="@+id/mini_next"
-                    android:layout_width="38dp"
-                    android:layout_height="44dp"
+                    android:layout_width="34dp"
+                    android:layout_height="38dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/next"
                     android:scaleType="centerInside"

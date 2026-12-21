@@ -1535,6 +1535,8 @@ public final class SoundfontVault {
 							if (activeDirs.size() != dirsBefore) resolvedFileRefs.clear();
 							if (childRel != null) {
 								tok[fileIdx] = computeRelativePath(cfgStagedDir, childRel);
+							} else {
+								tok[fileIdx] = ref.replace('\\', '/');
 							}
 						} else {
 							String rel = target.stagedRelPath;
@@ -1551,6 +1553,8 @@ public final class SoundfontVault {
 							}
 							if (target.key.equals(stagedKey)) {
 								tok[fileIdx] = computeRelativePath(cfgStagedDir, rel);
+							} else {
+								tok[fileIdx] = ref.replace('\\', '/');
 							}
 						}
 					} else {

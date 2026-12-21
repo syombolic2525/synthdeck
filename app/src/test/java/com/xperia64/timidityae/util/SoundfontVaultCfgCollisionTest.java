@@ -191,4 +191,44 @@ public class SoundfontVaultCfgCollisionTest {
         assertEquals("SF2-PAYLOAD-A", new String(Files.readAllBytes(sfA.toPath()), StandardCharsets.UTF_8));
         assertEquals("SF2-PAYLOAD-B", new String(Files.readAllBytes(sfB.toPath()), StandardCharsets.UTF_8));
     }
+
+    @Test
+    public void stageCfgTree_normalizesBackslashesWhenPlaceTargetFails() throws Exception {
+        File stageRoot = tempFolder.newFolder("cfg_stage_fail_place");
+        String rootCfg = "soundfont \"banks\\missing.sf2\"\n";
+        SoundfontVault.CfgStagingBackend backend = new SoundfontVault.CfgStagingBackend() {
+            @Override
+            public byte[] readConfigBytes(String sourceKey) {
+                return "key:root".equals(sourceKey) ? rootCfg.getBytes(StandardCharsets.UTF_8) : null;
+            }
+
+            @Override
+            public String configRelDir(String sourceKey) {
+                return "";
+            }
+
+            @Override
+            public String configFileName(String sourceKey) {
+                return "root.cfg";
+            }
+
+            @Override
+            public SoundfontVault.StagedTarget resolveRef(String sourceKey, String cfgRelDir,
+                    List<String> activeDirs, String ref, boolean isConfigRef) {
+                return new SoundfontVault.StagedTarget("data:missing", "banks/missing.sf2", "data:missing", false);
+            }
+
+            @Override
+            public boolean placeTarget(File rootDir, String stagedRelPath, SoundfontVault.StagedTarget target) {
+                return false;
+            }
+        };
+
+        String stagedRootPath = SoundfontVault.stageCfgTree(stageRoot, "key:root", backend);
+        assertNotNull(stagedRootPath);
+        String rewritten = new String(Files.readAllBytes(new File(stagedRootPath).toPath()), StandardCharsets.UTF_8);
+        List<String> refs = SoundfontVault.referencedFiles(rewritten);
+        assertEquals(1, refs.size());
+        assertEquals("banks/missing.sf2", refs.get(0));
+    }
 }

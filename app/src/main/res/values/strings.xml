@@ -161,6 +161,8 @@
 	<string name="plist_added_to">Added to %s</string>
 	<string name="plist_no_saved">No saved playlists yet</string>
 	<string name="plist_curr">Current Playlist</string>
+	<string name="plist_playing">Now playing</string>
+	<string name="plist_paused">Paused</string>
 	<string name="plist_crea">Create New Playlist</string>
 	<string name="extract">Installing…</string>
 	<string name="extract_sum">Installing TimGM6mb.sf2…</string>
@@ -309,7 +311,7 @@
 	<string-array name="default_player_view_items">
 		<item>Remember last view</item>
 		<item>Piano Roll</item>
-		<item>Meters &amp; Mixer</item>
+		<item>Channels &amp; Mixer</item>
 		<item>FFT Spectrum</item>
 		<item>Lyrics</item>
 	</string-array>
@@ -682,9 +684,10 @@
 
 	<!-- Studio MIDI Deck & Playlist Import -->
 
-	<string name="stage_piano">Piano</string>
+	<string name="stage_piano">Roll</string>
 	<string name="stage_spectrum">FFT</string>
 	<string name="stage_meters">Meters</string>
+	<string name="stage_keyboard">Keys</string>
 	<string name="stage_lyrics">Lyrics</string>
 	<string name="chip_key">Key %1$s</string>
 	<string name="plist_crea_short">New</string>
@@ -748,10 +751,19 @@
 	<string name="analyzer_fft">Spectrum · dBFS / Hz</string>
     <string name="meter_score_parts">MIDI · Note velocity 1–127</string>
     <string name="meter_live_parts">MIDI · Active voices</string>
+    <string name="meter_mode_meters">Meters</string>
+	<string name="mixer_columns_one">1 col</string>
+	<string name="mixer_columns_two">2 cols</string>
+	<string name="keyboard_columns_toggle_desc">Columns: %1$s. Tap to switch</string>
+    <string name="meter_mode_keyboard">Keyboard</string>
+    <string name="meter_keyboard_title">MIDI · Active keys</string>
+    <string name="meter_keyboard_hint">Per-channel keys and levels</string>
+    <string name="meter_keyboard_view_desc">Per-channel sounding keys and level meters</string>
     <string name="export_wav_title">Export WAV</string>
     <string name="export_wav_done">WAV saved</string>
+    <string name="stage_expand">Maximize visualizer</string>
+    <string name="stage_restore">Restore player</string>
     <string name="player_switch_soundfont">Switch SoundFont / CFG</string>
-    <string name="player_switch_soundfont_state">Active: %1$s</string>
     <string name="sf_quick_title">Switch SoundFont / CFG</string>
     <string name="sf_quick_current">Current (%1$s): %2$s</string>
     <string name="sf_quick_manual_note">Manual timidity.cfg is ON; picking one switches to managed mode.</string>
@@ -766,7 +778,7 @@
     <string name="sf_quick_export_busy">Cannot switch SoundFont while exporting WAV</string>
     <string name="sf_quick_builtin_badge">Built-in</string>
     <string name="sf_quick_active_badge">ACTIVE</string>
-    <string name="sf_quick_overrides_note">Per-song channel overrides stay active (reset from Meters)</string>
+    <string name="sf_quick_overrides_note">Per-song channel overrides stay active (reset from Channels)</string>
 
 
 
@@ -812,8 +824,6 @@
 	<string name="plist_history_clear">Clear History</string>
 	<string name="plist_history_cleared">Play history cleared</string>
 	<string name="plist_history_remove">Remove from history</string>
-	<string name="mixer_filter_active">Active</string>
-	<string name="mixer_filter_all">All %1$dch</string>
 	<string name="mixer_hint_tap">Tap channel to swap &amp; mix</string>
 	<string name="mixer_clear_solo">Solo %1$d ✕</string>
 	<string name="mixer_clear_mute">Mute %1$d ✕</string>

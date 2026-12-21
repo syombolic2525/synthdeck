@@ -20,7 +20,7 @@ import static org.junit.Assert.*;
 public class LiveInstrumentSwapTest {
     private static final int NOTE = 69;
 
-    private static byte[] score(int repeats) throws IOException {
+    static byte[] score(int repeats) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(buffer)) {
             out.writeBytes("MThd");
@@ -43,6 +43,7 @@ public class LiveInstrumentSwapTest {
         File base = File.createTempFile("base-bank-", ".sf2", ctx.getCacheDir());
         File cfg = File.createTempFile("swap-", ".cfg", ctx.getCacheDir());
         boolean tap = AudioTap.isEnabled(), started = false;
+        AudioTap.acquireConsumer();
         try {
             try (InputStream in = ctx.getAssets().open("TimGM6mb.sf2");
                  OutputStream out = new FileOutputStream(font); OutputStream original = new FileOutputStream(base)) {
@@ -85,6 +86,7 @@ public class LiveInstrumentSwapTest {
             Log.i("LiveSwapTest","3 rounds completed, played frames="+JNIHandler.getPlayedFramesForTimidity());
         } finally {
             if (started) { JNIHandler.stop(); JNIHandler.waitForStop(); }
+            AudioTap.releaseConsumer();
             AudioTap.setEnabled(tap);
             song.delete(); font.delete(); base.delete(); cfg.delete();
         }
@@ -109,11 +111,11 @@ public class LiveInstrumentSwapTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
             float d = ctx.getResources().getDisplayMetrics().density;
             int w = Math.round(520*d), h = Math.round(440*d);
-            PianoRollView v = new PianoRollView(ctx);
-            v.setTimeline(notes); v.layout(0,0,w,h);
             Bitmap frame = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(frame);
             for (boolean vertical : new boolean[]{false,true}) {
+                PianoRollView v = new PianoRollView(ctx);
+                v.setTimeline(notes); v.layout(0,0,w,h);
                 v.setVerticalFalling(vertical);
                 float edge = vertical ? h-48*d : 30*d;
                 int pitch = vertical ? Math.round(28.5f*w/52) : Math.round(h*(1-(NOTE-21+0.5f)/88));
@@ -122,22 +124,32 @@ public class LiveInstrumentSwapTest {
                 v.setPlayheadMsImmediate(130); v.draw(canvas); // No notes sounding.
                 int background = pixel(frame,vertical,pitch,outside);
                 int emptyBody = pixel(frame,vertical,pitch,body);
+                int insideKey = Math.round(edge + (vertical ? 12 : -12) * d);
+                int idleKey = pixel(frame,vertical,pitch,insideKey);
                 v.setPlayheadMsImmediate(1); v.draw(canvas);
                 assertNotEquals("Sounding note should remain visible",emptyBody,pixel(frame,vertical,pitch,body));
-                int edgeOfKey = Math.round(edge + (vertical ? 2 : -2) * d);
-                int insideKey = Math.round(edge + (vertical ? 7 : -7) * d);
-                assertEquals("Lit key should be one channel color up to the strike line",
-                    pixel(frame,vertical,pitch,insideKey),pixel(frame,vertical,pitch,edgeOfKey));
+                // The raised-key style shades the first 10dp. Flat key uniformity is
+                // checked in SimpleKeyboardTest; here check that the key lights up.
+                assertNotEquals("The active key must differ from its idle face",
+                        idleKey, pixel(frame,vertical,pitch,insideKey));
                 int noteTip = Math.round(edge + (vertical ? -3 : 3) * d);
                 int onset = pixel(frame,vertical,pitch,noteTip);
                 v.setPlayheadMsImmediate(84); v.draw(canvas); // Still sounding, past its attack.
-                assertTrue("White attack should fade within the note on this axis",
-                    android.graphics.Color.blue(onset) > android.graphics.Color.blue(pixel(frame,vertical,pitch,noteTip)) + 24);
+                // Compare the distance from white across all components, including cyan/blue notes.
+                int held = pixel(frame,vertical,pitch,noteTip);
+                assertTrue("White attack must fade on " + (vertical ? "vertical" : "horizontal")
+                        + " roll: " + Integer.toHexString(onset) + " -> " + Integer.toHexString(held),
+                        distanceToWhite(held) > distanceToWhite(onset) + 24);
                 v.setPlayheadMsImmediate(124); v.draw(canvas); // Last millisecond of a 125 ms note.
                 assertEquals("Fixed key-edge marker beyond short note",background,pixel(frame,vertical,pitch,outside));
             }
             frame.recycle();
         });
+    }
+
+    private static int distanceToWhite(int color) {
+        return 3 * 255 - android.graphics.Color.red(color) - android.graphics.Color.green(color)
+                - android.graphics.Color.blue(color);
     }
 
     private static int pixel(Bitmap bitmap, boolean vertical, int pitch, int distance) {

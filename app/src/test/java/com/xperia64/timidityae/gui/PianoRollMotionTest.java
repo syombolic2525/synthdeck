@@ -8,6 +8,13 @@ import com.xperia64.timidityae.JNIHandler;
 import org.junit.Test;
 
 public class PianoRollMotionTest {
+	@Test
+	public void glideRibbonFollowsPitchLanesWithLimitsForSmallAndLargeViews() {
+		assertEquals(1.5f, PianoRollView.glideRibbonWidth(1f, false, 3f), 0.001f);
+		assertEquals(6.72f, PianoRollView.glideRibbonWidth(12f, false, 3f), 0.001f);
+		assertEquals(7.616f, PianoRollView.glideRibbonWidth(20f, true, 3f), 0.001f);
+		assertEquals(6.5f, PianoRollView.glideRibbonWidth(80f, true, 2f), 0.001f);
+	}
 
 	@Test
 	public void continuousKeyCenterInterpolatesSmoothlyAcrossSemitones() {

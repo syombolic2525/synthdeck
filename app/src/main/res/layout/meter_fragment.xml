@@ -5,52 +5,23 @@
     android:background="#101820"
     android:orientation="vertical">
 
-    <!-- Compact Studio Mixer Strip: Channel Filter + Live Solo/Mute/Swap Reset Badges -->
+    <!-- Action chips appear only when solo/mute/swap controls need attention. -->
     <LinearLayout
         android:id="@+id/meterMixerBar"
         android:layout_width="match_parent"
-        android:layout_height="34dp"
+        android:layout_height="wrap_content"
         android:background="#131E29"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="8dp">
-
-        <TextView
-            android:id="@+id/meterFilterBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="24dp"
-            android:background="@drawable/bg_studio_chip"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:paddingHorizontal="9dp"
-            android:text="@string/mixer_filter_active"
-            android:textColor="#DCE9F2"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/meterHintText"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:gravity="end"
-            android:maxLines="1"
-            android:text="@string/mixer_hint_tap"
-            android:textColor="#7C93A3"
-            android:textSize="11sp" />
+        android:paddingHorizontal="8dp"
+        android:visibility="gone">
 
         <HorizontalScrollView
             android:id="@+id/meterBadgesScroll"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
             android:overScrollMode="never"
-            android:scrollbars="none"
-            android:visibility="gone">
+            android:scrollbars="none">
 
             <LinearLayout
                 android:layout_width="wrap_content"
@@ -123,23 +94,38 @@
         </HorizontalScrollView>
     </LinearLayout>
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="#223342" />
-
-    <ScrollView
-        android:id="@+id/meterScroll"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:fillViewport="true"
-        android:scrollbars="vertical">
+        android:layout_weight="1">
 
-        <com.xperia64.timidityae.gui.LevelMeterView
-            android:id="@+id/meterView"
+        <ScrollView
+            android:id="@+id/meterScroll"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:contentDescription="@string/meter_view_desc" />
-    </ScrollView>
+            android:layout_height="match_parent"
+            android:fillViewport="true"
+            android:scrollbars="vertical">
+
+            <com.xperia64.timidityae.gui.LevelMeterView
+                android:id="@+id/meterView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/meter_view_desc" />
+        </ScrollView>
+
+        <ScrollView
+            android:id="@+id/meterKeyboardScroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fillViewport="true"
+            android:scrollbars="vertical"
+            android:visibility="gone">
+
+            <com.xperia64.timidityae.gui.MidiKeyboardView
+                android:id="@+id/meterKeyboardView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/meter_keyboard_view_desc" />
+        </ScrollView>
+    </FrameLayout>
 </LinearLayout>

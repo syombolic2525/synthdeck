@@ -180,11 +180,11 @@ public class PianoRollView extends View {
 	private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 	private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 	private final Paint glidePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+	private final Path glidePath = new Path();
 	private final Paint activeStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 	private final Paint linePaint = new Paint();
 	private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 	private final RectF rect = new RectF();
-	private final Path glidePath = new Path();
 
 	public PianoRollView(Context context) {
 		super(context);
@@ -205,8 +205,7 @@ public class PianoRollView extends View {
 		paint.setStyle(Paint.Style.FILL);
 		glowPaint.setStyle(Paint.Style.FILL);
 		glidePaint.setStyle(Paint.Style.STROKE);
-		glidePaint.setStrokeCap(Paint.Cap.ROUND);
-		glidePaint.setStrokeWidth(1.5f * density);
+		glidePaint.setStrokeCap(Paint.Cap.BUTT);
 		activeStrokePaint.setStyle(Paint.Style.STROKE);
 		activeStrokePaint.setStrokeWidth(Math.max(1f, 1.15f * density));
 		activeStrokePaint.setColor(0xE0FFFFFF);
@@ -583,10 +582,11 @@ public class PianoRollView extends View {
 		return computeKeyReleaseProgress(nowUptimeMs - keyReleaseUptimeMs[n]);
 	}
 
-	private void drawGlideLines(Canvas canvas, MidiNoteTimeline tl, boolean vertical,
+	private void drawGlideRibbons(Canvas canvas, MidiNoteTimeline tl, boolean vertical,
 			int startIdx, float now, float winEnd, float windowMs, int keyOff,
 			float originAxis, float axisSpan, float pitchScaleOrWhiteW, int viewW, int viewH) {
 		if (!motionGlide || tl == null || tl.glideFromNote == null) return;
+		final float width = glideRibbonWidth(pitchScaleOrWhiteW, vertical, density);
 		boolean clipped = false;
 		final float scanLimit = winEnd + 300f;
 		for (int i = startIdx; i < tl.count; i++) {
@@ -611,32 +611,58 @@ public class PianoRollView extends View {
 				}
 				clipped = true;
 			}
-			float fromPitch = fromNote + (motionBend ? tl.pitchBendSemisAt(ch, fromMs) : 0f);
-			float toPitch = toNote + (motionBend ? tl.pitchBendSemisAt(ch, sMs) : 0f);
+			float fromPitch = Math.max(NOTE_LOW, Math.min(NOTE_HIGH,
+					fromNote + (motionBend ? tl.pitchBendSemisAt(ch, fromMs) : 0f)));
+			float toPitch = Math.max(NOTE_LOW, Math.min(NOTE_HIGH,
+					toNote + (motionBend ? tl.pitchBendSemisAt(ch, sMs) : 0f)));
 			float a0 = vertical ? originAxis - ((fromMs - now) / windowMs) * axisSpan
 					: originAxis + ((fromMs - now) / windowMs) * axisSpan;
 			float a1 = vertical ? originAxis - ((sMs - now) / windowMs) * axisSpan
 					: originAxis + ((sMs - now) / windowMs) * axisSpan;
+			// Tuck both ends a little way under the adjacent note bodies. Notes are
+			// painted on top, so the ribbon joins them without a dark seam.
+			float join = Math.min(2.2f * density, width * 0.5f);
+			if (vertical) {
+				a0 += join;
+				a1 -= join;
+			} else {
+				a0 -= join;
+				a1 += join;
+			}
 			float c0 = vertical ? continuousKeyCenterUnit(fromPitch) * pitchScaleOrWhiteW
 					: viewH - (fromPitch - NOTE_LOW + 0.5f) * pitchScaleOrWhiteW;
 			float c1 = vertical ? continuousKeyCenterUnit(toPitch) * pitchScaleOrWhiteW
 					: viewH - (toPitch - NOTE_LOW + 0.5f) * pitchScaleOrWhiteW;
-			float midA = (a0 + a1) * 0.5f;
-			glidePath.reset();
+			// The ends follow the notes' time axis. For very steep jumps, blend
+			// towards a diagonal so the inside edge cannot curl back on itself.
+			float reach = (a1 - a0) * 0.36f;
+			float lean = (c1 - c0) * 0.36f * Math.max(0f, 1f - Math.abs(a1 - a0) / (3f * width));
+			glidePath.rewind();
 			if (vertical) {
 				glidePath.moveTo(c0, a0);
-				glidePath.cubicTo(c0, midA, c1, midA, c1, a1);
+				glidePath.cubicTo(c0 + lean, a0 + reach, c1 - lean, a1 - reach, c1, a1);
 			} else {
 				glidePath.moveTo(a0, c0);
-				glidePath.cubicTo(midA, c0, midA, c1, a1, c1);
+				glidePath.cubicTo(a0 + reach, c0 + lean, a1 - reach, c1 - lean, a1, c1);
 			}
-			int col = channelColors[ch & 15];
-			glidePaint.setColor((col & 0x00FFFFFF) | 0x80000000);
+			// Both strokes have flat ends, with no point, bead or fading tail.
+			int color = channelColors[ch & 15];
+			glidePaint.setStrokeWidth(width);
+			glidePaint.setColor(alphaColor(color, 126));
+			canvas.drawPath(glidePath, glidePaint);
+			glidePaint.setStrokeWidth(Math.max(1f, width * 0.36f));
+			glidePaint.setColor(alphaColor(brightenColor(color, 0.28f), 94));
 			canvas.drawPath(glidePath, glidePaint);
 		}
 		if (clipped) {
 			canvas.restore();
 		}
+	}
+
+	static float glideRibbonWidth(float pitchScale, boolean vertical, float density) {
+		// Vertical pitch scale is a white key, horizontal is a semitone.
+		float lane = vertical ? pitchScale * 0.68f : pitchScale;
+		return Math.max(1.5f, Math.min(3.25f * density, lane * 0.56f));
 	}
 
 	private void setNoteFill(int color, boolean sounding, boolean muted, byte velocity) {
@@ -747,7 +773,7 @@ public class PianoRollView extends View {
 			final float minNoteW = 2.6f * density;
 			final float bevelH = Math.max(0.8f, Math.min(1.2f, noteH * 0.22f));
 
-			drawGlideLines(canvas, tl, false, startIdx, now, winEnd, windowMs, keyOff, keyW, rollW, rowH, w, h);
+			drawGlideRibbons(canvas, tl, false, startIdx, now, winEnd, windowMs, keyOff, keyW, rollW, rowH, w, h);
 
 			for (int i = startIdx; i < tl.count; i++) {
 				int sMs = tl.startMs[i];
@@ -1065,7 +1091,7 @@ public class PianoRollView extends View {
 			final int startIdx = tl.firstActiveAt((int) now);
 			final float minNoteH = 2.8f * density;
 
-			drawGlideLines(canvas, tl, true, startIdx, now, winEnd, windowMs, keyOff, rollH, rollH, whiteW, w, h);
+			drawGlideRibbons(canvas, tl, true, startIdx, now, winEnd, windowMs, keyOff, rollH, rollH, whiteW, w, h);
 
 			for (int i = startIdx; i < tl.count; i++) {
 				int sMs = tl.startMs[i];

@@ -53,7 +53,8 @@
             android:paddingVertical="3dp"
             android:text="@string/piano_latency_chip_default"
             android:textAppearance="?attr/textAppearanceLabelSmall"
-            android:textColor="?attr/colorOnSurface" />
+            android:textColor="?attr/colorOnSurface"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/pianoRollModeBtn"

@@ -33,6 +33,7 @@ import com.xperia64.timidityae.util.FileComparator;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.FolderQueue;
 import com.xperia64.timidityae.util.MidiFolderVault;
+import com.xperia64.timidityae.util.MidiTitleLoader;
 import com.xperia64.timidityae.util.MusicDocument;
 import com.xperia64.timidityae.util.SettingsStorage;
 
@@ -799,6 +800,7 @@ public class FileBrowserFragment extends ListFragment {
     private boolean choosing;
     private File destination;
     private int sortMode;
+    private androidx.appcompat.app.AlertDialog reviewDialog;
 
     public void beginSelection(File target) {
         destination = target;
@@ -807,26 +809,42 @@ public class FileBrowserFragment extends ListFragment {
     }
 
     private void updateTools() {
-        if (getView()==null) return;
+        if (!isAdded() || getView()==null) return;
         android.widget.LinearLayout bar = getView().findViewById(R.id.libBar);
-        bar.removeAllViews();
         if (path==null) return;
         getView().findViewById(R.id.fbPlayTree).setVisibility(!choosing && searchQuery.isEmpty()
                 && (!safMode || !safDocIdStack.isEmpty()) ? View.VISIBLE : View.GONE);
         if (!choosing) {
+            bar.removeAllViews();
             LibraryActions.label(bar,getString(R.string.lib_songs,java.util.Collections.frequency(isDir,false)));
             LibraryActions.button(bar,R.string.lib_sort,false,()->LibraryActions.menu(requireContext(),
                 getString(R.string.lib_sort),new int[]{R.string.lib_original,R.string.lib_asc,R.string.lib_desc},
                 id->{sortMode=id; showFiles();}));
-            LibraryActions.button(bar,R.string.lib_pick,true,()->beginSelection(null));
+            LibraryActions.button(bar,R.string.fb_pick_songs,true,()->beginSelection(null));
         } else {
-            LibraryActions.button(bar,R.string.lib_done,false,this::finishSelection);
-            LibraryActions.label(bar,getString(R.string.lib_selected,picked.size()));
-            LibraryActions.button(bar,R.string.lib_all,false,()->{
-                selectAllSelectable(safMode, path, isDir, safDisplayNames, picked);
-                updateTools();
-            });
-            if(!picked.isEmpty()) LibraryActions.button(bar,R.string.lib_more,true,this::selectionMenu);
+            if (bar.findViewById(R.id.fbSelectionCount) == null) {
+                bar.removeAllViews();
+                LayoutInflater.from(bar.getContext()).inflate(R.layout.file_selection, bar, true);
+                bar.findViewById(R.id.fbCancelSelection).setOnClickListener(v -> finishSelection());
+                bar.findViewById(R.id.fbPickAll).setOnClickListener(v -> {
+                    selectAllSelectable(safMode, path, isDir, safDisplayNames, picked);
+                    updateTools();
+                });
+                bar.findViewById(R.id.fbReviewSelection).setOnClickListener(v -> reviewSelection());
+                bar.findViewById(R.id.fbPlaySelection).setOnClickListener(v -> useSelection(true));
+                bar.findViewById(R.id.fbAddSelection).setOnClickListener(v -> useSelection(false));
+            }
+            boolean hasSongs = !picked.isEmpty();
+            android.widget.TextView count = bar.findViewById(R.id.fbSelectionCount);
+            count.setText(hasSongs ? getString(R.string.fb_picked_count, picked.size())
+                    : getString(R.string.fb_pick_hint));
+            android.widget.TextView target = bar.findViewById(R.id.fbSelectionTarget);
+            target.setVisibility(destination == null ? View.GONE : View.VISIBLE);
+            if (destination != null) target.setText(getString(R.string.fb_pick_target, LibraryActions.title(destination)));
+            bar.findViewById(R.id.fbPickAll).setEnabled(isDir.contains(false));
+            bar.findViewById(R.id.fbReviewSelection).setEnabled(hasSongs);
+            bar.findViewById(R.id.fbPlaySelection).setEnabled(hasSongs);
+            bar.findViewById(R.id.fbAddSelection).setEnabled(hasSongs);
         }
         if(getListAdapter()!=null) ((android.widget.BaseAdapter)getListAdapter()).notifyDataSetChanged();
     }
@@ -838,34 +856,53 @@ public class FileBrowserFragment extends ListFragment {
         updateTools();
     }
 
-    private void selectionMenu() {
-        LibraryActions.menu(requireContext(),getString(R.string.lib_selected,picked.size()),
-            new int[]{R.string.lib_save,R.string.lib_review,R.string.lib_play},id->{
-                if (!isAdded() || !(mActivity instanceof TimidityActivity)) return; if(id==R.string.lib_review) {
-                    ArrayList<String> keys=new ArrayList<>(picked.keySet());
-                    boolean[] checked=new boolean[keys.size()];
-                    java.util.Arrays.fill(checked,true);
-                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
-                        .setTitle(R.string.lib_review).setMultiChoiceItems(picked.values().toArray(new String[0]),checked,
-                            (d,i,b)->checked[i]=b)
-                        .setPositiveButton(android.R.string.ok,(d,n)->{
-                            if (!isAdded() || !(mActivity instanceof TimidityActivity)) return; for(int i=0;i<keys.size();i++) if(!checked[i]) picked.remove(keys.get(i));
-                            updateTools();
-                        }).setNegativeButton(android.R.string.cancel,null).show();
-                    return;
-                }
-                Context c=requireContext().getApplicationContext();
-                android.content.SharedPreferences.Editor ed=com.xperia64.timidityae.util.MusicDocument.sources(c).edit();
-                ArrayList<String> songs=new ArrayList<>();
-                for(String key:picked.keySet()) songs.add(key.startsWith("content://") ?
-                    com.xperia64.timidityae.util.MusicDocument.register(c,ed,android.net.Uri.parse(key),baseFileName(picked.get(key))) : key);
-                ed.apply();
-                if(id==R.string.lib_play) ((TimidityActivity)requireActivity()).selectedSong(songs,0,true,false,true);
-                else LibraryActions.choose(requireContext(),songs,destination,()->{
-                    if (!isAdded() || !(mActivity instanceof TimidityActivity)) return; finishSelection();
-                    if(isAdded()) ((TimidityActivity)requireActivity()).libraryChanged();
-                });
-            });
+    private void reviewSelection() {
+        if (!isAdded() || picked.isEmpty()) return;
+        if (reviewDialog != null) {
+            reviewDialog.dismiss();
+            reviewDialog = null;
+        }
+        ArrayList<String> keys = new ArrayList<>(picked.keySet());
+        boolean[] checked = new boolean[keys.size()];
+        java.util.Arrays.fill(checked, true);
+        reviewDialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.lib_review)
+            .setMultiChoiceItems(picked.values().toArray(new String[0]), checked, (d,i,b) -> checked[i] = b)
+            .setPositiveButton(android.R.string.ok, (d,n) -> {
+                if (!isAdded() || getView() == null) return;
+                for (int i = 0; i < keys.size(); i++) if (!checked[i]) picked.remove(keys.get(i));
+                updateTools();
+            })
+            .setNeutralButton(R.string.fb_clear_picks, (d,n) -> {
+                if (!isAdded() || getView() == null) return;
+                picked.clear();
+                updateTools();
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener(d -> { if (reviewDialog == d) reviewDialog = null; })
+            .show();
+    }
+
+    private void useSelection(boolean play) {
+        if (!isAdded() || picked.isEmpty() || !(getActivity() instanceof TimidityActivity)) return;
+        Context c = requireContext().getApplicationContext();
+        android.content.SharedPreferences.Editor ed = com.xperia64.timidityae.util.MusicDocument.sources(c).edit();
+        ArrayList<String> songs = new ArrayList<>();
+        for (String key : picked.keySet()) {
+            songs.add(key.startsWith("content://") ?
+                    com.xperia64.timidityae.util.MusicDocument.register(c, ed, android.net.Uri.parse(key),
+                            baseFileName(picked.get(key))) : key);
+        }
+        ed.apply();
+        if (play) {
+            ((TimidityActivity) requireActivity()).selectedSong(songs, 0, true, false, true);
+            return;
+        }
+        LibraryActions.choose(requireContext(), songs, destination, () -> {
+            if (!isAdded() || !(getActivity() instanceof TimidityActivity)) return;
+            finishSelection();
+            ((TimidityActivity) requireActivity()).libraryChanged();
+        });
     }
 
     static boolean isSelectableEntry(boolean safMode, boolean isDirectory, String key, String displayName) {
@@ -959,8 +996,15 @@ public class FileBrowserFragment extends ListFragment {
                 boolean dir=listing.dirs.get(i);
                 String raw=listing.names.get(i);
                 android.widget.TextView title=row.findViewById(R.id.menuRowText);
-                title.setText(dir?raw:baseFileName(raw));
+                String mainText=dir?raw:baseFileName(raw);
+                title.setText(mainText);
                 title.setTextSize(SettingsStorage.getListFontSizeSp(getContext()));
+                android.widget.TextView midiTitle=row.findViewById(R.id.libMidiTitle);
+                if(dir) {
+                    MidiTitleLoader.clear(midiTitle);
+                } else {
+                    MidiTitleLoader.bindRow(midiTitle,getContext(),listing.paths.get(i),mainText);
+                }
                 android.widget.TextView sub=row.findViewById(R.id.libSub);
                 sub.setVisibility(dir?View.GONE:View.VISIBLE);
                 String ext=Globals.getFileExtension(raw);
@@ -1162,6 +1206,10 @@ public class FileBrowserFragment extends ListFragment {
 		safRetry.nextGeneration();
 		cancelSafRetry();
         cancelTree();
+		if (reviewDialog != null) {
+			reviewDialog.dismiss();
+			reviewDialog = null;
+		}
 		if (pendingSearch != null) {
 			searchHandler.removeCallbacks(pendingSearch);
 			pendingSearch = null;

@@ -169,6 +169,8 @@
 	<string name="plist_added_to">%s に追加しました</string>
 	<string name="plist_no_saved">保存済みプレイリストがありません</string>
 	<string name="plist_curr">現在のプレイリスト</string>
+	<string name="plist_playing">再生中</string>
+	<string name="plist_paused">一時停止中</string>
 	<string name="plist_crea">新しいプレイリストを作成</string>
 
 	<string name="extract">インストール中…</string>
@@ -263,7 +265,7 @@
 	<string-array name="default_player_view_items">
 		<item>最後に開いた画面を維持</item>
 		<item>ピアノロール</item>
-		<item>メーター・ミキサー</item>
+		<item>チャンネル・ミキサー</item>
 		<item>FFT スペクトラム</item>
 		<item>歌詞</item>
 	</string-array>
@@ -410,9 +412,10 @@
 
 	<!-- Studio MIDI Deck & Playlist Import -->
 
-	<string name="stage_piano">ピアノ</string>
+	<string name="stage_piano">ロール</string>
 	<string name="stage_spectrum">FFT</string>
 	<string name="stage_meters">メーター</string>
+	<string name="stage_keyboard">鍵盤</string>
 	<string name="stage_lyrics">歌詞</string>
 	<string name="chip_key">キー %1$s</string>
 	<string name="plist_crea_short">新規作成</string>
@@ -428,7 +431,7 @@
 	<string name="cfg_loaded">読み込み完了</string>
 	<string name="helpt">MIDI・一般ヘルプ</string>
 	<string name="helps">SoX エフェクトヘルプ</string>
-	<string name="thelper">・ファイル / プレイリストから MIDI・MOD・音声ファイルを選んで再生できます。\n・ステージ切替タブで「ピアノ / FFT / メーター / 歌詞」を 1 タップ（または横スワイプ）で切り替えられます。\n・メーター画面では音色ごとのレベル表示に加え、M（ミュート）・S（複数ソロ）・カードタップによるリアルタイム音色入れ替えと音量調整が行えます。\n・設定 → シンセ設定から SoundFont (.sf2 / .sf3 / GUS .cfg) や TiMidity++ / FluidSynth エンジンを切り替えられます。</string>
+	<string name="thelper">・ファイル / プレイリストから MIDI・MOD・音声ファイルを選んで再生できます。\n・ステージ切替タブで「ピアノ / チャンネル / FFT / 歌詞」を 1 タップ（または横スワイプ）で切り替えられます。\n・チャンネル画面では音色ごとのメーターと鍵盤を切り替えられ、M（ミュート）・S（複数ソロ）・カードタップによるリアルタイム音色入れ替えと音量調整も行えます。\n・設定 → シンセ設定から SoundFont (.sf2 / .sf3 / GUS .cfg) や TiMidity++ / FluidSynth エンジンを切り替えられます。</string>
 	<string name="shelper">SoX エフェクトは速度・テンポ・ピッチ・ディレイや手動エフェクトチェーンを音声ファイル再生時に適用します。\n詳細は SoX マニュアルをご参照ください: http://sox.sourceforge.net/sox.html</string>
 	<string name="piano_roll_poly">同時発音数 %1$s</string>
 	<string name="piano_orient_horiz">← 横</string>
@@ -480,10 +483,19 @@
 	<string name="analyzer_fft">スペクトラム · dBFS / Hz</string>
     <string name="meter_score_parts">MIDI · ベロシティ 1–127</string>
     <string name="meter_live_parts">MIDI · 発音数</string>
+    <string name="meter_mode_meters">メーター</string>
+	<string name="mixer_columns_one">1列</string>
+	<string name="mixer_columns_two">2列</string>
+	<string name="keyboard_columns_toggle_desc">表示列数: %1$s。タップで切り替え</string>
+    <string name="meter_mode_keyboard">鍵盤</string>
+    <string name="meter_keyboard_title">MIDI · 発音中の鍵盤</string>
+    <string name="meter_keyboard_hint">音色ごとの鍵盤と音量</string>
+    <string name="meter_keyboard_view_desc">音色ごとの発音鍵盤と音量メーター</string>
     <string name="export_wav_title">WAVに書き出す</string>
     <string name="export_wav_done">WAVを保存しました</string>
+    <string name="stage_expand">ビジュアライザを最大化</string>
+    <string name="stage_restore">通常のプレーヤーに戻す</string>
     <string name="player_switch_soundfont">音源 (SF2 / CFG) を切り替え</string>
-    <string name="player_switch_soundfont_state">使用中: %1$s</string>
     <string name="sf_quick_title">音源 (SF2 / CFG) を切り替え</string>
     <string name="sf_quick_current">現在 (%1$s): %2$s</string>
     <string name="sf_quick_manual_note">手動の timidity.cfg が有効です。選ぶと自動管理に切り替わります。</string>
@@ -498,7 +510,7 @@
     <string name="sf_quick_export_busy">WAV書き出し中は音源を切り替えられません</string>
     <string name="sf_quick_builtin_badge">内蔵</string>
     <string name="sf_quick_active_badge">使用中</string>
-    <string name="sf_quick_overrides_note">曲別の音色入替設定は維持されます（メーターからリセット可能）</string>
+    <string name="sf_quick_overrides_note">曲別の音色入替設定は維持されます（チャンネル画面からリセット可能）</string>
 
 
 
@@ -536,8 +548,6 @@
 	<string name="plist_history_clear">履歴をすべて消去</string>
 	<string name="plist_history_cleared">再生履歴を消去しました</string>
 	<string name="plist_history_remove">履歴から削除</string>
-	<string name="mixer_filter_active">使用中ch</string>
-	<string name="mixer_filter_all">全%1$dch</string>
 	<string name="mixer_hint_tap">タップで音色・音量変更</string>
 	<string name="mixer_clear_solo">ソロ %1$d ✕</string>
 	<string name="mixer_clear_mute">ミュート %1$d ✕</string>

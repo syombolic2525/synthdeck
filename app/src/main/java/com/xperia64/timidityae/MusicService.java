@@ -422,6 +422,13 @@ public class MusicService extends MediaSessionService {
 		}
 	}
 
+	static int resolveValidSongIndex(int primary, int fallback, int size) {
+		if (size <= 0) return -1;
+		if (primary >= 0 && primary < size) return primary;
+		if (fallback >= 0 && fallback < size) return fallback;
+		return 0;
+	}
+
 	public void genShuffledPlist() {
 		if (playList != null) {
 			shuffledIndices = new SparseIntArray();
@@ -632,25 +639,29 @@ public class MusicService extends MediaSessionService {
 						if (tmpShuf < 0 || tmpShuf > 2) {
 							break;
 						}
-						shuffleMode = tmpShuf;
-						if (playList == null) {
+						if (playList == null || playList.isEmpty()) {
+							shuffleMode = tmpShuf;
+							savePlaybackQueue();
+							if (media3Player != null) media3Player.refresh();
 							break;
 						}
-						if (shuffleMode == 1) {
-							fixedShuffle = false;
+						if (tmpShuf == 1) {
 							if (SettingsStorage.reShuffle || reverseShuffledIndices == null || shuffledIndices == null) {
 								genShuffledPlist();
 							}
 							if (reverseShuffledIndices == null || shuffledIndices == null) {
 								break;
 							}
-							int srcIdx = (realSongNumber >= 0 && realSongNumber < playList.size()) ? realSongNumber : currSongNumber;
+							shuffleMode = tmpShuf;
+							fixedShuffle = false;
+							int srcIdx = resolveValidSongIndex(realSongNumber, currSongNumber, playList.size());
 							if (srcIdx >= 0) {
 								currSongNumber = reverseShuffledIndices.get(srcIdx, srcIdx);
 							}
 						} else {
+							shuffleMode = tmpShuf;
 							if (!fixedShuffle) {
-								currSongNumber = realSongNumber;
+								currSongNumber = resolveValidSongIndex(realSongNumber, currSongNumber, playList.size());
 								fixedShuffle = true;
 							}
 						}
@@ -701,6 +712,7 @@ public class MusicService extends MediaSessionService {
 						if (playList == null || currSongNumber < 0 || currSongNumber >= playList.size()) break;
 						outgoingIntent.setAction(Constants.ta_rec);
 						outgoingIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_gui_play_full);
+						outgoingIntent.putExtra(Constants.ta_highlight, currSongNumber);
 						outgoingIntent.putExtra(Constants.ta_startt, JNIHandler.maxTime);
 						outgoingIntent.putExtra(Constants.ta_shufmode, shuffleMode);
 						outgoingIntent.putExtra(Constants.ta_loopmode, loopMode);
@@ -1055,19 +1067,10 @@ public class MusicService extends MediaSessionService {
 	public void handleKeycode(int keycode) {
 		switch (keycode) {
 			case KeyEvent.KEYCODE_MEDIA_PLAY:
-				if (JNIHandler.isActive()) {
-					if (paused)
-						pause(); // pause() toggles, so this resumes
-				} else {
-					play();
-				}
+				resumeOrPlay();
 				break;
 			case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-				if (JNIHandler.isActive()) {
-					pause();
-				} else {
-					play();
-				}
+				handlePlayOrPauseToggle();
 				break;
 			case KeyEvent.KEYCODE_MEDIA_PAUSE:
 				pauseIfPlaying();
@@ -1471,7 +1474,10 @@ public class MusicService extends MediaSessionService {
 
 	public void resumeOrPlay() {
 		if (JNIHandler.isExportingWav()) return;
-		if (reloadCoord.onResumeOrPlay()) return;
+		if (reloadCoord.onResumeOrPlay()) {
+			paused = false;
+			return;
+		}
 		if (JNIHandler.isActive()) {
 			if (paused || JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
 				if (!requestAudioFocus()) return;
@@ -1515,7 +1521,10 @@ public class MusicService extends MediaSessionService {
 			handler.postDelayed(detachPausedForeground, FOCUS_PAUSE_GRACE_MS);
 		else
 			detachPausedForeground.run();
-		if (reloadCoord.onPauseIfPlaying()) return;
+		if (reloadCoord.onPauseIfPlaying()) {
+			paused = true;
+			return;
+		}
 		cancelDocumentLoad();
 		if (JNIHandler.isActive() && (!paused || JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING)) {
 			pausedByFocusLoss = temporaryFocusLoss;
@@ -1678,7 +1687,7 @@ public class MusicService extends MediaSessionService {
 				}
 				JNIHandler.waitUntilReady();
 			}
-			JNIHandler.maxvoice = preset.maxVoice;
+			// The engine reports the applied limit, which can be lower than the preset.
 		} catch (IOException | RuntimeException error) {
 			android.util.Log.e("MusicService", "Cannot load song preset", error);
 		}
@@ -2434,7 +2443,10 @@ public class MusicService extends MediaSessionService {
 		if (JNIHandler.isExportingWav()) return;
 		boolean handledDuringReload = reloadCoord.onPauseToggle();
 		cancelDocumentLoad();
-		if (handledDuringReload) return;
+		if (handledDuringReload) {
+			paused = true;
+			return;
+		}
 		if (playList != null && currSongNumber >= 0 && JNIHandler.isActive()) {
 			if (paused || JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
 				resumeOrPlay();

@@ -10,6 +10,9 @@ public final class MidiPartScore {
     public static final int CHANNELS = 32;
     public final Part[] parts = new Part[CHANNELS];
     public final int usedMask;
+    public final int lowestNote, highestNote;
+    private final MidiNoteTimeline noteTimeline;
+    private final int sourceOffsetMs;
 
     static final class Program {
         final long tick;
@@ -30,11 +33,20 @@ public final class MidiPartScore {
     }
     MidiPartScore(MidiNoteTimeline notes, Programs programs, boolean trim) {
         int offset = trim ? notes.firstNoteMs : 0;
+        noteTimeline = notes;
+        sourceOffsetMs = offset;
         int[] counts = new int[CHANNELS];
-        for (byte channel : notes.channel) {
-            int ch = channel & 0xFF;
-            if (ch < CHANNELS) counts[ch]++;
+        int low = 127, high = 0;
+        for (int i = 0; i < notes.count; i++) {
+            int ch = notes.channel[i] & 0xFF;
+            if (ch >= CHANNELS) continue;
+            counts[ch]++;
+            int key = notes.note[i] & 0x7f;
+            low = Math.min(low, key);
+            high = Math.max(high, key);
         }
+        lowestNote = low;
+        highestNote = high;
         int mask = 0;
         programs.changes.sort(Comparator.comparingInt(p -> p.ms));
         for (int ch = 0; ch < CHANNELS; ch++) {
@@ -45,14 +57,36 @@ public final class MidiPartScore {
         }
         usedMask = mask;
     }
+
+    /** Fills 128-bit active-note masks per channel for the audible playback position. */
+    public void fillActiveNoteMasks(int playbackMs, int[] outMasks) {
+        if (outMasks != null) Arrays.fill(outMasks, 0);
+        if (outMasks == null || noteTimeline == null || playbackMs < 0) return;
+        int now = playbackMs + sourceOffsetMs;
+        int channels = Math.min(CHANNELS, outMasks.length / 4);
+        int first = noteTimeline.firstActiveAt(now);
+        for (int i = first; i < noteTimeline.count; i++) {
+            if (noteTimeline.startMs[i] > now) break;
+            if (noteTimeline.endMs[i] <= now) continue;
+            int ch = noteTimeline.channel[i] & 0xFF;
+            if (ch >= channels) continue;
+            int key = noteTimeline.note[i] & 0x7f;
+            outMasks[ch * 4 + (key >> 5)] |= 1 << (key & 31);
+        }
+    }
     public static final class Part {
         private final int[] times, programsAt, programValue;
         private final byte[] velocity, key, strikes, attackKey;
         private final int[] pressed, lastHit;
-        private final float[] envelope;
+        private final float[] envelope, amplitude;
+        private final MidiNoteTimeline timeline;
+        private final int channel, sourceOffsetMs;
         private final int length;
         private static final int ON = 1 << 30;
         Part(MidiNoteTimeline n, int ch, int count, int offset, Programs programs) {
+            timeline = n;
+            channel = ch;
+            sourceOffsetMs = offset;
             long[] events = new long[2 * count];
             int j = 0;
             for (int i = 0; i < n.count; i++)
@@ -69,20 +103,28 @@ public final class MidiPartScore {
             pressed = new int[j];
             lastHit = new int[j];
             envelope = new float[j];
+            amplitude = new float[j];
             TreeSet<Integer> held = new TreeSet<>((a, b) -> {
                 int v = Byte.compare(n.velocity[b], n.velocity[a]);
                 return v != 0 ? v : Integer.compare(b, a);
             });
             int steps = 0, hit = -1;
+            double heldPower = 0.0;
             for (int i = 0; i < events.length;) {
                 int ms = (int) (events[i] >> 32);
                 int attack = 0;
                 do {
                     int e = (int) events[i++], id = e & ~ON;
-                    if ((e & ON) == 0)
-                        held.remove(id);
-                    else {
-                        held.add(id);
+                    if ((e & ON) == 0) {
+                        if (held.remove(id)) {
+                            float noteAmp = n.velocity[id] / 127f;
+                            heldPower = Math.max(0.0, heldPower - noteAmp * noteAmp);
+                        }
+                    } else {
+                        if (held.add(id)) {
+                            float noteAmp = n.velocity[id] / 127f;
+                            heldPower += noteAmp * noteAmp;
+                        }
                         if (n.velocity[id] >= attack) {
                             attack = n.velocity[id];
                             attackKey[steps] = n.note[id];
@@ -90,7 +132,8 @@ public final class MidiPartScore {
                     }
                 } while (i < events.length && events[i] >> 32 == ms);
                 times[steps] = ms;
-                envelope[steps] = steps == 0 ? 0 : level(steps - 1, ms);
+                envelope[steps] = steps == 0 ? 0 : envelopeAt(steps - 1, ms);
+                amplitude[steps] = (float) Math.min(1.0, Math.sqrt(heldPower));
                 if (!held.isEmpty()) {
                     int id = held.first();
                     velocity[steps] = n.velocity[id];
@@ -160,12 +203,42 @@ public final class MidiPartScore {
         public int size() {
             return length;
         }
+        /** Shared channel level at the audible timestamp, used by the bar and history graph. */
         public float level(int i, int ms) {
-            int limit = length > 0 ? length : times.length;
-            if (i < 0 || i >= limit)
-                return 0;
-            float target = velocity[i] / 127f;
-            float tau = target > envelope[i] ? 18 : 145;
+            return i < 0 || i >= length ? 0f : envelopeAt(i, ms);
+        }
+        /** Instantaneous level target for the responsive channel bar meter. */
+        public float activeLevel(int i, int ms) {
+            return i < 0 || i >= length ? 0f : targetLevel(i, ms);
+        }
+        /** Channel bar meter target preserving short percussion hits between UI frames. */
+        public float meterTarget(int ms) {
+            int i = step(ms);
+            if (i < 0 || i >= length) return 0f;
+            float target = Math.max(targetLevel(i, ms), envelopeAt(i, ms));
+            int hit = lastAttack(i);
+            if (hit >= 0) {
+                int age = ms - times[hit];
+                if (age >= 0 && age < 45) {
+                    // A later CC7/CC11 increase must not amplify a past strike.
+                    float dyn = Math.min(timeline.dynamicsAt(channel, times[hit] + sourceOffsetMs),
+                            timeline.dynamicsAt(channel, ms + sourceOffsetMs));
+                    if (Float.isFinite(dyn) && dyn > 0f) {
+                        float strikeLvl = Math.min(1f, (strikes[hit] / 127f) * dyn) * (1f - age / 45f);
+                        if (strikeLvl > target) target = strikeLvl;
+                    }
+                }
+            }
+            return target;
+        }
+        private float targetLevel(int i, int ms) {
+            float dyn = timeline.dynamicsAt(channel, ms + sourceOffsetMs);
+            if (!Float.isFinite(dyn) || dyn <= 0f) return 0f;
+            return Math.min(1f, Math.max(0f, amplitude[i] * dyn));
+        }
+        private float envelopeAt(int i, int ms) {
+            float target = targetLevel(i, ms);
+            float tau = target > envelope[i] ? 18f : 145f;
             return target + (envelope[i] - target) * (float) Math.exp(-Math.max(0, ms - times[i]) / tau);
         }
     }

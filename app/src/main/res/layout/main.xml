@@ -12,7 +12,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="?attr/colorSurface"
-        android:minHeight="?attr/actionBarSize"
+        android:minHeight="48dp"
         app:navigationIconTint="?attr/colorOnSurface"
         app:subtitleTextAppearance="?attr/textAppearanceLabelSmall"
         app:subtitleTextColor="?attr/colorOnSurfaceVariant"
@@ -40,24 +40,24 @@
         <LinearLayout
             android:id="@+id/mini_player"
             android:layout_width="match_parent"
-            android:layout_height="62dp"
+            android:layout_height="54dp"
             android:layout_gravity="bottom"
-            android:layout_marginHorizontal="12dp"
-            android:layout_marginBottom="10dp"
+            android:layout_marginHorizontal="8dp"
+            android:layout_marginBottom="6dp"
             android:background="@drawable/bg_studio_mini_player"
             android:clickable="true"
             android:elevation="4dp"
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="10dp"
-            android:paddingEnd="6dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="4dp"
             android:visibility="gone">
 
             <ImageView
                 android:id="@+id/mini_art"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:contentDescription="@string/app_name"
                 android:scaleType="centerCrop"
                 android:src="@drawable/timidity" />
@@ -65,7 +65,7 @@
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginHorizontal="10dp"
+                android:layout_marginHorizontal="8dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
@@ -75,7 +75,7 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurface"
                     android:textStyle="bold" />
 
@@ -91,8 +91,8 @@
 
             <ImageButton
                 android:id="@+id/mini_prev"
-                android:layout_width="44dp"
-                android:layout_height="48dp"
+                android:layout_width="40dp"
+                android:layout_height="42dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/previous"
                 android:scaleType="centerInside"
@@ -101,8 +101,8 @@
 
             <ImageButton
                 android:id="@+id/mini_play_pause"
-                android:layout_width="44dp"
-                android:layout_height="48dp"
+                android:layout_width="40dp"
+                android:layout_height="42dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/play_pause"
                 android:scaleType="centerInside"
@@ -111,8 +111,8 @@
 
             <ImageButton
                 android:id="@+id/mini_next"
-                android:layout_width="44dp"
-                android:layout_height="48dp"
+                android:layout_width="40dp"
+                android:layout_height="42dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/next"
                 android:scaleType="centerInside"
@@ -122,12 +122,14 @@
     </FrameLayout>
 
     <View
+        android:id="@+id/main_nav_divider"
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="?attr/colorOutlineVariant" />
 
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/bottom_nav"
+        style="@style/Widget.SynthDeck.BottomNav"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="?attr/colorSurface"

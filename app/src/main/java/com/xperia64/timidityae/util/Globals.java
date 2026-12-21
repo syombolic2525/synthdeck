@@ -94,10 +94,17 @@ public class Globals {
 	}
 
 	public static String getFileExtension(String s) { if (s == null) return null;
-		int lastSep = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
-		int dotPosition = s.lastIndexOf(".");
+		String target = s;
+		if (target.startsWith("content://") || target.startsWith("file://")) {
+			int q = target.indexOf('?');
+			if (q >= 0) target = target.substring(0, q);
+			int frag = target.indexOf('#');
+			if (frag >= 0) target = target.substring(0, frag);
+		}
+		int lastSep = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\'));
+		int dotPosition = target.lastIndexOf(".");
 		if (dotPosition > lastSep) {
-			return (s.substring(dotPosition)).toLowerCase(Locale.US);
+			return (target.substring(dotPosition)).toLowerCase(Locale.US);
 		}
 		return null;
 	}
@@ -128,14 +135,7 @@ public class Globals {
 		if (trimmed == null || trimmed.isEmpty() || trimmed.startsWith("#")) return false;
 		if (trimmed.endsWith("/") || trimmed.endsWith("\\")) return false;
 		boolean isContentUri = trimmed.startsWith("content://");
-		String extTarget = trimmed;
-		if (isContentUri) {
-			int q = extTarget.indexOf('?');
-			if (q >= 0) extTarget = extTarget.substring(0, q);
-			int frag = extTarget.indexOf('#');
-			if (frag >= 0) extTarget = extTarget.substring(0, frag);
-		}
-		String ext = getFileExtension(extTarget);
+		String ext = getFileExtension(trimmed);
 		if (ext == null) return false;
 		if (!ALL_PLAYLIST_FILE_PATTERNS.contains("*" + ext + "*")) return false;
 		if (isContentUri) return true;
@@ -147,14 +147,7 @@ public class Globals {
 	/** Reject stored entries that cannot be played with the current settings. */
 	public static boolean isPlayablePlaylistEntry(String s) {
 		if (!isStoredPlaylistEntry(s)) return false;
-		String trimmed = stripUuidSuffix(s.trim());
-		if (trimmed.startsWith("content://")) {
-			int q = trimmed.indexOf('?');
-			if (q >= 0) trimmed = trimmed.substring(0, q);
-			int frag = trimmed.indexOf('#');
-			if (frag >= 0) trimmed = trimmed.substring(0, frag);
-		}
-		return hasSupportedExtension(trimmed);
+		return hasSupportedExtension(stripUuidSuffix(s.trim()));
 	}
 
 	// Requires TiMidity to be loaded to play these files:

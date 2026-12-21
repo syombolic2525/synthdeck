@@ -40,8 +40,8 @@
     <string name="viz_roll_sustain_hint">Draw pedal-sustained tails slightly narrower and translucent after key release</string>
     <string name="viz_roll_key_depth">Key press depth &amp; release fade</string>
     <string name="viz_roll_key_depth_hint">Turn off to keep keys flat and change their color only while held</string>
-    <string name="viz_roll_glide">Portamento glide line (CC65)</string>
-    <string name="viz_roll_glide_hint">Connect consecutive portamento notes with a thin glide line</string>
+    <string name="viz_roll_glide">Portamento glide (CC65)</string>
+    <string name="viz_roll_glide_hint">Connect sliding notes with a ribbon in the channel color</string>
     <string name="viz_fft">FFT display</string>
     <string name="viz_both">Spectrum and history</string>
     <string name="viz_bars">Spectrum only</string>

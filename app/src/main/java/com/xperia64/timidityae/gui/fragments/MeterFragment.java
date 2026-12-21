@@ -8,6 +8,7 @@
  ******************************************************************************/
 package com.xperia64.timidityae.gui.fragments;
 
+import android.content.Context;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.view.HapticFeedbackConstants;
@@ -22,7 +23,10 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.gui.LevelMeterView;
+import com.xperia64.timidityae.gui.MidiKeyboardView;
+import com.xperia64.timidityae.gui.MixerInteractionListener;
 import com.xperia64.timidityae.gui.dialogs.ChannelSwapDialog;
+import com.xperia64.timidityae.util.SettingsStorage;
 import com.xperia64.timidityae.util.SongMixPresetStore;
 
 /**
@@ -31,11 +35,12 @@ import com.xperia64.timidityae.util.SongMixPresetStore;
  * <p>Combines live per-channel meters with one-tap Mute (M), multi-channel Solo (S),
  * and live instrument/drum-kit swap + volume adjustment.</p>
  */
-public class MeterFragment extends AudioAnalysisFragment implements LevelMeterView.OnMixerInteractionListener {
+public class MeterFragment extends AudioAnalysisFragment implements MixerInteractionListener {
     private LevelMeterView meterView;
+    private MidiKeyboardView keyboardView;
     private View meterScroll;
-    private TextView filterBtn;
-    private TextView hintText;
+    private View keyboardScroll;
+    private View mixerBar;
     private View badgesScroll;
     private TextView clearSoloBtn;
     private TextView clearMuteBtn;
@@ -48,6 +53,9 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
     private SongMixPresetStore.SongMixPreset cachedSavedPreset;
     private int presetLoadSeq = 0;
     private boolean checkingPresetReset = false;
+    private boolean keyboardMode = false;
+    private int gridColumns = 2;
+    private View.OnLayoutChangeListener viewportListener;
 
     public MeterFragment() {
         super(R.layout.meter_fragment, R.id.meterView);
@@ -56,15 +64,36 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
     @Override
     public void onViewCreated(View view, Bundle state) {
         super.onViewCreated(view, state);
+        if (state != null) {
+            keyboardMode = state.getBoolean("meter_keyboard_mode",
+                    SettingsStorage.getMeterKeyboardMode(getContext()));
+        } else {
+            keyboardMode = SettingsStorage.getMeterKeyboardMode(getContext());
+        }
+        gridColumns = keyboardMode ? SettingsStorage.getChannelGridColumns(requireContext(), true) : 2;
         meterView = view.findViewById(R.id.meterView);
+        keyboardView = view.findViewById(R.id.meterKeyboardView);
         meterScroll = view.findViewById(R.id.meterScroll);
+        keyboardScroll = view.findViewById(R.id.meterKeyboardScroll);
         if (meterScroll != null) {
             meterScroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
                 if (meterView != null) meterView.invalidate();
             });
         }
-        filterBtn = view.findViewById(R.id.meterFilterBtn);
-        hintText = view.findViewById(R.id.meterHintText);
+        if (keyboardScroll != null) {
+            keyboardScroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+                if (keyboardView != null) keyboardView.invalidate();
+            });
+        }
+        viewportListener = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int viewportHeight = bottom - top;
+            if (viewportHeight <= 0) return;
+            if (meterView != null) meterView.setViewportHeight(viewportHeight);
+            if (keyboardView != null) keyboardView.setViewportHeight(viewportHeight);
+        };
+        if (meterScroll != null) meterScroll.addOnLayoutChangeListener(viewportListener);
+        if (keyboardScroll != null) keyboardScroll.addOnLayoutChangeListener(viewportListener);
+        mixerBar = view.findViewById(R.id.meterMixerBar);
         badgesScroll = view.findViewById(R.id.meterBadgesScroll);
         clearSoloBtn = view.findViewById(R.id.meterClearSoloBtn);
         clearMuteBtn = view.findViewById(R.id.meterClearMuteBtn);
@@ -185,25 +214,95 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
                 }, "meter-preset-check").start();
             });
         }
-        if (filterBtn != null) {
-            ViewCompat.setBackgroundTintList(filterBtn, ColorStateList.valueOf(0xff223342));
-            filterBtn.setOnClickListener(v -> {
-                if (meterView == null) return;
-                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                meterView.setShowAllChannels(!meterView.isShowAllChannels());
-                refreshMixerSummary();
-            });
-        }
         if (meterView != null) {
             meterView.setOnMixerInteractionListener(this);
         }
+        if (keyboardView != null) {
+            keyboardView.setOnMixerInteractionListener(this);
+        }
+        applyKeyboardMode();
+        applyGridColumns();
         refreshMixerSummary();
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        applyKeyboardMode();
+        applyGridColumns();
         refreshMixerSummary();
+    }
+
+    @Override
+    public void onPause() {
+        if (keyboardView != null) keyboardView.setRunning(false);
+        super.onPause();
+    }
+
+    @Override
+    public void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean("meter_keyboard_mode", keyboardMode);
+    }
+
+    private void applyKeyboardMode() {
+        boolean resumed = isResumed();
+        if (meterScroll != null) {
+            meterScroll.setVisibility(keyboardMode ? View.GONE : View.VISIBLE);
+        }
+        if (keyboardScroll != null) {
+            keyboardScroll.setVisibility(keyboardMode ? View.VISIBLE : View.GONE);
+        }
+        if (meterView != null) {
+            meterView.setRunning(!keyboardMode && resumed);
+            if (!keyboardMode) meterView.invalidate();
+        }
+        if (keyboardView != null) {
+            keyboardView.setRunning(keyboardMode && resumed);
+            if (keyboardMode) keyboardView.invalidate();
+        }
+    }
+
+    public void setStageKeyboardMode(boolean keyboard) {
+        keyboardMode = keyboard;
+        Context context = getContext();
+        if (context != null) {
+            SettingsStorage.setMeterKeyboardMode(context, keyboard);
+            gridColumns = keyboard ? SettingsStorage.getChannelGridColumns(context, true) : 2;
+        } else {
+            gridColumns = keyboard ? gridColumns : 2;
+        }
+        if (getView() != null) {
+            applyKeyboardMode();
+            applyGridColumns();
+            refreshMixerSummary();
+        }
+    }
+
+    public void toggleGridColumns() {
+        if (!keyboardMode) return;
+        gridColumns = gridColumns == 1 ? 2 : 1;
+        Context context = getContext();
+        if (context != null) SettingsStorage.setChannelGridColumns(context, true, gridColumns);
+        applyGridColumns();
+    }
+
+    public int getGridColumns() {
+        return keyboardMode ? gridColumns : 2;
+    }
+
+    private void applyGridColumns() {
+        if (meterView != null) meterView.setGridColumns(2);
+        if (keyboardView != null) keyboardView.setGridColumns(keyboardMode ? gridColumns : 2);
+    }
+
+    @Override
+    public void wakeAnalyzer() {
+        if (keyboardMode) {
+            if (keyboardView != null) keyboardView.invalidate();
+        } else {
+            super.wakeAnalyzer();
+        }
     }
 
     @Override
@@ -212,7 +311,6 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
         presetLoadSeq++;
         loadedPresetSongPath = null;
         cachedSavedPreset = null;
-        checkingPresetReset = false;
         if (swapDialog != null && swapDialog.isShowing()) {
             try { swapDialog.dismiss(); } catch (Exception ignored) {}
         }
@@ -224,13 +322,24 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
         if (meterView != null) {
             meterView.setOnMixerInteractionListener(null);
         }
+        if (keyboardView != null) {
+            keyboardView.setOnMixerInteractionListener(null);
+            keyboardView.setRunning(false);
+        }
         if (meterScroll != null) {
+            if (viewportListener != null) meterScroll.removeOnLayoutChangeListener(viewportListener);
             meterScroll.setOnScrollChangeListener(null);
         }
+        if (keyboardScroll != null) {
+            if (viewportListener != null) keyboardScroll.removeOnLayoutChangeListener(viewportListener);
+            keyboardScroll.setOnScrollChangeListener(null);
+        }
+        viewportListener = null;
         meterScroll = null;
+        keyboardScroll = null;
         meterView = null;
-        filterBtn = null;
-        hintText = null;
+        keyboardView = null;
+        mixerBar = null;
         badgesScroll = null;
         clearSoloBtn = null;
         clearMuteBtn = null;
@@ -245,6 +354,9 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
             meterView.invalidate();
             meterView.requestLayout();
         }
+        if (keyboardView != null) {
+            keyboardView.invalidate();
+        }
         refreshMixerSummary();
     }
 
@@ -256,6 +368,7 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
         }
         swapDialog = ChannelSwapDialog.show(requireContext(), channel, originalProgram, () -> {
             if (meterView != null) meterView.invalidate();
+            if (keyboardView != null) keyboardView.invalidate();
             refreshMixerSummary();
         });
     }
@@ -303,14 +416,7 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
         lastObservedSongPath = curSong;
         ensureSavedPresetLoaded(curSong);
         meterView.invalidate();
-        if (filterBtn != null) {
-            boolean all = meterView.isShowAllChannels();
-            filterBtn.setText(all
-                    ? getString(R.string.mixer_filter_all, meterView.getTotalEngineChannels())
-                    : getString(R.string.mixer_filter_active));
-            ViewCompat.setBackgroundTintList(filterBtn,
-                    ColorStateList.valueOf(all ? 0xff2f5266 : 0xff223342));
-        }
+        if (keyboardMode && keyboardView != null) keyboardView.invalidate();
         int soloCount = JNIHandler.mixerState.soloCount();
         int muteCount = JNIHandler.mixerState.userMuteCount();
         int swapCount = countOverriddenChannels();
@@ -320,9 +426,7 @@ public class MeterFragment extends AudioAnalysisFragment implements LevelMeterVi
         boolean pendingClear = hasSaved && swapCount == 0;
         boolean anyBadge = soloCount > 0 || muteCount > 0 || swapCount > 0 || pendingClear;
 
-        if (hintText != null) {
-            hintText.setVisibility(anyBadge ? View.GONE : View.VISIBLE);
-        }
+        if (mixerBar != null) mixerBar.setVisibility(anyBadge ? View.VISIBLE : View.GONE);
         if (badgesScroll != null) {
             badgesScroll.setVisibility(anyBadge ? View.VISIBLE : View.GONE);
         }

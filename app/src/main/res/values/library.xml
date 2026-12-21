@@ -1,5 +1,13 @@
 <resources>
     <string name="lib_pick">Select</string>
+    <string name="fb_pick_songs">Select tracks</string>
+    <string name="fb_pick_hint">Tap tracks to select</string>
+    <string name="fb_picked_count">%1$d selected</string>
+    <string name="fb_review">Review</string>
+    <string name="fb_clear_picks">Clear all</string>
+    <string name="fb_play_picks">Play</string>
+    <string name="fb_add_picks">Add to playlist…</string>
+    <string name="fb_pick_target">Suggested playlist · %1$s</string>
     <string name="lib_all">Select shown</string>
     <string name="lib_done">Done</string>
     <string name="lib_save">Add to playlist / new…</string>

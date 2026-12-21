@@ -16,10 +16,12 @@ public class PlaybackAuditRegressionTest {
     @Test public void modernSettingsAndBrowserActionsRemainVisible() throws Exception {
         Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
         HashSet<String> keys = new HashSet<>();
-        try (XmlResourceParser parser = app.getResources().getXml(R.xml.settings_disp)) {
-            while (parser.next() != XmlPullParser.END_DOCUMENT) {
-                if (parser.getEventType() == XmlPullParser.START_TAG) {
-                    keys.add(parser.getAttributeValue("http://schemas.android.com/apk/res/android", "key"));
+        for (int screen : new int[]{R.xml.settings_disp, R.xml.settings_playback}) {
+            try (XmlResourceParser parser = app.getResources().getXml(screen)) {
+                while (parser.next() != XmlPullParser.END_DOCUMENT) {
+                    if (parser.getEventType() == XmlPullParser.START_TAG) {
+                        keys.add(parser.getAttributeValue("http://schemas.android.com/apk/res/android", "key"));
+                    }
                 }
             }
         }
@@ -48,7 +50,8 @@ public class PlaybackAuditRegressionTest {
         String original = TextDecoder.getOverrideMode();
         try {
             select("Shift_JIS");
-            byte[] lyric = {(byte)'L', 0, (byte)0x82, (byte)0xa0, 0};
+            // droid_c.c sends a two-byte tag followed by the lyric (strlen excludes the terminator).
+            byte[] lyric = {'L', ' ', (byte)0x82, (byte)0xa0};
             JNIHandler.updateLyrics(lyric);
             assertTrue(JNIHandler.currentLyric.endsWith("あ"));
             select("UTF-8");

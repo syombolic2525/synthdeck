@@ -21,15 +21,16 @@ public final class PlayerViewPolicy {
 	public static final int MODE_METERS = 3;
 	public static final int MODE_PIANO_ROLL = 4;
 	public static final int MODE_SPECTRUM = 5;
+	public static final int MODE_KEYBOARD = 6;
 	public static final int DEFAULT_MODE = MODE_PIANO_ROLL;
 	public static final int NON_MIDI_FALLBACK = MODE_SPECTRUM;
 
 	private PlayerViewPolicy() {
 	}
 
-	/** Returns true if {@code mode} is an active concrete stage view (Lyrics, Meters/Mixer, Piano Roll, FFT). */
+	/** Returns true if {@code mode} is an active concrete stage view (Lyrics, Meters, Piano Roll, FFT, Keyboard). */
 	public static boolean isValidMode(int mode) {
-		return mode >= MODE_LYRICS && mode <= MODE_SPECTRUM;
+		return mode >= MODE_LYRICS && mode <= MODE_KEYBOARD;
 	}
 
 	/**

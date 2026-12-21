@@ -23,22 +23,23 @@ public class PlayerViewPolicyTest {
 		assertEquals(PlayerViewPolicy.MODE_METERS, PlayerViewPolicy.parsePreference("3"));
 		assertEquals(PlayerViewPolicy.MODE_PIANO_ROLL, PlayerViewPolicy.parsePreference("4"));
 		assertEquals(PlayerViewPolicy.MODE_SPECTRUM, PlayerViewPolicy.parsePreference(" 5 "));
+		assertEquals(PlayerViewPolicy.MODE_KEYBOARD, PlayerViewPolicy.parsePreference("6"));
 
 		assertEquals(PlayerViewPolicy.MODE_PIANO_ROLL, PlayerViewPolicy.parsePreference(null));
 		assertEquals(PlayerViewPolicy.MODE_PIANO_ROLL, PlayerViewPolicy.parsePreference(""));
 		assertEquals(PlayerViewPolicy.MODE_PIANO_ROLL, PlayerViewPolicy.parsePreference("abc"));
 		assertEquals(PlayerViewPolicy.MODE_PIANO_ROLL, PlayerViewPolicy.parsePreference("-2"));
-		assertEquals(PlayerViewPolicy.MODE_PIANO_ROLL, PlayerViewPolicy.parsePreference("6"));
+		assertEquals(PlayerViewPolicy.MODE_PIANO_ROLL, PlayerViewPolicy.parsePreference("7"));
 	}
 
 	@Test
-	public void isValidModeMatchesActiveFourViewsOnly() {
+	public void isValidModeMatchesActiveFiveViewsOnly() {
 		assertFalse(PlayerViewPolicy.isValidMode(PlayerViewPolicy.MODE_REMEMBER));
 		assertFalse(PlayerViewPolicy.isValidMode(PlayerViewPolicy.MODE_ART));
 		assertFalse(PlayerViewPolicy.isValidMode(PlayerViewPolicy.MODE_MIXER));
 		assertFalse(PlayerViewPolicy.isValidMode(-2));
-		assertFalse(PlayerViewPolicy.isValidMode(6));
-		for (int m = PlayerViewPolicy.MODE_LYRICS; m <= PlayerViewPolicy.MODE_SPECTRUM; m++) {
+		assertFalse(PlayerViewPolicy.isValidMode(7));
+		for (int m = PlayerViewPolicy.MODE_LYRICS; m <= PlayerViewPolicy.MODE_KEYBOARD; m++) {
 			assertTrue(PlayerViewPolicy.isValidMode(m));
 		}
 	}

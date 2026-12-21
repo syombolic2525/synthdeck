@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/stagePlaybackStrip"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="8dp"
+    android:minHeight="46dp"
+    android:background="@drawable/bg_studio_mini_player"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="10dp"
+    android:paddingEnd="2dp"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:paddingVertical="2dp">
+
+        <TextView
+            android:id="@+id/stageTitle"
+            android:layout_width="match_parent"
+            android:layout_height="22sp"
+            android:ellipsize="marquee"
+            android:gravity="center_vertical"
+            android:includeFontPadding="false"
+            android:marqueeRepeatLimit="marquee_forever"
+            android:singleLine="true"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurface"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/stageTime"
+            android:layout_width="match_parent"
+            android:layout_height="16sp"
+            android:gravity="center_vertical"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:fontFeatureSettings="tnum"
+            android:textAppearance="?attr/textAppearanceLabelSmall"
+            android:textColor="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/stagePrevious"
+        android:layout_width="40dp"
+        android:layout_height="42dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/previous"
+        android:src="@drawable/ic_studio_prev"
+        app:tint="?attr/colorOnSurface" />
+
+    <ImageButton
+        android:id="@+id/stagePlayPause"
+        android:layout_width="44dp"
+        android:layout_height="42dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/play_pause"
+        android:src="@drawable/ic_studio_play"
+        app:tint="?attr/colorPrimary" />
+
+    <ImageButton
+        android:id="@+id/stageNext"
+        android:layout_width="40dp"
+        android:layout_height="42dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/next"
+        android:src="@drawable/ic_studio_next"
+        app:tint="?attr/colorOnSurface" />
+</LinearLayout>

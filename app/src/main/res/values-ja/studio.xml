@@ -40,8 +40,8 @@
     <string name="viz_roll_sustain_hint">離鍵後にペダルで伸びている区間を細く半透明に描き分けます</string>
     <string name="viz_roll_key_depth">鍵盤の押し込みとリリース余韻</string>
     <string name="viz_roll_key_depth_hint">オフにすると鍵盤は沈まず、押している間だけ色が変わります</string>
-    <string name="viz_roll_glide">ポルタメント・グライド線 (CC65)</string>
-    <string name="viz_roll_glide_hint">ポルタメントで滑らかにつながる音同士を細い線で結びます</string>
+    <string name="viz_roll_glide">ポルタメント・グライド（CC65）</string>
+    <string name="viz_roll_glide_hint">音程が滑らかに移るところを、音符と同じ色のリボンでつなぎます</string>
     <string name="viz_fft">FFTの表示</string>
     <string name="viz_both">スペクトラム＋履歴</string>
     <string name="viz_bars">スペクトラムのみ</string>

@@ -124,6 +124,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	private boolean engineReady = false;
 	/** True on tablets: the file browser is a pane, not a pager page. */
 	private boolean twoPane = false;
+	private boolean stageExpanded;
 	// Studio App Shell chrome
 	private com.google.android.material.appbar.MaterialToolbar mainToolbar;
 	private View mainToolbarDivider;
@@ -155,21 +156,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			switch (cmd) {
 				case Constants.ta_cmd_gui_play:
 					currSongName = intent.getStringExtra(Constants.ta_filename);
+					Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
 					refreshPlayerMenuButtons();
 					if (playFrag != null) {
 						playFrag.play(intent.getIntExtra(Constants.ta_startt, 0), intent.getStringExtra(Constants.ta_songttl));
 					}
 					updateMiniPlayer(intent.getStringExtra(Constants.ta_songttl), JNIHandler.isActive() && JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED);
-					if (plistFrag != null) {
-						Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
-						if (plistFrag.isViewingCurrentPlaylist() && !plistFrag.isEditingOrDragging()) {
-							try {
-								int x = plistFrag.getListPosition();
-								plistFrag.getPlaylists(plistFrag.plistName);
-								plistFrag.setListPosition(x);
-							} catch (Exception ignored) {}
-						}
-					}
+					if (plistFrag != null) plistFrag.refreshPlayback();
 					break;
 				case Constants.ta_cmd_refresh_filebrowser:
 					if (fileFrag != null) {
@@ -185,6 +178,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					break;
 				case Constants.ta_cmd_gui_play_full:
 					currSongName = intent.getStringExtra(Constants.ta_filename);
+					Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
+					if (plistFrag != null) plistFrag.refreshPlayback();
 					refreshPlayerMenuButtons();
 					if (playFrag != null) {
 						playFrag.play(intent.getIntExtra(Constants.ta_startt, 0), intent.getStringExtra(Constants.ta_songttl), intent.getIntExtra(Constants.ta_shufmode, 0), intent.getIntExtra(Constants.ta_loopmode, 1));
@@ -196,19 +191,14 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						long tok = intent.getLongExtra(Constants.ta_plist_token, 0L);
 						ArrayList<String> received = (tok != 0L) ? Globals.takePlaylistTransfer(tok) : Globals.tmpplist;
 						if (received == null) received = Globals.tmpplist;
-						plistFrag.currPlist = received;
 						Globals.tmpplist = null;
 						Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
-						if (plistFrag.isViewingCurrentPlaylist() && !plistFrag.isEditingOrDragging()) {
-							try {
-								int x = plistFrag.getListPosition();
-								plistFrag.getPlaylists(plistFrag.plistName);
-								plistFrag.setListPosition(x);
-							} catch (Exception ignored) {}
-						}
+						plistFrag.updateQueue(received);
 					}
 					break;
 				case Constants.ta_cmd_pause_stop:
+					if (plistFrag != null) plistFrag.showPlayback(intent.getBooleanExtra(Constants.ta_pause, false),
+							intent.getBooleanExtra(Constants.ta_pausea, false));
 					if (!intent.getBooleanExtra(Constants.ta_pause, false) && Globals.hardStop) {
 						Globals.hardStop = false;
 						refreshPlayerMenuButtons();
@@ -512,7 +502,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		final View mainRoot = findViewById(R.id.main_root);
 		final View mainBody = findViewById(R.id.main_content_body);
 		final View tabletBody = findViewById(R.id.tablet_body);
-		final boolean isLandscapeShell = findViewById(R.id.main_nav_divider) != null;
+		final boolean isLandscapeShell = bottomNav instanceof com.google.android.material.navigationrail.NavigationRailView;
 		ViewCompat.setOnApplyWindowInsetsListener(mainRoot, new OnApplyWindowInsetsListener() {
 			@Override
 			public WindowInsetsCompat onApplyWindowInsets(View v, WindowInsetsCompat insets) {
@@ -530,7 +520,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						}
 					}
 					if (mainBody != null) {
-						mainBody.setPadding(0, 0, bars.right, bars.bottom);
+						mainBody.setPadding(stageExpanded ? bars.left : 0, 0, bars.right, bars.bottom);
 					}
 					return insets;
 				}
@@ -542,12 +532,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					}
 				}
 				if (mainBody != null) {
-					mainBody.setPadding(bars.left, 0, bars.right, 0);
+					mainBody.setPadding(bars.left, 0, bars.right, stageExpanded ? bars.bottom : 0);
 				}
 				if (bottomNav != null) {
 					bottomNav.setPadding(bars.left, 0, bars.right, bars.bottom);
 				} else if (tabletBody != null) {
-					tabletBody.setPadding(bars.left, 0, bars.right, bars.bottom);
+					tabletBody.setPadding(bars.left, stageExpanded ? bars.top : 0, bars.right, bars.bottom);
 				} else {
 					v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
 				}
@@ -598,6 +588,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			@Override
 			public void onPageSelected(int index) {
 				int pid = pageId(index);
+				if (pid != 1 && playFrag != null) playFrag.collapseStage();
 				syncBottomNavToPage(pid);
 				syncToolbarVisibilityForPage(pid);
 				updateMiniPlayerVisibility();
@@ -1532,7 +1523,25 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 	}
 
+	/** The player owns its stage. The activity owns navigation and the system-bar insets. */
+	public void setStageExpanded(boolean expanded) {
+		if (stageExpanded == expanded) return;
+		stageExpanded = expanded;
+		int visibility = expanded ? View.GONE : View.VISIBLE;
+		findViewById(R.id.main_nav_divider).setVisibility(visibility);
+		if (twoPane) {
+			mainToolbar.setVisibility(visibility);
+			mainToolbarDivider.setVisibility(visibility);
+			findViewById(R.id.tablet_browser).setVisibility(visibility);
+			findViewById(R.id.tab_main).setVisibility(visibility);
+		} else {
+			bottomNav.setVisibility(visibility);
+		}
+		ViewCompat.requestApplyInsets(findViewById(R.id.main_root));
+	}
+
 	private boolean handleStudioBackNavigation() {
+		if (stageExpanded && playFrag != null && playFrag.collapseStage()) return true;
 		if (twoPane) {
 			int page = pageId(viewPager.getCurrentItem());
 			if (page == 2 && plistFrag != null && plistFrag.isPlaylist) {
@@ -1596,9 +1605,6 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			showPage(1);
 		}
 		Globals.plist = files;
-		if (plistFrag != null && copyPlist) {
-			plistFrag.currPlist = files;
-		}
 		// MusicService.play() performs an internal stop without tearing down audio focus or foreground notification.
 		Intent new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
