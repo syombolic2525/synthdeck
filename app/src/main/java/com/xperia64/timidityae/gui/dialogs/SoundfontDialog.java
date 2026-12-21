@@ -86,6 +86,8 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		AlertDialog.Builder b = new AlertDialog.Builder(context);
 		LinearLayout mLayout = (LinearLayout) f.inflate(R.layout.sf_list, null);
 		mList = (RecyclerView) mLayout.findViewById(R.id.sfRecycler);
+		sfEmptyView = mLayout.findViewById(R.id.sfEmptyText);
+		sfOrderHint = mLayout.findViewById(R.id.sfOrderHint);
 		mList.setLayoutManager(new LinearLayoutManager(context));
 		final boolean isLand = context.getResources().getConfiguration().orientation
 				== android.content.res.Configuration.ORIENTATION_LANDSCAPE;
@@ -97,6 +99,12 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		}
 		sfAdapter = new SoundfontAdapter(context, sfList, this);
 		mList.setAdapter(sfAdapter);
+		syncEmptyState();
+		sfAdapter.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
+			@Override public void onChanged() { syncEmptyState(); }
+			@Override public void onItemRangeInserted(int positionStart, int itemCount) { syncEmptyState(); }
+			@Override public void onItemRangeRemoved(int positionStart, int itemCount) { syncEmptyState(); }
+		});
 		dragHelper = new ItemTouchHelper(new DragCallback());
 		dragHelper.attachToRecyclerView(mList);
 		b.setView(mLayout);
@@ -588,8 +596,7 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 		public void onSelectedChanged(RecyclerView.ViewHolder viewHolder, int actionState) {
 			super.onSelectedChanged(viewHolder, actionState);
 			if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null) {
-				viewHolder.itemView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-				viewHolder.itemView.setAlpha(0.88f);
+				viewHolder.itemView.setAlpha(0.92f);
 				viewHolder.itemView.setScaleX(1.02f);
 				viewHolder.itemView.setScaleY(1.02f);
 			}
@@ -602,6 +609,24 @@ public class SoundfontDialog implements FileBrowserDialogListener,
 			viewHolder.itemView.setScaleX(1f);
 			viewHolder.itemView.setScaleY(1f);
 		}
+	}
+
+	@Override
+	public void onRemoveClicked(int position) {
+		if (position < 0 || position >= sfList.size()) return;
+		sfList.remove(position);
+		if (sfAdapter != null) sfAdapter.notifyItemRemoved(position);
+		syncEmptyState();
+	}
+
+	private View sfEmptyView;
+	private View sfOrderHint;
+
+	private void syncEmptyState() {
+		boolean empty = sfList == null || sfList.isEmpty();
+		if (sfEmptyView != null) sfEmptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
+		if (sfOrderHint != null) sfOrderHint.setVisibility(empty ? View.GONE : View.VISIBLE);
+		if (mList != null) mList.setVisibility(empty ? View.GONE : View.VISIBLE);
 	}
 
 	private void setSFEnabled(int position, boolean enable) {

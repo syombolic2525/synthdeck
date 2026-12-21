@@ -10,7 +10,6 @@ package com.xperia64.timidityae.gui.fragments;
 
 import com.xperia64.timidityae.util.AppBroadcast;
 import android.annotation.SuppressLint;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -18,31 +17,35 @@ import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.media3.common.util.UnstableApi;
+import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.View.OnClickListener;
-import android.view.View.OnLongClickListener;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.AdapterView.OnItemSelectedListener;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.SeekBar.OnSeekBarChangeListener;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.xperia64.timidityae.JNIHandler;
+import com.xperia64.timidityae.MusicService;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.TimidityActivity;
+import com.xperia64.timidityae.gui.StudioSeekBar;
 import com.xperia64.timidityae.gui.dialogs.SoxEffectsDialog;
 import com.xperia64.timidityae.gui.dialogs.FreeverbDialog;
 import com.xperia64.timidityae.synth.EngineManager;
@@ -99,25 +102,16 @@ public class PlayerFragment extends Fragment {
 	private int expandedStageMask;
 	private TextView stageTitle, stageTime;
 	private ImageButton stagePlayPause;
+	private ProgressBar stageProgress;
+	private View stageInfoTap;
 
 	// Stage controls & direct switcher
 	private ImageButton soundfontQuickSwitchButton;
 	private ImageButton playerOverflowButton;
-
-
-
-
-
-
-
-
-
-
 	private TextView[] modePills;
 	private TextView keyboardColumnsToggle;
 	private android.widget.HorizontalScrollView stageSwitcherScroll;
 	private com.xperia64.timidityae.gui.SwipeStageLayout midiContainer;
-	private TrackFragment tracky;
 	private LyricFragment lyrical;
 	private MeterFragment metery;
 	private PianoRollFragment rollFrag;
@@ -188,6 +182,7 @@ public class PlayerFragment extends Fragment {
 			desiredFragMode = SettingsStorage.resolveDefaultPlayerView(getContext());
 			lastAppliedDefaultPref = SettingsStorage.defaultPlayerView;
 			fragMode = desiredFragMode;
+			expandedStageMask = SettingsStorage.getExpandedStageMask(getContext());
 		}
 		if (desiredFragMode == PlayerViewPolicy.MODE_METERS && getContext() != null
 				&& SettingsStorage.getMeterKeyboardMode(getContext())) {
@@ -230,15 +225,17 @@ public class PlayerFragment extends Fragment {
 			boolean paused = JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED;
 			if (playButton != null) {
 				setPlaybackIcon(paused ? R.drawable.ic_studio_play : R.drawable.ic_studio_pause);
-				playButton.setEnabled(true);
+				setPlaybackEnabled(true);
 			}
 			seekUpdation();
 		} else if (playButton != null && ((lastKnownTitle != null && !lastKnownTitle.isEmpty())
 				|| com.xperia64.timidityae.MusicService.hasRestorableQueue(getContext()))) {
 			canEnablePlay = true;
 			setPlaybackIcon(R.drawable.ic_studio_play);
-			playButton.setEnabled(true);
+			setPlaybackEnabled(true);
 		}
+		syncRepeatMarkers();
+		updateControlsButtonIndicator();
 	}
 
 	@Override
@@ -424,6 +421,9 @@ public class PlayerFragment extends Fragment {
 						if (!isAdded() || trackBar == null || changingTime) return;
 						trackBar.setMax(maxSnap);
 						trackBar.setProgress(currSnap);
+						syncRepeatMarkers();
+						updateStageProgress(currSnap, maxSnap);
+						if (mActivity != null) mActivity.updateMiniPlayerProgress(currSnap, maxSnap);
 						if (timeElapsed != null) {
 							setTextIfChanged(timeElapsed, String.format(Locale.US, "%d:%02d", cm, cs));
 						}
@@ -432,6 +432,7 @@ public class PlayerFragment extends Fragment {
 						}
 						updateStageTime();
 						updateTelemetryChips();
+						updateControlsButtonIndicator();
 					}
 				});
 				seekHandler.removeCallbacks(seekbarUpdater);
@@ -524,11 +525,16 @@ public class PlayerFragment extends Fragment {
 		if (modePills == null) return;
 		// modePills order: [0:Roll(4), 1:Meters(3), 2:Keyboard(6), 3:FFT(5), 4:Lyrics(2)]
 		final int[] modeForPill = {4, 3, 6, 5, 2};
+		boolean isMidi = !JNIHandler.isActive()
+				|| JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY;
 		TextView selectedPill = null;
 		for (int i = 0; i < modePills.length; i++) {
 			if (modePills[i] != null) {
 				boolean sel = (fragMode == modeForPill[i]);
+				boolean available = isMidi || modeForPill[i] == PlayerViewPolicy.NON_MIDI_FALLBACK;
 				modePills[i].setSelected(sel);
+				modePills[i].setEnabled(available);
+				modePills[i].setAlpha(available ? 1.0f : 0.38f);
 				if (sel) selectedPill = modePills[i];
 			}
 		}
@@ -564,23 +570,30 @@ public class PlayerFragment extends Fragment {
 				loopButton, com.google.android.material.R.attr.colorPrimary, Color.WHITE);
 		int muted = com.google.android.material.color.MaterialColors.getColor(
 				loopButton, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY);
+		int labelRes;
 		switch (loopMode) {
 			case 0:
 				loopButton.setImageResource(R.drawable.ic_studio_repeat);
 				loopButton.setImageTintList(android.content.res.ColorStateList.valueOf(muted));
 				loopButton.setAlpha(0.45f);
-				break;
-			case 1:
-				loopButton.setImageResource(R.drawable.ic_studio_repeat);
-				loopButton.setImageTintList(android.content.res.ColorStateList.valueOf(primary));
-				loopButton.setAlpha(1.0f);
+				labelRes = R.string.repeat_mode_off;
 				break;
 			case 2:
 				loopButton.setImageResource(R.drawable.ic_studio_repeat_one);
 				loopButton.setImageTintList(android.content.res.ColorStateList.valueOf(primary));
 				loopButton.setAlpha(1.0f);
+				labelRes = R.string.repeat_mode_one;
+				break;
+			case 1:
+			default:
+				loopButton.setImageResource(R.drawable.ic_studio_repeat);
+				loopButton.setImageTintList(android.content.res.ColorStateList.valueOf(primary));
+				loopButton.setAlpha(1.0f);
+				labelRes = R.string.repeat_mode_all;
 				break;
 		}
+		String label = getString(labelRes);
+		loopButton.setContentDescription(label);
 	}
 
 	private void updateShuffleButtonIcon() {
@@ -667,6 +680,8 @@ public class PlayerFragment extends Fragment {
 		stageTitle = v.findViewById(R.id.stageTitle);
 		stageTime = v.findViewById(R.id.stageTime);
 		stagePlayPause = v.findViewById(R.id.stagePlayPause);
+		stageProgress = v.findViewById(R.id.stageProgress);
+		stageInfoTap = v.findViewById(R.id.stageInfoTap);
 		stageSwitcherScroll = v.findViewById(R.id.stageSwitcherScroll);
 		midiContainer = v.findViewById(R.id.midiContainer);
 		if (midiContainer != null) {
@@ -718,23 +733,14 @@ public class PlayerFragment extends Fragment {
 		stageTitle = null;
 		stageTime = null;
 		stagePlayPause = null;
+		stageProgress = null;
+		stageInfoTap = null;
 		soundfontQuickSwitchButton = null;
 		playerOverflowButton = null;
-
-
-
-
-
-
-
-
-
-
 		stageSwitcherScroll = null;
 		midiContainer = null;
 		modePills = null;
 		keyboardColumnsToggle = null;
-		tracky = null;
 		lyrical = null;
 		metery = null;
 		rollFrag = null;
@@ -758,7 +764,7 @@ public class PlayerFragment extends Fragment {
 					if (!isAdded()) return;
 					if (playButton != null) {
 						setPlaybackIcon(arg ? R.drawable.ic_studio_play : R.drawable.ic_studio_pause);
-						playButton.setEnabled(true);
+						setPlaybackEnabled(true);
 					}
 					if (!arg && isResumed()) {
 						seekUpdation();
@@ -778,16 +784,20 @@ public class PlayerFragment extends Fragment {
 						trackBar.setMax(0);
 						trackBar.setEnabled(false);
 					}
+					syncRepeatMarkers();
+					updateStageProgress(0, 0);
+					if (mActivity != null) mActivity.updateMiniPlayerProgress(0, 0);
 					if (timeElapsed != null) timeElapsed.setText(R.string.player_zero_time);
 					if (timeCounter != null) timeCounter.setText(R.string.player_zero_time);
 					updateStageTime();
 					if (rewindButton != null) rewindButton.setEnabled(false);
 					if (fastForwardButton != null) fastForwardButton.setEnabled(false);
 					if (playButton != null) {
-						if (canEnablePlay) playButton.setEnabled(true);
+						if (canEnablePlay) setPlaybackEnabled(true);
 						setPlaybackIcon(R.drawable.ic_studio_play);
 					}
 					updateTelemetryChips();
+					updateControlsButtonIndicator();
 					refreshMixerSummary();
 					wakeActiveVisualizer();
 					if (mActivity != null) mActivity.updateMiniPlayerState(false);
@@ -800,6 +810,49 @@ public class PlayerFragment extends Fragment {
 	private void setPlaybackIcon(int icon) {
 		playButton.setImageResource(icon);
 		if (stagePlayPause != null) stagePlayPause.setImageResource(icon);
+	}
+
+	private void setPlaybackEnabled(boolean enabled) {
+		if (playButton != null) playButton.setEnabled(enabled);
+		if (stagePlayPause != null) {
+			stagePlayPause.setEnabled(enabled);
+			stagePlayPause.setAlpha(enabled ? 1.0f : 0.4f);
+		}
+	}
+
+	private void updateStageProgress(int current, int max) {
+		if (stageProgress == null) return;
+		if (max > 0) {
+			stageProgress.setMax(max);
+			stageProgress.setProgress(Math.max(0, Math.min(max, current)));
+		} else {
+			stageProgress.setMax(1000);
+			stageProgress.setProgress(0);
+		}
+	}
+
+	public void syncRepeatMarkers() {
+		if (trackBar instanceof StudioSeekBar) {
+			((StudioSeekBar) trackBar).setRepeatRange(MusicService.repeatStart(), MusicService.repeatEnd());
+		}
+	}
+
+	private void updateControlsButtonIndicator() {
+		if (controlsButton == null || getContext() == null) return;
+		boolean modified = false;
+		if (JNIHandler.isActive() && JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) {
+			modified = (JNIHandler.playbackPercentage > 0 && JNIHandler.playbackPercentage != 100)
+					|| JNIHandler.keyOffset != 0
+					|| JNIHandler.freeverbReturn(getContext()) != 100;
+		} else if (JNIHandler.isActive() && JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_SOX) {
+			modified = SettingsStorage.soxEffStr != null && !SettingsStorage.soxEffStr.trim().isEmpty();
+		}
+		int tint = com.google.android.material.color.MaterialColors.getColor(
+				controlsButton,
+				modified ? com.google.android.material.R.attr.colorPrimary
+						: com.google.android.material.R.attr.colorOnSurfaceVariant,
+				Color.GRAY);
+		controlsButton.setImageTintList(android.content.res.ColorStateList.valueOf(tint));
 	}
 
 	private void updateStageTitle() {
@@ -823,6 +876,7 @@ public class PlayerFragment extends Fragment {
 
 	private void setStageExpanded(boolean expanded) {
 		expandedStageMask = withStageExpanded(expandedStageMask, fragMode, expanded);
+		SettingsStorage.setExpandedStageMask(getContext(), expandedStageMask);
 		applyModeStageExpansion();
 	}
 
@@ -877,7 +931,16 @@ public class PlayerFragment extends Fragment {
 	@Override
 	public void onViewCreated(View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
-		view.findViewById(R.id.expandStage).setOnClickListener(v -> setStageExpanded(!stageExpanded));
+		view.findViewById(R.id.expandStage).setOnClickListener(v -> {
+			v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+			setStageExpanded(!stageExpanded);
+		});
+		if (stageInfoTap != null) {
+			stageInfoTap.setOnClickListener(v -> {
+				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+				setStageExpanded(false);
+			});
+		}
 		view.findViewById(R.id.stagePrevious).setOnClickListener(v -> previousButton.performClick());
 		view.findViewById(R.id.stageNext).setOnClickListener(v -> nextButton.performClick());
 		stagePlayPause.setOnClickListener(v -> {
@@ -919,6 +982,7 @@ public class PlayerFragment extends Fragment {
 					modePills[i].setOnClickListener(new OnClickListener() {
 						@Override
 						public void onClick(View v) {
+							v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 							setInterface(targetMode);
 						}
 					});
@@ -939,14 +1003,17 @@ public class PlayerFragment extends Fragment {
 		OnClickListener openControls = new OnClickListener() {
 			@Override
 			public void onClick(View v) {
+				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				if (JNIHandler.isActive()) {
 					if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) {
 						showMidiDialog();
 					} else if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_SOX) {
 						showSoxDialog();
+					} else if (getContext() != null) {
+						Toast.makeText(getContext(), R.string.controls_idle_hint, Toast.LENGTH_SHORT).show();
 					}
-				} else {
-					showSoxDialog();
+				} else if (getContext() != null) {
+					Toast.makeText(getContext(), R.string.controls_idle_hint, Toast.LENGTH_SHORT).show();
 				}
 			}
 		};
@@ -995,10 +1062,11 @@ public class PlayerFragment extends Fragment {
 		playButton.setOnClickListener(new OnClickListener() {
 			@Override
 			public void onClick(View arg0) {
+				arg0.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
 				if (JNIHandler.isActive()) {
 					if (mActivity != null) mActivity.pause();
 				} else {
-					arg0.setEnabled(false);
+					setPlaybackEnabled(false);
 					if (mActivity != null) mActivity.play();
 				}
 			}
@@ -1015,6 +1083,7 @@ public class PlayerFragment extends Fragment {
 			@Override
 			public void onClick(View arg0) {
 				if (mActivity == null) return;
+				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				if (++shuffleMode > 2) shuffleMode = 0;
 				updateShuffleButtonIcon();
 				mActivity.shuffle(shuffleMode);
@@ -1024,6 +1093,7 @@ public class PlayerFragment extends Fragment {
 			@Override
 			public void onClick(final View arg0) {
 				if (mActivity == null) return;
+				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				if (++loopMode > 2) loopMode = 0;
 				updateLoopButtonIcon();
 				mActivity.loop(loopMode);
@@ -1106,6 +1176,7 @@ public class PlayerFragment extends Fragment {
 			setTextIfChanged(timeCounter, String.format(Locale.US, "%d:%02d", totalMinutes, totalSeconds));
 		}
 		updateStageTime();
+		updateStageProgress(progress, max);
 	}
 
 	private void commitSeek(int target) {
@@ -1142,6 +1213,7 @@ public class PlayerFragment extends Fragment {
 				target[0] = computeStepSeekTarget(target[0], trackBar.getMax(), direction, 3 * mult[0], isMp);
 				trackBar.setProgress(target[0]);
 				updateTimeLabels(target[0], trackBar.getMax());
+				button.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				if (++count[0] >= 5) {
 					count[0] = 0;
 					if (mult[0] < 8) mult[0]++;
@@ -1269,8 +1341,7 @@ public class PlayerFragment extends Fragment {
 		final boolean active = JNIHandler.isActive();
 		enabledControls = false;
 		canEnablePlay = !active;
-		if (playButton != null) playButton.setEnabled(!active);
-		if (tracky != null) tracky.reset();
+		if (playButton != null) setPlaybackEnabled(!active);
 		if (midiInfoDialog != null && midiInfoDialog.isShowing()) {
 			try { midiInfoDialog.dismiss(); } catch (Exception ignored) {}
 			midiInfoDialog = null;
@@ -1473,8 +1544,12 @@ public class PlayerFragment extends Fragment {
 	 */
 	@SuppressLint("InflateParams")
 	public void showMidiDialog() {
-		if (getActivity() == null || !isAdded()) return;
-		if (getActivity() == null || getActivity().isFinishing() || getActivity().isDestroyed() || !isAdded()) return; if (midiInfoDialog != null) { try { if (midiInfoDialog.isShowing()) midiInfoDialog.dismiss(); } catch (Exception ignored) {} midiInfoDialog = null; } AlertDialog.Builder midiInfoDialogBuilder = new AlertDialog.Builder(getActivity());
+		if (getActivity() == null || getActivity().isFinishing() || getActivity().isDestroyed() || !isAdded()) return;
+		if (midiInfoDialog != null) {
+			try { if (midiInfoDialog.isShowing()) midiInfoDialog.dismiss(); } catch (Exception ignored) {}
+			midiInfoDialog = null;
+		}
+		MaterialAlertDialogBuilder midiInfoDialogBuilder = new MaterialAlertDialogBuilder(getActivity());
 		View midiDialogView = getActivity().getLayoutInflater().inflate(R.layout.midi_options, null);
 		Button speedUp = (Button) midiDialogView.findViewById(R.id.speedUp);
 		Button slowDown = (Button) midiDialogView.findViewById(R.id.slowDown);
@@ -1545,13 +1620,55 @@ public class PlayerFragment extends Fragment {
 				applyPitchTarget(seekBar.getProgress() - 12);
 			}
 		});
+		final Runnable refreshMidiLabels = () -> {
+			if (!isAdded()) return;
+			int pct = JNIHandler.playbackPercentage > 0 ? JNIHandler.playbackPercentage : 100;
+			if (tempo != null) {
+				tempo.setText(String.format(getResources().getString(R.string.mop_tempo), pct, displayBpm(pct)));
+			}
+			if (pitch != null) {
+				pitch.setText(String.format(getResources().getString(R.string.mop_pitch),
+						((JNIHandler.keyOffset > 0) ? "+" : "") + Integer.toString(JNIHandler.keyOffset)));
+			}
+			if (voices != null) {
+				voices.setText(String.format(getResources().getString(R.string.mop_voice), JNIHandler.voice, JNIHandler.maxvoice));
+			}
+			if (tempoSeek != null && !tempoSeek.isPressed()) {
+				tempoSeek.setProgress(Math.max(0, Math.min(150, pct - 50)));
+			}
+			if (pitchSeek != null && !pitchSeek.isPressed()) {
+				pitchSeek.setProgress(Math.max(0, Math.min(24, JNIHandler.keyOffset + 12)));
+			}
+			updateTelemetryChips();
+			updateControlsButtonIndicator();
+		};
+		View tempoReset = midiDialogView.findViewById(R.id.tempoReset);
+		if (tempoReset != null) {
+			tempoReset.setOnClickListener(v -> {
+				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+				applyTempoTarget(100);
+				seekHandler.postDelayed(refreshMidiLabels, 80L);
+				refreshMidiLabels.run();
+			});
+		}
+		View pitchReset = midiDialogView.findViewById(R.id.pitchReset);
+		if (pitchReset != null) {
+			pitchReset.setOnClickListener(v -> {
+				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+				applyPitchTarget(0);
+				seekHandler.postDelayed(refreshMidiLabels, 80L);
+				refreshMidiLabels.run();
+			});
+		}
 		speedUp.setOnClickListener(new OnClickListener() {
 
 			@Override
 			public void onClick(View arg0) {
+				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				JNIHandler.controlTimidity(Constants.jni_tim_speedup, 1);
 				JNIHandler.tempoCount++;
 				seekUpdation();
+				seekHandler.postDelayed(refreshMidiLabels, 80L);
 			}
 
 		});
@@ -1559,9 +1676,11 @@ public class PlayerFragment extends Fragment {
 
 			@Override
 			public void onClick(View arg0) {
+				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				JNIHandler.controlTimidity(Constants.jni_tim_speeddown, 1);
 				JNIHandler.tempoCount--;
 				seekUpdation();
+				seekHandler.postDelayed(refreshMidiLabels, 80L);
 			}
 
 		});
@@ -1569,7 +1688,9 @@ public class PlayerFragment extends Fragment {
 
 			@Override
 			public void onClick(View arg0) {
+				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				JNIHandler.controlTimidity(Constants.jni_tim_keyup, 1);
+				seekHandler.postDelayed(refreshMidiLabels, 80L);
 			}
 
 		});
@@ -1577,7 +1698,9 @@ public class PlayerFragment extends Fragment {
 
 			@Override
 			public void onClick(View arg0) {
+				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				JNIHandler.controlTimidity(Constants.jni_tim_keydown, -1);
+				seekHandler.postDelayed(refreshMidiLabels, 80L);
 			}
 
 		});
@@ -1585,7 +1708,9 @@ public class PlayerFragment extends Fragment {
 
 			@Override
 			public void onClick(View arg0) {
+				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				JNIHandler.controlTimidity(Constants.jni_tim_voiceincr, 5);
+				seekHandler.postDelayed(refreshMidiLabels, 80L);
 			}
 
 		});
@@ -1593,7 +1718,9 @@ public class PlayerFragment extends Fragment {
 
 			@Override
 			public void onClick(View arg0) {
+				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				JNIHandler.controlTimidity(Constants.jni_tim_voicedecr, 5);
+				seekHandler.postDelayed(refreshMidiLabels, 80L);
 			}
 
 		});
@@ -1688,33 +1815,27 @@ public class PlayerFragment extends Fragment {
 					if (cfgConfirmDialog != null && cfgConfirmDialog.isShowing()) {
 						try { cfgConfirmDialog.dismiss(); } catch (Exception ignored) {}
 					}
-					AlertDialog dialog = new AlertDialog.Builder(mActivity).create();
+					AlertDialog dialog = new MaterialAlertDialogBuilder(mActivity)
+							.setTitle(R.string.mop_warning_title)
+							.setMessage(R.string.mop_overwrite_default_msg)
+							.setPositiveButton(android.R.string.ok, (d, buttonId) -> {
+								if (!isAdded() || mActivity == null) return;
+								if (!canWrite) {
+									DocumentFileUtils.tryToDeleteFile(getActivity(), probRoot + needToRename1);
+									DocumentFileUtils.tryToDeleteFile(getActivity(), finalval1);
+									DocumentFileUtils.tryToDeleteFile(getActivity(), probRoot + needToRename2);
+									DocumentFileUtils.tryToDeleteFile(getActivity(), finalval2);
+								} else {
+									new File(mActivity.currSongName + ".def.tcf").delete();
+									new File(mActivity.currSongName + ".def.tzf").delete();
+								}
+								mActivity.setLocalFinished(false);
+								mActivity.saveCfgPart2(finalval1, needToRename1);
+								deldefCfg.setEnabled(true);
+							})
+							.setNegativeButton(android.R.string.cancel, null)
+							.create();
 					cfgConfirmDialog = dialog;
-					dialog.setTitle("Warning");
-					dialog.setMessage("Overwrite default config file?");
-					dialog.setCancelable(false);
-					dialog.setButton(DialogInterface.BUTTON_POSITIVE, getResources().getString(android.R.string.yes), new DialogInterface.OnClickListener() {
-						public void onClick(DialogInterface dialog, int buttonId) {
-							if (!isAdded() || mActivity == null) return;
-							if (!canWrite) {
-								DocumentFileUtils.tryToDeleteFile(getActivity(), probRoot + needToRename1);
-								DocumentFileUtils.tryToDeleteFile(getActivity(), finalval1);
-								DocumentFileUtils.tryToDeleteFile(getActivity(), probRoot + needToRename2);
-								DocumentFileUtils.tryToDeleteFile(getActivity(), finalval2);
-							} else {
-								new File(mActivity.currSongName + ".def.tcf").delete();
-								new File(mActivity.currSongName + ".def.tzf").delete();
-							}
-							mActivity.setLocalFinished(false);
-							mActivity.saveCfgPart2(finalval1, needToRename1);
-							deldefCfg.setEnabled(true);
-						}
-					});
-					dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getResources().getString(android.R.string.no), new DialogInterface.OnClickListener() {
-						public void onClick(DialogInterface dialog, int buttonId) {
-
-						}
-					});
 					dialog.show();
 
 				} else {
@@ -1740,30 +1861,23 @@ public class PlayerFragment extends Fragment {
 					if (cfgConfirmDialog != null && cfgConfirmDialog.isShowing()) {
 						try { cfgConfirmDialog.dismiss(); } catch (Exception ignored) {}
 					}
-					AlertDialog dialog = new AlertDialog.Builder(mActivity).create();
+					AlertDialog dialog = new MaterialAlertDialogBuilder(mActivity)
+							.setTitle(R.string.mop_warning_title)
+							.setMessage(R.string.mop_delete_default_msg)
+							.setPositiveButton(android.R.string.ok, (d, buttonId) -> {
+								if (!isAdded() || mActivity == null) return;
+								if (!canWrite) {
+									DocumentFileUtils.tryToDeleteFile(getActivity(), mActivity.currSongName + ".def.tzf");
+									DocumentFileUtils.tryToDeleteFile(getActivity(), mActivity.currSongName + ".def.tcf");
+								} else {
+									new File(mActivity.currSongName + ".def.tcf").delete();
+									new File(mActivity.currSongName + ".def.tzf").delete();
+								}
+								deldefCfg.setEnabled(false);
+							})
+							.setNegativeButton(android.R.string.cancel, null)
+							.create();
 					cfgConfirmDialog = dialog;
-					dialog.setTitle("Warning");
-					dialog.setMessage("Really delete default config file?");
-					dialog.setCancelable(false);
-					dialog.setButton(DialogInterface.BUTTON_POSITIVE, getResources().getString(android.R.string.yes), new DialogInterface.OnClickListener() {
-						public void onClick(DialogInterface dialog, int buttonId) {
-							if (!isAdded() || mActivity == null) return;
-
-							if (!canWrite) {
-								DocumentFileUtils.tryToDeleteFile(getActivity(), mActivity.currSongName + ".def.tzf");
-								DocumentFileUtils.tryToDeleteFile(getActivity(), mActivity.currSongName + ".def.tcf");
-							} else {
-								new File(mActivity.currSongName + ".def.tcf").delete();
-								new File(mActivity.currSongName + ".def.tzf").delete();
-							}
-							deldefCfg.setEnabled(false);
-						}
-					});
-					dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getResources().getString(android.R.string.no), new DialogInterface.OnClickListener() {
-						public void onClick(DialogInterface dialog, int buttonId) {
-
-						}
-					});
 					dialog.show();
 
 				}
@@ -1798,13 +1912,7 @@ public class PlayerFragment extends Fragment {
 		});
 		x.setSelection(Math.max(0, Math.min(Globals.sampls.length - 1, JNIHandler.currsamp)));
 		midiInfoDialogBuilder.setView(midiDialogView);
-		midiInfoDialogBuilder.setPositiveButton("OK", new DialogInterface.OnClickListener() {
-
-			@Override
-			public void onClick(DialogInterface dialog, int which) {
-
-			}
-		});
+		midiInfoDialogBuilder.setPositiveButton(android.R.string.ok, null);
 		midiInfoDialogBuilder.setTitle(getActivity().getResources().getString(R.string.mop));
 		midiInfoDialog = midiInfoDialogBuilder.create();
 		midiInfoDialog.show();
@@ -1826,6 +1934,13 @@ public class PlayerFragment extends Fragment {
 	 * percentage target becomes the number of steps that reaches it.
 	 */
 	private static void applyTempoTarget(int targetPercent) {
+		if (targetPercent == 100 && JNIHandler.tempoCount != 0) {
+			int steps = -JNIHandler.tempoCount;
+			if (steps > 0) JNIHandler.controlTimidity(Constants.jni_tim_speedup, steps);
+			else if (steps < 0) JNIHandler.controlTimidity(Constants.jni_tim_speeddown, -steps);
+			JNIHandler.tempoCount = 0;
+			return;
+		}
 		int current = Math.max(1, JNIHandler.playbackPercentage);
 		int steps = (int) Math.round(Math.log((double) targetPercent / current) / Math.log(2.0) * 24.0);
 		if (steps > 0) {
@@ -1857,11 +1972,7 @@ public class PlayerFragment extends Fragment {
 		Intent cmd = new Intent(Constants.msrv_rec);
 		cmd.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_ab_marker);
 		AppBroadcast.send(getActivity(), cmd);
-	}
-
-	private String formatTime(int ms) {
-		if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER) ms /= 1000;
-		return String.format(Locale.US, "%d:%02d", ms / 60, ms % 60);
+		seekHandler.postDelayed(this::syncRepeatMarkers, 120L);
 	}
 
 	public void showSoxDialog() {

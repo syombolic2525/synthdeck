@@ -241,7 +241,7 @@ public final class SoundfontVault {
 			a.startActivityForResult(i, REQ_PICK_TREE);
 		} catch (Exception e) {
 			Log.w(TAG, "No document provider available", e);
-			Toast.makeText(a, "No file manager available to pick a folder", Toast.LENGTH_LONG).show();
+			Toast.makeText(a, com.xperia64.timidityae.R.string.sf_vault_no_picker, Toast.LENGTH_LONG).show();
 			pendingPickerCallback = null;
 		}
 	}
@@ -285,7 +285,7 @@ public final class SoundfontVault {
 		pendingPickerCallback = null;
 		if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
 			boolean ok = setLibraryTree(a, data.getData());
-			Toast.makeText(a, ok ? "SoundFont folder saved" : "Could not keep access to that folder",
+			Toast.makeText(a, ok ? com.xperia64.timidityae.R.string.sf_vault_saved : com.xperia64.timidityae.R.string.sf_vault_grant_failed,
 					Toast.LENGTH_LONG).show();
 			if (ok && cb != null) cb.run();
 		}

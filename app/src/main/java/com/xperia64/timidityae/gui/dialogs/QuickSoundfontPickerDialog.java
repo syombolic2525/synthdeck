@@ -16,21 +16,27 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.widget.BaseAdapter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 
 import com.google.android.material.color.MaterialColors;
@@ -123,10 +129,13 @@ public final class QuickSoundfontPickerDialog {
         currentTv.setText(context.getString(R.string.sf_quick_current, engineName, "-"));
         root.addView(currentTv);
 
+        final int warningColor = ContextCompat.getColor(context, R.color.brand_warning);
+        final int infoColor = ContextCompat.getColor(context, R.color.brand_info);
+
         if (SettingsStorage.manualConfig) {
             TextView manualTv = new TextView(context);
             manualTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            manualTv.setTextColor(0xffeab34b);
+            manualTv.setTextColor(warningColor);
             manualTv.setPadding(0, Math.round(4 * dp), 0, 0);
             manualTv.setText(R.string.sf_quick_manual_note);
             root.addView(manualTv);
@@ -135,11 +144,54 @@ public final class QuickSoundfontPickerDialog {
         if (JNIHandler.hasAnyChannelOverride()) {
             TextView ovTv = new TextView(context);
             ovTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            ovTv.setTextColor(0xff6ef0e0);
+            ovTv.setTextColor(infoColor);
             ovTv.setPadding(0, Math.round(3 * dp), 0, 0);
             ovTv.setText(R.string.sf_quick_overrides_note);
             root.addView(ovTv);
         }
+
+        final TextView multiReplaceTv = new TextView(context);
+        multiReplaceTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        multiReplaceTv.setTextColor(secondaryTextColor);
+        multiReplaceTv.setPadding(0, Math.round(3 * dp), 0, 0);
+        multiReplaceTv.setText(R.string.sf_quick_multi_replace_note);
+        multiReplaceTv.setVisibility(View.GONE);
+        root.addView(multiReplaceTv);
+
+        // Quick search filter row
+        LinearLayout searchRow = new LinearLayout(context);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams sRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sRowLp.topMargin = Math.round(6 * dp);
+        searchRow.setLayoutParams(sRowLp);
+
+        final EditText searchInput = new EditText(context);
+        searchInput.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        searchInput.setMinHeight(Math.round(38 * dp));
+        searchInput.setBackgroundResource(R.drawable.bg_studio_search);
+        searchInput.setHint(R.string.sf_quick_search_hint);
+        searchInput.setTextColor(defaultTextColor);
+        searchInput.setHintTextColor(secondaryTextColor);
+        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        searchInput.setSingleLine(true);
+        searchInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        searchInput.setPadding(Math.round(12 * dp), Math.round(6 * dp), Math.round(12 * dp), Math.round(6 * dp));
+        searchRow.addView(searchInput);
+
+        final ImageButton searchClear = new ImageButton(context);
+        LinearLayout.LayoutParams clrLp = new LinearLayout.LayoutParams(Math.round(38 * dp), Math.round(38 * dp));
+        clrLp.setMarginStart(Math.round(2 * dp));
+        searchClear.setLayoutParams(clrLp);
+        searchClear.setBackgroundResource(android.R.color.transparent);
+        searchClear.setImageResource(R.drawable.ic_studio_close);
+        searchClear.setColorFilter(secondaryTextColor);
+        searchClear.setContentDescription(context.getString(R.string.fb_search_clear));
+        searchClear.setVisibility(View.GONE);
+        searchClear.setOnClickListener(v -> searchInput.setText(""));
+        searchRow.addView(searchClear);
+        root.addView(searchRow);
 
         // Filter chip row: All / CFG / SF2
         HorizontalScrollView filterScroll = new HorizontalScrollView(context);
@@ -199,14 +251,17 @@ public final class QuickSoundfontPickerDialog {
 
         final SourceAdapter adapter = new SourceAdapter(
                 context, visibleItems, singleActiveKeyRef, builtInKeyRef,
-                primaryContainer, onPrimaryContainer, defaultTextColor, secondaryTextColor);
+                primaryContainer, onPrimaryContainer, defaultTextColor, secondaryTextColor, infoColor);
         listView.setAdapter(adapter);
 
+        final String[] searchQuery = {""};
         final Runnable applyFilter = () -> {
             visibleItems.clear();
+            String q = searchQuery[0];
             for (PickerRow rowItem : allItems) {
                 if (activeFilter[0] == FILTER_CFG && !rowItem.item.isCfg) continue;
                 if (activeFilter[0] == FILTER_SF2 && (rowItem.item.isCfg || (!rowItem.item.displayName.toLowerCase(Locale.ROOT).endsWith(".sf2") && !rowItem.item.isSf3))) continue;
+                if (!q.isEmpty() && !rowItem.item.displayName.toLowerCase(Locale.ROOT).contains(q)) continue;
                 visibleItems.add(rowItem);
             }
             adapter.notifyDataSetChanged();
@@ -224,6 +279,17 @@ public final class QuickSoundfontPickerDialog {
                 listView.requestLayout();
             }
         };
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                String raw = s != null ? s.toString().trim() : "";
+                searchClear.setVisibility(raw.isEmpty() ? View.GONE : View.VISIBLE);
+                searchQuery[0] = raw.toLowerCase(Locale.ROOT);
+                applyFilter.run();
+            }
+        });
 
         final Runnable[] rebuildFiltersRef = new Runnable[1];
         rebuildFiltersRef[0] = () -> {
@@ -334,11 +400,26 @@ public final class QuickSoundfontPickerDialog {
                 currentTv.setText(appCtx.getString(R.string.sf_quick_current, engineName,
                         activeSummary.isEmpty() ? "-" : activeSummary));
                 singleActiveKeyRef[0] = singleKey; builtInKeyRef[0] = builtInKeyResolved;
+                int activeCount = 0;
+                for (PickerRow r : rows) {
+                    if (r.item.activeInConfig) activeCount++;
+                }
+                multiReplaceTv.setVisibility(!SettingsStorage.manualConfig && singleKey == null && activeCount > 1
+                        ? View.VISIBLE : View.GONE);
                 allItems.clear();
                 allItems.addAll(rows);
                 loaded[0] = true;
                 rebuildFiltersRef[0].run();
                 applyFilter.run();
+                if (singleKey != null) {
+                    for (int idx = 0; idx < visibleItems.size(); idx++) {
+                        if (singleKey.equals(visibleItems.get(idx).normKey)) {
+                            final int scrollIdx = Math.max(0, idx - 1);
+                            listView.post(() -> listView.setSelection(scrollIdx));
+                            break;
+                        }
+                    }
+                }
             });
             // Publish the full list immediately, then probe grants and missing sizes off the UI thread.
             // Batch UI updates to avoid spamming notifyDataSetChanged() while the user scrolls.
@@ -555,9 +636,10 @@ public final class QuickSoundfontPickerDialog {
         chip.setGravity(Gravity.CENTER);
         chip.setSingleLine(true);
         chip.setBackgroundResource(R.drawable.bg_studio_chip);
-        chip.setPadding(Math.round(12 * dp), 0, Math.round(12 * dp), 0);
+        chip.setPadding(Math.round(12 * dp), Math.round(6 * dp), Math.round(12 * dp), Math.round(6 * dp));
+        chip.setMinHeight(Math.round(36 * dp));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, Math.round(30 * dp));
+                LinearLayout.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMarginEnd(Math.round(6 * dp));
         chip.setLayoutParams(lp);
         chip.setSelected(selected);
@@ -599,10 +681,11 @@ public final class QuickSoundfontPickerDialog {
         private final int highlightFg;
         private final int normalFg;
         private final int subFg;
+        private final int activeAccentFg;
         private final float dp;
 
         SourceAdapter(Context context, List<PickerRow> items, String[] singleActiveKeyRef, String[] builtInKeyRef,
-                      int highlightBg, int highlightFg, int normalFg, int subFg) {
+                      int highlightBg, int highlightFg, int normalFg, int subFg, int activeAccentFg) {
             this.context = context;
             this.items = items;
             this.singleActiveKeyRef = singleActiveKeyRef; this.builtInKeyRef = builtInKeyRef;
@@ -610,6 +693,7 @@ public final class QuickSoundfontPickerDialog {
             this.highlightFg = highlightFg;
             this.normalFg = normalFg;
             this.subFg = subFg;
+            this.activeAccentFg = activeAccentFg;
             this.dp = context.getResources().getDisplayMetrics().density;
         }
 
@@ -687,11 +771,11 @@ public final class QuickSoundfontPickerDialog {
             if (isSoleActive) {
                 badgeTv.setText(context.getString(R.string.sf_quick_active_format,
                         context.getString(R.string.sf_quick_active_badge)));
-                badgeTv.setTextColor(0xff6ef0e0);
+                badgeTv.setTextColor(highlightFg);
                 badgeTv.setVisibility(View.VISIBLE);
             } else if (item.activeInConfig) {
                 badgeTv.setText("●");
-                badgeTv.setTextColor(0xff6ef0e0);
+                badgeTv.setTextColor(activeAccentFg);
                 badgeTv.setVisibility(View.VISIBLE);
             } else {
                 badgeTv.setVisibility(View.GONE);

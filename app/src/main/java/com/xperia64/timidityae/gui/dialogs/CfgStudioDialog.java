@@ -229,6 +229,15 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
 
     private void setBusy(boolean value, int message) {
         busy = value;
+        if (dialog != null) {
+            dialog.setCancelable(!value);
+            dialog.setCanceledOnTouchOutside(!value);
+            android.view.Window win = dialog.getWindow();
+            if (win != null) {
+                if (value) win.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        }
         if (!value) {
             sessionGate.resetCancelIfActive();
         }

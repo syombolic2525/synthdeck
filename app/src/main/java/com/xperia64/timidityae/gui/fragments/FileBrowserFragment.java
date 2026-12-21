@@ -219,6 +219,19 @@ public class FileBrowserFragment extends ListFragment {
 		}
 	}
 
+	public boolean exitSelectionMode() {
+		if (!choosing) return false;
+		finishSelection();
+		return true;
+	}
+
+	public void refreshPlaybackHighlight() {
+		if (!isAdded() || getView() == null) return;
+		if (getListAdapter() instanceof android.widget.BaseAdapter) {
+			((android.widget.BaseAdapter) getListAdapter()).notifyDataSetChanged();
+		}
+	}
+
 	public boolean navigateUp() {
 		if (safMode) {
 			if (safRetry.consumeNavigateUpFromPrompt()) {
@@ -990,50 +1003,96 @@ public class FileBrowserFragment extends ListFragment {
         isDir=listing.dirs;
         safDocIds=listing.docIds;
         safDisplayNames=listing.names;
+        final int activeBg = com.google.android.material.color.MaterialColors.getColor(
+                getView(), com.google.android.material.R.attr.colorPrimaryContainer, 0xFF134940);
+        final int activeFg = com.google.android.material.color.MaterialColors.getColor(
+                getView(), com.google.android.material.R.attr.colorOnPrimaryContainer, 0xFFFFFFFF);
+        final int normalFg = com.google.android.material.color.MaterialColors.getColor(
+                getView(), com.google.android.material.R.attr.colorOnSurface, 0xFFFFFFFF);
+        final int subFg = com.google.android.material.color.MaterialColors.getColor(
+                getView(), com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB0BEC5);
+        final int primaryFg = com.google.android.material.color.MaterialColors.getColor(
+                getView(), com.google.android.material.R.attr.colorPrimary, 0xFF00BFA5);
+        final String currentPlayKey = com.xperia64.timidityae.gui.PlaylistAdapter.playbackPathKey(
+                mActivity, com.xperia64.timidityae.JNIHandler.currentSongPath);
+        final boolean isPlayingPaused = com.xperia64.timidityae.JNIHandler.state == com.xperia64.timidityae.JNIHandler.PlaybackState.STATE_PAUSED;
+
         ArrayAdapter<String> fileList = new ArrayAdapter<String>(mActivity,R.layout.library_row,listing.names) {
             @Override public View getView(int i, View recycled, ViewGroup parent) {
-                View row=recycled!=null?recycled:LayoutInflater.from(getContext()).inflate(R.layout.library_row,parent,false);
+                View row = recycled;
+                RowHolder h;
+                if (row != null && row.getTag(R.id.libIcon) instanceof RowHolder) {
+                    h = (RowHolder) row.getTag(R.id.libIcon);
+                } else {
+                    row = LayoutInflater.from(getContext()).inflate(R.layout.library_row, parent, false);
+                    h = new RowHolder(row);
+                    row.setTag(R.id.libIcon, h);
+                    ((ViewGroup) row).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+                }
                 boolean dir=listing.dirs.get(i);
                 String raw=listing.names.get(i);
-                android.widget.TextView title=row.findViewById(R.id.menuRowText);
+                String entryPath=listing.paths.get(i);
+                boolean active = !dir && currentPlayKey != null && !currentPlayKey.isEmpty() && com.xperia64.timidityae.JNIHandler.isActive()
+                        && currentPlayKey.equals(com.xperia64.timidityae.gui.PlaylistAdapter.playbackPathKey(getContext(), entryPath));
                 String mainText=dir?raw:baseFileName(raw);
-                title.setText(mainText);
-                title.setTextSize(SettingsStorage.getListFontSizeSp(getContext()));
-                android.widget.TextView midiTitle=row.findViewById(R.id.libMidiTitle);
+                h.title.setText(mainText);
+                h.title.setTextSize(SettingsStorage.getListFontSizeSp(getContext()));
+                h.title.setTextColor(active ? activeFg : normalFg);
                 if(dir) {
-                    MidiTitleLoader.clear(midiTitle);
+                    MidiTitleLoader.clear(h.midiTitle);
                 } else {
-                    MidiTitleLoader.bindRow(midiTitle,getContext(),listing.paths.get(i),mainText);
+                    MidiTitleLoader.bindRow(h.midiTitle,getContext(),entryPath,mainText);
+                    h.midiTitle.setTextColor(active ? activeFg : normalFg);
                 }
-                android.widget.TextView sub=row.findViewById(R.id.libSub);
-                sub.setVisibility(dir?View.GONE:View.VISIBLE);
+                h.sub.setVisibility(dir?View.GONE:View.VISIBLE);
+                h.sub.setTextColor(active ? activeFg : subFg);
                 String ext=Globals.getFileExtension(raw);
-                sub.setText(raw.lastIndexOf('/')>0?raw.substring(0,raw.lastIndexOf('/')):
+                h.sub.setText(raw.lastIndexOf('/')>0?raw.substring(0,raw.lastIndexOf('/')):
                     (ext==null?"":ext.substring(1).toUpperCase(Locale.ROOT)));
-                android.widget.ImageView icon=row.findViewById(R.id.libIcon);
-                icon.setImageResource(dir?R.drawable.ic_nav_files:R.drawable.ic_nav_player);
-                icon.setVisibility(choosing&&!dir?View.GONE:View.VISIBLE);
-                android.widget.CheckBox check=row.findViewById(R.id.libCheck);
-                check.setVisibility(choosing&&!dir?View.VISIBLE:View.GONE);
-                check.setChecked(picked.containsKey(listing.paths.get(i)));
-                android.widget.ImageButton more=row.findViewById(R.id.libMore);
-                more.setVisibility(dir||choosing?View.GONE:View.VISIBLE);
-                more.setImageResource(R.drawable.ic_menu_add);
-                more.setContentDescription(getContext().getString(R.string.lib_pick)+" "+title.getText());
-                more.setOnClickListener(v->toggleFile(i));
-                // A focusable child suppresses ListView item clicks on Android.
-                // Keep the separate add action touchable without taking row focus.
-                more.setFocusable(false);
-                ((ViewGroup) row).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+                h.icon.setImageResource(dir?R.drawable.ic_nav_files:(active
+                        ? (isPlayingPaused ? R.drawable.ic_studio_pause : R.drawable.ic_studio_play)
+                        : R.drawable.ic_nav_player));
+                h.icon.setImageTintList(android.content.res.ColorStateList.valueOf(active ? activeFg : primaryFg));
+                h.icon.setVisibility(choosing&&!dir?View.GONE:View.VISIBLE);
+                h.check.setVisibility(choosing&&!dir?View.VISIBLE:View.GONE);
+                h.check.setChecked(picked.containsKey(entryPath));
+                h.more.setVisibility(dir||choosing?View.GONE:View.VISIBLE);
+                h.more.setImageResource(R.drawable.ic_menu_add);
+                h.more.setContentDescription(getContext().getString(R.string.lib_pick)+" "+h.title.getText());
+                h.more.setOnClickListener(v->toggleFile(i));
+                h.more.setFocusable(false);
+                row.setBackgroundColor(active ? activeBg : android.graphics.Color.TRANSPARENT);
                 return row;
             }
         };
+        android.widget.TextView emptyView = getView().findViewById(android.R.id.empty);
+        if (emptyView != null) {
+            emptyView.setText(searchQuery.isEmpty() ? R.string.fb_empty : R.string.fb_search_no_match);
+        }
         getListView().setFastScrollEnabled(true);
 		getListView().setOnItemLongClickListener(longClick);
 		setListAdapter(fileList);
         updateTools();
 		if (listing.updateBack && mCallback != null) {
 			mCallback.needFileBackCallback(listing.back);
+		}
+	}
+
+	private static final class RowHolder {
+		final android.widget.TextView title;
+		final android.widget.TextView midiTitle;
+		final android.widget.TextView sub;
+		final android.widget.ImageView icon;
+		final android.widget.CheckBox check;
+		final android.widget.ImageButton more;
+
+		RowHolder(View row) {
+			title = row.findViewById(R.id.menuRowText);
+			midiTitle = row.findViewById(R.id.libMidiTitle);
+			sub = row.findViewById(R.id.libSub);
+			icon = row.findViewById(R.id.libIcon);
+			check = row.findViewById(R.id.libCheck);
+			more = row.findViewById(R.id.libMore);
 		}
 	}
 

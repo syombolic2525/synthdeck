@@ -164,8 +164,15 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 			});
 		}
 		searchTxt = root.findViewById(R.id.searchText);
+		final View searchClear = root.findViewById(R.id.plistSearchClear);
+		if (searchClear != null) {
+			searchClear.setOnClickListener(v -> {
+				if (searchTxt != null) searchTxt.setText("");
+			});
+		}
 		if (!isPlaylist) {
 			searchTxt.setVisibility(View.GONE);
+			if (searchClear != null) searchClear.setVisibility(View.GONE);
 		}
 		recycler = root.findViewById(R.id.plistRecycler);
 		recycler.setLayoutManager(new LinearLayoutManager(getActivity()));
@@ -174,6 +181,9 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		searchTxt.addTextChangedListener(new TextWatcher() {
 			@Override
 			public void onTextChanged(CharSequence cs, int arg1, int arg2, int arg3) {
+				if (searchClear != null) {
+					searchClear.setVisibility(isPlaylist && cs != null && cs.length() > 0 ? View.VISIBLE : View.GONE);
+				}
 				// When user changed the Text
 				if (ada != null) {
 					if (oldSearchTxt.equals(cs.toString())) {
@@ -251,6 +261,8 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 			if (which == null) {
 				if (searchTxt != null) {
 					searchTxt.setVisibility(View.GONE);
+					View clearBtn = getView() != null ? getView().findViewById(R.id.plistSearchClear) : null;
+					if (clearBtn != null) clearBtn.setVisibility(View.GONE);
 					searchTxt.getText().clear();
 				}
 			} else if (searchTxt != null) {
@@ -417,22 +429,48 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
         return !isPlaylist || savedList();
     }
 
+    public boolean exitEditMode() {
+        if (ada == null || !ada.editing) return false;
+        ada.selected.clear();
+        ada.editing = false;
+        if (queueChangedDuringEdit) {
+            reloadQueueRows();
+            return true;
+        }
+        ada.notifyDataSetChanged();
+        tools();
+        return true;
+    }
+
     private void tools() {
         if (getView()==null || ada==null) return;
         android.widget.LinearLayout bar=getView().findViewById(R.id.libBar);
         bar.removeAllViews();
+        TextView emptyView = getView().findViewById(R.id.plistEmpty);
         if(!isPlaylist) {
             LibraryActions.label(bar,getString(R.string.lib_library)+"  ·  "+Math.max(0,ada.getItemCount()-2));
             LibraryActions.button(bar,R.string.lib_browse,false,this::browse);
+            if (emptyView != null) emptyView.setVisibility(View.GONE);
             return;
         }
         int count=ada.getItemCount();
+        if (emptyView != null) {
+            if (count == 0) {
+                emptyView.setText(ada.isFiltering() ? R.string.plist_empty_search : R.string.lib_empty);
+                emptyView.setVisibility(View.VISIBLE);
+            } else {
+                emptyView.setVisibility(View.GONE);
+            }
+        }
         String name=savedList()?LibraryActions.title(new File(plistName)):
                 getString("CURRENT".equals(plistName)?R.string.plist_curr:R.string.plist_history);
         if(!ada.editing) {
             LibraryActions.button(bar,R.string.lib_back,false,()->getPlaylists(null));
             LibraryActions.label(bar,count==0?getString(ada.isFiltering()?R.string.lib_none:R.string.lib_empty):
                     name+" · "+count);
+            if (savedList()) {
+                LibraryActions.button(bar, R.string.lib_add, false, this::browse);
+            }
             if(path!=null && !path.isEmpty()) LibraryActions.button(bar,R.string.lib_pick,false,()->{
                 ada.editing=true;
                 ada.notifyDataSetChanged();
@@ -586,14 +624,17 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		@Override
 		public void onSelectedChanged(RecyclerView.ViewHolder viewHolder, int actionState) {
 			super.onSelectedChanged(viewHolder, actionState);
-			if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null)
-				viewHolder.itemView.setAlpha(0.85f);
+			if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null) {
+				viewHolder.itemView.setAlpha(0.94f);
+				viewHolder.itemView.setElevation(8f * viewHolder.itemView.getResources().getDisplayMetrics().density);
+			}
 		}
 
 		@Override
 		public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder viewHolder) {
 			super.clearView(rv, viewHolder);
 			viewHolder.itemView.setAlpha(1f);
+			viewHolder.itemView.setElevation(0f);
 			if (!dragMoved)
 				return;
 			dragMoved = false;

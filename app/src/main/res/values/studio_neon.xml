@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Loop mode labels -->
+    <string name="repeat_mode_off">Repeat: Off</string>
+    <string name="repeat_mode_all">Repeat: Playlist</string>
+    <string name="repeat_mode_one">Repeat: One track</string>
+
+    <!-- A-B Repeat dynamic labels -->
+    <string name="ab_menu_set_a">A-B repeat (Set A)</string>
+    <string name="ab_menu_set_b">A-B repeat (Set B from %1$s)</string>
+    <string name="ab_menu_clear">Clear A-B repeat (%1$s–%2$s)</string>
+    <string name="ab_chip_pending">A %1$s</string>
+    <string name="ab_chip_active">A-B %1$s–%2$s</string>
+
+    <!-- MIDI options & Freeverb improvements -->
+    <string name="mop_reset_tempo">100%</string>
+    <string name="mop_reset_pitch">0</string>
+    <string name="mop_warning_title">Warning</string>
+    <string name="mop_overwrite_default_msg">Overwrite default config file?</string>
+    <string name="mop_delete_default_msg">Really delete default config file?</string>
+    <string name="mop_write_error">Could not write config file: %1$s</string>
+    <string name="mop_section_playback">Tempo &amp; Pitch</string>
+    <string name="mop_section_engine">Voices &amp; Resampling</string>
+    <string name="mop_section_tools">Effects, Export &amp; Config</string>
+    <string name="freeverb_open_settings">Open Effects Settings</string>
+    <string name="sox_delay_left">Left (s)</string>
+    <string name="sox_delay_right">Right (s)</string>
+    <string name="sox_reset_all">Reset</string>
+    <string name="controls_idle_hint">Start playing a song to adjust live MIDI controls</string>
+
+    <!-- Quick SF picker & Channel Swap improvements -->
+    <string name="sf_quick_search_hint">Filter SoundFonts or CFGs…</string>
+    <string name="sf_quick_multi_replace_note">Selecting an item switches to that single source; other entries stay saved in SoundFont Manager.</string>
+    <string name="mixer_prev_channel">Previous channel</string>
+    <string name="mixer_next_channel">Next channel</string>
+    <string name="mixer_exclusive_solo">Exclusive solo: Ch %1$d</string>
+    <string name="mixer_peak_reset">Peak hold cleared</string>
+
+    <!-- Piano Roll & FFT quick controls -->
+    <string name="piano_style_chip">Style</string>
+    <string name="piano_style_title">Piano Roll Display</string>
+    <string name="fft_panel_chip_both">Both</string>
+    <string name="fft_panel_chip_bars">Bars</string>
+    <string name="fft_panel_chip_water">History</string>
+    <string name="fft_scheme_desc">Cycle FFT color palette</string>
+    <string name="fft_panel_desc">Switch FFT display mode</string>
+
+    <!-- Lyrics improvements -->
+    <string name="lyr_jump_live">Resume live</string>
+    <string name="lyr_font_smaller">Smaller lyrics</string>
+    <string name="lyr_font_larger">Larger lyrics</string>
+
+    <!-- Library, Playlists & SoundFont Manager improvements -->
+    <string name="fb_search_no_match">No matching files found</string>
+    <string name="fb_row_play">Play now</string>
+    <string name="fb_row_select">Select multiple…</string>
+    <string name="fb_row_add_playlist">Add to playlist…</string>
+    <string name="fb_row_export_wav">Export WAV…</string>
+    <string name="plist_empty_lists">No saved playlists yet.\nTap + or choose songs from Files.</string>
+    <string name="plist_empty_search">No matching songs</string>
+    <string name="plist_clear_search">Clear search</string>
+    <string name="sf_manager_empty">No SoundFonts added yet.\nTap Add to choose an SF2, SF3, or CFG.</string>
+    <string name="sf_manager_order_hint">Drag handle to reorder (entries lower in the list take priority). Tap × to remove.</string>
+    <string name="sf_manager_remove_desc">Remove SoundFont</string>
+    <string name="sf_vault_no_picker">No file manager available to pick a folder</string>
+    <string name="sf_vault_saved">SoundFont folder saved</string>
+    <string name="sf_vault_grant_failed">Could not keep access to that folder</string>
+    <string name="cfg_studio_busy_back">Precision measurement is running. Tap Cancel to stop it.</string>
+    <string name="stage_strip_restore_desc">Tap to restore player controls</string>
+    <string name="sett_auto_value">Auto</string>
+    <string name="sett_search_clear">Clear</string>
+    <string name="widget_description">Control SynthDeck MIDI playback from your home screen</string>
+</resources>

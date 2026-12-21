@@ -41,18 +41,22 @@ class SoundfontAdapter extends RecyclerView.Adapter<SoundfontAdapter.VH> {
 		void onEnabledChanged(int position, boolean enabled);
 
 		void onGripTouch(VH holder);
+
+		void onRemoveClicked(int position);
 	}
 
 	static class VH extends RecyclerView.ViewHolder {
 		final TextView name;
 		final MaterialSwitch toggle;
 		final ImageView grip;
+		final View removeBtn;
 
 		VH(View row) {
 			super(row);
 			name = row.findViewById(R.id.checkText);
 			toggle = row.findViewById(R.id.sfSwitch);
 			grip = row.findViewById(R.id.sfDragHandle);
+			removeBtn = row.findViewById(R.id.sfRemoveBtn);
 		}
 	}
 
@@ -99,16 +103,27 @@ class SoundfontAdapter extends RecyclerView.Adapter<SoundfontAdapter.VH> {
 				return true;
 			}
 		});
-		holder.grip.setOnLongClickListener(new View.OnLongClickListener() {
-			@Override
-			public boolean onLongClick(View v) {
+		if (holder.removeBtn != null) {
+			holder.removeBtn.setOnClickListener(v -> {
 				int p = holder.getBindingAdapterPosition();
-				if (p == RecyclerView.NO_POSITION) return false;
-				v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-				listener.onGripTouch(holder);
-				return true;
+				if (p != RecyclerView.NO_POSITION) {
+					v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+					listener.onRemoveClicked(p);
+				}
+			});
+		}
+		holder.grip.setOnTouchListener((v, ev) -> {
+			if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+				int p = holder.getBindingAdapterPosition();
+				if (p != RecyclerView.NO_POSITION) {
+					v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+					listener.onGripTouch(holder);
+					return true;
+				}
 			}
+			return false;
 		});
+		holder.grip.setOnLongClickListener(null);
 	}
 
 	/** Moves one entry; the caller's list is mutated in place. */

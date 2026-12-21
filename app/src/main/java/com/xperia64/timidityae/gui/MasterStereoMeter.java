@@ -38,6 +38,15 @@ final class MasterStereoMeter {
         Arrays.fill(displayHoldUpdatedMs, 0L);
     }
 
+    void resetPeakHold() {
+        for (int i = 0; i < 2; i++) {
+            hold[i] = Math.max(StereoLevels.FLOOR, peak[i]);
+            displayHold[i] = hold[i];
+            holdUntil[i] = 0L;
+            displayHoldUpdatedMs[i] = 0L;
+        }
+    }
+
     void analyze(float[] left, float[] right, int frames, float elapsed, long frame, int rate) {
         long nowMs = SystemClock.uptimeMillis();
         int safeRate = Math.max(1, rate);

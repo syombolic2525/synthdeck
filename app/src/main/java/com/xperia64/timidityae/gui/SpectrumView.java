@@ -82,15 +82,55 @@ public class SpectrumView extends PlaybackAnalysisView {
     private String panel="both";
     private final Paint bars=new Paint(Paint.ANTI_ALIAS_FLAG);
     private float lastTop=-1,lastBottom=-1;
+    private float inspectX = Float.NaN;
+    private float inspectLeft = 0f, inspectRight = 0f;
+    private static final String[] NOTE_NAMES = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if(focused) readPanel();
     }
+    public void reloadStyle() {
+        readPanel();
+    }
     private void readPanel() {
         panel=com.xperia64.timidityae.util.SettingsStorage.prefs(getContext()).getString("studioFftPanel","both");
         applyPaletteIfNeeded();
         invalidate();
+    }
+
+    @Override
+    public boolean onTouchEvent(android.view.MotionEvent event) {
+        if (event == null) return super.onTouchEvent(event);
+        switch (event.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_DOWN:
+            case android.view.MotionEvent.ACTION_MOVE:
+                if (event.getPointerCount() == 1 && inspectRight > inspectLeft) {
+                    float ex = event.getX();
+                    if (ex >= inspectLeft && ex <= inspectRight) {
+                        inspectX = ex;
+                        invalidate();
+                        return true;
+                    }
+                }
+                return super.onTouchEvent(event);
+            case android.view.MotionEvent.ACTION_UP:
+            case android.view.MotionEvent.ACTION_CANCEL:
+                if (!Float.isNaN(inspectX)) {
+                    inspectX = Float.NaN;
+                    invalidate();
+                }
+                return super.onTouchEvent(event);
+            default:
+                return super.onTouchEvent(event);
+        }
+    }
+
+    private static String freqToNote(double hz) {
+        if (hz < 20.0 || hz > 20000.0) return "";
+        int midi = (int) Math.round(69.0 + 12.0 * Math.log(hz / 440.0) / Math.log(2.0));
+        if (midi < 0 || midi > 127) return "";
+        return NOTE_NAMES[midi % 12] + ((midi / 12) - 1);
     }
 
     public SpectrumView(Context c, AttributeSet attrs) {
@@ -180,7 +220,7 @@ public class SpectrumView extends PlaybackAnalysisView {
     @Override
     protected void onRunningChanged(boolean active) {
         if (active) {
-            applyPaletteIfNeeded();
+            readPanel();
             clearAnalysis();
             lastDisplayMs = 0L;
         }
@@ -288,7 +328,7 @@ public class SpectrumView extends PlaybackAnalysisView {
                 peaks[b] = Math.max(levels[b], peaks[b] - peakDrop);
             }
         }
-        if (rate <= 0) return;
+        if (rate <= 0 || "bars".equals(panel)) return;
         audioRow = Double.isFinite(smoothFrame)
             ? (smoothFrame * ROWS_PER_SECOND / rate)
             : (frame * (double) ROWS_PER_SECOND / rate);
@@ -349,7 +389,9 @@ public class SpectrumView extends PlaybackAnalysisView {
     }
     @Override
     protected void plot(Canvas c, float w, float top, float bottom) {
-        float x = 32 * dp, right = w - 8 * dp, axis = 16 * dp;
+        float x = 32 * dp, right = w - 6 * dp, axis = 16 * dp;
+        inspectLeft = x;
+        inspectRight = right;
         if (right <= x || bottom - top < axis + 4 * dp)
             return;
         boolean historyOnly="water".equals(panel);
@@ -412,6 +454,25 @@ public class SpectrumView extends PlaybackAnalysisView {
             c.restore();
             text(c, "0s", x - 3 * dp, y + 9 * dp, 9, 0xffa3b5c2, Paint.Align.RIGHT);
             text(c, "−3s", x - 3 * dp, bottom, 9, 0xffa3b5c2, Paint.Align.RIGHT);
+        }
+        if (!Float.isNaN(inspectX) && inspectX >= x && inspectX <= right) {
+            float frac = Math.max(0f, Math.min(1f, (inspectX - x) / (right - x)));
+            int band = Math.max(0, Math.min(levels.length - 1, (int) (frac * levels.length)));
+            double hz = 32.0 * Math.pow(18000.0 / 32.0, frac);
+            String hzStr = hz >= 1000.0
+                    ? String.format(java.util.Locale.US, "%.2fkHz", hz / 1000.0)
+                    : String.format(java.util.Locale.US, "%.0fHz", hz);
+            String note = freqToNote(hz);
+            String dbStr = String.format(java.util.Locale.US, "%.0fdB", levels[band]);
+            String badge = note.isEmpty() ? (hzStr + " · " + dbStr) : (hzStr + " (" + note + ") · " + dbStr);
+            box(c, inspectX - 0.75f * dp, top, inspectX + 0.75f * dp, bottom, 0xCCFFFFFF);
+            float padX = 6 * dp;
+            float pillW = Math.min(right - x, Math.max(76 * dp, badge.length() * 6.2f * dp + padX * 2));
+            float pillLeft = Math.max(x + 2 * dp, Math.min(right - pillW - 2 * dp, inspectX - pillW * 0.5f));
+            float pillTop = top + 3 * dp;
+            float pillBot = pillTop + 18 * dp;
+            box(c, pillLeft, pillTop, pillLeft + pillW, pillBot, 0xE6101824);
+            text(c, badge, pillLeft + pillW * 0.5f, pillTop + 12.5f * dp, 9.5f, 0xFFF2F8FC, Paint.Align.CENTER);
         }
     }
     private void stripe(Canvas c, int a, int b, float x, float right, float y, float bottom) {

@@ -53,6 +53,13 @@ public final class SettingsFinder {
                 if(key.startsWith("sf")) aliases="音源 sf2 cfg soundfont サウンドフォント";
                 if(key.startsWith("studio") || key.startsWith("fft")) aliases="ビジュアライザ visualizer ピアノロール モーション ベンド ビブラート サステイン ペダル ポルタメント 鍵盤";
                 if(key.equals("fbTheme") || key.equals("dynColor") || key.equals("amoledTheme") || key.equals("appFontScale") || key.equals("listFontSizeSp")) aliases="テーマ ダーク ライト 文字 フォント サイズ";
+                if(key.equals("appLanguage")) aliases+=" 言語 language 日本語 english";
+                if(key.equals("synthEngine")) aliases+=" エンジン engine timidity fluidsynth 音源";
+                if(key.equals("liveMidi")) aliases+=" midi キーボード usb bluetooth ライブ 演奏";
+                if(key.equals("dspPolyphony")) aliases+=" 同時発音 polyphony ボイス voices";
+                if(key.equals("tplusRate") || key.equals("tplusBuff") || key.equals("tplusVol") || key.equals("tplusResamp")) aliases+=" 音質 サンプリング レート バッファ 音量 リサンプリング";
+                if(key.equals("reShuffle")) aliases+=" シャッフル shuffle ランダム";
+                if(key.equals("keepPartialWave")) aliases+=" wav 書き出し 中断 変換";
                 if(key.startsWith("dspDelay")) aliases+=" ディレイ delay 遅延";
                 if(key.startsWith("dspChorus")) aliases+=" コーラス chorus";
                 if(key.equals("manualConfig")) aliases+=" 手動 timidity.cfg 設定ファイル";
@@ -80,12 +87,28 @@ public final class SettingsFinder {
         body.setOrientation(LinearLayout.VERTICAL);
         int gap=Math.round(host.getResources().getDisplayMetrics().density*16);
         body.setPadding(gap,gap,gap,0);
+        LinearLayout searchRow = new LinearLayout(host);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         EditText input=new EditText(host);
         input.setSingleLine();
         input.setHint(R.string.settings_find);
         input.setBackgroundResource(R.drawable.bg_studio_search);
-        input.setPadding(gap,0,gap,0);
-        body.addView(input,-1,3*gap);
+        input.setMinHeight(Math.round(host.getResources().getDisplayMetrics().density * 44));
+        input.setPadding(gap, Math.round(host.getResources().getDisplayMetrics().density * 8), gap, Math.round(host.getResources().getDisplayMetrics().density * 8));
+        searchRow.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.ImageButton clearBtn = new android.widget.ImageButton(host);
+        int clearSz = Math.round(host.getResources().getDisplayMetrics().density * 40);
+        clearBtn.setLayoutParams(new LinearLayout.LayoutParams(clearSz, clearSz));
+        clearBtn.setBackgroundResource(android.R.color.transparent);
+        clearBtn.setImageResource(R.drawable.ic_studio_close);
+        clearBtn.setColorFilter(com.google.android.material.color.MaterialColors.getColor(
+                body, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFF90A4AE));
+        clearBtn.setContentDescription(host.getString(R.string.sett_search_clear));
+        clearBtn.setVisibility(View.GONE);
+        clearBtn.setOnClickListener(v -> input.setText(""));
+        searchRow.addView(clearBtn);
+        body.addView(searchRow, new LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT));
         ListView list=new ListView(host);
         list.setDivider(null);
         body.addView(list,new LinearLayout.LayoutParams(-1,0,1));
@@ -108,6 +131,7 @@ public final class SettingsFinder {
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){}
             public void afterTextChanged(Editable s) {
+                clearBtn.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
                 String[] words=normalize(s.toString()).split("\\s+");
                 shown.clear();
                 outer: for(Entry e:entries) {

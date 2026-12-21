@@ -93,12 +93,44 @@ final class MidiPartLanes {
     private float labelWidth = -1;
     private boolean labelCompact;
     private final String scoreTitle, liveTitle, muteLetter, soloLetter;
-    private final int[] colors = {
+    private static final int[] PALETTE_STUDIO = {
             0xff68e5d2, 0xff91adff, 0xffffbd74, 0xffe9a0ff,
             0xff71cfff, 0xffff8995, 0xffa3eb95, 0xfff7df80,
             0xffb49aff, 0xffff9772, 0xff61dba3, 0xffe582c3,
             0xff83a1ed, 0xfff2c692, 0xffb5dc78, 0xff83efff
     };
+    private static final int[] PALETTE_OCEAN = {
+            0xff68e5d2, 0xff65c9ff, 0xff86b2ff, 0xff7be9d7,
+            0xff8fd8ff, 0xff74e2a8, 0xff9fb9ff, 0xff5fd7ef,
+            0xffa5d6ff, 0xff70d1c0, 0xff8bc4ff, 0xff91f0d8,
+            0xff6cb8eb, 0xff89e4b4, 0xffb0cbff, 0xff65e6eb
+    };
+    private static final int[] PALETTE_SUNSET = {
+            0xffff9e78, 0xffffc26e, 0xffff849e, 0xffe896d6,
+            0xffffaf68, 0xfff58478, 0xffffd278, 0xffd796f2,
+            0xffff928a, 0xfff2ba72, 0xffff7da9, 0xffe59ec7,
+            0xffffb480, 0xfff79282, 0xffebd67a, 0xffffa6bc
+    };
+    private static final int[] PALETTE_CLASSIC = {
+            0xffef6c70, 0xff5abce8, 0xfff2ae55, 0xff66d9a3,
+            0xffc28fd9, 0xffead96a, 0xff52c7d6, 0xfff08b67,
+            0xff8393dc, 0xff9ccb74, 0xffe56e9a, 0xff6baeeb,
+            0xffa988f2, 0xff3cb8a8, 0xfff0c65b, 0xff7adee8
+    };
+    private int[] colors = PALETTE_STUDIO;
+    private String lastPaletteName = "studio";
+
+    private void syncPalette() {
+        android.content.Context ctx = view.getContext();
+        if (ctx == null) return;
+        String name = SettingsStorage.prefs(ctx).getString("studioPianoPalette", "studio");
+        if (name.equals(lastPaletteName)) return;
+        lastPaletteName = name;
+        colors = "classic".equals(name) ? PALETTE_CLASSIC
+                : "sunset".equals(name) ? PALETTE_SUNSET
+                : "ocean".equals(name) ? PALETTE_OCEAN
+                : PALETTE_STUDIO;
+    }
     private final float d;
     private String path;
     private boolean trim;
@@ -474,7 +506,7 @@ final class MidiPartLanes {
         float sLeft = sRight - btnW;
         float mRight = sLeft - btnGap;
         float mLeft = mRight - btnW;
-        float slop = (lastCompact ? 2.5f : 3.5f) * d;
+        float slop = (lastCompact ? 4.5f : 5.5f) * d;
 
         if (localY <= padT + btnH + slop) {
             if (px >= sLeft - btnGap * 0.5f && px <= sRight + slop) {
@@ -542,6 +574,7 @@ final class MidiPartLanes {
 
     void draw(Canvas c, float width, float top, float bottom) {
         if (width <= 0f || bottom <= top) return;
+        syncPalette();
         boolean hasScore = score != null;
         int m = mask(), cols = columns((int) width), index = 0;
         int rows = Math.max(1, (Integer.bitCount(m) + cols - 1) / cols);
@@ -723,7 +756,8 @@ final class MidiPartLanes {
             }
             if (part != null) {
                 int histCol = effMuted ? 0x44687a87 : tint;
-                history(c, part, middle, r - padR, y + histTop, y + histBottom, histCol);
+                float volScale = swappedVol ? (Math.max(0, Math.min(127, JNIHandler.getChannelVolume(ch))) / 127f) : 1f;
+                history(c, part, middle, r - padR, y + histTop, y + histBottom, histCol, volScale);
             }
 
             // Bottom level bar + peak hold (subtle ghost bar when muted so musical timing remains visible)
@@ -747,6 +781,7 @@ final class MidiPartLanes {
 
     void drawKeyboards(Canvas c, float width, float top, float bottom, int[] activeNotes) {
         if (width <= 0f || bottom <= top) return;
+        syncPalette();
         boolean hasScore = score != null;
         int m = mask();
         int cols = columns((int) width);
@@ -827,8 +862,12 @@ final class MidiPartLanes {
             int hit = part == null ? -1 : part.lastAttack(step);
             boolean recent = hit >= 0 && ms - part.time(hit) < 220;
             int activeCount = 0;
-            for (int n = firstKey; n <= lastKey; n++) {
-                if (isActiveNote(activeNotes, ch, n)) activeCount++;
+            int maskBase = ch * 4;
+            if (activeNotes != null && maskBase + 3 < activeNotes.length) {
+                activeCount = Integer.bitCount(activeNotes[maskBase])
+                        + Integer.bitCount(activeNotes[maskBase + 1])
+                        + Integer.bitCount(activeNotes[maskBase + 2])
+                        + Integer.bitCount(activeNotes[maskBase + 3]);
             }
             int noteKey = part == null ? -1 : part.noteAt(step);
             int poly = part == null ? 0 : part.countAt(step);
@@ -837,6 +876,7 @@ final class MidiPartLanes {
             boolean soloed = JNIHandler.isChannelSoloed(ch);
             boolean effMuted = JNIHandler.isChannelMuted(ch);
             boolean swappedInst = JNIHandler.isChannelInstOverridden(ch);
+            boolean swappedVol = JNIHandler.isChannelVolOverridden(ch);
             boolean drum = JNIHandler.isChannelDrum(ch);
             int program = (part == null || swappedInst)
                     ? JNIHandler.getChannelProgram(ch)
@@ -917,9 +957,13 @@ final class MidiPartLanes {
             float btnTextY = btnTop + kbBtnH * 0.74f;
             float btnRadius = (compact ? 3f : 4f) * d;
             float btnTextSize = compact ? 8.8f : 9.5f;
-            if (compact && part != null) {
+            if (swappedVol) {
+                int v = Math.max(0, Math.min(127, JNIHandler.getChannelVolume(ch)));
+                view.text(c, volLabels[v], mLeft - 5f * d, y + titleBaseline, 8.8f,
+                        effMuted ? 0xff5a6a76 : 0xff6ef0e0, Paint.Align.RIGHT);
+            } else if (compact && part != null) {
                 String info = note(noteKey, drum);
-                if (poly > 1) info += " ×" + poly;
+                if (poly > 1) info = info + " " + counts[Math.min(128, poly)];
                 view.text(c, info, mLeft - 5f * d, y + titleBaseline, 8.8f,
                         effMuted ? 0xff7c92a4 : 0xff9bb5c8, Paint.Align.RIGHT);
             }
@@ -1121,18 +1165,24 @@ final class MidiPartLanes {
         return 0xff000000 | (r << 16) | (g << 8) | b;
     }
 
-    /** Continuous channel level over time, sampled from the same envelope as the bar meter. */
-    private void history(Canvas c, MidiPartScore.Part part, float x, float r, float y, float b, int tint) {
+    /** Continuous channel level over time, sampled from the same envelope as the bar meter using a monotonic cursor. */
+    private void history(Canvas c, MidiPartScore.Part part, float x, float r, float y, float b, int tint, float volScale) {
         if (ms < 0 || r <= x || b <= y) return;
         int start = ms - TRAIL_MS;
         float spanX = r - x;
         float spanY = b - y;
+        int partLen = part.size();
+        int cursor = part.step(start);
         historyFill.rewind();
         historyLine.rewind();
         historyFill.moveTo(x, b);
         for (int i = 0; i < HISTORY_SAMPLES; i++) {
             int time = start + (int) Math.round((double) TRAIL_MS * i / (HISTORY_SAMPLES - 1));
-            float raw = part.level(part.step(time), Math.min(ms, time));
+            int evalTime = Math.min(ms, time);
+            while (cursor + 1 < partLen && part.time(cursor + 1) <= evalTime) {
+                cursor++;
+            }
+            float raw = part.level(cursor, evalTime) * volScale;
             float level = Float.isFinite(raw) ? clamp01(raw) : 0f;
             float px = x + spanX * i / (HISTORY_SAMPLES - 1);
             float py = b - spanY * level;

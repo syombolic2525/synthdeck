@@ -210,7 +210,7 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 	 * song is staged below the app cache while the saved row keeps the original
 	 * /sdcard path, so both need to resolve to the same document identity.
 	 */
-	static String playbackPathKey(Context context, String raw) {
+	public static String playbackPathKey(Context context, String raw) {
 		String clean = normalizePlaylistPath(raw);
 		if (clean.isEmpty()) return null;
 		if (clean.startsWith("content://")) return contentUriKey(clean);
@@ -369,15 +369,26 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 		holder.grip.setVisibility(showHandle && !editing && !isFiltering() ? View.VISIBLE : View.GONE);
 		int index=currentToReal(position);
 		boolean active = tracks && index == playingIndex;
+		int activeFg = com.google.android.material.color.MaterialColors.getColor(
+				holder.itemView, com.google.android.material.R.attr.colorOnPrimaryContainer, 0xFFFFFFFF);
+		int normalFg = com.google.android.material.color.MaterialColors.getColor(
+				holder.itemView, com.google.android.material.R.attr.colorOnSurface, 0xFFFFFFFF);
+		int subFg = com.google.android.material.color.MaterialColors.getColor(
+				holder.itemView, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB0BEC5);
+		int primaryFg = com.google.android.material.color.MaterialColors.getColor(
+				holder.itemView, com.google.android.material.R.attr.colorPrimary, 0xFF00BFA5);
+		holder.text.setTextColor(active ? activeFg : normalFg);
 		android.widget.ImageView icon=holder.itemView.findViewById(R.id.libIcon);
 		icon.setImageResource(active ? (paused ? R.drawable.ic_studio_pause : R.drawable.ic_studio_play)
 				: tracks ? R.drawable.ic_nav_player : R.drawable.ic_nav_playlists);
+		icon.setImageTintList(android.content.res.ColorStateList.valueOf(active ? activeFg : primaryFg));
 		icon.setVisibility(editing ? View.GONE : View.VISIBLE);
 		android.widget.CheckBox check=holder.itemView.findViewById(R.id.libCheck);
 		check.setVisibility(editing ? View.VISIBLE : View.GONE);
 		check.setChecked(selected.contains(index));
 		TextView sub=holder.itemView.findViewById(R.id.libSub);
 		sub.setVisibility(tracks ? View.VISIBLE : View.GONE);
+		sub.setTextColor(active ? activeFg : subFg);
 		String songPath = tracks ? stripLegacySuffix(item) : null;
 		String folderName = tracks ? MusicDocument.folderName(context, songPath) : "";
 		String folder = folderName.isEmpty() ? "" : "   ·   " + folderName;
@@ -387,6 +398,7 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 		sub.setText(details);
 		if (tracks) {
 			MidiTitleLoader.bindRow(holder.midiTitle, context, songPath, mainText);
+			holder.midiTitle.setTextColor(active ? activeFg : normalFg);
 		} else {
 			MidiTitleLoader.clear(holder.midiTitle);
 		}
@@ -416,16 +428,18 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 				return true;
 			}
 		});
-		holder.grip.setOnLongClickListener(new View.OnLongClickListener() {
-			@Override
-			public boolean onLongClick(View v) {
+		holder.grip.setOnTouchListener((v, ev) -> {
+			if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
 				int p = holder.getBindingAdapterPosition();
-				if (p == RecyclerView.NO_POSITION) return false;
-				v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-				listener.onGripLongPress(holder);
-				return true;
+				if (p != RecyclerView.NO_POSITION) {
+					v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+					listener.onGripLongPress(holder);
+					return true;
+				}
 			}
+			return false;
 		});
+		holder.grip.setOnLongClickListener(null);
 	}
 
 	@Override

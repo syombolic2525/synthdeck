@@ -9,11 +9,12 @@
 package com.xperia64.timidityae.gui.dialogs;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import androidx.appcompat.app.AlertDialog;
 import androidx.preference.PreferenceManager;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
@@ -106,7 +107,7 @@ public class SoxEffectsDialog {
 
 		if (c == null || f == null || c.isFinishing() || c.isDestroyed()) return null;
 		context = c;
-		AlertDialog.Builder b = new AlertDialog.Builder(context);
+		MaterialAlertDialogBuilder b = new MaterialAlertDialogBuilder(context);
 		final ScrollView mLayout = (ScrollView) f.inflate(R.layout.sox_options, null);
 
 		// Snapshot so Cancel can undo the live edits the watchers apply (audit G7).
@@ -469,10 +470,21 @@ public class SoxEffectsDialog {
 			}
 		});
 
-		b.setNeutralButton(c.getResources().getString(R.string.sox_save), new DialogInterface.OnClickListener() {
+		b.setNeutralButton(c.getResources().getString(R.string.sox_reset_all), new DialogInterface.OnClickListener() {
 			@Override
 			public void onClick(DialogInterface dialog, int which) {
 				committed[0] = true;
+				SettingsStorage.soxEnableSpeed = false;
+				SettingsStorage.soxSpeedVal = 1.0;
+				SettingsStorage.soxEnableTempo = false;
+				SettingsStorage.soxTempoVal = 1.0;
+				SettingsStorage.soxEnablePitch = false;
+				SettingsStorage.soxPitchVal = 0;
+				SettingsStorage.soxEnableDelay = false;
+				SettingsStorage.soxDelayL = 0.0;
+				SettingsStorage.soxDelayR = 0.0;
+				SettingsStorage.soxManCmd = "";
+				SettingsStorage.soxEffStr = "";
 				persist(context);
 				Toast.makeText(context, R.string.sox_saved, Toast.LENGTH_SHORT).show();
 				if (onDismissed != null) onDismissed.run();

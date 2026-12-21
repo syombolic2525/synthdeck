@@ -98,16 +98,22 @@ public class PianoRollView extends View {
         setKeyLightEnabled(prefs.getBoolean("studioKeyLight",true));
     }
 
+    private int[] lightsPaletteRef;
+    private boolean lightsGenerated;
+
     void setKeyLightEnabled(boolean enabled) {
+        boolean unchanged = (keyLight == enabled) && (!enabled || (lightsGenerated && lightsPaletteRef == channelColors));
         keyLight = enabled;
-        if (enabled) {
+        if (enabled && (!lightsGenerated || lightsPaletteRef != channelColors)) {
             for (int i = 0; i < lights.length; i++) {
                 int rgb = channelColors[i] & 0xffffff;
                 lights[i] = new android.graphics.RadialGradient(0, 0, 1, rgb | 0x99000000, rgb,
                         android.graphics.Shader.TileMode.CLAMP);
             }
+            lightsPaletteRef = channelColors;
+            lightsGenerated = true;
         }
-        invalidate();
+        if (!unchanged) invalidate();
     }
     private void light(Canvas canvas,int ch,float x,float y,float rx,float ry) {
         if(!keyLight || ch<0 || lights[ch&15]==null) return;
@@ -992,6 +998,19 @@ public class PianoRollView extends View {
 					glowPaint.setColor(alphaColor(0x000000, Math.round(32 * depress)));
 					canvas.drawRect(0f, y, keyRight * 0.38f, yEnd, glowPaint);
 				}
+				if (n % 12 == 0 && rowH >= 6.5f * density && keyRight >= 16f * density) {
+					String lbl = OCTAVE_LABELS[n / 12];
+					float savedSz = textPaint.getTextSize();
+					int savedCol = textPaint.getColor();
+					textPaint.setTextSize(Math.min(9f * density, rowH * 0.85f));
+					float tw = textPaint.measureText(lbl);
+					if (tw <= keyRight - 3f * density) {
+						textPaint.setColor(press > 0.45f ? 0xFFFFFFFF : 0xFF4B5568);
+						canvas.drawText(lbl, keyRight - tw - 2.5f * density, y + rowH * 0.78f, textPaint);
+					}
+					textPaint.setTextSize(savedSz);
+					textPaint.setColor(savedCol);
+				}
 			}
 		}
 		if (glowPtCount > 0) {
@@ -1298,12 +1317,18 @@ public class PianoRollView extends View {
 				glowPaint.setColor(alphaColor(0x000000, Math.round(24 * depress)));
 				canvas.drawRect(lx, rollH, rx, Math.min(h, rollH + 10f * density * depress), glowPaint);
 			}
-			if (n % 12 == 0 && whiteW >= 8.5f * density) {
-				String lbl = OCTAVE_LABELS[n / 12];
-				float tw = textPaint.measureText(lbl);
-				if (tw <= whiteW - 1f) {
-					textPaint.setColor(press > 0.45f ? 0xFFFFFFFF : 0xFF4B5568);
-					canvas.drawText(lbl, x0 + (whiteW - tw) * 0.5f, h - 4.6f * density + 1.2f * density * depress, textPaint);
+			if (n % 12 == 0) {
+				boolean showLabel = whiteW >= 8.2f * density || (whiteW >= 5.2f * density && ((n / 12) % 2 == 0));
+				if (showLabel) {
+					String lbl = OCTAVE_LABELS[n / 12];
+					if (whiteW < 8.2f * density) {
+						textPaint.setTextSize(Math.max(6.5f * density, whiteW * 0.72f));
+					}
+					float tw = textPaint.measureText(lbl);
+					if (tw <= whiteW * 1.4f) {
+						textPaint.setColor(press > 0.45f ? 0xFFFFFFFF : 0xFF4B5568);
+						canvas.drawText(lbl, x0 + (whiteW - tw) * 0.5f, h - 4.4f * density + 1.2f * density * depress, textPaint);
+					}
 				}
 			}
 		}

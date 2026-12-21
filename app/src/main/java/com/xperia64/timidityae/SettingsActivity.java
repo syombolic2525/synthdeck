@@ -296,12 +296,16 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		});
 
 		final View container = findViewById(R.id.settings_container);
+		final View sectionScroll = findViewById(R.id.sectionScroll);
 		ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.settings_root), new OnApplyWindowInsetsListener() {
 			@Override
 			public WindowInsetsCompat onApplyWindowInsets(View v, WindowInsetsCompat insets) {
 				Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
 						| WindowInsetsCompat.Type.displayCutout());
 				toolbar.setPadding(bars.left, bars.top, bars.right, 0);
+				if (sectionScroll != null) {
+					sectionScroll.setPadding(bars.left, 0, bars.right, 0);
+				}
 				container.setPadding(bars.left, 0, bars.right, bars.bottom);
 				return insets;
 			}
@@ -313,6 +317,13 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 			FragmentTransaction tx = mFragmentManager.beginTransaction();
 			tx.replace(R.id.settings_container, new RootPrefsFragment());
 			tx.commit();
+			if (getIntent() != null && getIntent().getBooleanExtra("open_effects_prefs", false)) {
+				mFragmentManager.beginTransaction()
+						.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_FADE)
+						.replace(R.id.settings_container, new com.xperia64.timidityae.gui.fragments.EffectsPrefsFragment())
+						.addToBackStack(ROOT_PREFS)
+						.commit();
+			}
 		}
 
 		getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {

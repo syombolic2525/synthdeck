@@ -184,6 +184,26 @@ public class MidiKeyboardView extends PlaybackAnalysisView {
         master.draw(c, ink, dp, w, top);
     }
 
+    private final Runnable exclusiveSoloRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!tapCandidate) return;
+            int hit = lanes.hitTest(downX, downY);
+            if ((hit & 3) == MidiPartLanes.HIT_SOLO) {
+                int ch = hit >>> 2;
+                tapCandidate = false;
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                JNIHandler.clearChannelSolos();
+                JNIHandler.toggleChannelSolo(ch);
+                invalidate();
+                if (mixerListener != null) mixerListener.onMixerStateChanged();
+                android.widget.Toast.makeText(getContext(),
+                        getContext().getString(com.xperia64.timidityae.R.string.mixer_exclusive_solo, ch + 1),
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        }
+    };
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         switch (event.getActionMasked()) {
@@ -191,6 +211,10 @@ public class MidiKeyboardView extends PlaybackAnalysisView {
                 downX = event.getX();
                 downY = event.getY();
                 tapCandidate = true;
+                removeCallbacks(exclusiveSoloRunnable);
+                if ((lanes.hitTest(downX, downY) & 3) == MidiPartLanes.HIT_SOLO) {
+                    postDelayed(exclusiveSoloRunnable, android.view.ViewConfiguration.getLongPressTimeout());
+                }
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (tapCandidate) {
@@ -198,15 +222,22 @@ public class MidiKeyboardView extends PlaybackAnalysisView {
                     float dy = event.getY() - downY;
                     if (dx * dx + dy * dy > (float) touchSlop * touchSlop) {
                         tapCandidate = false;
+                        removeCallbacks(exclusiveSoloRunnable);
                     }
                 }
                 return true;
             case MotionEvent.ACTION_UP:
+                removeCallbacks(exclusiveSoloRunnable);
                 if (tapCandidate) {
                     tapCandidate = false;
                     float stickyBottom = parentScrollY()
                             + (MasterStereoMeter.CARD_HEIGHT_DP + MasterStereoMeter.CARD_GAP_DP) * dp;
-                    if (event.getY() < stickyBottom) return true;
+                    if (event.getY() < stickyBottom) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                        master.resetPeakHold();
+                        invalidate();
+                        return true;
+                    }
                     performClick();
                     int hit = lanes.hitTest(event.getX(), event.getY());
                     int kind = hit & 3;
@@ -235,6 +266,7 @@ public class MidiKeyboardView extends PlaybackAnalysisView {
                 }
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                removeCallbacks(exclusiveSoloRunnable);
                 tapCandidate = false;
                 return true;
             default:

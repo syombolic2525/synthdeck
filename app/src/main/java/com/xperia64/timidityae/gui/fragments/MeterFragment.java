@@ -356,6 +356,7 @@ public class MeterFragment extends AudioAnalysisFragment implements MixerInterac
         }
         if (keyboardView != null) {
             keyboardView.invalidate();
+            keyboardView.requestLayout();
         }
         refreshMixerSummary();
     }

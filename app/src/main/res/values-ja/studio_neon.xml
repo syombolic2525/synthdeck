@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Loop mode labels -->
+    <string name="repeat_mode_off">リピート：オフ</string>
+    <string name="repeat_mode_all">リピート：リスト全体</string>
+    <string name="repeat_mode_one">リピート：1曲</string>
+
+    <!-- A-B Repeat dynamic labels -->
+    <string name="ab_menu_set_a">A-Bリピート（A点を設定）</string>
+    <string name="ab_menu_set_b">A-Bリピート（B点を設定・A=%1$s）</string>
+    <string name="ab_menu_clear">A-Bリピート解除（%1$s〜%2$s）</string>
+    <string name="ab_chip_pending">A %1$s</string>
+    <string name="ab_chip_active">A-B %1$s–%2$s</string>
+
+    <!-- MIDI options & Freeverb improvements -->
+    <string name="mop_reset_tempo">100%</string>
+    <string name="mop_reset_pitch">±0</string>
+    <string name="mop_warning_title">確認</string>
+    <string name="mop_overwrite_default_msg">デフォルト設定ファイルを上書きしますか？</string>
+    <string name="mop_delete_default_msg">デフォルト設定ファイルを削除しますか？</string>
+    <string name="mop_write_error">設定ファイルを書き込めませんでした: %1$s</string>
+    <string name="mop_section_playback">テンポ・キー</string>
+    <string name="mop_section_engine">発音数・リサンプリング</string>
+    <string name="mop_section_tools">エフェクト・書き出し・曲別設定</string>
+    <string name="freeverb_open_settings">エフェクト設定を開く</string>
+    <string name="sox_delay_left">左 (秒)</string>
+    <string name="sox_delay_right">右 (秒)</string>
+    <string name="sox_reset_all">初期化</string>
+    <string name="controls_idle_hint">曲を再生するとテンポやキーなどの操作が使えます</string>
+
+    <!-- Quick SF picker & Channel Swap improvements -->
+    <string name="sf_quick_search_hint">SF2 / CFG を絞り込み…</string>
+    <string name="sf_quick_multi_replace_note">選ぶとその1件に切り替わります（他の音源もサウンドフォント管理に保持されます）。</string>
+    <string name="mixer_prev_channel">前のチャンネル</string>
+    <string name="mixer_next_channel">次のチャンネル</string>
+    <string name="mixer_exclusive_solo">単独ソロ: Ch %1$d</string>
+    <string name="mixer_peak_reset">ピークホールドをリセット</string>
+
+    <!-- Piano Roll & FFT quick controls -->
+    <string name="piano_style_chip">表示</string>
+    <string name="piano_style_title">ピアノロールの表示設定</string>
+    <string name="fft_panel_chip_both">両方</string>
+    <string name="fft_panel_chip_bars">棒</string>
+    <string name="fft_panel_chip_water">履歴</string>
+    <string name="fft_scheme_desc">FFTの配色を切り替え</string>
+    <string name="fft_panel_desc">FFTの表示形式を切り替え</string>
+
+    <!-- Lyrics improvements -->
+    <string name="lyr_jump_live">追従に戻る</string>
+    <string name="lyr_font_smaller">歌詞を小さく</string>
+    <string name="lyr_font_larger">歌詞を大きく</string>
+
+    <!-- Library, Playlists & SoundFont Manager improvements -->
+    <string name="fb_search_no_match">一致する曲が見つかりません</string>
+    <string name="fb_row_play">再生</string>
+    <string name="fb_row_select">複数選択…</string>
+    <string name="fb_row_add_playlist">プレイリストに追加…</string>
+    <string name="fb_row_export_wav">WAV書き出し…</string>
+    <string name="plist_empty_lists">保存済みプレイリストがありません。\n右上の＋か「ファイルタブから選ぶ」で作成できます。</string>
+    <string name="plist_empty_search">一致する曲がありません</string>
+    <string name="plist_clear_search">検索をクリア</string>
+    <string name="sf_manager_empty">サウンドフォントが登録されていません。\n「追加」から SF2 / SF3 / CFG を選んでください。</string>
+    <string name="sf_manager_order_hint">右端のハンドルをドラッグして並び替え（下の音源ほど優先）。×で一覧から外せます。</string>
+    <string name="sf_manager_remove_desc">サウンドフォントを外す</string>
+    <string name="sf_vault_no_picker">フォルダを選択できるファイルアプリが見つかりません</string>
+    <string name="sf_vault_saved">サウンドフォントフォルダを保存しました</string>
+    <string name="sf_vault_grant_failed">フォルダのアクセス権を保持できませんでした</string>
+    <string name="cfg_studio_busy_back">精密測定を実行中です。止める場合は「中止」を押してください。</string>
+    <string name="stage_strip_restore_desc">タップしてプレーヤー操作に戻す</string>
+    <string name="sett_auto_value">自動</string>
+    <string name="sett_search_clear">クリア</string>
+    <string name="widget_description">ホーム画面から SynthDeck の再生を操作します</string>
+</resources>

@@ -269,25 +269,30 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:minWidth="30dp"
+                android:fontFeatureSettings="tnum"
+                android:minWidth="34dp"
                 android:text="@string/player_zero_time"
                 android:textColor="?attr/colorOnSurfaceVariant"
                 android:textSize="11sp" />
 
-            <SeekBar
-                android:progressTint="?attr/colorPrimary" android:thumbTint="?attr/colorPrimary" android:progressBackgroundTint="?attr/colorSurfaceVariant" android:id="@+id/seekBar"
+            <com.xperia64.timidityae.gui.StudioSeekBar
+                android:id="@+id/seekBar"
                 android:layout_width="0dp"
                 android:layout_height="38dp"
                 android:layout_weight="1"
-                android:paddingHorizontal="4dp" />
+                android:paddingHorizontal="4dp"
+                android:progressBackgroundTint="?attr/colorSurfaceVariant"
+                android:progressTint="?attr/colorPrimary"
+                android:thumbTint="?attr/colorPrimary" />
 
             <TextView
                 android:id="@+id/timeCount"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
+                android:fontFeatureSettings="tnum"
                 android:gravity="end"
-                android:minWidth="30dp"
+                android:minWidth="34dp"
                 android:text="@string/player_zero_time"
                 android:textColor="?attr/colorOnSurfaceVariant"
                 android:textSize="11sp" />

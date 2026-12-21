@@ -12,11 +12,11 @@
         android:id="@+id/bottom_nav"
         android:layout_width="wrap_content"
         android:layout_height="match_parent"
-        android:minWidth="64dp"
         android:background="?attr/colorSurface"
-        app:itemIconTint="?attr/colorOnSurface"
+        android:minWidth="64dp"
+        app:itemIconTint="@color/studio_nav_item_tint"
         app:itemMinHeight="46dp"
-        app:itemTextColor="?attr/colorOnSurface"
+        app:itemTextColor="@color/studio_nav_item_tint"
         app:labelVisibilityMode="labeled"
         app:menu="@menu/bottom_nav_menu"
         app:menuGravity="center" />
@@ -68,85 +68,103 @@
             <!-- Slim Floating Mini-Player anchored bottom-right on Files/Playlists tabs -->
             <LinearLayout
                 android:id="@+id/mini_player"
-                android:layout_width="348dp"
-                android:layout_height="46dp"
+                android:layout_width="356dp"
+                android:layout_height="48dp"
                 android:layout_gravity="bottom|end"
                 android:layout_marginEnd="8dp"
                 android:layout_marginBottom="6dp"
                 android:background="@drawable/bg_studio_mini_player"
                 android:clickable="true"
+                android:clipToOutline="true"
                 android:elevation="4dp"
                 android:focusable="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="8dp"
-                android:paddingEnd="2dp"
+                android:orientation="vertical"
                 android:visibility="gone">
 
-                <ImageView
-                    android:id="@+id/mini_art"
-                    android:layout_width="30dp"
-                    android:layout_height="30dp"
-                    android:contentDescription="@string/app_name"
-                    android:scaleType="centerCrop"
-                    android:src="@drawable/timidity" />
-
                 <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="6dp"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
                     android:layout_weight="1"
-                    android:orientation="vertical">
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="2dp">
 
-                    <TextView
-                        android:id="@+id/mini_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:textAppearance="?attr/textAppearanceBodySmall"
-                        android:textColor="?attr/colorOnSurface"
-                        android:textStyle="bold" />
+                    <ImageView
+                        android:id="@+id/mini_art"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:contentDescription="@string/app_name"
+                        android:scaleType="centerCrop"
+                        android:src="@drawable/timidity" />
 
-                    <TextView
-                        android:id="@+id/mini_subtitle"
-                        android:layout_width="match_parent"
+                    <LinearLayout
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:textAppearance="?attr/textAppearanceLabelSmall"
-                        android:textColor="?attr/colorOnSurfaceVariant" />
+                        android:layout_marginHorizontal="6dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/mini_title"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:textAppearance="?attr/textAppearanceBodySmall"
+                            android:textColor="?attr/colorOnSurface"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/mini_subtitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:textAppearance="?attr/textAppearanceLabelSmall"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                    </LinearLayout>
+
+                    <ImageButton
+                        android:id="@+id/mini_prev"
+                        android:layout_width="38dp"
+                        android:layout_height="40dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/previous"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_studio_prev"
+                        app:tint="?attr/colorOnSurface" />
+
+                    <ImageButton
+                        android:id="@+id/mini_play_pause"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/play_pause"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_studio_play"
+                        app:tint="?attr/colorPrimary" />
+
+                    <ImageButton
+                        android:id="@+id/mini_next"
+                        android:layout_width="38dp"
+                        android:layout_height="40dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/next"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_studio_next"
+                        app:tint="?attr/colorOnSurface" />
                 </LinearLayout>
 
-                <ImageButton
-                    android:id="@+id/mini_prev"
-                    android:layout_width="34dp"
-                    android:layout_height="38dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/previous"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_studio_prev"
-                    app:tint="?attr/colorOnSurface" />
-
-                <ImageButton
-                    android:id="@+id/mini_play_pause"
-                    android:layout_width="36dp"
-                    android:layout_height="38dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/play_pause"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_studio_play"
-                    app:tint="?attr/colorPrimary" />
-
-                <ImageButton
-                    android:id="@+id/mini_next"
-                    android:layout_width="34dp"
-                    android:layout_height="38dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/next"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_studio_next"
-                    app:tint="?attr/colorOnSurface" />
+                <ProgressBar
+                    android:id="@+id/mini_progress"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="2dp"
+                    android:max="1000"
+                    android:progress="0"
+                    android:progressBackgroundTint="?attr/colorSurfaceVariant"
+                    android:progressTint="?attr/colorPrimary" />
             </LinearLayout>
         </FrameLayout>
     </LinearLayout>

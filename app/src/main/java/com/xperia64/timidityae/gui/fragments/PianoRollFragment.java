@@ -208,6 +208,14 @@ public class PianoRollFragment extends Fragment {
 			});
 		}
 
+		View styleBtn = view.findViewById(R.id.pianoRollStyleBtn);
+		if (styleBtn != null) {
+			styleBtn.setOnClickListener(v -> {
+				v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+				showStyleQuickDialog();
+			});
+		}
+
 		if (latencyBtn != null) {
 			latencyBtn.setOnClickListener(new View.OnClickListener() {
 				@Override
@@ -223,6 +231,87 @@ public class PianoRollFragment extends Fragment {
 	private void updateModeButtonLabel() {
 		if (modeBtn == null || !isAdded()) return;
 		modeBtn.setText(verticalMode ? R.string.piano_orient_vert : R.string.piano_orient_horiz);
+	}
+
+	private void showStyleQuickDialog() {
+		android.content.Context ctx = getContext();
+		if (ctx == null || !isAdded()) return;
+		final SharedPreferences prefs = com.xperia64.timidityae.util.SettingsStorage.prefs(ctx);
+		final float dp = ctx.getResources().getDisplayMetrics().density;
+		android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
+		android.widget.LinearLayout root = new android.widget.LinearLayout(ctx);
+		root.setOrientation(android.widget.LinearLayout.VERTICAL);
+		root.setPadding(Math.round(20 * dp), Math.round(10 * dp), Math.round(20 * dp), Math.round(6 * dp));
+		scroll.addView(root);
+
+		TextView palHeader = new TextView(ctx);
+		palHeader.setText(R.string.viz_color);
+		palHeader.setTextColor(com.google.android.material.color.MaterialColors.getColor(
+				root, com.google.android.material.R.attr.colorPrimary, 0xFF00BFA5));
+		palHeader.setTextSize(12f);
+		root.addView(palHeader);
+
+		final String[] palVals = getResources().getStringArray(R.array.viz_palette_values);
+		final String[] palNames = getResources().getStringArray(R.array.viz_palettes);
+		final String[] curPal = {prefs.getString("studioPianoPalette", "studio")};
+		android.widget.LinearLayout palRow = new android.widget.LinearLayout(ctx);
+		palRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+		palRow.setPadding(0, Math.round(6 * dp), 0, Math.round(10 * dp));
+		final TextView[] palChips = new TextView[Math.min(palVals.length, palNames.length)];
+		for (int i = 0; i < palChips.length; i++) {
+			final int idx = i;
+			TextView chip = new TextView(ctx);
+			chip.setText(palNames[i]);
+			chip.setTextSize(12f);
+			chip.setGravity(android.view.Gravity.CENTER);
+			chip.setBackgroundResource(R.drawable.bg_studio_chip);
+			chip.setPadding(Math.round(8 * dp), Math.round(6 * dp), Math.round(8 * dp), Math.round(6 * dp));
+			chip.setSelected(palVals[i].equals(curPal[0]));
+			android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+					0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+			if (i > 0) lp.setMarginStart(Math.round(4 * dp));
+			chip.setLayoutParams(lp);
+			chip.setOnClickListener(v -> {
+				v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+				curPal[0] = palVals[idx];
+				prefs.edit().putString("studioPianoPalette", curPal[0]).apply();
+				for (int j = 0; j < palChips.length; j++) palChips[j].setSelected(j == idx);
+				if (rollView != null) rollView.refreshStyle();
+			});
+			palChips[i] = chip;
+			palRow.addView(chip);
+		}
+		root.addView(palRow);
+
+		final String[][] toggles = {
+				{"studioKeyLight", getString(R.string.viz_glow)},
+				{PianoRollView.PREF_MOTION_KEY_DEPTH, getString(R.string.viz_roll_key_depth)},
+				{PianoRollView.PREF_MOTION_BEND, getString(R.string.viz_roll_bend)},
+				{PianoRollView.PREF_MOTION_VIBRATO, getString(R.string.viz_roll_vibrato)},
+				{PianoRollView.PREF_MOTION_DYNAMICS, getString(R.string.viz_roll_dynamics)},
+				{PianoRollView.PREF_MOTION_SUSTAIN, getString(R.string.viz_roll_sustain)},
+				{PianoRollView.PREF_MOTION_GLIDE, getString(R.string.viz_roll_glide)}
+		};
+		for (String[] entry : toggles) {
+			final String key = entry[0];
+			com.google.android.material.materialswitch.MaterialSwitch sw =
+					new com.google.android.material.materialswitch.MaterialSwitch(ctx);
+			sw.setText(entry[1]);
+			sw.setChecked(prefs.getBoolean(key, true));
+			sw.setPadding(0, Math.round(2 * dp), 0, Math.round(2 * dp));
+			sw.setOnCheckedChangeListener((buttonView, isChecked) -> {
+				buttonView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+				prefs.edit().putBoolean(key, isChecked).apply();
+				if (rollView != null) rollView.refreshStyle();
+			});
+			root.addView(sw);
+		}
+
+		new com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+				.setTitle(R.string.piano_style_title)
+				.setView(scroll)
+				.setPositiveButton(android.R.string.ok, null)
+				.show();
 	}
 
 	@Override

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-
 	<!-- Material 3 brand palette: the teal of the playback meters, carried
 	     through every surface so light and dark stay recognisably the same app. -->
 	<color name="brand_primary">#006B65</color>
@@ -16,8 +15,16 @@
 	<color name="brand_on_surface">#12222A</color>
 	<color name="brand_surface_variant">#E3EEEF</color>
 	<color name="brand_on_surface_variant">#41565C</color>
+	<color name="brand_surface_container_lowest">#FFFFFF</color>
+	<color name="brand_surface_container_low">#EDF4F5</color>
+	<color name="brand_surface_container">#E6EFF1</color>
+	<color name="brand_surface_container_high">#DCE8EA</color>
+	<color name="brand_surface_container_highest">#D2E1E4</color>
 	<color name="brand_outline">#71858A</color>
+	<color name="brand_outline_variant">#C1D1D5</color>
 	<color name="brand_error">#BA1A1A</color>
 	<color name="brand_on_error">#FFFFFF</color>
+	<color name="brand_warning">#9A5B00</color>
+	<color name="brand_info">#006B65</color>
 
 </resources>

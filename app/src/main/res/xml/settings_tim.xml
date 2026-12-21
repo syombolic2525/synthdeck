@@ -62,40 +62,40 @@
 			android:entries="@array/resamp_items"
 			android:entryValues="@array/background_resamp_items"
 			android:key="tplusResamp"
-			android:summary="@string/sett_res_sum"
-			android:title="@string/sett_res"/>
+			android:title="@string/sett_res"
+			app:useSimpleSummaryProvider="true"/>
 		<ListPreference
 			android:defaultValue="2"
 			android:entries="@array/select_channel_items"
 			android:entryValues="@array/background_channel_items"
 			android:key="sdlChanValue"
-			android:summary="@string/sett_chan_sum"
-			android:title="@string/sett_chan"/>
+			android:title="@string/sett_chan"
+			app:useSimpleSummaryProvider="true"/>
 		<ListPreference
 			android:key="tplusRate"
-			android:summary="@string/sett_rate_sum"
-			android:title="@string/sett_rate"/>
+			android:title="@string/sett_rate"
+			app:useSimpleSummaryProvider="true"/>
 		<EditTextPreference
 			android:defaultValue="70"
 			android:inputType="number"
 			android:maxLines="1"
 			android:key="tplusVol"
-			android:summary="@string/sett_vol_sum"
-			android:title="@string/sett_vol"/>
+			android:title="@string/sett_vol"
+			app:useSimpleSummaryProvider="true"/>
 		<EditTextPreference
 			android:defaultValue="16384"
 			android:inputType="number"
 			android:maxLines="1"
 			android:key="tplusBuff"
-			android:summary="@string/sett_buff_sum"
-			android:title="@string/sett_buff"/>
+			android:title="@string/sett_buff"
+			app:useSimpleSummaryProvider="true"/>
 		<ListPreference
 			android:defaultValue="-1"
 			android:entries="@array/select_verbosity_items"
 			android:entryValues="@array/background_verbosity_items"
 			android:key="timidityVerbosity"
-			android:summary="@string/sett_verb_sum"
-			android:title="@string/sett_verb"/>
+			android:title="@string/sett_verb"
+			app:useSimpleSummaryProvider="true"/>
 	</PreferenceCategory>
 
 	<PreferenceCategory android:title="@string/sett_dat">

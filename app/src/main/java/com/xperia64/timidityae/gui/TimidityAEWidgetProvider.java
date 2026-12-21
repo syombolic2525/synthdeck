@@ -56,9 +56,13 @@ public class TimidityAEWidgetProvider extends AppWidgetProvider {
 		mgr.updateAppWidget(comp, views);
 	}
 
+	private boolean hasStateExtra = false;
+
 	@Override
 	public void onReceive(Context context, Intent intent) {
-		if (intent != null && intent.getExtras() != null) {
+		if (intent != null && intent.getExtras() != null
+				&& intent.hasExtra("com.xperia64.timidityae.timidityaewidgetprovider.title")) {
+			hasStateExtra = true;
 			paused = intent.getBooleanExtra("com.xperia64.timidityae.timidityaewidgetprovider.paused", true);
 			currTitle = intent.getStringExtra("com.xperia64.timidityae.timidityaewidgetprovider.title");
 			art = intent.getBooleanExtra("com.xperia64.timidityae.timidityaewidgetprovider.onlyart", false);
@@ -103,15 +107,24 @@ public class TimidityAEWidgetProvider extends AppWidgetProvider {
 			return;
 		}
 
+		if (!hasStateExtra && com.xperia64.timidityae.JNIHandler.isActive()) {
+			paused = com.xperia64.timidityae.JNIHandler.state == com.xperia64.timidityae.JNIHandler.PlaybackState.STATE_PAUSED;
+			String path = com.xperia64.timidityae.JNIHandler.currentSongPath;
+			if (path != null && !path.isEmpty()) {
+				int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+				currTitle = slash >= 0 ? path.substring(slash + 1) : path;
+			}
+		}
+		String shownTitle = (currTitle == null || currTitle.trim().isEmpty())
+				? context.getString(R.string.app_name) : currTitle;
+
 		// Perform this loop procedure for each App Widget that belongs to this provider
 		for (int appWidgetId : appWidgetIds) {
-			// Create an Intent to launch ExampleActivity
-
 			//Get the layout for the App Widget and attach an on-click listener
 			// to the button
 			RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_layout);
-			views.setTextViewText(R.id.titley_widget, currTitle);
-			views.setImageViewResource(R.id.notPause_widget, (paused) ? R.drawable.ic_media_play : R.drawable.ic_media_pause);
+			views.setTextViewText(R.id.titley_widget, shownTitle);
+			views.setImageViewResource(R.id.notPause_widget, (paused) ? R.drawable.ic_studio_play : R.drawable.ic_studio_pause);
 			if (scaledArt != null) {
 				views.setImageViewBitmap(R.id.art_widget, scaledArt);
 			} else {

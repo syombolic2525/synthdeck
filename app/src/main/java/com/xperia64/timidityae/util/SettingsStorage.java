@@ -281,6 +281,40 @@ public class SettingsStorage {
 		prefs(c).edit().putInt(key, columns).apply();
 	}
 
+	public static final String PREF_EXPANDED_STAGE_MASK = "studioExpandedStageMask";
+	public static final String PREF_LYRICS_FONT_SIZE_SP = "studioLyricsFontSizeSp";
+	public static final int DEFAULT_LYRICS_FONT_SIZE_SP = 20;
+
+	public static int getExpandedStageMask(Context c) {
+		if (c == null) return 0;
+		try {
+			return prefs(c).getInt(PREF_EXPANDED_STAGE_MASK, 0);
+		} catch (ClassCastException ignored) {
+			return 0;
+		}
+	}
+
+	public static void setExpandedStageMask(Context c, int mask) {
+		if (c == null) return;
+		prefs(c).edit().putInt(PREF_EXPANDED_STAGE_MASK, mask).apply();
+	}
+
+	public static int getLyricsFontSizeSp(Context c) {
+		if (c == null) return DEFAULT_LYRICS_FONT_SIZE_SP;
+		try {
+			int sp = prefs(c).getInt(PREF_LYRICS_FONT_SIZE_SP, DEFAULT_LYRICS_FONT_SIZE_SP);
+			return Math.max(14, Math.min(32, sp));
+		} catch (ClassCastException ignored) {
+			return DEFAULT_LYRICS_FONT_SIZE_SP;
+		}
+	}
+
+	public static void setLyricsFontSizeSp(Context c, int sp) {
+		if (c == null) return;
+		int clamped = Math.max(14, Math.min(32, sp));
+		prefs(c).edit().putInt(PREF_LYRICS_FONT_SIZE_SP, clamped).apply();
+	}
+
 	public static final String PREF_LIST_FONT_SIZE_SP = "listFontSizeSp";
 	public static final int DEFAULT_LIST_FONT_SIZE_SP = 18;
 	public static final String PREF_APP_FONT_SCALE = "appFontScale";

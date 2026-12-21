@@ -1,21 +1,23 @@
 package com.xperia64.timidityae.gui.dialogs;
 
-import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.fragment.app.DialogFragment;
 
-import android.content.Context;
-import android.content.SharedPreferences;
-
 import com.google.android.material.color.MaterialColors;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.slider.Slider;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
+import com.xperia64.timidityae.SettingsActivity;
 import com.xperia64.timidityae.synth.EngineManager;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.SettingsStorage;
@@ -31,7 +33,7 @@ public class FreeverbDialog extends DialogFragment {
 		TextView value = content.findViewById(R.id.freeverbValue);
 		View resetBtn = content.findViewById(R.id.freeverbReset);
 		if (slider == null || value == null || resetBtn == null) {
-			return new AlertDialog.Builder(ctx).setTitle(R.string.freeverb_dialog_title)
+			return new MaterialAlertDialogBuilder(ctx).setTitle(R.string.freeverb_dialog_title)
 					.setPositiveButton(android.R.string.ok, null).create();
 		}
 		int rawInitial = JNIHandler.freeverbReturn(ctx);
@@ -42,9 +44,13 @@ public class FreeverbDialog extends DialogFragment {
 		slider.addOnChangeListener((control, level, fromUser) -> {
 			int percent = Math.round(level);
 			value.setText(getString(R.string.freeverb_percent, percent));
-			if (fromUser) JNIHandler.setFreeverbReturn(ctx, percent);
+			if (fromUser) {
+				control.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+				JNIHandler.setFreeverbReturn(ctx, percent);
+			}
 		});
 		resetBtn.setOnClickListener(button -> {
+			button.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
 			JNIHandler.setFreeverbReturn(ctx, 100);
 			slider.setValue(100);
 		});
@@ -78,8 +84,18 @@ public class FreeverbDialog extends DialogFragment {
 				status.setVisibility(View.GONE);
 			}
 		}
-		return new AlertDialog.Builder(ctx).setTitle(R.string.freeverb_dialog_title)
-				.setView(content).setPositiveButton(android.R.string.ok, null).create();
+		MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(ctx)
+				.setTitle(R.string.freeverb_dialog_title)
+				.setView(content)
+				.setPositiveButton(android.R.string.ok, null);
+		if (!freeverbActive) {
+			builder.setNeutralButton(R.string.freeverb_open_settings, (d, w) -> {
+				Intent intent = new Intent(ctx, SettingsActivity.class);
+				intent.putExtra("open_effects_prefs", true);
+				startActivity(intent);
+			});
+		}
+		return builder.create();
 	}
 
 	private static int readIntPref(SharedPreferences prefs, String key, int fallback) {

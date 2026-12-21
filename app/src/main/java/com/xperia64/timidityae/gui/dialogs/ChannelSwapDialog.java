@@ -168,6 +168,14 @@ public final class ChannelSwapDialog {
                 primaryContainer, onPrimaryContainer, defaultTextColor, secondaryTextColor);
 
         final float dp = context.getResources().getDisplayMetrics().density;
+        final int infoColor = androidx.core.content.ContextCompat.getColor(context, R.color.brand_info);
+        final int warnColor = androidx.core.content.ContextCompat.getColor(context, R.color.brand_warning);
+        final int errColor = MaterialColors.getColor(root, androidx.appcompat.R.attr.colorError, 0xFFE57373);
+        final android.view.View searchClear = root.findViewById(R.id.swapSearchClear);
+        if (searchClear instanceof android.widget.ImageButton) {
+            ((android.widget.ImageButton) searchClear).setColorFilter(secondaryTextColor);
+            searchClear.setOnClickListener(v -> searchInput.setText(""));
+        }
 
         final Runnable refreshPersistFooter = () -> {
             if (dismissed[0]) return;
@@ -225,13 +233,13 @@ public final class ChannelSwapDialog {
                 boolean chModified = instSwapped || customVol;
                 if (inSync && chModified) {
                     persistBanner.setText(R.string.mixer_sheet_persist_updated);
-                    persistBanner.setTextColor(0xff6ef0e0);
+                    persistBanner.setTextColor(infoColor);
                 } else if (chModified) {
                     persistBanner.setText(R.string.mixer_sheet_persist_saved);
-                    persistBanner.setTextColor(0xffffd180);
+                    persistBanner.setTextColor(warnColor);
                 } else if (pendingClear) {
                     persistBanner.setText(R.string.mixer_sheet_persist_pending_clear);
-                    persistBanner.setTextColor(0xffffb088);
+                    persistBanner.setTextColor(errColor);
                 } else {
                     persistBanner.setText(R.string.mixer_sheet_persist_default);
                     persistBanner.setTextColor(secondaryTextColor);
@@ -588,6 +596,9 @@ public final class ChannelSwapDialog {
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
                 searchQuery[0] = s != null ? s.toString() : "";
+                if (searchClear != null) {
+                    searchClear.setVisibility(searchQuery[0].trim().isEmpty() ? View.GONE : View.VISIBLE);
+                }
                 if (activeTab[0] == MODE_EXTERNAL) {
                     filterExternalList.run();
                 } else {
@@ -894,11 +905,11 @@ public final class ChannelSwapDialog {
 
             if (isActive) {
                 badgeTv.setText("✓");
-                badgeTv.setTextColor(0xff6ef0e0);
+                badgeTv.setTextColor(highlightFg);
                 badgeTv.setVisibility(View.VISIBLE);
             } else if (c.matchTier == 0) {
                 badgeTv.setText(context.getString(R.string.channel_swap_exact_badge));
-                badgeTv.setTextColor(0xff6ef0e0);
+                badgeTv.setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.brand_info));
                 badgeTv.setVisibility(View.VISIBLE);
             } else {
                 badgeTv.setVisibility(View.GONE);

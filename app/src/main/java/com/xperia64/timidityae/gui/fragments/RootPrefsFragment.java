@@ -76,6 +76,7 @@ public class RootPrefsFragment extends StudioPreferences {
 		p.setOnPreferenceClickListener(preference -> {
 			if (s == null || s.mFragmentManager == null || s.mFragmentManager.isStateSaved()) return true;
 			FragmentTransaction tx = s.mFragmentManager.beginTransaction();
+			tx.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_FADE);
 			tx.replace(R.id.settings_container, factory.get());
 			tx.addToBackStack(SettingsActivity.ROOT_PREFS).commit();
 			return true;

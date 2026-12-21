@@ -137,6 +137,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	private android.widget.ImageButton miniPrev;
 	private android.widget.ImageButton miniPlayPause;
 	private android.widget.ImageButton miniNext;
+	private android.widget.ProgressBar miniProgress;
 	private String lastKnownTitle;
 	private boolean lastKnownPlaying;
 	private boolean syncingBottomNav;
@@ -163,6 +164,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					}
 					updateMiniPlayer(intent.getStringExtra(Constants.ta_songttl), JNIHandler.isActive() && JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED);
 					if (plistFrag != null) plistFrag.refreshPlayback();
+					if (fileFrag != null) fileFrag.refreshPlaybackHighlight();
 					break;
 				case Constants.ta_cmd_refresh_filebrowser:
 					if (fileFrag != null) {
@@ -498,6 +500,11 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		miniPrev = findViewById(R.id.mini_prev);
 		miniPlayPause = findViewById(R.id.mini_play_pause);
 		miniNext = findViewById(R.id.mini_next);
+		miniProgress = findViewById(R.id.mini_progress);
+		if (savedInstanceState != null) {
+			lastKnownTitle = savedInstanceState.getString("state_mini_title", lastKnownTitle);
+			lastKnownPlaying = savedInstanceState.getBoolean("state_mini_playing", lastKnownPlaying);
+		}
 
 		final View mainRoot = findViewById(R.id.main_root);
 		final View mainBody = findViewById(R.id.main_content_body);
@@ -1120,6 +1127,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		icicle.putBoolean("fromPlaylist", fromPlaylist);
 		icicle.putString("exportSong", exportSong);
 		icicle.putBoolean("exportCurrent", exportCurrent);
+		if (lastKnownTitle != null) icicle.putString("state_mini_title", lastKnownTitle);
+		icicle.putBoolean("state_mini_playing", lastKnownPlaying);
 		if (playFrag != null && playFrag.isAdded())
 			getSupportFragmentManager().putFragment(icicle, "playfrag", playFrag);
 		if (plistFrag != null && plistFrag.isAdded())
@@ -1328,41 +1337,105 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		return super.onOptionsItemSelected(item);
 	}
 
+	@android.annotation.SuppressLint("ClickableViewAccessibility")
 	private void setupMiniPlayer() {
 		if (miniPlayer == null) return;
+		if (miniArt != null) {
+			final float radius = 8f * getResources().getDisplayMetrics().density;
+			miniArt.setOutlineProvider(new android.view.ViewOutlineProvider() {
+				@Override
+				public void getOutline(View view, android.graphics.Outline outline) {
+					outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
+				}
+			});
+			miniArt.setClipToOutline(true);
+		}
 		miniPlayer.setOnClickListener(new View.OnClickListener() {
 			@Override
 			public void onClick(View v) {
 				showPage(1, true);
 			}
 		});
-		if (miniPrev != null) {
-			miniPrev.setOnClickListener(new View.OnClickListener() {
-				@Override
-				public void onClick(View v) {
-					prev();
+		final float slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+		final float swipeThreshold = 52f * getResources().getDisplayMetrics().density;
+		final float maxDrag = 32f * getResources().getDisplayMetrics().density;
+		final float[] downX = {0f};
+		final float[] downY = {0f};
+		final boolean[] dragging = {false};
+		miniPlayer.setOnTouchListener((v, ev) -> {
+			switch (ev.getActionMasked()) {
+				case android.view.MotionEvent.ACTION_DOWN:
+					downX[0] = ev.getRawX();
+					downY[0] = ev.getRawY();
+					dragging[0] = false;
+					return false;
+				case android.view.MotionEvent.ACTION_MOVE: {
+					float dx = ev.getRawX() - downX[0];
+					float dy = ev.getRawY() - downY[0];
+					if (!dragging[0] && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+						dragging[0] = true;
+						v.setPressed(false);
+					}
+					if (dragging[0]) {
+						float offset = Math.max(-maxDrag, Math.min(maxDrag, dx * 0.35f));
+						v.setTranslationX(offset);
+						return true;
+					}
+					return false;
 				}
+				case android.view.MotionEvent.ACTION_UP:
+				case android.view.MotionEvent.ACTION_CANCEL:
+					if (dragging[0]) {
+						float dx = ev.getRawX() - downX[0];
+						dragging[0] = false;
+						v.animate().translationX(0f).setDuration(140L).start();
+						if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP
+								&& Math.abs(dx) >= swipeThreshold) {
+							v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+							if (dx < 0) next(); else prev();
+						}
+						return true;
+					}
+					return false;
+				default:
+					return false;
+			}
+		});
+		if (miniPrev != null) {
+			miniPrev.setOnClickListener(v -> {
+				v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+				prev();
 			});
 		}
 		if (miniPlayPause != null) {
-			miniPlayPause.setOnClickListener(new View.OnClickListener() {
-				@Override
-				public void onClick(View v) {
-					if (JNIHandler.isActive()) {
-						pause();
-					} else {
-						play();
-					}
+			miniPlayPause.setOnClickListener(v -> {
+				v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+				if (JNIHandler.isActive()) {
+					pause();
+				} else {
+					play();
 				}
 			});
 		}
 		if (miniNext != null) {
-			miniNext.setOnClickListener(new View.OnClickListener() {
-				@Override
-				public void onClick(View v) {
-					next();
-				}
+			miniNext.setOnClickListener(v -> {
+				v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+				next();
 			});
+		}
+		if (lastKnownTitle != null && !lastKnownTitle.isEmpty()) {
+			updateMiniPlayer(lastKnownTitle, lastKnownPlaying);
+		}
+	}
+
+	public void updateMiniPlayerProgress(final int current, final int max) {
+		if (miniProgress == null) return;
+		if (max > 0) {
+			miniProgress.setMax(max);
+			miniProgress.setProgress(Math.max(0, Math.min(max, current)));
+		} else {
+			miniProgress.setMax(1000);
+			miniProgress.setProgress(0);
 		}
 	}
 
@@ -1494,6 +1567,18 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if (b1 != null) b1.setVisible(false);
 		MenuItem b2 = m.findItem(R.id.menuBtn2);
 		if (b2 != null) b2.setVisible(false);
+		MenuItem abItem = m.findItem(R.id.abRepeat);
+		if (abItem != null) {
+			int abA = MusicService.repeatStart();
+			int abB = MusicService.repeatEnd();
+			if (abA >= 0 && abB > abA) {
+				abItem.setTitle(getString(R.string.ab_menu_clear, formatAbTime(abA), formatAbTime(abB)));
+			} else if (abA >= 0) {
+				abItem.setTitle(getString(R.string.ab_menu_set_b, formatAbTime(abA)));
+			} else {
+				abItem.setTitle(R.string.ab_menu_set_a);
+			}
+		}
 		popup.setOnMenuItemClickListener(new androidx.appcompat.widget.PopupMenu.OnMenuItemClickListener() {
 			@Override
 			public boolean onMenuItemClick(MenuItem item) {
@@ -1540,10 +1625,21 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		ViewCompat.requestApplyInsets(findViewById(R.id.main_root));
 	}
 
+	private static String formatAbTime(int position) {
+		int sec = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER ? position / 1000 : position;
+		return String.format(java.util.Locale.US, "%d:%02d", Math.max(0, sec) / 60, Math.max(0, sec) % 60);
+	}
+
 	private boolean handleStudioBackNavigation() {
 		if (stageExpanded && playFrag != null && playFrag.collapseStage()) return true;
 		if (twoPane) {
 			int page = pageId(viewPager.getCurrentItem());
+			if (page == 2 && plistFrag != null && plistFrag.exitEditMode()) {
+				return true;
+			}
+			if (fileFrag != null && fileFrag.exitSelectionMode()) {
+				return true;
+			}
 			if (page == 2 && plistFrag != null && plistFrag.isPlaylist) {
 				plistFrag.getPlaylists(null);
 				return true;
@@ -1561,6 +1657,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 
 		switch (viewPager.getCurrentItem()) {
 			case 0:
+				if (fileFrag != null && fileFrag.exitSelectionMode()) {
+					return true;
+				}
 				if (fileFrag != null && fileFrag.navigateUp()) {
 					return true;
 				}
@@ -1572,6 +1671,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				viewPager.setCurrentItem(fromPlaylist ? 2 : 0);
 				return true;
 			case 2:
+				if (plistFrag != null && plistFrag.exitEditMode()) {
+					return true;
+				}
 				if (plistFrag != null && plistFrag.isPlaylist) {
 					plistFrag.getPlaylists(null);
 					return true;

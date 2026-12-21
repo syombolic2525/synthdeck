@@ -16,11 +16,12 @@ import android.text.Spannable;
 import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
+import android.util.TypedValue;
+import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
-import android.widget.CompoundButton;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -29,16 +30,16 @@ import androidx.fragment.app.Fragment;
 import com.google.android.material.color.MaterialColors;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
+import com.xperia64.timidityae.util.SettingsStorage;
 import com.xperia64.timidityae.util.TextDecoder;
 
 /**
  * Karaoke/lyric view.
  *
  * <p>Updates arrive from {@link JNIHandler.LyricListener} the moment the engine
- * emits a lyric event, so the old 100 Hz poll (audit G2) is gone. The line the
- * song is currently singing is highlighted, auto-scrolling only happens while
- * the user has not scrolled away from the bottom, and every line is decoded
- * with the charset that actually produced readable text.</p>
+ * emits a lyric event. The line currently being sung is highlighted, auto-scrolling
+ * yields to manual reading with a 1-tap "Resume live" pill, and users can adjust
+ * font size or cycle charset encoding directly in-stage.</p>
  */
 public class LyricFragment extends Fragment implements JNIHandler.LyricListener {
 
@@ -48,9 +49,11 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 	private ScrollView scrollContainer;
 	private CheckBox followBox;
 	private TextView encodingLabel;
+	private TextView jumpLiveBtn;
 
 	private boolean follow = true;
 	private boolean userScrolled;
+	private int fontSizeSp = SettingsStorage.DEFAULT_LYRICS_FONT_SIZE_SP;
 
 	private String lastText = "";
 	private String lastEnc = "";
@@ -67,45 +70,92 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		scrollContainer = view.findViewById(R.id.lyric_holder);
 		followBox = view.findViewById(R.id.lyricFollow);
 		encodingLabel = view.findViewById(R.id.lyricEncoding);
+		jumpLiveBtn = view.findViewById(R.id.lyricJumpLive);
+		View sizeDown = view.findViewById(R.id.lyricSizeDown);
+		View sizeUp = view.findViewById(R.id.lyricSizeUp);
 
 		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(requireContext());
 		follow = prefs.getBoolean(PREF_FOLLOW, true);
-		followBox.setChecked(follow);
-		followBox.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-			@Override
-			public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-				follow = isChecked;
-				if (getContext() != null) {
-					PreferenceManager.getDefaultSharedPreferences(getContext())
-							.edit().putBoolean(PREF_FOLLOW, isChecked).apply();
-				}
-				if (isChecked) {
-					userScrolled = false;
-					scrollToBottom();
-				}
-			}
-		});
-		encodingLabel.setOnClickListener(new View.OnClickListener() {
-			@Override
-			public void onClick(View v) {
-				TextDecoder.cycleOverrideMode();
-				JNIHandler.redecodeLyrics();
-				render(true);
-			}
-		});
+		fontSizeSp = SettingsStorage.getLyricsFontSizeSp(requireContext());
+		applyFontSize();
 
-		scrollContainer.setOnScrollChangeListener(new View.OnScrollChangeListener() {
-			@Override
-			public void onScrollChange(View v, int scrollX, int scrollY, int oldScrollX, int oldScrollY) {
-				if (scrollContainer == null) return;
-				View child = scrollContainer.getChildAt(0);
-				if (child == null) return;
-				int limit = Math.max(0, child.getHeight() - scrollContainer.getHeight());
-				userScrolled = scrollY < limit - 8;
+		followBox.setChecked(follow);
+		followBox.setOnCheckedChangeListener((buttonView, isChecked) -> {
+			follow = isChecked;
+			if (getContext() != null) {
+				PreferenceManager.getDefaultSharedPreferences(getContext())
+						.edit().putBoolean(PREF_FOLLOW, isChecked).apply();
+			}
+			if (isChecked) {
+				userScrolled = false;
+				syncJumpButton();
+				scrollToBottom();
+			} else {
+				syncJumpButton();
+			}
+		});
+		if (sizeDown != null) {
+			sizeDown.setOnClickListener(v -> {
+				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+				adjustFontSize(-2);
+			});
+		}
+		if (sizeUp != null) {
+			sizeUp.setOnClickListener(v -> {
+				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+				adjustFontSize(2);
+			});
+		}
+		encodingLabel.setOnClickListener(v -> {
+			v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+			TextDecoder.cycleOverrideMode();
+			JNIHandler.redecodeLyrics();
+			render(true);
+		});
+		if (jumpLiveBtn != null) {
+			jumpLiveBtn.setSelected(true);
+			jumpLiveBtn.setOnClickListener(v -> {
+				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+				userScrolled = false;
+				if (!follow && followBox != null) {
+					followBox.setChecked(true);
+				}
+				syncJumpButton();
+				scrollToBottom();
+			});
+		}
+
+		scrollContainer.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+			if (scrollContainer == null) return;
+			View child = scrollContainer.getChildAt(0);
+			if (child == null) return;
+			int limit = Math.max(0, child.getHeight() - scrollContainer.getHeight());
+			boolean scrolledAway = limit > 16 && scrollY < limit - 16;
+			if (userScrolled != scrolledAway) {
+				userScrolled = scrolledAway;
+				syncJumpButton();
 			}
 		});
 
 		render(true);
+	}
+
+	private void adjustFontSize(int delta) {
+		fontSizeSp = Math.max(14, Math.min(32, fontSizeSp + delta));
+		SettingsStorage.setLyricsFontSizeSp(getContext(), fontSizeSp);
+		applyFontSize();
+	}
+
+	private void applyFontSize() {
+		if (lyrics != null) {
+			lyrics.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
+		}
+	}
+
+	private void syncJumpButton() {
+		if (jumpLiveBtn == null) return;
+		boolean show = userScrolled && lastText != null && !lastText.isEmpty();
+		jumpLiveBtn.setVisibility(show ? View.VISIBLE : View.GONE);
 	}
 
 	@Override
@@ -128,6 +178,7 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		scrollContainer = null;
 		followBox = null;
 		encodingLabel = null;
+		jumpLiveBtn = null;
 		super.onDestroyView();
 	}
 
@@ -138,12 +189,7 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		} else {
 			View v = getView();
 			if (v != null) {
-				v.post(new Runnable() {
-					@Override
-					public void run() {
-						render(false);
-					}
-				});
+				v.post(() -> render(false));
 			}
 		}
 	}
@@ -179,11 +225,13 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		if (!haveLyrics) {
 			lyrics.setText(getString(R.string.lyr_none));
 			lyrics.setAlpha(0.6f);
+			syncJumpButton();
 			return;
 		}
 		lyrics.setText(highlightCurrentLine(text));
 		lyrics.setAlpha(1f);
 		lyrics.invalidate();
+		syncJumpButton();
 		if (follow && !userScrolled) {
 			scrollToBottom();
 		}
@@ -207,12 +255,9 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 
 	private void scrollToBottom() {
 		if (scrollContainer == null) return;
-		scrollContainer.post(new Runnable() {
-			@Override
-			public void run() {
-				if (scrollContainer != null) {
-					scrollContainer.fullScroll(ScrollView.FOCUS_DOWN);
-				}
+		scrollContainer.post(() -> {
+			if (scrollContainer != null) {
+				scrollContainer.fullScroll(ScrollView.FOCUS_DOWN);
 			}
 		});
 	}

@@ -57,6 +57,21 @@
             android:visibility="gone" />
 
         <TextView
+            android:id="@+id/pianoRollStyleBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_studio_chip"
+            android:clickable="true"
+            android:focusable="true"
+            android:includeFontPadding="false"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="3dp"
+            android:text="@string/piano_style_chip"
+            android:textAppearance="?attr/textAppearanceLabelSmall"
+            android:textColor="?attr/colorOnSurface" />
+
+        <TextView
             android:id="@+id/pianoRollModeBtn"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

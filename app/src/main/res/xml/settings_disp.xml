@@ -86,8 +86,8 @@
 			android:entries="@array/theme_items"
 			android:entryValues="@array/background_theme_items"
 			android:key="fbTheme"
-			android:summary="@string/sett_theme_sum"
-			android:title="@string/sett_theme"/>
+			android:title="@string/sett_theme"
+			app:useSimpleSummaryProvider="true"/>
 		<ListPreference
 			android:defaultValue="1.0"
 			android:entries="@array/app_font_scale_items"
