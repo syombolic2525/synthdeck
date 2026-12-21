@@ -12,29 +12,33 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 /**
- * Stage container that intercepts brisk, intentional horizontal swipes to switch
- * visualizers while ignoring slow drags, taps, vertical scrolls, horizontally
- * scrollable child strips, and multi-touch pinch zoom.
+ * Stage container that switches visualizers only on brisk, short-duration
+ * horizontal flicks without pulling the stage sideways, leaving slow drags
+ * (such as FFT crosshair scrubbing) completely uninterrupted.
  */
 public class SwipeStageLayout extends FrameLayout {
     public interface OnStageSwipeListener {
         void onStageSwipe(int delta);
     }
 
+    static final long MAX_INTERCEPT_ELAPSED_MS = 280L;
+    static final long MAX_COMMIT_ELAPSED_MS = 420L;
+
     private final int touchSlop;
     private final float dp;
     private final float minFlingVelocityPx;
     private final float interceptSlopPx;
-    private final float maxDragOffsetPx;
     private OnStageSwipeListener swipeListener;
     private VelocityTracker velocityTracker;
     private long lastTrackedTime = Long.MIN_VALUE;
     private int lastTrackedAction = -1;
     private float downX;
     private float downY;
+    private long downTime;
     private boolean swiping;
     private boolean multiTouchCancelled;
     private boolean verticalScrollLocked;
+    private boolean slowTouchLocked;
 
     public SwipeStageLayout(Context context) {
         this(context, null);
@@ -50,13 +54,23 @@ public class SwipeStageLayout extends FrameLayout {
         touchSlop = vc.getScaledTouchSlop();
         dp = context.getResources().getDisplayMetrics().density;
         minFlingVelocityPx = vc.getScaledMinimumFlingVelocity();
-        interceptSlopPx = Math.max(touchSlop * 2f, 20f * dp);
-        maxDragOffsetPx = 18f * dp;
+        interceptSlopPx = Math.max(touchSlop * 2f, 22f * dp);
+    }
+
+    static boolean shouldInterceptSwipe(
+            float dx, float dy, float velocityX, float velocityY, long elapsedMs,
+            float interceptSlopPx, float dp, float minFlingVelocityPx) {
+        if (elapsedMs > MAX_INTERCEPT_ELAPSED_MS) return false;
+        if (Math.abs(dx) <= interceptSlopPx || Math.abs(dx) <= Math.abs(dy) * 2.0f) return false;
+        if ((dx > 0f && velocityX <= 0f) || (dx < 0f && velocityX >= 0f)) return false;
+        float minInterceptVel = Math.max(minFlingVelocityPx * 3.5f, 320f * dp);
+        return Math.abs(velocityX) >= minInterceptVel && Math.abs(velocityX) > Math.abs(velocityY) * 1.5f;
     }
 
     static boolean shouldCommitSwipe(
-            float dx, float velocityX, float velocityY,
+            float dx, float velocityX, float velocityY, long elapsedMs,
             int widthPx, float dp, float minFlingVelocityPx) {
+        if (elapsedMs > MAX_COMMIT_ELAPSED_MS) return false;
         float minDist = Math.max(56f * dp, widthPx * 0.16f);
         if (Math.abs(dx) < minDist) return false;
         if ((dx > 0f && velocityX <= 0f) || (dx < 0f && velocityX >= 0f)) return false;
@@ -92,6 +106,14 @@ public class SwipeStageLayout extends FrameLayout {
         lastTrackedAction = action;
     }
 
+    private void resetGestureState() {
+        resetVelocityTracker();
+        swiping = false;
+        multiTouchCancelled = false;
+        verticalScrollLocked = false;
+        slowTouchLocked = false;
+    }
+
     @Override
     protected void onDetachedFromWindow() {
         resetVelocityTracker();
@@ -122,32 +144,12 @@ public class SwipeStageLayout extends FrameLayout {
         return false;
     }
 
-    private void applyDragOffset(float dx) {
-        float offset = Math.max(-maxDragOffsetPx, Math.min(maxDragOffsetPx, dx * 0.15f));
-        for (int i = 0; i < getChildCount(); i++) {
-            getChildAt(i).setTranslationX(offset);
-        }
-    }
-
-    private void resetDragOffset(boolean animate) {
-        for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            if (animate) {
-                child.animate().translationX(0f).setDuration(140L).start();
-            } else {
-                child.animate().cancel();
-                child.setTranslationX(0f);
-            }
-        }
-    }
-
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
         if (swipeListener == null) return super.onInterceptTouchEvent(ev);
         if (ev.getPointerCount() > 1) {
             multiTouchCancelled = true;
             resetVelocityTracker();
-            if (swiping) resetDragOffset(true);
             swiping = false;
             return false;
         }
@@ -155,37 +157,44 @@ public class SwipeStageLayout extends FrameLayout {
             case MotionEvent.ACTION_DOWN:
                 downX = ev.getX();
                 downY = ev.getY();
-                swiping = false;
-                multiTouchCancelled = false;
-                verticalScrollLocked = false;
-                resetVelocityTracker();
+                downTime = ev.getEventTime();
+                resetGestureState();
                 trackMotionEvent(ev);
                 return false;
             case MotionEvent.ACTION_MOVE: {
                 trackMotionEvent(ev);
+                if (multiTouchCancelled || verticalScrollLocked || slowTouchLocked) return false;
                 float dx = ev.getX() - downX;
                 float dy = ev.getY() - downY;
-                if (multiTouchCancelled || verticalScrollLocked) return false;
+                long elapsed = Math.max(0L, ev.getEventTime() - downTime);
                 if (!swiping && Math.abs(dy) > touchSlop && Math.abs(dy) >= Math.abs(dx)) {
                     verticalScrollLocked = true;
                     return false;
                 }
-                if (Math.abs(dx) > interceptSlopPx && Math.abs(dx) > Math.abs(dy) * 2.0f) {
-                    if (canChildConsumeHorizontal(this, false, (int) dx, (int) ev.getX(), (int) ev.getY())) {
+                if (!swiping && elapsed > MAX_INTERCEPT_ELAPSED_MS) {
+                    slowTouchLocked = true;
+                    return false;
+                }
+                if (Math.abs(dx) > interceptSlopPx) {
+                    velocityTracker.computeCurrentVelocity(1000);
+                    float vx = velocityTracker.getXVelocity();
+                    float vy = velocityTracker.getYVelocity();
+                    if (shouldInterceptSwipe(dx, dy, vx, vy, elapsed, interceptSlopPx, dp, minFlingVelocityPx)) {
+                        if (canChildConsumeHorizontal(this, false, (int) dx, (int) ev.getX(), (int) ev.getY())) {
+                            return false;
+                        }
+                        swiping = true;
+                        return true;
+                    } else if (Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                        slowTouchLocked = true;
                         return false;
                     }
-                    swiping = true;
-                    return true;
                 }
                 return false;
             }
             case MotionEvent.ACTION_CANCEL:
             case MotionEvent.ACTION_UP:
-                resetVelocityTracker();
-                if (swiping) resetDragOffset(true);
-                swiping = false;
-                multiTouchCancelled = false;
-                verticalScrollLocked = false;
+                resetGestureState();
                 return false;
             default:
                 return super.onInterceptTouchEvent(ev);
@@ -198,7 +207,6 @@ public class SwipeStageLayout extends FrameLayout {
         if (ev.getPointerCount() > 1) {
             multiTouchCancelled = true;
             resetVelocityTracker();
-            if (swiping) resetDragOffset(true);
             swiping = false;
             return true;
         }
@@ -206,32 +214,42 @@ public class SwipeStageLayout extends FrameLayout {
             case MotionEvent.ACTION_DOWN:
                 downX = ev.getX();
                 downY = ev.getY();
-                swiping = false;
-                multiTouchCancelled = false;
-                verticalScrollLocked = false;
-                resetVelocityTracker();
+                downTime = ev.getEventTime();
+                resetGestureState();
                 trackMotionEvent(ev);
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 trackMotionEvent(ev);
-                float dx = ev.getX() - downX;
-                float dy = ev.getY() - downY;
-                if (multiTouchCancelled || verticalScrollLocked) return true;
-                if (!swiping && Math.abs(dy) > touchSlop && Math.abs(dy) >= Math.abs(dx)) {
-                    verticalScrollLocked = true;
-                    return true;
-                }
-                if (!swiping && Math.abs(dx) > interceptSlopPx && Math.abs(dx) > Math.abs(dy) * 2.0f) {
-                    swiping = true;
-                }
-                if (swiping) {
-                    applyDragOffset(dx);
+                if (multiTouchCancelled || verticalScrollLocked || slowTouchLocked) return true;
+                if (!swiping) {
+                    float dx = ev.getX() - downX;
+                    float dy = ev.getY() - downY;
+                    long elapsed = Math.max(0L, ev.getEventTime() - downTime);
+                    if (Math.abs(dy) > touchSlop && Math.abs(dy) >= Math.abs(dx)) {
+                        verticalScrollLocked = true;
+                        return true;
+                    }
+                    if (elapsed > MAX_INTERCEPT_ELAPSED_MS) {
+                        slowTouchLocked = true;
+                        return true;
+                    }
+                    if (Math.abs(dx) > interceptSlopPx) {
+                        velocityTracker.computeCurrentVelocity(1000);
+                        float vx = velocityTracker.getXVelocity();
+                        float vy = velocityTracker.getYVelocity();
+                        if (shouldInterceptSwipe(dx, dy, vx, vy, elapsed, interceptSlopPx, dp, minFlingVelocityPx)) {
+                            swiping = true;
+                        } else if (Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                            slowTouchLocked = true;
+                        }
+                    }
                 }
                 return true;
             }
             case MotionEvent.ACTION_UP: {
                 trackMotionEvent(ev);
                 float dx = ev.getX() - downX;
+                long elapsed = Math.max(0L, ev.getEventTime() - downTime);
                 float vx = 0f;
                 float vy = 0f;
                 if (velocityTracker != null) {
@@ -239,31 +257,21 @@ public class SwipeStageLayout extends FrameLayout {
                     vx = velocityTracker.getXVelocity();
                     vy = velocityTracker.getYVelocity();
                 }
-                resetVelocityTracker();
                 boolean wasSwiping = swiping;
-                swiping = false;
-                multiTouchCancelled = false;
-                verticalScrollLocked = false;
-                if (wasSwiping && shouldCommitSwipe(dx, vx, vy, getWidth(), dp, minFlingVelocityPx)) {
-                    resetDragOffset(false);
+                resetGestureState();
+                if (wasSwiping && shouldCommitSwipe(dx, vx, vy, elapsed, getWidth(), dp, minFlingVelocityPx)) {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                     // Swipe left (dx < 0) -> next visualizer (+1); swipe right (dx > 0) -> previous (-1)
                     swipeListener.onStageSwipe(dx < 0 ? 1 : -1);
                     return true;
                 }
-                if (wasSwiping) {
-                    resetDragOffset(true);
-                } else {
+                if (!wasSwiping) {
                     performClick();
                 }
                 return wasSwiping || super.onTouchEvent(ev);
             }
             case MotionEvent.ACTION_CANCEL:
-                resetVelocityTracker();
-                if (swiping) resetDragOffset(true);
-                swiping = false;
-                multiTouchCancelled = false;
-                verticalScrollLocked = false;
+                resetGestureState();
                 return true;
             default:
                 return super.onTouchEvent(ev);

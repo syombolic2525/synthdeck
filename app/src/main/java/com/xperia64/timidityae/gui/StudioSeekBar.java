@@ -43,7 +43,7 @@ public class StudioSeekBar extends AppCompatSeekBar {
         markerPaint.setStyle(Paint.Style.FILL);
         markerPaint.setColor(tertiary);
         labelPaint.setColor(primary);
-        labelPaint.setTextSize(8.0f * dp);
+        labelPaint.setTextSize(7.5f * dp);
         labelPaint.setTextAlign(Paint.Align.CENTER);
         labelPaint.setFakeBoldText(true);
     }
@@ -78,9 +78,9 @@ public class StudioSeekBar extends AppCompatSeekBar {
         float xA = left + fracA * trackW;
         float cy = getHeight() * 0.5f;
         float halfBand = 3.5f * dp;
-        float pinHalfH = 6.5f * dp;
+        float pinHalfH = 5.5f * dp;
         float pinW = 2.0f * dp;
-        float labelY = Math.max(8.5f * dp, cy - pinHalfH - 1.5f * dp);
+        float labelY = Math.max(8.0f * dp, cy - pinHalfH - 1.5f * dp);
 
         if (repeatEnd > repeatStart) {
             float fracB = clamp01((float) repeatEnd / (float) max);

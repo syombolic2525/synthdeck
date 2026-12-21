@@ -104,7 +104,6 @@ public class SpectrumView extends PlaybackAnalysisView {
         if (event == null) return super.onTouchEvent(event);
         switch (event.getActionMasked()) {
             case android.view.MotionEvent.ACTION_DOWN:
-            case android.view.MotionEvent.ACTION_MOVE:
                 if (event.getPointerCount() == 1 && inspectRight > inspectLeft) {
                     float ex = event.getX();
                     if (ex >= inspectLeft && ex <= inspectRight) {
@@ -112,6 +111,13 @@ public class SpectrumView extends PlaybackAnalysisView {
                         invalidate();
                         return true;
                     }
+                }
+                return super.onTouchEvent(event);
+            case android.view.MotionEvent.ACTION_MOVE:
+                if (!Float.isNaN(inspectX) && event.getPointerCount() == 1 && inspectRight > inspectLeft) {
+                    inspectX = Math.max(inspectLeft, Math.min(inspectRight, event.getX()));
+                    invalidate();
+                    return true;
                 }
                 return super.onTouchEvent(event);
             case android.view.MotionEvent.ACTION_UP:

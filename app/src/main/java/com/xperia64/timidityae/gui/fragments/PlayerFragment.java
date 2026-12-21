@@ -923,9 +923,14 @@ public class PlayerFragment extends Fragment {
 		} else {
 			root.findViewById(R.id.textWorkaround).setVisibility(normal);
 			root.findViewById(R.id.timeRow).setVisibility(normal);
-			root.findViewById(R.id.transportControlsRow).setVisibility(normal);
-			View util = root.findViewById(R.id.utilityControlsRow);
-			if (util != null) util.setVisibility(normal);
+			View console = root.findViewById(R.id.transportConsole);
+			if (console != null) {
+				console.setVisibility(normal);
+			} else {
+				root.findViewById(R.id.transportControlsRow).setVisibility(normal);
+				View util = root.findViewById(R.id.utilityControlsRow);
+				if (util != null) util.setVisibility(normal);
+			}
 		}
 	}
 

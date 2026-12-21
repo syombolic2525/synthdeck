@@ -31,15 +31,23 @@ public class NeonUxOverhaulTest {
     public void swipeStageRejectsSlowDragsAndAcceptsBriskFlings() {
         float dp = 3f;
         int widthPx = Math.round(360f * dp);
-        float minFlingVelPx = 50f * dp; // 150px/s -> minVel = max(600, 1080) = 1080px/s
+        float interceptSlopPx = 22f * dp;
+        float minFlingVelPx = 50f * dp; // 150px/s -> intercept>=960px/s, commit>=1080px/s
 
-        assertFalse("slow drag must not switch", SwipeStageLayout.shouldCommitSwipe(-360f, -450f, 0f, widthPx, dp, minFlingVelPx));
-        assertFalse("long crawl stopping before release must not switch", SwipeStageLayout.shouldCommitSwipe(-600f, -60f, 0f, widthPx, dp, minFlingVelPx));
-        assertFalse("short twitchy flick must not switch", SwipeStageLayout.shouldCommitSwipe(-90f, -2700f, 0f, widthPx, dp, minFlingVelPx));
-        assertFalse("direction reversal must not switch", SwipeStageLayout.shouldCommitSwipe(-270f, 1500f, 0f, widthPx, dp, minFlingVelPx));
-        assertFalse("vertical-dominant flick must not switch", SwipeStageLayout.shouldCommitSwipe(-240f, -1200f, -1500f, widthPx, dp, minFlingVelPx));
-        assertTrue("brisk left flick should switch", SwipeStageLayout.shouldCommitSwipe(-240f, -1800f, 150f, widthPx, dp, minFlingVelPx));
-        assertTrue("brisk right flick should switch", SwipeStageLayout.shouldCommitSwipe(240f, 1800f, -120f, widthPx, dp, minFlingVelPx));
+        // Intercept checks: slow drags and >280ms drags must never intercept or pull FFT scrubbing
+        assertFalse("slow drag must not intercept", SwipeStageLayout.shouldInterceptSwipe(-90f, 0f, -450f, 0f, 120L, interceptSlopPx, dp, minFlingVelPx));
+        assertFalse("elapsed >280ms must not intercept", SwipeStageLayout.shouldInterceptSwipe(-90f, 0f, -1800f, 0f, 320L, interceptSlopPx, dp, minFlingVelPx));
+        assertTrue("brisk flick should intercept", SwipeStageLayout.shouldInterceptSwipe(-90f, 5f, -1600f, 100f, 120L, interceptSlopPx, dp, minFlingVelPx));
+
+        // Commit checks
+        assertFalse("slow drag must not switch", SwipeStageLayout.shouldCommitSwipe(-360f, -450f, 0f, 180L, widthPx, dp, minFlingVelPx));
+        assertFalse("elapsed >420ms must not switch", SwipeStageLayout.shouldCommitSwipe(-360f, -1800f, 0f, 450L, widthPx, dp, minFlingVelPx));
+        assertFalse("long crawl stopping before release must not switch", SwipeStageLayout.shouldCommitSwipe(-600f, -60f, 0f, 180L, widthPx, dp, minFlingVelPx));
+        assertFalse("short twitchy flick must not switch", SwipeStageLayout.shouldCommitSwipe(-90f, -2700f, 0f, 120L, widthPx, dp, minFlingVelPx));
+        assertFalse("direction reversal must not switch", SwipeStageLayout.shouldCommitSwipe(-270f, 1500f, 0f, 180L, widthPx, dp, minFlingVelPx));
+        assertFalse("vertical-dominant flick must not switch", SwipeStageLayout.shouldCommitSwipe(-240f, -1200f, -1500f, 180L, widthPx, dp, minFlingVelPx));
+        assertTrue("brisk left flick should switch", SwipeStageLayout.shouldCommitSwipe(-240f, -1800f, 150f, 180L, widthPx, dp, minFlingVelPx));
+        assertTrue("brisk right flick should switch", SwipeStageLayout.shouldCommitSwipe(240f, 1800f, -120f, 180L, widthPx, dp, minFlingVelPx));
     }
 
     @Test

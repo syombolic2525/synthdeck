@@ -205,29 +205,43 @@ public class PlayerMetadataLayoutTest {
 			float d = ctx.getResources().getDisplayMetrics().density;
 			layout(root, Math.round(360f * d), Math.round(696f * d));
 
-			assertEquals(null, root.findViewById(R.id.utilityControlsRow));
-			ViewGroup transport = root.findViewById(R.id.transportControlsRow);
-			int[] expectedIds = {
-					R.id.loopButton, R.id.previousButton, R.id.rewindButton,
-					R.id.playButton, R.id.fastForwardButton, R.id.nextButton, R.id.shuffleButton
+			ViewGroup console = root.findViewById(R.id.transportConsole);
+			assertNotNull(console);
+			assertEquals(View.VISIBLE, console.getVisibility());
+
+			ViewGroup transport = console.findViewById(R.id.transportControlsRow);
+			int[] expectedTransport = {
+					R.id.previousButton, R.id.rewindButton,
+					R.id.playButton, R.id.stopButton, R.id.fastForwardButton, R.id.nextButton
 			};
-			assertEquals(expectedIds.length, transport.getChildCount());
-			int minW = Math.round(42f * d);
-			for (int i = 0; i < expectedIds.length; i++) {
+			assertEquals(expectedTransport.length, transport.getChildCount());
+			int minSideW = Math.round(48f * d);
+			for (int i = 0; i < expectedTransport.length; i++) {
 				View btn = transport.getChildAt(i);
-				assertEquals(expectedIds[i], btn.getId());
+				assertEquals(expectedTransport[i], btn.getId());
 				assertEquals(View.VISIBLE, btn.getVisibility());
-				assertTrue("button " + i + " width=" + btn.getWidth() + " < 42dp",
-						btn.getWidth() >= minW);
+				if (btn.getId() != R.id.playButton && btn.getId() != R.id.stopButton) {
+					assertTrue("transport button " + i + " width=" + btn.getWidth() + " < 48dp",
+							btn.getWidth() >= minSideW);
+				}
 			}
+
+			ViewGroup utility = console.findViewById(R.id.utilityControlsRow);
+			assertNotNull(utility);
+			int[] expectedUtility = {R.id.loopButton, R.id.shuffleButton, R.id.controlsButton};
+			assertEquals(expectedUtility.length, utility.getChildCount());
+			int minUtilW = Math.round(90f * d);
+			for (int i = 0; i < expectedUtility.length; i++) {
+				View btn = utility.getChildAt(i);
+				assertEquals(expectedUtility[i], btn.getId());
+				assertEquals(View.VISIBLE, btn.getVisibility());
+				assertTrue("utility button " + i + " width=" + btn.getWidth() + " < 90dp",
+						btn.getWidth() >= minUtilW);
+			}
+
 			View textBlock = root.findViewById(R.id.textWorkaround);
-			View controls = textBlock.findViewById(R.id.controlsButton);
-			View stop = textBlock.findViewById(R.id.stopButton);
-			assertNotNull(controls);
-			assertNotNull(stop);
-			assertEquals(View.VISIBLE, controls.getVisibility());
-			assertEquals(View.VISIBLE, stop.getVisibility());
-			assertEquals(controls.getWidth(), stop.getWidth());
+			assertEquals(null, textBlock.findViewById(R.id.controlsButton));
+			assertEquals(null, textBlock.findViewById(R.id.stopButton));
 
 			for (Locale loc : new Locale[]{Locale.JAPANESE, Locale.ENGLISH}) {
 				Configuration lCfg = new Configuration(base.getResources().getConfiguration());

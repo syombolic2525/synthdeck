@@ -1361,11 +1361,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		final float slop = vc.getScaledTouchSlop();
 		final float startSlop = Math.max(slop * 1.5f, 16f * dp);
 		final float swipeThreshold = 56f * dp;
+		final float minInterceptVel = Math.max(vc.getScaledMinimumFlingVelocity() * 3.5f, 320f * dp);
 		final float minSwipeVel = Math.max(vc.getScaledMinimumFlingVelocity() * 4f, 360f * dp);
-		final float maxDrag = 24f * dp;
 		final float[] downX = {0f};
 		final float[] downY = {0f};
+		final long[] downTime = {0L};
 		final boolean[] dragging = {false};
+		final boolean[] slowLocked = {false};
 		final android.view.VelocityTracker[] trackerRef = {null};
 		miniPlayer.setOnTouchListener((v, ev) -> {
 			android.view.MotionEvent rawCopy = android.view.MotionEvent.obtain(ev);
@@ -1378,24 +1380,36 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					rawCopy.recycle();
 					downX[0] = ev.getRawX();
 					downY[0] = ev.getRawY();
+					downTime[0] = ev.getEventTime();
 					dragging[0] = false;
+					slowLocked[0] = false;
 					return false;
 				case android.view.MotionEvent.ACTION_MOVE: {
 					if (trackerRef[0] == null) trackerRef[0] = android.view.VelocityTracker.obtain();
 					trackerRef[0].addMovement(rawCopy);
 					rawCopy.recycle();
+					if (slowLocked[0]) return false;
 					float dx = ev.getRawX() - downX[0];
 					float dy = ev.getRawY() - downY[0];
+					long elapsed = Math.max(0L, ev.getEventTime() - downTime[0]);
+					if (!dragging[0] && elapsed > 280L) {
+						slowLocked[0] = true;
+						return false;
+					}
 					if (!dragging[0] && Math.abs(dx) > startSlop && Math.abs(dx) > Math.abs(dy) * 1.8f) {
-						dragging[0] = true;
-						v.setPressed(false);
+						trackerRef[0].computeCurrentVelocity(1000);
+						float vx = trackerRef[0].getXVelocity();
+						float vy = trackerRef[0].getYVelocity();
+						boolean sameDir = (dx > 0f && vx > 0f) || (dx < 0f && vx < 0f);
+						if (sameDir && Math.abs(vx) >= minInterceptVel && Math.abs(vx) > Math.abs(vy) * 1.5f) {
+							dragging[0] = true;
+							v.setPressed(false);
+						} else {
+							slowLocked[0] = true;
+							return false;
+						}
 					}
-					if (dragging[0]) {
-						float offset = Math.max(-maxDrag, Math.min(maxDrag, dx * 0.25f));
-						v.setTranslationX(offset);
-						return true;
-					}
-					return false;
+					return dragging[0];
 				}
 				case android.view.MotionEvent.ACTION_UP:
 				case android.view.MotionEvent.ACTION_CANCEL: {
@@ -1410,12 +1424,15 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						trackerRef[0] = null;
 					}
 					rawCopy.recycle();
-					if (dragging[0]) {
+					boolean wasDragging = dragging[0];
+					dragging[0] = false;
+					slowLocked[0] = false;
+					if (wasDragging) {
 						float dx = ev.getRawX() - downX[0];
-						dragging[0] = false;
-						v.animate().translationX(0f).setDuration(140L).start();
+						long elapsed = Math.max(0L, ev.getEventTime() - downTime[0]);
 						boolean sameDir = (dx > 0f && vx > 0f) || (dx < 0f && vx < 0f);
 						if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP
+								&& elapsed <= 420L
 								&& Math.abs(dx) >= swipeThreshold
 								&& sameDir
 								&& Math.abs(vx) >= minSwipeVel
