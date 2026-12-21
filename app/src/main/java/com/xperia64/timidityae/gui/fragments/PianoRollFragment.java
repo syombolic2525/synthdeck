@@ -257,25 +257,37 @@ public class PianoRollFragment extends Fragment {
 		android.widget.LinearLayout palRow = new android.widget.LinearLayout(ctx);
 		palRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
 		palRow.setPadding(0, Math.round(6 * dp), 0, Math.round(10 * dp));
+		final int onPrimaryContainer = com.google.android.material.color.MaterialColors.getColor(
+				root, com.google.android.material.R.attr.colorOnPrimaryContainer, 0xFFFFFFFF);
+		final int onSurface = com.google.android.material.color.MaterialColors.getColor(
+				root, com.google.android.material.R.attr.colorOnSurface, 0xFFE6F0F8);
 		final TextView[] palChips = new TextView[Math.min(palVals.length, palNames.length)];
 		for (int i = 0; i < palChips.length; i++) {
 			final int idx = i;
 			TextView chip = new TextView(ctx);
+			boolean selected = palVals[i].equals(curPal[0]);
 			chip.setText(palNames[i]);
-			chip.setTextSize(12f);
+			chip.setTextSize(11.5f);
+			chip.setMaxLines(1);
+			chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
 			chip.setGravity(android.view.Gravity.CENTER);
 			chip.setBackgroundResource(R.drawable.bg_studio_chip);
-			chip.setPadding(Math.round(8 * dp), Math.round(6 * dp), Math.round(8 * dp), Math.round(6 * dp));
-			chip.setSelected(palVals[i].equals(curPal[0]));
+			chip.setPadding(Math.round(4 * dp), Math.round(6 * dp), Math.round(4 * dp), Math.round(6 * dp));
+			chip.setSelected(selected);
+			chip.setTextColor(selected ? onPrimaryContainer : onSurface);
 			android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
-					0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+					0, Math.round(34 * dp), 1f);
 			if (i > 0) lp.setMarginStart(Math.round(4 * dp));
 			chip.setLayoutParams(lp);
 			chip.setOnClickListener(v -> {
 				v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
 				curPal[0] = palVals[idx];
 				prefs.edit().putString("studioPianoPalette", curPal[0]).apply();
-				for (int j = 0; j < palChips.length; j++) palChips[j].setSelected(j == idx);
+				for (int j = 0; j < palChips.length; j++) {
+					boolean active = (j == idx);
+					palChips[j].setSelected(active);
+					palChips[j].setTextColor(active ? onPrimaryContainer : onSurface);
+				}
 				if (rollView != null) rollView.refreshStyle();
 			});
 			palChips[i] = chip;

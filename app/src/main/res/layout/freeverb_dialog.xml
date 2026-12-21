@@ -9,7 +9,8 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingHorizontal="24dp"
-        android:paddingTop="12dp">
+        android:paddingTop="12dp"
+        android:paddingBottom="8dp">
 
     <TextView
         android:id="@+id/freeverbStatus"
@@ -41,11 +42,13 @@
         android:valueTo="100"
         android:stepSize="5" />
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/freeverbReset"
+        style="@style/Widget.Material3.Button.TonalButton"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
+        android:layout_marginTop="4dp"
         android:text="@string/freeverb_reset" />
     </LinearLayout>
 </ScrollView>

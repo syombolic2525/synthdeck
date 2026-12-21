@@ -105,7 +105,7 @@
 	<string name="mop_tempo">テンポ: %2$d BPM (%1$d%%)</string>
 	<string name="mop_pitch">ピッチ: %s</string>
 	<string name="mop_voice">発音数: %1$d/%2$d</string>
-	<string name="mop_export">WAV に書き出す</string>
+	<string name="mop_export">WAV書き出し</string>
 
 	<string name="trk_dinst">既定の音色</string>
 	<string name="trk_dvol">既定の音量</string>
@@ -535,7 +535,7 @@
 	</string-array>
 	<string name="sett_fft_color">FFTの配色</string>
 	<string-array name="fft_color_items">
-		<item>スタジオティール（標準）</item>
+		<item>スタジオティール</item>
 		<item>サーマルファイア</item>
 		<item>ネオン（シアン〜マゼンタ）</item>
 		<item>エメラルド</item>

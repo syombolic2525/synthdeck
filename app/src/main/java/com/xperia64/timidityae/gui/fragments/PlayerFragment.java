@@ -924,7 +924,8 @@ public class PlayerFragment extends Fragment {
 			root.findViewById(R.id.textWorkaround).setVisibility(normal);
 			root.findViewById(R.id.timeRow).setVisibility(normal);
 			root.findViewById(R.id.transportControlsRow).setVisibility(normal);
-			root.findViewById(R.id.utilityControlsRow).setVisibility(normal);
+			View util = root.findViewById(R.id.utilityControlsRow);
+			if (util != null) util.setVisibility(normal);
 		}
 	}
 
@@ -1569,6 +1570,10 @@ public class PlayerFragment extends Fragment {
 			});
 		}
 		Button export = (Button) midiDialogView.findViewById(R.id.exportButton);
+		if (freeverbBtn != null && freeverbBtn.getVisibility() == View.GONE
+				&& export != null && export.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams) {
+			((android.view.ViewGroup.MarginLayoutParams) export.getLayoutParams()).setMarginStart(0);
+		}
 		Button saveCfg = (Button) midiDialogView.findViewById(R.id.saveCfg);
 		Button loadCfg = (Button) midiDialogView.findViewById(R.id.loadCfg);
 		Button savedefCfg = (Button) midiDialogView.findViewById(R.id.savedefCfg);

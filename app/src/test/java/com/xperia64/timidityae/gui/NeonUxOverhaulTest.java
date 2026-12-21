@@ -1,6 +1,7 @@
 package com.xperia64.timidityae.gui;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.xperia64.timidityae.synth.MidiNoteTimeline;
@@ -24,6 +25,21 @@ public class NeonUxOverhaulTest {
         assertEquals("C4", freqToNote.invoke(null, 261.63));
         assertEquals("A3", freqToNote.invoke(null, 220.0));
         assertEquals("", freqToNote.invoke(null, 10.0));
+    }
+
+    @Test
+    public void swipeStageRejectsSlowDragsAndAcceptsBriskFlings() {
+        float dp = 3f;
+        int widthPx = Math.round(360f * dp);
+        float minFlingVelPx = 50f * dp; // 150px/s -> minVel = max(600, 1080) = 1080px/s
+
+        assertFalse("slow drag must not switch", SwipeStageLayout.shouldCommitSwipe(-360f, -450f, 0f, widthPx, dp, minFlingVelPx));
+        assertFalse("long crawl stopping before release must not switch", SwipeStageLayout.shouldCommitSwipe(-600f, -60f, 0f, widthPx, dp, minFlingVelPx));
+        assertFalse("short twitchy flick must not switch", SwipeStageLayout.shouldCommitSwipe(-90f, -2700f, 0f, widthPx, dp, minFlingVelPx));
+        assertFalse("direction reversal must not switch", SwipeStageLayout.shouldCommitSwipe(-270f, 1500f, 0f, widthPx, dp, minFlingVelPx));
+        assertFalse("vertical-dominant flick must not switch", SwipeStageLayout.shouldCommitSwipe(-240f, -1200f, -1500f, widthPx, dp, minFlingVelPx));
+        assertTrue("brisk left flick should switch", SwipeStageLayout.shouldCommitSwipe(-240f, -1800f, 150f, widthPx, dp, minFlingVelPx));
+        assertTrue("brisk right flick should switch", SwipeStageLayout.shouldCommitSwipe(240f, 1800f, -120f, widthPx, dp, minFlingVelPx));
     }
 
     @Test

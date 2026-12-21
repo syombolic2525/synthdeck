@@ -11,15 +11,15 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="18dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="6dp">
+        android:paddingHorizontal="14dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
 
         <!-- Section 1: Tempo & Pitch -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="6dp"
+            android:layout_marginBottom="4dp"
             android:text="@string/mop_section_playback"
             android:textAppearance="?attr/textAppearanceLabelMedium"
             android:textColor="?attr/colorPrimary" />
@@ -29,8 +29,8 @@
             android:layout_height="wrap_content"
             android:background="@drawable/bg_studio_card"
             android:orientation="vertical"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="10dp">
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="8dp">
 
             <LinearLayout
                 android:id="@+id/speedRow"
@@ -44,10 +44,10 @@
                     android:id="@+id/tempoText"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:ellipsize="end"
                     android:fontFeatureSettings="tnum"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface"
                     android:textStyle="bold" />
@@ -55,8 +55,7 @@
                 <TextView
                     android:id="@+id/tempoReset"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_height="26dp"
                     android:background="@drawable/bg_studio_chip"
                     android:clickable="true"
                     android:focusable="true"
@@ -64,14 +63,22 @@
                     android:paddingHorizontal="8dp"
                     android:text="@string/mop_reset_tempo"
                     android:textColor="?attr/colorPrimary"
-                    android:textSize="11.5sp"
+                    android:textSize="11sp"
                     android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/slowDown"
                     style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="42dp"
-                    android:layout_height="36dp"
+                    android:layout_width="38dp"
+                    android:layout_height="32dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
@@ -79,12 +86,21 @@
                     android:padding="0dp"
                     android:text="@string/symbol_minus" />
 
+                <SeekBar
+                    android:id="@+id/tempoSeek"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_weight="1"
+                    android:max="150"
+                    android:paddingHorizontal="8dp"
+                    android:progressTint="?attr/colorPrimary"
+                    android:thumbTint="?attr/colorPrimary" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/speedUp"
                     style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="42dp"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="4dp"
+                    android:layout_width="38dp"
+                    android:layout_height="32dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
@@ -92,14 +108,6 @@
                     android:padding="0dp"
                     android:text="@string/symbol_plus" />
             </LinearLayout>
-
-            <SeekBar
-                android:id="@+id/tempoSeek"
-                android:layout_width="match_parent"
-                android:layout_height="36dp"
-                android:max="150"
-                android:progressTint="?attr/colorPrimary"
-                android:thumbTint="?attr/colorPrimary" />
 
             <LinearLayout
                 android:id="@+id/pitchRow"
@@ -114,10 +122,10 @@
                     android:id="@+id/pitchText"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:ellipsize="end"
                     android:fontFeatureSettings="tnum"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface"
                     android:textStyle="bold" />
@@ -125,8 +133,7 @@
                 <TextView
                     android:id="@+id/pitchReset"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_height="26dp"
                     android:background="@drawable/bg_studio_chip"
                     android:clickable="true"
                     android:focusable="true"
@@ -134,14 +141,22 @@
                     android:paddingHorizontal="10dp"
                     android:text="@string/mop_reset_pitch"
                     android:textColor="?attr/colorPrimary"
-                    android:textSize="11.5sp"
+                    android:textSize="11sp"
                     android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/keyDown"
                     style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="42dp"
-                    android:layout_height="36dp"
+                    android:layout_width="38dp"
+                    android:layout_height="32dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
@@ -149,12 +164,21 @@
                     android:padding="0dp"
                     android:text="@string/symbol_minus" />
 
+                <SeekBar
+                    android:id="@+id/pitchSeek"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_weight="1"
+                    android:max="24"
+                    android:paddingHorizontal="8dp"
+                    android:progressTint="?attr/colorPrimary"
+                    android:thumbTint="?attr/colorPrimary" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/keyUp"
                     style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="42dp"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="4dp"
+                    android:layout_width="38dp"
+                    android:layout_height="32dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
@@ -162,22 +186,14 @@
                     android:padding="0dp"
                     android:text="@string/symbol_plus" />
             </LinearLayout>
-
-            <SeekBar
-                android:id="@+id/pitchSeek"
-                android:layout_width="match_parent"
-                android:layout_height="36dp"
-                android:max="24"
-                android:progressTint="?attr/colorPrimary"
-                android:thumbTint="?attr/colorPrimary" />
         </LinearLayout>
 
         <!-- Section 2: Voices & Resampling -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="6dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="4dp"
             android:text="@string/mop_section_engine"
             android:textAppearance="?attr/textAppearanceLabelMedium"
             android:textColor="?attr/colorPrimary" />
@@ -187,8 +203,8 @@
             android:layout_height="wrap_content"
             android:background="@drawable/bg_studio_card"
             android:orientation="vertical"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="10dp">
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="8dp">
 
             <LinearLayout
                 android:id="@+id/voiceRow"
@@ -202,18 +218,18 @@
                     android:id="@+id/voiceText"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:ellipsize="end"
                     android:fontFeatureSettings="tnum"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/vminus"
                     style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="42dp"
-                    android:layout_height="36dp"
+                    android:layout_width="38dp"
+                    android:layout_height="32dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
@@ -224,8 +240,8 @@
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/vplus"
                     style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="42dp"
-                    android:layout_height="36dp"
+                    android:layout_width="38dp"
+                    android:layout_height="32dp"
                     android:layout_marginStart="4dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
@@ -239,7 +255,7 @@
                 android:id="@+id/resampTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="4dp"
                 android:text="@string/mop_resamp"
                 android:textAppearance="?attr/textAppearanceLabelMedium"
                 android:textColor="?attr/colorOnSurfaceVariant" />
@@ -247,15 +263,15 @@
             <Spinner
                 android:id="@+id/resampSpinner"
                 android:layout_width="match_parent"
-                android:layout_height="40dp" />
+                android:layout_height="36dp" />
         </LinearLayout>
 
         <!-- Section 3: Effects, Export & Per-Song Config -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="6dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="4dp"
             android:text="@string/mop_section_tools"
             android:textAppearance="?attr/textAppearanceLabelMedium"
             android:textColor="?attr/colorPrimary" />
@@ -263,14 +279,24 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/freeverbButton"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minHeight="38dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="4dp"
                 android:text="@string/freeverb_title"
                 android:textSize="12.5sp" />
 
@@ -278,9 +304,17 @@
                 android:id="@+id/exportButton"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minHeight="38dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="4dp"
                 android:text="@string/mop_export"
                 android:textSize="12.5sp" />
         </LinearLayout>
@@ -289,16 +323,25 @@
             android:id="@+id/sav1"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="6dp"
             android:baselineAligned="false"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/saveCfg"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minHeight="36dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="4dp"
                 android:text="@string/mop_save_cfg"
                 android:textSize="12sp" />
 
@@ -306,9 +349,17 @@
                 android:id="@+id/loadCfg"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minHeight="36dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="4dp"
                 android:text="@string/mop_load_cfg"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -317,16 +368,25 @@
             android:id="@+id/sav2"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="6dp"
             android:baselineAligned="false"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/savedefCfg"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minHeight="36dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="4dp"
                 android:text="@string/mop_save_def"
                 android:textSize="12sp" />
 
@@ -334,10 +394,18 @@
                 android:id="@+id/deldefCfg"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
+                android:ellipsize="end"
                 android:enabled="false"
+                android:gravity="center"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minHeight="36dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="4dp"
                 android:text="@string/mop_del_def"
                 android:textSize="12sp" />
         </LinearLayout>

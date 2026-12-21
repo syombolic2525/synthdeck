@@ -133,7 +133,6 @@ public class PianoRollView extends View {
 	private static final float[] KEY_LEFT_UNIT = new float[128];
 	private static final float[] KEY_WIDTH_UNIT = new float[128];
 	private static final float[] KEY_CENTER_UNIT = new float[128];
-	private static final String[] OCTAVE_LABELS = new String[12];
 	static {
 		int whiteIdx = 0;
 		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
@@ -146,9 +145,6 @@ public class PianoRollView extends View {
 				KEY_WIDTH_UNIT[n] = 0.68f;
 			}
 			KEY_CENTER_UNIT[n] = KEY_LEFT_UNIT[n] + KEY_WIDTH_UNIT[n] * 0.5f;
-		}
-		for (int octIdx = 0; octIdx < OCTAVE_LABELS.length; octIdx++) {
-			OCTAVE_LABELS[octIdx] = "C" + (octIdx - 1);
 		}
 	}
 
@@ -189,7 +185,6 @@ public class PianoRollView extends View {
 	private final Path glidePath = new Path();
 	private final Paint activeStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 	private final Paint linePaint = new Paint();
-	private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 	private final RectF rect = new RectF();
 
 	public PianoRollView(Context context) {
@@ -207,7 +202,6 @@ public class PianoRollView extends View {
 		java.util.Arrays.fill(activeKeyChannel, (byte) -1);
 		java.util.Arrays.fill(keyLastChannel, (byte) -1);
 		density = Math.max(0.5f, getResources().getDisplayMetrics().density);
-		float sp = getResources().getDisplayMetrics().scaledDensity;
 		paint.setStyle(Paint.Style.FILL);
 		glowPaint.setStyle(Paint.Style.FILL);
 		glidePaint.setStyle(Paint.Style.STROKE);
@@ -217,8 +211,6 @@ public class PianoRollView extends View {
 		activeStrokePaint.setColor(0xE0FFFFFF);
 		linePaint.setStyle(Paint.Style.STROKE);
 		linePaint.setStrokeWidth(1f);
-		textPaint.setColor(0x9995A3B8);
-		textPaint.setTextSize(sp * 8.2f);
 		scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
 			@Override
 			public boolean onScaleBegin(ScaleGestureDetector detector) {
@@ -998,19 +990,6 @@ public class PianoRollView extends View {
 					glowPaint.setColor(alphaColor(0x000000, Math.round(32 * depress)));
 					canvas.drawRect(0f, y, keyRight * 0.38f, yEnd, glowPaint);
 				}
-				if (n % 12 == 0 && rowH >= 6.5f * density && keyRight >= 16f * density) {
-					String lbl = OCTAVE_LABELS[n / 12];
-					float savedSz = textPaint.getTextSize();
-					int savedCol = textPaint.getColor();
-					textPaint.setTextSize(Math.min(9f * density, rowH * 0.85f));
-					float tw = textPaint.measureText(lbl);
-					if (tw <= keyRight - 3f * density) {
-						textPaint.setColor(press > 0.45f ? 0xFFFFFFFF : 0xFF4B5568);
-						canvas.drawText(lbl, keyRight - tw - 2.5f * density, y + rowH * 0.78f, textPaint);
-					}
-					textPaint.setTextSize(savedSz);
-					textPaint.setColor(savedCol);
-				}
 			}
 		}
 		if (glowPtCount > 0) {
@@ -1273,10 +1252,6 @@ public class PianoRollView extends View {
 			canvas.restore();
 		}
 		// Clean studio white keys (calm when idle; subtle inset depression on press)
-		final float savedTextSize = textPaint.getTextSize();
-		final int savedTextColor = textPaint.getColor();
-		final float keyLabelSize = Math.min(savedTextSize, Math.max(6.5f * density, whiteW * 0.56f));
-		textPaint.setTextSize(keyLabelSize);
 		final int idleWhiteV = Color.rgb(234, 239, 245);
 		final float idleWhiteLipH = 2.6f * density;
 		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
@@ -1317,23 +1292,7 @@ public class PianoRollView extends View {
 				glowPaint.setColor(alphaColor(0x000000, Math.round(24 * depress)));
 				canvas.drawRect(lx, rollH, rx, Math.min(h, rollH + 10f * density * depress), glowPaint);
 			}
-			if (n % 12 == 0) {
-				boolean showLabel = whiteW >= 8.2f * density || (whiteW >= 5.2f * density && ((n / 12) % 2 == 0));
-				if (showLabel) {
-					String lbl = OCTAVE_LABELS[n / 12];
-					if (whiteW < 8.2f * density) {
-						textPaint.setTextSize(Math.max(6.5f * density, whiteW * 0.72f));
-					}
-					float tw = textPaint.measureText(lbl);
-					if (tw <= whiteW * 1.4f) {
-						textPaint.setColor(press > 0.45f ? 0xFFFFFFFF : 0xFF4B5568);
-						canvas.drawText(lbl, x0 + (whiteW - tw) * 0.5f, h - 4.4f * density + 1.2f * density * depress, textPaint);
-					}
-				}
-			}
 		}
-		textPaint.setTextSize(savedTextSize);
-		textPaint.setColor(savedTextColor);
 
 		// Clean studio black keys (calm when idle; subtle inset & foreshortening on press)
 		final float blackH = keyH * 0.62f;

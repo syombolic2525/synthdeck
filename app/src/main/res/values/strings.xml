@@ -803,7 +803,7 @@
 	</string-array>
 	<string name="sett_fft_color">FFT color theme</string>
 	<string-array name="fft_color_items">
-		<item>Studio Teal (Default)</item>
+		<item>Studio Teal</item>
 		<item>Thermal Fire</item>
 		<item>Neon Cyan-Magenta</item>
 		<item>Emerald Matrix</item>

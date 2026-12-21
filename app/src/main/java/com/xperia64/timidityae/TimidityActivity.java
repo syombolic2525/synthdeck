@@ -1356,48 +1356,79 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				showPage(1, true);
 			}
 		});
-		final float slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
-		final float swipeThreshold = 52f * getResources().getDisplayMetrics().density;
-		final float maxDrag = 32f * getResources().getDisplayMetrics().density;
+		final android.view.ViewConfiguration vc = android.view.ViewConfiguration.get(this);
+		final float dp = getResources().getDisplayMetrics().density;
+		final float slop = vc.getScaledTouchSlop();
+		final float startSlop = Math.max(slop * 1.5f, 16f * dp);
+		final float swipeThreshold = 56f * dp;
+		final float minSwipeVel = Math.max(vc.getScaledMinimumFlingVelocity() * 4f, 360f * dp);
+		final float maxDrag = 24f * dp;
 		final float[] downX = {0f};
 		final float[] downY = {0f};
 		final boolean[] dragging = {false};
+		final android.view.VelocityTracker[] trackerRef = {null};
 		miniPlayer.setOnTouchListener((v, ev) -> {
+			android.view.MotionEvent rawCopy = android.view.MotionEvent.obtain(ev);
+			rawCopy.offsetLocation(ev.getRawX() - ev.getX(), ev.getRawY() - ev.getY());
 			switch (ev.getActionMasked()) {
 				case android.view.MotionEvent.ACTION_DOWN:
+					if (trackerRef[0] != null) trackerRef[0].recycle();
+					trackerRef[0] = android.view.VelocityTracker.obtain();
+					trackerRef[0].addMovement(rawCopy);
+					rawCopy.recycle();
 					downX[0] = ev.getRawX();
 					downY[0] = ev.getRawY();
 					dragging[0] = false;
 					return false;
 				case android.view.MotionEvent.ACTION_MOVE: {
+					if (trackerRef[0] == null) trackerRef[0] = android.view.VelocityTracker.obtain();
+					trackerRef[0].addMovement(rawCopy);
+					rawCopy.recycle();
 					float dx = ev.getRawX() - downX[0];
 					float dy = ev.getRawY() - downY[0];
-					if (!dragging[0] && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+					if (!dragging[0] && Math.abs(dx) > startSlop && Math.abs(dx) > Math.abs(dy) * 1.8f) {
 						dragging[0] = true;
 						v.setPressed(false);
 					}
 					if (dragging[0]) {
-						float offset = Math.max(-maxDrag, Math.min(maxDrag, dx * 0.35f));
+						float offset = Math.max(-maxDrag, Math.min(maxDrag, dx * 0.25f));
 						v.setTranslationX(offset);
 						return true;
 					}
 					return false;
 				}
 				case android.view.MotionEvent.ACTION_UP:
-				case android.view.MotionEvent.ACTION_CANCEL:
+				case android.view.MotionEvent.ACTION_CANCEL: {
+					float vx = 0f;
+					float vy = 0f;
+					if (trackerRef[0] != null) {
+						trackerRef[0].addMovement(rawCopy);
+						trackerRef[0].computeCurrentVelocity(1000);
+						vx = trackerRef[0].getXVelocity();
+						vy = trackerRef[0].getYVelocity();
+						trackerRef[0].recycle();
+						trackerRef[0] = null;
+					}
+					rawCopy.recycle();
 					if (dragging[0]) {
 						float dx = ev.getRawX() - downX[0];
 						dragging[0] = false;
 						v.animate().translationX(0f).setDuration(140L).start();
+						boolean sameDir = (dx > 0f && vx > 0f) || (dx < 0f && vx < 0f);
 						if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP
-								&& Math.abs(dx) >= swipeThreshold) {
+								&& Math.abs(dx) >= swipeThreshold
+								&& sameDir
+								&& Math.abs(vx) >= minSwipeVel
+								&& Math.abs(vx) > Math.abs(vy) * 1.4f) {
 							v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
 							if (dx < 0) next(); else prev();
 						}
 						return true;
 					}
 					return false;
+				}
 				default:
+					rawCopy.recycle();
 					return false;
 			}
 		});

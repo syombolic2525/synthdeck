@@ -11,6 +11,8 @@ import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -20,6 +22,8 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.xperia64.timidityae.R;
 
 import org.junit.Test;
+
+import java.util.Locale;
 
 public class PlayerMetadataLayoutTest {
 
@@ -137,6 +141,102 @@ public class PlayerMetadataLayoutTest {
 			assertTrue(stats.getMeasuredWidth() >= Math.ceil(stats.getPaint().measureText(statsText)));
 			assertTrue(source.getMeasuredWidth() + stats.getMeasuredWidth() <= widthPx + 1);
 			assertEquals(statsText, stats.getText().toString());
+		});
+	}
+
+	@Test
+	public void midiOptionsHasNoTempoTruncationAndAlignedActionButtons() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			Context base = InstrumentationRegistry.getInstrumentation().getTargetContext();
+			for (float scale : new float[]{1.0f, 1.3f}) {
+				Configuration cfg = new Configuration(base.getResources().getConfiguration());
+				cfg.setLocale(Locale.JAPANESE);
+				cfg.fontScale = scale;
+				cfg.orientation = Configuration.ORIENTATION_PORTRAIT;
+				cfg.screenWidthDp = 360;
+				cfg.screenHeightDp = 740;
+				Context ctx = new ContextThemeWrapper(base.createConfigurationContext(cfg), R.style.Theme_TimidityAE);
+				View root = LayoutInflater.from(ctx).inflate(R.layout.midi_options, new FrameLayout(ctx), false);
+				TextView tempo = root.findViewById(R.id.tempoText);
+				TextView pitch = root.findViewById(R.id.pitchText);
+				TextView voices = root.findViewById(R.id.voiceText);
+				Button freeverb = root.findViewById(R.id.freeverbButton);
+				Button export = root.findViewById(R.id.exportButton);
+				float d = ctx.getResources().getDisplayMetrics().density;
+				int widthSpec = View.MeasureSpec.makeMeasureSpec(Math.round(320f * d), View.MeasureSpec.EXACTLY);
+				int heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+
+				for (int[] sample : new int[][]{{100, 180}, {200, 240}}) {
+					tempo.setText(String.format(Locale.JAPANESE, ctx.getString(R.string.mop_tempo), sample[0], sample[1]));
+					pitch.setText(String.format(Locale.JAPANESE, ctx.getString(R.string.mop_pitch), "+12"));
+					voices.setText(String.format(Locale.JAPANESE, ctx.getString(R.string.mop_voice), 1024, 1024));
+					root.measure(widthSpec, heightSpec);
+					root.layout(0, 0, root.getMeasuredWidth(), root.getMeasuredHeight());
+
+					assertNotNull(tempo.getLayout());
+					for (int line = 0; line < tempo.getLayout().getLineCount(); line++) {
+						assertEquals("tempo ellipsized at scale=" + scale + " line=" + line,
+								0, tempo.getLayout().getEllipsisCount(line));
+					}
+					assertEquals("freeverb and export heights must match at scale=" + scale,
+							freeverb.getHeight(), export.getHeight());
+					assertEquals("freeverb and export tops must match at scale=" + scale,
+							freeverb.getTop(), export.getTop());
+					assertEquals("freeverb should stay single-line at scale=" + scale,
+							1, freeverb.getLineCount());
+					assertEquals("export should stay single-line at scale=" + scale,
+							1, export.getLineCount());
+				}
+			}
+		});
+	}
+
+	@Test
+	public void portraitTransportCapsuleUnifiesControlsAndReclaimsSpace() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			Context base = InstrumentationRegistry.getInstrumentation().getTargetContext();
+			Configuration cfg = new Configuration(base.getResources().getConfiguration());
+			cfg.orientation = Configuration.ORIENTATION_PORTRAIT;
+			cfg.screenWidthDp = 360;
+			cfg.screenHeightDp = 696;
+			cfg.smallestScreenWidthDp = 360;
+			Context ctx = new ContextThemeWrapper(base.createConfigurationContext(cfg), R.style.Theme_TimidityAE);
+			View root = LayoutInflater.from(ctx).inflate(R.layout.player, new FrameLayout(ctx), false);
+			float d = ctx.getResources().getDisplayMetrics().density;
+			layout(root, Math.round(360f * d), Math.round(696f * d));
+
+			assertEquals(null, root.findViewById(R.id.utilityControlsRow));
+			ViewGroup transport = root.findViewById(R.id.transportControlsRow);
+			int[] expectedIds = {
+					R.id.loopButton, R.id.previousButton, R.id.rewindButton,
+					R.id.playButton, R.id.fastForwardButton, R.id.nextButton, R.id.shuffleButton
+			};
+			assertEquals(expectedIds.length, transport.getChildCount());
+			int minW = Math.round(42f * d);
+			for (int i = 0; i < expectedIds.length; i++) {
+				View btn = transport.getChildAt(i);
+				assertEquals(expectedIds[i], btn.getId());
+				assertEquals(View.VISIBLE, btn.getVisibility());
+				assertTrue("button " + i + " width=" + btn.getWidth() + " < 42dp",
+						btn.getWidth() >= minW);
+			}
+			View textBlock = root.findViewById(R.id.textWorkaround);
+			View controls = textBlock.findViewById(R.id.controlsButton);
+			View stop = textBlock.findViewById(R.id.stopButton);
+			assertNotNull(controls);
+			assertNotNull(stop);
+			assertEquals(View.VISIBLE, controls.getVisibility());
+			assertEquals(View.VISIBLE, stop.getVisibility());
+			assertEquals(controls.getWidth(), stop.getWidth());
+
+			for (Locale loc : new Locale[]{Locale.JAPANESE, Locale.ENGLISH}) {
+				Configuration lCfg = new Configuration(base.getResources().getConfiguration());
+				lCfg.setLocale(loc);
+				String first = base.createConfigurationContext(lCfg).getResources()
+						.getStringArray(R.array.fft_color_items)[0];
+				assertTrue("fft_color_items[0] should omit default suffix in " + loc + ": " + first,
+						!first.contains("\u6a19\u6e96") && !first.contains("Default"));
+			}
 		});
 	}
 
