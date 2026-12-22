@@ -13,8 +13,8 @@ android {
         applicationId publicRelease ? 'app.synthdeck.player' : 'com.xperia64.timidityae.reborn'
         minSdk 24
         targetSdk 36
-        versionCode 121
-        versionName '4.7.0'
+        versionCode 122
+        versionName '4.7.1'
         buildConfigField 'boolean', 'PUBLIC_RELEASE', publicRelease ? 'true' : 'false'
 
         ndk {

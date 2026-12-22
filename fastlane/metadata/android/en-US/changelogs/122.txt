@@ -1,0 +1,3 @@
+• Improved CFG Studio SC-88Pro accuracy and coverage (drum kits, GS keys, shared-sample inheritance, and dynamic presets).
+• Refined the Android CFG Studio dialog with target level preview and accuracy summary.
+• Updated the companion Windows CFG Studio tool.
