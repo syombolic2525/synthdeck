@@ -19,7 +19,7 @@ static class Acoustics {
         }
         return hits;
     }
-    public static void Midi(string file,bool drums,List<Hit> hits) {
+    public static void Midi(string file,bool drums,List<Hit> hits,bool gsReset=false) {
         if(hits.Count==0)throw new InvalidDataException("測定できる鍵域がありません。");
         using var track=new MemoryStream();
         void Event(int delta, params byte[] data) {
@@ -29,6 +29,7 @@ static class Acoustics {
         }
         int ch=drums?9:0;byte cc=(byte)(176+ch);
         Event(0,255,81,3,7,161,32); // 500,000 microseconds per quarter, 1000 ticks per quarter
+        if(gsReset)Event(0,240,10,65,16,66,18,64,0,127,0,65,247); // GS reset to match Sc88Recording velocity curve
         Event(0,cc,7,100); Event(0,cc,11,127);Event(0,cc,91,0);Event(0,cc,93,0);
         Event(0,(byte)(192+ch),0);
         int gap=0;
@@ -162,7 +163,7 @@ static class Acoustics {
             return new(Median(bands),peakDb,bands,db.Max()-db.Min());
         }
         var audibleBands=bands.Where(v=>double.IsFinite(v)&&v >= -70).ToArray();
-        if(audibleBands.Length==0||!double.IsFinite(peakDb)||peakDb < -60)throw new InvalidDataException("無音または薄いレイヤー（測定保留）");
-        return new(Median(audibleBands),peakDb,bands,db.Max()-db.Min());
+        if(!double.IsFinite(peakDb)||peakDb < -60)throw new InvalidDataException("無音または薄いレイヤー（測定保留）");
+        return new(audibleBands.Length==0?peakDb:Median(audibleBands),peakDb,bands,db.Max()-db.Min());
     }
 }

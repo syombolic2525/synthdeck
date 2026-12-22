@@ -135,6 +135,29 @@ public class CfgStudioTest {
         assertTrue(cfg.contains(" 37 %font \"B.sf2\" 128 0 37"));
     }
 
+    @Test public void peakModeAcceptsShortHighCrestTransientBelowRmsFloor() throws Exception {
+        // 3 drum slots; only 1 sample impulse per hit at amplitude ~4000 (~-18.3 dBFS peak)
+        // produces 100ms RMS far below -70 dB while peak is clearly audible.
+        List<CfgAcoustics.Hit> hits = Arrays.asList(
+                new CfgAcoustics.Hit(44, 64),
+                new CfgAcoustics.Hit(44, 96),
+                new CfgAcoustics.Hit(44, 127));
+        int frames = 2 * CfgAcoustics.SLOT + CfgAcoustics.RATE / 2;
+        byte[] pcm = new byte[frames * 4];
+        short amp = 4000;
+        for (int i = 0; i < hits.size(); i++) {
+            int off = (i * CfgAcoustics.SLOT + 200) * 4;
+            pcm[off] = (byte) (amp & 0xff);
+            pcm[off + 1] = (byte) ((amp >>> 8) & 0xff);
+            pcm[off + 2] = pcm[off];
+            pcm[off + 3] = pcm[off + 1];
+        }
+        CfgStudio.Reading peakReading = CfgAcoustics.measurePcm(pcm, hits, true, false);
+        assertTrue("peakDb should be clearly audible (~-18.3 dB)", peakReading.peakDb > -20.0);
+        assertTrue("level falls back cleanly when all 100ms RMS bands are <-70 dB",
+                Double.isFinite(peakReading.level));
+    }
+
     private static void presetInto(TreeMap<Integer, Preset> presets, Preset preset) {
         presets.put(preset.bank * 128 + preset.program, preset);
     }

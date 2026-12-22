@@ -21,6 +21,7 @@ static class PrecisionFit {
         public Reading? BeforeReading;
         public double? Before, After;
         public int? Final = row.Original;
+        public double? UnclampedAmp;
         public string Status = "測定済み";
     }
 
@@ -96,6 +97,12 @@ static class PrecisionFit {
         if (Math.Abs(best.Value - target) + 1e-8 < bestError) {
             p.Final = best.Key;
             p.After = best.Value;
+        }
+        if (p.Final is int fin && p.After is double finVal && double.IsFinite(finVal)) {
+            if ((fin == 800 && finVal < target) || (fin == 1 && finVal > target)) {
+                double ideal = fin * Math.Pow(10, (target - finVal) / 20.0);
+                if (double.IsFinite(ideal) && ideal > 0) p.UnclampedAmp = ideal;
+            }
         }
     }
 
@@ -303,14 +310,28 @@ static class PrecisionFit {
                 var mix = await CfgLevel.MeasureMixLoudness(doc, engine, ct);
                 if (!double.IsFinite(mix.Lufs)) throw new InvalidDataException("基準曲のラウドネスを測定できません。");
 
-                // Snapshot base amps once before LUFS iterations to eliminate cumulative integer rounding drift.
+                // Snapshot base amps (preserving unclamped ideal amp for boundary-clamped measured rows)
+                // to eliminate cumulative integer rounding drift and clamp lock-in on downward shifts.
                 var lufsRows = doc.Rows.Where(r => !explicitRows.Contains(r) && r.Final != 0).ToList();
-                var baseAmps = new Dictionary<Row, int>();
+                var preShiftAmps = new Dictionary<Row, int>();
+                var baseAmps = new Dictionary<Row, double>();
                 var unresolvedImplicit = new List<Row>();
                 foreach (var r in lufsRows) {
-                    if (r.Final is int a) baseAmps[r] = a;
-                    else unresolvedImplicit.Add(r);
+                    if (r.Final is int a) {
+                        preShiftAmps[r] = a;
+                        double baseVal = (selected.TryGetValue(r, out var pr) && pr.UnclampedAmp is double u && double.IsFinite(u))
+                            ? u : a;
+                        baseAmps[r] = baseVal;
+                    } else {
+                        unresolvedImplicit.Add(r);
+                    }
                 }
+
+                // Keep best iteration snapshot so low-amp quantization oscillation never exits on a worse step.
+                double bestDist = Math.Abs(effectiveTargetLufs.Value - mix.Lufs);
+                double bestTotal = 0.0;
+                double bestMixLufs = mix.Lufs;
+                var bestSnapshot = lufsRows.ToDictionary(r => r, r => r.Manual);
 
                 double loudnessTotal = 0;
                 for (int iteration = 0; iteration < 6; iteration++) {
@@ -331,8 +352,11 @@ static class PrecisionFit {
                         await CfgLevel.ScaleRows(doc, unresolvedImplicit, loudnessDelta, engine, ct, progress);
                         double invFactor = Math.Pow(10, -loudnessDelta / 20.0);
                         foreach (var r in unresolvedImplicit) {
-                            if (r.Manual is int resolved)
-                                baseAmps[r] = Math.Clamp((int)Math.Round(resolved * invFactor), 1, 800);
+                            if (r.Manual is int resolved) {
+                                int resAmp = Math.Clamp((int)Math.Round(resolved * invFactor), 1, 800);
+                                preShiftAmps[r] = resAmp;
+                                baseAmps[r] = resAmp;
+                            }
                         }
                         unresolvedImplicit.Clear();
                     }
@@ -352,11 +376,30 @@ static class PrecisionFit {
                     progress?.Report((0, 0, "基準曲で全体音量を確認"));
                     mix = await CfgLevel.MeasureMixLoudness(doc, engine, ct);
                     if (!double.IsFinite(mix.Lufs)) throw new InvalidDataException("補正後の全体音量を確認できません。");
+                    double dist = Math.Abs(effectiveTargetLufs.Value - mix.Lufs);
+                    if (dist < bestDist - 1e-6) {
+                        bestDist = dist;
+                        bestTotal = loudnessTotal;
+                        bestMixLufs = mix.Lufs;
+                        foreach (var r in lufsRows) bestSnapshot[r] = r.Manual;
+                    }
                 }
-                foreach (var p in jobs) if (p.After.HasValue) p.After += loudnessTotal;
-                mixLufs = mix.Lufs;
-                totalMasterShift += loudnessTotal;
-                finalAnchor += loudnessTotal;
+                foreach (var kv in bestSnapshot) kv.Key.Manual = kv.Value;
+                var updatedProbes = new HashSet<Probe>();
+                foreach (var pair in selected) {
+                    var r = pair.Key;
+                    var p = pair.Value;
+                    if (p.After.HasValue && updatedProbes.Add(p)) {
+                        if (preShiftAmps.TryGetValue(r, out int pre) && pre > 0 && r.Final is int post && post > 0)
+                            p.After += 20.0 * Math.Log10((double)post / pre);
+                        else
+                            p.After += bestTotal;
+                        p.Final = r.Final;
+                    }
+                }
+                mixLufs = bestMixLufs;
+                totalMasterShift += bestTotal;
+                finalAnchor += bestTotal;
                 levelMode = "LUFS";
             } else {
                 // Partial mix: if fitAnchor was pulled down to prevent per-voice clipping during FitOne,
@@ -371,8 +414,20 @@ static class PrecisionFit {
                     }
                     if (remainingDelta > 1e-9) {
                         var shiftRows = doc.Rows.Where(r => !explicitRows.Contains(r) && r.Final != 0).ToList();
+                        var preShiftAmps = shiftRows.Where(r => r.Final is > 0).ToDictionary(r => r, r => r.Final!.Value);
                         await CfgLevel.ScaleRows(doc, shiftRows, remainingDelta, engine, ct, progress);
-                        foreach (var p in jobs) if (p.After.HasValue) p.After += remainingDelta;
+                        var updatedProbes = new HashSet<Probe>();
+                        foreach (var pair in selected) {
+                            var r = pair.Key;
+                            var p = pair.Value;
+                            if (p.After.HasValue && updatedProbes.Add(p)) {
+                                if (preShiftAmps.TryGetValue(r, out int pre) && pre > 0 && r.Final is int post && post > 0)
+                                    p.After += 20.0 * Math.Log10((double)post / pre);
+                                else
+                                    p.After += remainingDelta;
+                                p.Final = r.Final;
+                            }
+                        }
                         totalMasterShift += remainingDelta;
                         finalAnchor += remainingDelta;
                     }

@@ -147,7 +147,7 @@ static class CfgLevel {
                 var probe = primary[i];
                 try {
                     if (probe.Phrase.Count == 0) throw new InvalidDataException("発音鍵域なし");
-                    var result = await session.Render(doc.FontFor(probe.Row), probe.Row, probe.Amp, probe.Phrase, false, ct);
+                    var result = await session.Render(doc.FontFor(probe.Row), probe.Row, probe.Amp, probe.Phrase, false, ct, requireAllBands: false);
                     var reading = result.Reading ?? throw new InvalidDataException("測定結果がありません");
                     offsets[i] = reading.PeakDb - probe.Reference;
                     peaks[i] = reading.PeakDb;
@@ -209,8 +209,18 @@ static class CfgLevel {
             targetLevel = targetLufs ?? SharedLufs;
             measured = doc.Rows.Count(r => r.Final != 0);
             metric = "LUFS";
+            var activeRows = scalableRows.Where(r => r.Final != 0).ToList();
+            var baseAmps = new Dictionary<Row, int>();
+            var unresolvedImplicit = new List<Row>();
+            foreach (var r in activeRows) {
+                if (r.Final is int a) baseAmps[r] = a;
+                else unresolvedImplicit.Add(r);
+            }
+            double bestDist = Math.Abs(targetLevel - mix.Lufs);
+            double bestTotal = 0.0;
+            var bestSnapshot = activeRows.ToDictionary(r => r, r => r.Manual);
             double totalDelta = 0;
-            for (int iteration = 0; iteration < 5; iteration++) {
+            for (int iteration = 0; iteration < 6; iteration++) {
                 double step = targetLevel - mix.Lufs;
                 if (Math.Abs(step) <= 0.03) break;
                 if (step > 0 && double.IsFinite(mix.PeakDb)) {
@@ -221,15 +231,41 @@ static class CfgLevel {
                     }
                 }
                 if (Math.Abs(step) <= 1e-9) break;
-                var result = await ScaleRows(doc, scalableRows, step, engine, ct, progress);
-                held = Math.Max(held, result.Held);
-                if (result.Shifted == 0) break;
-                totalDelta += step;
+                if (activeRows.Count == 0) break;
+                if (unresolvedImplicit.Count > 0) {
+                    var result = await ScaleRows(doc, unresolvedImplicit, step, engine, ct, progress);
+                    held = Math.Max(held, result.Held);
+                    double invFactor = Math.Pow(10, -step / 20.0);
+                    foreach (var r in unresolvedImplicit) {
+                        if (r.Manual is int resolved)
+                            baseAmps[r] = Math.Clamp((int)Math.Round(resolved * invFactor), 1, 800);
+                    }
+                    unresolvedImplicit.Clear();
+                }
+                double nextTotal = totalDelta + step;
+                double totalFactor = Math.Pow(10, nextTotal / 20.0);
+                int changedCount = 0;
+                foreach (var kv in baseAmps) {
+                    int nextAmp = Math.Clamp((int)Math.Round(kv.Value * totalFactor), 1, 800);
+                    if (kv.Key.Final != nextAmp) {
+                        kv.Key.Manual = nextAmp;
+                        changedCount++;
+                    }
+                }
+                if (changedCount == 0) break;
+                totalDelta = nextTotal;
                 mix = await MeasureMixLoudness(doc, engine, ct);
                 if (!double.IsFinite(mix.Lufs))
                     throw new InvalidDataException("基準曲のラウドネスを測定できません。");
+                double dist = Math.Abs(targetLevel - mix.Lufs);
+                if (dist < bestDist - 1e-6) {
+                    bestDist = dist;
+                    bestTotal = totalDelta;
+                    foreach (var r in activeRows) bestSnapshot[r] = r.Manual;
+                }
             }
-            applied = totalDelta;
+            foreach (var kv in bestSnapshot) kv.Key.Manual = kv.Value;
+            applied = bestTotal;
             shifted = doc.Rows.Where((r, i) => r.Final != initialFinal[i]).Count();
         } else {
             var measurement = await Measure(doc, engine, ct, progress, r => r.Final, tablePath, nativePath);
@@ -340,8 +376,8 @@ static class CfgLevel {
                         var phrase = Acoustics.Phrase(sample);
                         if (phrase.Count == 0) throw new InvalidDataException("発音鍵域なし");
                         string font = doc.FontFor(sample);
-                        var original = await session.Render(font, sample, null, phrase, false, ct);
-                        var at100 = await session.Render(font, sample, 100, phrase, false, ct);
+                        var original = await session.Render(font, sample, null, phrase, false, ct, requireAllBands: false);
+                        var at100 = await session.Render(font, sample, 100, phrase, false, ct, requireAllBands: false);
                         if (original.Reading == null || at100.Reading == null)
                             throw new InvalidDataException("音量を測定できません");
                         double baseline = 100 * Math.Pow(10, (original.Reading.Level - at100.Reading.Level) / 20);

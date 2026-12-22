@@ -250,12 +250,13 @@ public final class CfgAcoustics {
             }
         }
         double peakDb = 20.0 * Math.log10(Math.max(1, peak) / 32768.0);
-        if (!requireAllBands && (audibleBands.isEmpty() || !Double.isFinite(peakDb) || peakDb < -60)) {
+        if (!requireAllBands && (!Double.isFinite(peakDb) || peakDb < -60)) {
             throw new IOException("無音または薄いレイヤー（測定保留）");
         }
         double maxDb = db[0], minDb = db[0];
         for (double v : db) { maxDb = Math.max(maxDb, v); minDb = Math.min(minDb, v); }
-        double level = requireAllBands ? median(bands) : median(audibleBands);
+        double level = requireAllBands ? median(bands)
+                : (audibleBands.isEmpty() ? peakDb : median(audibleBands));
         return new Reading(level, peakDb, bands, maxDb - minDb);
     }
 
@@ -330,8 +331,8 @@ public final class CfgAcoustics {
                     double l = left.run(a / 32768.0);
                     double rr = right.run(b / 32768.0);
                     int j = (int) (f % window);
-                    sumL += l * l - ringL[j];
-                    sumR += rr * rr - ringR[j];
+                    sumL = Math.max(0.0, sumL + l * l - ringL[j]);
+                    sumR = Math.max(0.0, sumR + rr * rr - ringR[j]);
                     ringL[j] = l * l;
                     ringR[j] = rr * rr;
                     if (f >= window - 1 && (f - window + 1) % hop == 0) {
@@ -354,6 +355,7 @@ public final class CfgAcoustics {
         double relativeEnergy = Math.pow(10.0, (first - 10.0 - offset) / 10.0);
         List<Double> gated = new ArrayList<>();
         for (double e : absolute) if (e >= relativeEnergy) gated.add(e);
+        if (gated.isEmpty()) return new MixResult(Double.NEGATIVE_INFINITY, peakDb);
         double integrated = offset + 10.0 * Math.log10(mean(gated));
         return new MixResult(integrated, peakDb);
     }

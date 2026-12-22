@@ -42,7 +42,7 @@ sealed class RenderSession : IDisposable {
         string font=await Stage(sf,ct);
         string cfg=(row.Addr.Drum?"drumset 0\n"+row.Addr.Number:"bank 0\n0")+" "+row.Mapping(font,amp)+"\n";
         File.WriteAllText(Name("probe.cfg"),cfg,Encoding.ASCII);
-        Acoustics.Midi(Name("probe.mid"),row.Addr.Drum,phrase);
+        Acoustics.Midi(Name("probe.mid"),row.Addr.Drum,phrase,gsReset:requireAllBands);
         await Run(ct);
         if(preview)return (null,await File.ReadAllBytesAsync(Name("probe.wav"),ct));
         return (Acoustics.Measure(Name("probe.wav"),phrase,row.Addr.Drum,requireAllBands),null);

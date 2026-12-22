@@ -114,6 +114,7 @@ public final class CfgPrecisionFit {
         Double before;
         Double after;
         Integer finalAmp;
+        Double unclampedAmp;
         String status = "測定済み";
 
         Probe(Row row, List<CfgAcoustics.Hit> phrase, double reference) {
@@ -338,14 +339,34 @@ public final class CfgPrecisionFit {
                 CfgAcoustics.MixResult mix = mixSession.renderMix(doc, referenceMidi);
                 if (!Double.isFinite(mix.lufs)) throw new IOException("基準曲のラウドネスを測定できません。");
 
-                // Snapshot base amps before LUFS iterations to eliminate cumulative integer rounding drift.
-                Map<Row, Integer> baseAmps = new LinkedHashMap<>();
+                // Snapshot pre-shift amps (using unclamped ideal amp for boundary-clamped measured rows)
+                // to eliminate cumulative integer rounding drift and prevent clamp lock-in on downward shifts.
+                Map<Row, Integer> preShiftAmps = new LinkedHashMap<>();
+                Map<Row, Double> baseAmps = new LinkedHashMap<>();
+                Map<Row, Probe> probeByRow = selected;
                 List<Row> unresolvedImplicit = new ArrayList<>();
                 for (Row row : doc.rows) {
                     Integer a = row.finalAmp();
                     if (a != null && a == 0) continue;
-                    if (a != null) baseAmps.put(row, a);
-                    else unresolvedImplicit.add(row);
+                    if (a != null) {
+                        preShiftAmps.put(row, a);
+                        Probe pr = probeByRow.get(row);
+                        double base = (pr != null && pr.unclampedAmp != null && Double.isFinite(pr.unclampedAmp))
+                                ? pr.unclampedAmp : a.doubleValue();
+                        baseAmps.put(row, base);
+                    } else {
+                        unresolvedImplicit.add(row);
+                    }
+                }
+
+                // Track best iteration so low-amp quantization oscillation never exits on a worse step.
+                double bestDist = Math.abs(requestedLufs - mix.lufs);
+                double bestTotal = 0.0;
+                double bestMixLufs = mix.lufs;
+                Map<Row, Integer> bestSnapshot = new LinkedHashMap<>();
+                for (Row row : doc.rows) {
+                    Integer a = row.finalAmp();
+                    if (a == null || a != 0) bestSnapshot.put(row, row.manual);
                 }
 
                 double loudnessTotal = 0;
@@ -367,7 +388,9 @@ public final class CfgPrecisionFit {
                         double invFactor = Math.pow(10.0, -loudnessDelta / 20.0);
                         for (Row row : unresolvedImplicit) {
                             if (row.manual != null) {
-                                baseAmps.put(row, clamp((int) Math.rint(row.manual * invFactor), 1, 800));
+                                int resAmp = clamp((int) Math.rint(row.manual * invFactor), 1, 800);
+                                preShiftAmps.put(row, resAmp);
+                                baseAmps.put(row, (double) resAmp);
                             }
                         }
                         unresolvedImplicit.clear();
@@ -376,7 +399,7 @@ public final class CfgPrecisionFit {
                     double nextTotal = loudnessTotal + loudnessDelta;
                     double totalFactor = Math.pow(10.0, nextTotal / 20.0);
                     int changedCount = 0;
-                    for (Map.Entry<Row, Integer> kv : baseAmps.entrySet()) {
+                    for (Map.Entry<Row, Double> kv : baseAmps.entrySet()) {
                         int nextAmp = clamp((int) Math.rint(kv.getValue() * totalFactor), 1, 800);
                         Integer cur = kv.getKey().finalAmp();
                         if (cur == null || cur != nextAmp) {
@@ -389,13 +412,37 @@ public final class CfgPrecisionFit {
                     if (progress != null) progress.update("lufs", iteration + 1, 6);
                     mix = mixSession.renderMix(doc, referenceMidi);
                     if (!Double.isFinite(mix.lufs)) throw new IOException("補正後の全体音量を確認できません。");
+                    double dist = Math.abs(requestedLufs - mix.lufs);
+                    if (dist < bestDist - 1e-6) {
+                        bestDist = dist;
+                        bestTotal = loudnessTotal;
+                        bestMixLufs = mix.lufs;
+                        for (Row row : bestSnapshot.keySet()) {
+                            bestSnapshot.put(row, row.manual);
+                        }
+                    }
                 }
-                for (Probe p : jobs) {
-                    if (p.after != null) p.after += loudnessTotal;
+                for (Map.Entry<Row, Integer> kv : bestSnapshot.entrySet()) {
+                    kv.getKey().manual = kv.getValue();
                 }
-                mixLufs = mix.lufs;
-                totalMasterShift += loudnessTotal;
-                finalAnchor += loudnessTotal;
+                Set<Probe> updatedProbes = new HashSet<>();
+                for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
+                    Row r = entry.getKey();
+                    Probe p = entry.getValue();
+                    if (p.after != null && updatedProbes.add(p)) {
+                        Integer pre = preShiftAmps.get(r);
+                        Integer post = r.finalAmp();
+                        if (pre != null && pre > 0 && post != null && post > 0) {
+                            p.after += 20.0 * Math.log10((double) post / pre);
+                        } else {
+                            p.after += bestTotal;
+                        }
+                        p.finalAmp = post;
+                    }
+                }
+                mixLufs = bestMixLufs;
+                totalMasterShift += bestTotal;
+                finalAnchor += bestTotal;
                 levelMode = "LUFS";
             } finally {
                 mixSession.close();
@@ -417,13 +464,30 @@ public final class CfgPrecisionFit {
                     peakLimited = true;
                 }
                 if (remainingDelta > 1e-9) {
+                    Map<Row, Integer> preShiftAmps = new LinkedHashMap<>();
                     List<Row> shiftRows = new ArrayList<>();
                     for (Row row : doc.rows) {
-                        if (row.finalAmp() == null || row.finalAmp() != 0) shiftRows.add(row);
+                        Integer a = row.finalAmp();
+                        if (a == null || a != 0) {
+                            shiftRows.add(row);
+                            if (a != null && a > 0) preShiftAmps.put(row, a);
+                        }
                     }
                     scaleRows(fallbackFont, cliPath, workBase, shiftRows, remainingDelta, cancelled, progress);
-                    for (Probe p : jobs) {
-                        if (p.after != null) p.after += remainingDelta;
+                    Set<Probe> updatedProbes = new HashSet<>();
+                    for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
+                        Row r = entry.getKey();
+                        Probe p = entry.getValue();
+                        if (p.after != null && updatedProbes.add(p)) {
+                            Integer pre = preShiftAmps.get(r);
+                            Integer post = r.finalAmp();
+                            if (pre != null && pre > 0 && post != null && post > 0) {
+                                p.after += 20.0 * Math.log10((double) post / pre);
+                            } else {
+                                p.after += remainingDelta;
+                            }
+                            p.finalAmp = post;
+                        }
                     }
                     totalMasterShift += remainingDelta;
                     finalAnchor += remainingDelta;
@@ -563,6 +627,7 @@ public final class CfgPrecisionFit {
             if (peaks.containsKey(next)) break;
             amp = next;
         }
+        if (peaks.isEmpty()) return;
         int center = closestAmp(peaks, target);
         double centerVal = peaks.get(center);
         for (int direction : new int[]{-1, 1}) {
@@ -594,6 +659,12 @@ public final class CfgPrecisionFit {
         if (Math.abs(bestValue - target) + 1e-8 < bestError) {
             p.finalAmp = best;
             p.after = bestValue;
+        }
+        if (p.finalAmp != null && p.after != null && Double.isFinite(p.after)) {
+            if ((p.finalAmp == 800 && p.after < target) || (p.finalAmp == 1 && p.after > target)) {
+                double ideal = p.finalAmp * Math.pow(10.0, (target - p.after) / 20.0);
+                if (Double.isFinite(ideal) && ideal > 0) p.unclampedAmp = ideal;
+            }
         }
     }
 
@@ -674,8 +745,8 @@ public final class CfgPrecisionFit {
                             try {
                                 List<CfgAcoustics.Hit> phrase = CfgAcoustics.phrase(sample);
                                 if (phrase.isEmpty()) throw new IOException("発音鍵域なし");
-                                Reading original = session.render(sample, null, phrase);
-                                Reading at100 = session.render(sample, 100, phrase);
+                                Reading original = session.render(sample, null, phrase, false);
+                                Reading at100 = session.render(sample, 100, phrase, false);
                                 double baseline = 100.0 * Math.pow(10.0, (original.level - at100.level) / 20.0);
                                 if (!Double.isFinite(baseline) || baseline <= 0) throw new IOException("音量を測定できません");
                                 int next = clamp((int) Math.rint(baseline * factor), 1, 800);
