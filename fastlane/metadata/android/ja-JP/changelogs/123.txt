@@ -1,0 +1,2 @@
+・CFG Studio の SC-88Pro 音量調整における境界ケース（ダイナミック／短音ドラム、amp 上下限処理、LUFS 収束）を修正しました。
+・Android 版と Windows 版の CFG Studio の整合性と誤差表示を改善しました。

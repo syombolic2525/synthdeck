@@ -1,0 +1,2 @@
+• Fixed edge cases in CFG Studio SC-88Pro level calibration (dynamic/short drums, amp limit handling, and LUFS convergence).
+• Improved parity and error reporting across Android and Windows CFG Studio.
