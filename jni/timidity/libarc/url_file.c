@@ -76,8 +76,8 @@ typedef struct _URL_file
     char common[sizeof(struct _URL)];
 
     char *mapptr;		/* Non NULL if mmap is success */
-    long mapsize;
-    long pos;
+    url_off_t mapsize;
+    url_off_t pos;
 
 #ifdef __W32__
     HANDLE hFile, hMap;
@@ -92,6 +92,8 @@ static char *url_file_gets(URL url, char *buff, int n);
 static int url_file_fgetc(URL url);
 static long url_file_seek(URL url, long offset, int whence);
 static long url_file_tell(URL url);
+static url_off_t url_file_seek64(URL url, url_off_t offset, int whence);
+static url_off_t url_file_tell64(URL url);
 static void url_file_close(URL url);
 
 struct URL_module URL_module_file =
@@ -135,7 +137,7 @@ static int name_file_check(char *s)
 }
 
 #ifdef HAVE_MMAP
-static char *try_mmap(char *path, long *size)
+static char *try_mmap(char *path, url_off_t *size)
 {
     int fd;
     char *p;
@@ -153,7 +155,8 @@ static char *try_mmap(char *path, long *size)
 	errno = save_errno;
 	return NULL;
     }
-    if(st.st_size <= 0 || st.st_size > LONG_MAX)
+    if(st.st_size <= 0 || (uintmax_t)st.st_size > (uintmax_t)SIZE_MAX ||
+       (uintmax_t)st.st_size > (uintmax_t)INT64_MAX)
     {
 	close(fd);
 	return NULL;
@@ -168,11 +171,11 @@ static char *try_mmap(char *path, long *size)
 	return NULL;
     }
     close(fd);
-    *size = (long)st.st_size;
+    *size = (url_off_t)st.st_size;
     return p;
 }
 #elif defined(__W32__)
-static void *w32_mmap(char *fname, long *size_ret, HANDLE *hFilePtr, HANDLE *hMapPtr)
+static void *w32_mmap(char *fname, url_off_t *size_ret, HANDLE *hFilePtr, HANDLE *hMapPtr)
 {
     void *map;
 
@@ -183,12 +186,12 @@ static void *w32_mmap(char *fname, long *size_ret, HANDLE *hFilePtr, HANDLE *hMa
     {
 	DWORD hi = 0, lo = GetFileSize(*hFilePtr, &hi);
 	if((lo == INVALID_FILE_SIZE && GetLastError() != NO_ERROR) ||
-	   hi != 0 || lo > (DWORD)LONG_MAX)
+	   ((uint64_t)hi << 32 | lo) > (uint64_t)INT64_MAX)
 	{
 	    CloseHandle(*hFilePtr);
 	    return NULL;
 	}
-	*size_ret = (long)lo;
+	*size_ret = (url_off_t)(((uint64_t)hi << 32) | lo);
     }
     *hMapPtr = CreateFileMapping(*hFilePtr, NULL, PAGE_READONLY,
 				 0, 0, NULL);
@@ -206,7 +209,7 @@ static void *w32_mmap(char *fname, long *size_ret, HANDLE *hFilePtr, HANDLE *hMa
     }
     return map;
 }
-static void w32_munmap(void *ptr, long size, HANDLE hFile, HANDLE hMap)
+static void w32_munmap(void *ptr, url_off_t size, HANDLE hFile, HANDLE hMap)
 {
     UnmapViewOfFile(ptr);
     CloseHandle(hMap);
@@ -264,7 +267,7 @@ URL url_file_open(char *fname)
 {
     URL_file *url;
     char *mapptr;		/* Non NULL if mmap is success */
-    long mapsize;
+    url_off_t mapsize;
     FILE *fp;			/* Non NULL if mmap is failure */
 #ifdef __W32__
     HANDLE hFile = INVALID_HANDLE_VALUE, hMap = NULL;
@@ -291,7 +294,7 @@ URL url_file_open(char *fname)
 	    int dfd = dup(saf_fd);
 	    struct stat st;
 	    char *newmap = NULL;
-	    long newsize = 0;
+	    url_off_t newsize = 0;
 	    FILE *newfp = NULL;
 
 	    if(dfd < 0)
@@ -301,14 +304,15 @@ URL url_file_open(char *fname)
 	    }
 	    errno = 0;
 	    if(fstat(dfd, &st) == 0 && S_ISREG(st.st_mode) &&
-	       st.st_size > 0 && st.st_size <= LONG_MAX)
+	       st.st_size > 0 && (uintmax_t)st.st_size <= (uintmax_t)SIZE_MAX &&
+	       (uintmax_t)st.st_size <= (uintmax_t)INT64_MAX)
 	    {
 		void *p = mmap(0, (size_t)st.st_size, PROT_READ,
 			       MAP_PRIVATE, dfd, 0);
 		if(p != MAP_FAILED)
 		{
 		    newmap = (char *)p;
-		    newsize = (long)st.st_size;
+		    newsize = (url_off_t)st.st_size;
 		}
 	    }
 	    if(newmap == NULL)
@@ -354,7 +358,7 @@ URL url_file_open(char *fname)
 
 #ifdef DEBUG
     if(mapptr != NULL)
-	fprintf(stderr, "mmap - success. size=%d\n", mapsize);
+	fprintf(stderr, "mmap - success. size=%lld\n", (long long)mapsize);
 #ifdef HAVE_MMAP
     else
 	fprintf(stderr, "mmap - failure.\n");
@@ -391,7 +395,7 @@ URL url_file_open(char *fname)
     {
 	url_errno = errno;
 	if(mapptr)
-	    munmap(mapptr, mapsize);
+	    munmap(mapptr, (size_t)mapsize);
 	if(fp && fp != stdin)
 	    fclose(fp);
 	errno = url_errno;
@@ -408,11 +412,15 @@ URL url_file_open(char *fname)
     {
 	URLm(url, url_seek) = NULL;
 	URLm(url, url_tell) = NULL;
+	URLm(url, url_seek64) = NULL;
+	URLm(url, url_tell64) = NULL;
     }
     else
     {
 	URLm(url, url_seek) = url_file_seek;
 	URLm(url, url_tell) = url_file_tell;
+	URLm(url, url_seek64) = url_file_seek64;
+	URLm(url, url_tell64) = url_file_tell64;
     }
 
     /* private members */
@@ -436,8 +444,8 @@ static long url_file_read(URL url, void *buff, long n)
     {
 	if(n <= 0)
 	    return 0;
-	if(n > urlp->mapsize - urlp->pos)
-	    n = urlp->mapsize - urlp->pos;
+	if((url_off_t)n > urlp->mapsize - urlp->pos)
+	    n = (long)(urlp->mapsize - urlp->pos);
 	memcpy(buff, urlp->mapptr + urlp->pos, (size_t)n);
 	urlp->pos += n;
     }
@@ -463,6 +471,7 @@ char *url_file_gets(URL url, char *buff, int n)
     if(urlp->mapptr != NULL)
     {
 	long s;
+	url_off_t remain;
 	char *nlp, *p;
 
 	if(urlp->mapsize == urlp->pos)
@@ -475,9 +484,8 @@ char *url_file_gets(URL url, char *buff, int n)
 	    return buff;
 	}
 	n--; /* for '\0' */
-	s = urlp->mapsize - urlp->pos;
-	if(s > n)
-	    s = n;
+	remain = urlp->mapsize - urlp->pos;
+	s = remain > (url_off_t)n ? n : (long)remain;
 	p = urlp->mapptr + urlp->pos;
 	nlp = (char *)memchr(p, url_newline_code, s);
 	if(nlp != NULL)
@@ -519,7 +527,7 @@ static void url_file_close(URL url)
 	HANDLE hFile = urlp->hFile;
 	HANDLE hMap = urlp->hMap;
 #endif /* __W32__ */
-	munmap(urlp->mapptr, urlp->mapsize);
+	munmap(urlp->mapptr, (size_t)urlp->mapsize);
     }
     if(urlp->fp != NULL)
     {
@@ -531,13 +539,19 @@ static void url_file_close(URL url)
     free(url);
 }
 
-static long url_file_seek(URL url, long offset, int whence)
+static url_off_t url_file_seek64(URL url, url_off_t offset, int whence)
 {
     URL_file *urlp = (URL_file *)url;
-    long ret;
+    url_off_t ret;
 
     if(urlp->mapptr == NULL)
-	return fseek(urlp->fp, offset, whence);
+    {
+#ifdef __W32__
+	return _fseeki64(urlp->fp, offset, whence) == 0 ? 0 : -1;
+#else
+	return fseeko(urlp->fp, (off_t)offset, whence) == 0 ? 0 : -1;
+#endif
+    }
     ret = urlp->pos;
     switch(whence)
     {
@@ -550,6 +564,8 @@ static long url_file_seek(URL url, long offset, int whence)
       case SEEK_END:
 	  urlp->pos = urlp->mapsize + offset;
 	break;
+      default:
+	return -1;
     }
     if(urlp->pos > urlp->mapsize)
 	urlp->pos = urlp->mapsize;
@@ -559,9 +575,31 @@ static long url_file_seek(URL url, long offset, int whence)
     return ret;
 }
 
-static long url_file_tell(URL url)
+static long url_file_seek(URL url, long offset, int whence)
+{
+    url_off_t ret = url_file_seek64(url, (url_off_t)offset, whence);
+    if(ret == -1 || ret > (url_off_t)LONG_MAX)
+	return ret == -1 ? -1 : LONG_MAX;
+    return (long)ret;
+}
+
+static url_off_t url_file_tell64(URL url)
 {
     URL_file *urlp = (URL_file *)url;
 
-    return urlp->mapptr ? urlp->pos : ftell(urlp->fp);
+    if(urlp->mapptr != NULL)
+	return urlp->pos;
+#ifdef __W32__
+    return _ftelli64(urlp->fp);
+#else
+    return (url_off_t)ftello(urlp->fp);
+#endif
+}
+
+static long url_file_tell(URL url)
+{
+    url_off_t pos = url_file_tell64(url);
+    if(pos == -1 || pos > (url_off_t)LONG_MAX)
+	return pos == -1 ? -1 : LONG_MAX;
+    return (long)pos;
 }

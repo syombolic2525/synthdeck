@@ -19,6 +19,13 @@
 			android:entryValues="@array/viz_palette_values"
 			android:summary="%s"
 			android:defaultValue="studio"/>
+		<ListPreference
+			android:key="studioRollKeyRange"
+			android:title="@string/viz_roll_range"
+			android:entries="@array/viz_roll_ranges"
+			android:entryValues="@array/viz_roll_range_values"
+			android:summary="%s"
+			android:defaultValue="auto"/>
 		<SwitchPreferenceCompat
 			android:key="studioKeyLight"
 			android:title="@string/viz_glow"

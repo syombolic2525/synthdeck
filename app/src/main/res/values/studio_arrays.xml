@@ -5,6 +5,12 @@
     <string-array name="viz_palette_values" translatable="false">
         <item>studio</item><item>ocean</item><item>sunset</item><item>classic</item>
     </string-array>
+    <string-array name="viz_roll_ranges">
+        <item>@string/viz_roll_range_auto</item><item>@string/viz_roll_range_88</item><item>@string/viz_roll_range_128</item>
+    </string-array>
+    <string-array name="viz_roll_range_values" translatable="false">
+        <item>auto</item><item>88</item><item>128</item>
+    </string-array>
     <string-array name="viz_panels">
         <item>@string/viz_both</item><item>@string/viz_bars</item><item>@string/viz_water</item>
     </string-array>

@@ -295,6 +295,53 @@ public class PianoRollFragment extends Fragment {
 		}
 		root.addView(palRow);
 
+		TextView rangeHeader = new TextView(ctx);
+		rangeHeader.setText(R.string.viz_roll_range);
+		rangeHeader.setTextColor(com.google.android.material.color.MaterialColors.getColor(
+				root, com.google.android.material.R.attr.colorPrimary, 0xFF00BFA5));
+		rangeHeader.setTextSize(12f);
+		root.addView(rangeHeader);
+
+		final String[] rangeVals = getResources().getStringArray(R.array.viz_roll_range_values);
+		final String[] rangeNames = getResources().getStringArray(R.array.viz_roll_ranges);
+		final String[] curRange = {prefs.getString(PianoRollView.PREF_KEY_RANGE, PianoRollView.KEY_RANGE_AUTO)};
+		android.widget.LinearLayout rangeChipRow = new android.widget.LinearLayout(ctx);
+		rangeChipRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+		rangeChipRow.setPadding(0, Math.round(6 * dp), 0, Math.round(10 * dp));
+		final TextView[] rangeChips = new TextView[Math.min(rangeVals.length, rangeNames.length)];
+		for (int i = 0; i < rangeChips.length; i++) {
+			final int idx = i;
+			TextView chip = new TextView(ctx);
+			boolean selected = rangeVals[i].equals(curRange[0]);
+			chip.setText(rangeNames[i]);
+			chip.setTextSize(11.5f);
+			chip.setMaxLines(1);
+			chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+			chip.setGravity(android.view.Gravity.CENTER);
+			chip.setBackgroundResource(R.drawable.bg_studio_chip);
+			chip.setPadding(Math.round(4 * dp), Math.round(6 * dp), Math.round(4 * dp), Math.round(6 * dp));
+			chip.setSelected(selected);
+			chip.setTextColor(selected ? onPrimaryContainer : onSurface);
+			android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+					0, Math.round(34 * dp), 1f);
+			if (i > 0) lp.setMarginStart(Math.round(4 * dp));
+			chip.setLayoutParams(lp);
+			chip.setOnClickListener(v -> {
+				v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+				curRange[0] = rangeVals[idx];
+				prefs.edit().putString(PianoRollView.PREF_KEY_RANGE, curRange[0]).apply();
+				for (int j = 0; j < rangeChips.length; j++) {
+					boolean active = (j == idx);
+					rangeChips[j].setSelected(active);
+					rangeChips[j].setTextColor(active ? onPrimaryContainer : onSurface);
+				}
+				if (rollView != null) rollView.refreshStyle();
+			});
+			rangeChips[i] = chip;
+			rangeChipRow.addView(chip);
+		}
+		root.addView(rangeChipRow);
+
 		final String[][] toggles = {
 				{"studioKeyLight", getString(R.string.viz_glow)},
 				{PianoRollView.PREF_MOTION_KEY_DEPTH, getString(R.string.viz_roll_key_depth)},

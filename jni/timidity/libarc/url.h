@@ -21,6 +21,9 @@
 #ifndef ___URL_H_
 #define ___URL_H_
 
+#include <stdint.h>
+typedef int64_t url_off_t;
+
 /* This header file from liburl-1.8.3.
  * You can get full source from:
  * http://www.goice.co.jp/member/mo/release/index.html#liburl
@@ -57,6 +60,8 @@ typedef struct _URL
     int   (* url_fgetc)(struct _URL *url);				/* O */
     long  (* url_seek)(struct _URL *url, long offset, int whence);	/* O */
     long  (* url_tell)(struct _URL *url);				/* O */
+    url_off_t (* url_seek64)(struct _URL *url, url_off_t offset, int whence); /* O */
+    url_off_t (* url_tell64)(struct _URL *url);			/* O */
     void  (* url_close)(struct _URL *url);				/* M */
 
     unsigned long nread;	/* Reset in url_seek, url_rewind,
@@ -102,6 +107,10 @@ extern long url_seek(URL url, long offset, int whence);
 
 /* get the current position */
 extern long url_tell(URL url);
+
+/* 64-bit file position API for large SoundFonts */
+extern url_off_t url_seek64(URL url, url_off_t offset, int whence);
+extern url_off_t url_tell64(URL url);
 
 /* skip n bytes */
 extern void url_skip(URL url, long n);

@@ -7,6 +7,8 @@ record Hit(int Note,int Velocity);
 record Reading(double Level,double PeakDb,double[] Bands,double Spread);
 static class Acoustics {
     public const int Rate=48000, Slot=38400;
+    // A tick-zero attack can be truncated by TiMidity++ when another note follows.
+    const int ProbeLeadMs=10;
     public static List<Hit> Phrase(Row row) {
         List<Hit> hits=[];
         foreach(int vel in new[]{64,96,127}) {
@@ -32,7 +34,7 @@ static class Acoustics {
         if(gsReset)Event(0,240,10,65,16,66,18,64,0,127,0,65,247); // GS reset to match Sc88Recording velocity curve
         Event(0,cc,7,100); Event(0,cc,11,127);Event(0,cc,91,0);Event(0,cc,93,0);
         Event(0,(byte)(192+ch),0);
-        int gap=0;
+        int gap=ProbeLeadMs*2; // 1000 PPQ at 120 BPM
         foreach(var h in hits) {
             Event(gap,(byte)(144+ch),(byte)h.Note,(byte)h.Velocity);
             Event(1080,(byte)(128+ch),(byte)h.Note,0);Event(400,cc,120,0);gap=120;
@@ -141,14 +143,15 @@ static class Acoustics {
             r.BaseStream.Position=p+size+(size&1);
         }
         if(!format||data==null)throw new InvalidDataException("測定用ステレオ48 kHz WAV の形式が不正です。");
-        return MeasurePcm(data,hits,drum,requireAllBands);
+        return MeasurePcm(data,hits,drum,requireAllBands,Rate*ProbeLeadMs/1000);
     }
-    internal static Reading MeasurePcm(byte[] data,List<Hit> hits,bool drum,bool requireAllBands=true) {
-        if(hits.Count==0||data.Length%4!=0||data.Length/4<(long)(hits.Count-1)*Slot+Rate/2)throw new InvalidDataException("測定用ステレオ48 kHz WAV の長さが不正です。");
+    internal static Reading MeasurePcm(byte[] data,List<Hit> hits,bool drum,bool requireAllBands=true,int startFrame=0) {
+        if(hits.Count==0||data.Length%4!=0||data.Length/4<(long)(hits.Count-1)*Slot+Rate/2+startFrame)throw new InvalidDataException("測定用ステレオ48 kHz WAV の長さが不正です。");
         int window=drum?Rate/10:Rate*4/10,peak=0;
         var left=new KFilter();var right=new KFilter();double[] ring=new double[window],maxima=new double[hits.Count];double sum=0;
-        for(int f=0;f<data.Length/4;f++) {
-            int a=BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(f*4)), b=BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(f*4+2));
+        for(int f=0;f<data.Length/4-startFrame;f++) {
+            int pos=(startFrame+f)*4;
+            int a=BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(pos)), b=BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(pos+2));
             peak=Math.Max(peak,Math.Max(Math.Abs(a),Math.Abs(b)));
             double l=left.Run(a/32768d),rr=right.Run(b/32768d),energy=(l*l+rr*rr)*.5;
             int j=f%window;sum+=energy-ring[j];ring[j]=energy;

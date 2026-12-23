@@ -27,6 +27,11 @@
     <string name="viz_ocean">ラグーン</string>
     <string name="viz_sunset">夕映え</string>
     <string name="viz_classic">クラシック</string>
+    <string name="viz_roll_range">鍵盤の音域</string>
+    <string name="viz_roll_range_hint">標準88鍵からはみ出る曲だけ自動で広げるか、固定幅を選べます</string>
+    <string name="viz_roll_range_auto">自動 (88鍵+)</string>
+    <string name="viz_roll_range_88">88鍵固定</string>
+    <string name="viz_roll_range_128">全128鍵</string>
     <string name="viz_glow">鍵盤のまわりに光を広げる</string>
     <string name="viz_glow_hint">鍵盤のふちを淡く照らします。押し込みがオフでも使えます</string>
     <string name="settings_piano_motion">ピアノロールのモーション</string>

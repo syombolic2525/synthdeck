@@ -108,9 +108,7 @@ public final class CfgRenderSession implements AutoCloseable {
         checkCancelled();
         File wav = new File(dir, wavName);
         if (wav.exists()) wav.delete();
-        List<String> command = Arrays.asList(cliPath, "-c", cfgName, "-Ow", "--resample=g", "-s", "48000",
-                "-A70,100", "-EFreverb=d", "-EFchorus=d", "-EFdelay=d", "--preserve-silence",
-                "-o", wavName, midiName);
+        List<String> command = buildCommand(cliPath, cfgName, midiName, wavName);
         ProcessBuilder pb = new ProcessBuilder(command);
         pb.directory(dir);
         pb.redirectErrorStream(true);
@@ -198,6 +196,15 @@ public final class CfgRenderSession implements AutoCloseable {
                 || lower.contains("can't open") || lower.contains("no such file")) {
             throw new IOException("TiMidity++: " + report.trim());
         }
+    }
+
+    // Disable TiMidity's pre-resample cache for reproducible measurements: its
+    // greedy cache selection depends on sample addresses, so the same note can
+    // otherwise render with or without cached resampling on different runs.
+    static List<String> buildCommand(String cliPath, String cfgName, String midiName, String wavName) {
+        return Arrays.asList(cliPath, "-c", cfgName, "-Ow", "--resample=g", "-S", "0", "-s", "48000",
+                "-A70,100", "-EFreverb=d", "-EFchorus=d", "-EFdelay=d", "--preserve-silence",
+                "-o", wavName, midiName);
     }
 
     private File fontFileFor(Row row) {

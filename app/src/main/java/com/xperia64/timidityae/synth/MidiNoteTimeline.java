@@ -50,6 +50,8 @@ public final class MidiNoteTimeline {
 	public final int durationMs;
 	public final int firstNoteMs;
 	public final int maxNoteDurationMs;
+	public final int lowestNote;
+	public final int highestNote;
 	public final int[] beatMs;
 	public final boolean[] isBar;
 	public final int[] barNumber;
@@ -231,6 +233,20 @@ public final class MidiNoteTimeline {
 		this.durationMs = durationMs;
 		this.firstNoteMs = firstNoteMs;
 		this.maxNoteDurationMs = maxNoteDurationMs;
+		int minN = 127;
+		int maxN = 0;
+		for (int i = 0; i < this.count; i++) {
+			int n = note[i] & 0xFF;
+			if (n < minN) minN = n;
+			if (n > maxN) maxN = n;
+		}
+		if (this.count == 0) {
+			this.lowestNote = 60;
+			this.highestNote = 60;
+		} else {
+			this.lowestNote = Math.max(0, Math.min(127, minN));
+			this.highestNote = Math.max(0, Math.min(127, maxN));
+		}
 		this.beatMs = beatMs != null ? beatMs : new int[0];
 		this.isBar = isBar != null ? isBar : new boolean[0];
 		this.barNumber = barNumber != null ? barNumber : new int[0];

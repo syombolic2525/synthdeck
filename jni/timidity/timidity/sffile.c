@@ -130,10 +130,10 @@ static int READSTR(char *str, struct timidity_file *tf)
 /*----------------------------------------------------------------*/
 
 static int chunkid(char *id);
-static int process_list(int size, SFInfo *sf, struct timidity_file *fd);
-static int process_info(int size, SFInfo *sf, struct timidity_file *fd);
-static int process_sdta(int size, SFInfo *sf, struct timidity_file *fd);
-static int process_pdta(int size, SFInfo *sf, struct timidity_file *fd);
+static int process_list(int64 size, SFInfo *sf, struct timidity_file *fd);
+static int process_info(int64 size, SFInfo *sf, struct timidity_file *fd);
+static int process_sdta(int64 size, SFInfo *sf, struct timidity_file *fd);
+static int process_pdta(int64 size, SFInfo *sf, struct timidity_file *fd);
 static void load_sample_names(int size, SFInfo *sf, struct timidity_file *fd);
 static void load_preset_header(int size, SFInfo *sf, struct timidity_file *fd);
 static void load_inst_header(int size, SFInfo *sf, struct timidity_file *fd);
@@ -198,12 +198,12 @@ int load_soundfont(SFInfo *sf, struct timidity_file *fd)
 		if(READCHUNK(&chunk, fd) <= 0)
 			break;
 		else if (chunkid(chunk.id) == LIST_ID) {
-			if (process_list(chunk.size, sf, fd))
+			if (process_list((int64)chunk.size, sf, fd))
 				break;
 		} else {
 			ctl->cmsg(CMSG_WARNING, VERB_NORMAL,
-				  "%s: *** illegal id in level 0: %4.4s %4d",
-				  current_filename, chunk.id, chunk.size);
+				  "%s: *** illegal id in level 0: %4.4s %u",
+				  current_filename, chunk.id, (unsigned)chunk.size);
 			FSKIP(chunk.size, fd);
 		}
 	}
@@ -300,7 +300,7 @@ static int chunkid(char *id)
  * process a list chunk
  *================================================================*/
 
-static int process_list(int size, SFInfo *sf, struct timidity_file *fd)
+static int process_list(int64 size, SFInfo *sf, struct timidity_file *fd)
 {
 	SFChunk chunk;
 
@@ -329,7 +329,7 @@ static int process_list(int size, SFInfo *sf, struct timidity_file *fd)
  * process info list
  *================================================================*/
 		
-static int process_info(int size, SFInfo *sf, struct timidity_file *fd)
+static int process_info(int64 size, SFInfo *sf, struct timidity_file *fd)
 {
 	sf->infopos = tf_tell(fd);
 	sf->infosize = size;
@@ -343,7 +343,7 @@ static int process_info(int size, SFInfo *sf, struct timidity_file *fd)
 		if(READCHUNK(&chunk, fd) <= 0)
 		    return -1;
 		size -= 8;
-		if (chunk.size < 0 || chunk.size > size) return -1;
+		if ((int64)chunk.size > size) return -1;
 
 		ctl->cmsg(CMSG_INFO, VERB_DEBUG, " %c%c%c%c:",
 			  chunk.id[0], chunk.id[1], chunk.id[2], chunk.id[3]);
@@ -358,7 +358,7 @@ static int process_info(int size, SFInfo *sf, struct timidity_file *fd)
 			break;
 		case INAM_ID:
 			/* name of the font */
-			if (chunk.size < 0 || chunk.size > 65536) {
+			if (chunk.size > 65536) {
 				if (chunk.size > 0) FSKIP(chunk.size, fd);
 				break;
 			}
@@ -404,7 +404,7 @@ static int process_info(int size, SFInfo *sf, struct timidity_file *fd)
  * process sample data list
  *================================================================*/
 
-static int process_sdta(int size, SFInfo *sf, struct timidity_file *fd)
+static int process_sdta(int64 size, SFInfo *sf, struct timidity_file *fd)
 {
 	while (size > 0) {
 		SFChunk chunk;
@@ -414,7 +414,7 @@ static int process_sdta(int size, SFInfo *sf, struct timidity_file *fd)
 		if(READCHUNK(&chunk, fd) <= 0)
 		    return -1;
 		size -= 8;
-		if (chunk.size < 0 || chunk.size > size) return -1;
+		if ((int64)chunk.size > size) return -1;
 
 		ctl->cmsg(CMSG_INFO, VERB_DEBUG, " %c%c%c%c:",
 			  chunk.id[0], chunk.id[1], chunk.id[2], chunk.id[3]);
@@ -426,7 +426,7 @@ static int process_sdta(int size, SFInfo *sf, struct timidity_file *fd)
 		case SMPL_ID:
 			/* sample data starts from here */
 			sf->samplepos = tf_tell(fd);
-			sf->samplesize = chunk.size;
+			sf->samplesize = (int64)chunk.size;
 			FSKIP(chunk.size, fd);
 			break;
 		default:
@@ -443,7 +443,7 @@ static int process_sdta(int size, SFInfo *sf, struct timidity_file *fd)
  * process preset data list
  *================================================================*/
 
-static int process_pdta(int size, SFInfo *sf, struct timidity_file *fd)
+static int process_pdta(int64 size, SFInfo *sf, struct timidity_file *fd)
 {
 	while (size > 0) {
 		SFChunk chunk;
@@ -453,31 +453,31 @@ static int process_pdta(int size, SFInfo *sf, struct timidity_file *fd)
 		if(READCHUNK(&chunk, fd) <= 0)
 		    return -1;
 		size -= 8;
-		if (chunk.size < 0 || chunk.size > size) return -1;
+		if ((int64)chunk.size > size || chunk.size > (uint32)INT_MAX) return -1;
 
 		ctl->cmsg(CMSG_INFO, VERB_DEBUG, " %c%c%c%c:",
 			  chunk.id[0], chunk.id[1], chunk.id[2], chunk.id[3]);
 		switch (chunkid(chunk.id)) {
 		case PHDR_ID:
-			load_preset_header(chunk.size, sf, fd);
+			load_preset_header((int)chunk.size, sf, fd);
 			break;
 		case PBAG_ID:
-			load_bag(chunk.size, &prbags, fd);
+			load_bag((int)chunk.size, &prbags, fd);
 			break;
 		case PGEN_ID:
-			load_gen(chunk.size, &prbags, fd);
+			load_gen((int)chunk.size, &prbags, fd);
 			break;
 		case INST_ID:
-			load_inst_header(chunk.size, sf, fd);
+			load_inst_header((int)chunk.size, sf, fd);
 			break;
 		case IBAG_ID:
-			load_bag(chunk.size, &inbags, fd);
+			load_bag((int)chunk.size, &inbags, fd);
 			break;
 		case IGEN_ID:
-			load_gen(chunk.size, &inbags, fd);
+			load_gen((int)chunk.size, &inbags, fd);
 			break;
 		case SHDR_ID:
-			load_sample_info(chunk.size, sf, fd);
+			load_sample_info((int)chunk.size, sf, fd);
 			break;
 		case PMOD_ID: /* ignored */
 		case IMOD_ID: /* ingored */
@@ -654,6 +654,7 @@ static void load_sample_info(int size, SFInfo *sf, struct timidity_file *fd)
 {
 	int i;
 	int in_rom;
+	uint32 value;
 
 	/* the record size depends on the soundfont version */
 	if (size <= 0) {
@@ -698,12 +699,12 @@ static void load_sample_info(int size, SFInfo *sf, struct timidity_file *fd)
 	for (i = 0; i < sf->nsamples; i++) {
 		if (sf->version > 1) /* SF2 only */
 			READSTR(sf->sample[i].name, fd);
-		READDW((uint32 *)&sf->sample[i].startsample, fd);
-		READDW((uint32 *)&sf->sample[i].endsample, fd);
-		READDW((uint32 *)&sf->sample[i].startloop, fd);
-		READDW((uint32 *)&sf->sample[i].endloop, fd);
+		READDW(&value, fd); sf->sample[i].startsample = (int64)value;
+		READDW(&value, fd); sf->sample[i].endsample = (int64)value;
+		READDW(&value, fd); sf->sample[i].startloop = (int64)value;
+		READDW(&value, fd); sf->sample[i].endloop = (int64)value;
 		if (sf->version > 1) { /* SF2 only */
-			READDW((uint32 *)&sf->sample[i].samplerate, fd);
+			READDW(&value, fd); sf->sample[i].samplerate = (int64)value;
 			READB(sf->sample[i].originalPitch, fd);
 			READB(sf->sample[i].pitchCorrection, fd);
 			READW(&sf->sample[i].samplelink, fd);
@@ -824,7 +825,7 @@ void correct_samples(SFInfo *sf)
 {
 	int i;
 	SFSampleInfo *sp;
-	int prev_end;
+	int64 prev_end;
 
 	prev_end = 0;
 	for (sp = sf->sample, i = 0; i < sf->nsamples; i++, sp++) {
@@ -851,7 +852,7 @@ void correct_samples(SFInfo *sf)
 		if (auto_add_blank || i == sf->nsamples-1)
 			sp->loopshot = 48;
 		else {
-			sp->loopshot = sp[1].startsample - sp->endsample;
+			sp->loopshot = (int32)(sp[1].startsample - sp->endsample);
 			if (sp->loopshot < 0 || sp->loopshot > 48)
 				sp->loopshot = 48;
 		}

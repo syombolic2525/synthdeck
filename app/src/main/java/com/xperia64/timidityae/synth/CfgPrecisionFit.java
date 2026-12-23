@@ -115,6 +115,8 @@ public final class CfgPrecisionFit {
         Double after;
         Integer finalAmp;
         Double unclampedAmp;
+        final Map<Integer, Double> samples = new LinkedHashMap<>();
+        Integer refined;
         String status = "測定済み";
 
         Probe(Row row, List<CfgAcoustics.Hit> phrase, double reference) {
@@ -213,7 +215,7 @@ public final class CfgPrecisionFit {
         final int workerCount = Math.max(1, Math.min(6, Math.min(Runtime.getRuntime().availableProcessors(),
                 Math.max(1, jobs.length))));
 
-        pass(false, 0, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected);
+        pass(false, 0, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, false);
         List<Double> baseline = baselineOffsets(jobs);
         double sourceAnchor;
         if (baseline.size() >= 2) sourceAnchor = CfgAcoustics.median(baseline);
@@ -232,13 +234,13 @@ public final class CfgPrecisionFit {
         }
         double fitAnchor = Math.min(requestedAnchor, SAFE_FIT_CEILING_DB - maxRef);
 
-        pass(true, fitAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected);
+        pass(true, fitAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, false);
         for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
             if (entry.getValue().finalAmp != null) entry.getKey().manual = entry.getValue().finalAmp;
         }
 
         // Shared-sample drum inheritance (SameDrum), preferring Standard Kit (bank 0).
-        final Set<Row> inheritedRows = new HashSet<>();
+        final Map<Row, Row> inheritedRows = new LinkedHashMap<>();
         List<Map.Entry<Row, Probe>> measuredDrums = new ArrayList<>();
         for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
             Row r = entry.getKey();
@@ -265,7 +267,7 @@ public final class CfgPrecisionFit {
                 int srcKey = src.sourceKey != null ? src.sourceKey : src.number;
                 if (targetKey == srcKey && row.preset.drumSound.matches(targetKey, src.preset.drumSound, srcKey)) {
                     row.manual = cand.getValue().finalAmp;
-                    inheritedRows.add(row);
+                    inheritedRows.put(row, src);
                     break;
                 }
             }
@@ -304,7 +306,7 @@ public final class CfgPrecisionFit {
         double masterDelta = fitAnchor - sourceAnchor;
         Map<Long, List<Row>> masterByDelta = new LinkedHashMap<>();
         for (Row row : doc.rows) {
-            if (selected.containsKey(row) || inheritedRows.contains(row)
+            if (selected.containsKey(row) || inheritedRows.containsKey(row)
                     || (row.finalAmp() != null && row.finalAmp() == 0)) continue;
             String fk = fontKey(row).toLowerCase(java.util.Locale.ROOT);
             Double rowSrc = bucketAnchors.get(fk + "|" + (row.drum ? "D" : "M"));
@@ -331,6 +333,7 @@ public final class CfgPrecisionFit {
         String levelMode = "dB";
         Double mixLufs = null;
         boolean peakLimited = false;
+        double bestMixPeak = Double.NEGATIVE_INFINITY;
         Double requestedLufs = isFullMix(doc) ? targetLufs(shiftDb) : null;
         if (requestedLufs != null) {
             CfgRenderSession mixSession = new CfgRenderSession(cliPath, fallbackFont,
@@ -339,9 +342,8 @@ public final class CfgPrecisionFit {
                 CfgAcoustics.MixResult mix = mixSession.renderMix(doc, referenceMidi);
                 if (!Double.isFinite(mix.lufs)) throw new IOException("基準曲のラウドネスを測定できません。");
 
-                // Snapshot pre-shift amps (using unclamped ideal amp for boundary-clamped measured rows)
+                // Snapshot base amps (using unclamped ideal amp for boundary-clamped measured rows)
                 // to eliminate cumulative integer rounding drift and prevent clamp lock-in on downward shifts.
-                Map<Row, Integer> preShiftAmps = new LinkedHashMap<>();
                 Map<Row, Double> baseAmps = new LinkedHashMap<>();
                 Map<Row, Probe> probeByRow = selected;
                 List<Row> unresolvedImplicit = new ArrayList<>();
@@ -349,8 +351,8 @@ public final class CfgPrecisionFit {
                     Integer a = row.finalAmp();
                     if (a != null && a == 0) continue;
                     if (a != null) {
-                        preShiftAmps.put(row, a);
-                        Probe pr = probeByRow.get(row);
+                        Row sourceRow = inheritedRows.containsKey(row) ? inheritedRows.get(row) : row;
+                        Probe pr = probeByRow.get(sourceRow);
                         double base = (pr != null && pr.unclampedAmp != null && Double.isFinite(pr.unclampedAmp))
                                 ? pr.unclampedAmp : a.doubleValue();
                         baseAmps.put(row, base);
@@ -363,6 +365,7 @@ public final class CfgPrecisionFit {
                 double bestDist = Math.abs(requestedLufs - mix.lufs);
                 double bestTotal = 0.0;
                 double bestMixLufs = mix.lufs;
+                bestMixPeak = mix.peakDb;
                 Map<Row, Integer> bestSnapshot = new LinkedHashMap<>();
                 for (Row row : doc.rows) {
                     Integer a = row.finalAmp();
@@ -389,7 +392,6 @@ public final class CfgPrecisionFit {
                         for (Row row : unresolvedImplicit) {
                             if (row.manual != null) {
                                 int resAmp = clamp((int) Math.rint(row.manual * invFactor), 1, 800);
-                                preShiftAmps.put(row, resAmp);
                                 baseAmps.put(row, (double) resAmp);
                             }
                         }
@@ -417,6 +419,7 @@ public final class CfgPrecisionFit {
                         bestDist = dist;
                         bestTotal = loudnessTotal;
                         bestMixLufs = mix.lufs;
+                        bestMixPeak = mix.peakDb;
                         for (Row row : bestSnapshot.keySet()) {
                             bestSnapshot.put(row, row.manual);
                         }
@@ -424,21 +427,6 @@ public final class CfgPrecisionFit {
                 }
                 for (Map.Entry<Row, Integer> kv : bestSnapshot.entrySet()) {
                     kv.getKey().manual = kv.getValue();
-                }
-                Set<Probe> updatedProbes = new HashSet<>();
-                for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
-                    Row r = entry.getKey();
-                    Probe p = entry.getValue();
-                    if (p.after != null && updatedProbes.add(p)) {
-                        Integer pre = preShiftAmps.get(r);
-                        Integer post = r.finalAmp();
-                        if (pre != null && pre > 0 && post != null && post > 0) {
-                            p.after += 20.0 * Math.log10((double) post / pre);
-                        } else {
-                            p.after += bestTotal;
-                        }
-                        p.finalAmp = post;
-                    }
                 }
                 mixLufs = bestMixLufs;
                 totalMasterShift += bestTotal;
@@ -464,33 +452,64 @@ public final class CfgPrecisionFit {
                     peakLimited = true;
                 }
                 if (remainingDelta > 1e-9) {
-                    Map<Row, Integer> preShiftAmps = new LinkedHashMap<>();
                     List<Row> shiftRows = new ArrayList<>();
                     for (Row row : doc.rows) {
                         Integer a = row.finalAmp();
                         if (a == null || a != 0) {
                             shiftRows.add(row);
-                            if (a != null && a > 0) preShiftAmps.put(row, a);
                         }
                     }
                     scaleRows(fallbackFont, cliPath, workBase, shiftRows, remainingDelta, cancelled, progress);
-                    Set<Probe> updatedProbes = new HashSet<>();
-                    for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
-                        Row r = entry.getKey();
-                        Probe p = entry.getValue();
-                        if (p.after != null && updatedProbes.add(p)) {
-                            Integer pre = preShiftAmps.get(r);
-                            Integer post = r.finalAmp();
-                            if (pre != null && pre > 0 && post != null && post > 0) {
-                                p.after += 20.0 * Math.log10((double) post / pre);
-                            } else {
-                                p.after += remainingDelta;
-                            }
-                            p.finalAmp = post;
-                        }
-                    }
                     totalMasterShift += remainingDelta;
                     finalAnchor += remainingDelta;
+                }
+            }
+        }
+        if (finalAnchor != fitAnchor) {
+            pass(true, finalAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, true);
+            Map<Row, Probe> proposals = new LinkedHashMap<>();
+            for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
+                if (entry.getValue().refined != null) proposals.put(entry.getKey(), entry.getValue());
+            }
+            for (Map.Entry<Row, Row> entry : inheritedRows.entrySet()) {
+                Probe parent = proposals.get(entry.getValue());
+                if (parent != null) proposals.put(entry.getKey(), parent);
+            }
+
+            // An entire shared probe (including inherited drums) must move or roll back together.
+            Map<Row, Integer> saved = new LinkedHashMap<>();
+            for (Row row : proposals.keySet()) saved.put(row, row.manual);
+            for (Map.Entry<Row, Probe> entry : proposals.entrySet()) {
+                entry.getKey().manual = entry.getValue().refined;
+            }
+            if (!proposals.isEmpty() && requestedLufs != null && mixLufs != null) {
+                Double acceptedLufs = measureAcceptedMix(doc, fallbackFont, cliPath, workBase, referenceMidi,
+                        cancelled, requestedLufs, mixLufs, bestMixPeak);
+                if (acceptedLufs == null) {
+                    Set<Probe> protectedProbes = new HashSet<>();
+                    for (Map.Entry<Row, Probe> entry : proposals.entrySet()) {
+                        if (CfgAcoustics.referenceUses(entry.getKey())) protectedProbes.add(entry.getValue());
+                    }
+                    for (Map.Entry<Row, Probe> entry : proposals.entrySet()) {
+                        if (protectedProbes.contains(entry.getValue())) {
+                            entry.getKey().manual = saved.get(entry.getKey());
+                        }
+                    }
+                    if (!protectedProbes.isEmpty()) {
+                        acceptedLufs = measureAcceptedMix(doc, fallbackFont, cliPath, workBase, referenceMidi,
+                                cancelled, requestedLufs, mixLufs, bestMixPeak);
+                    }
+                    if (acceptedLufs == null) {
+                        for (Map.Entry<Row, Integer> entry : saved.entrySet()) {
+                            entry.getKey().manual = entry.getValue();
+                        }
+                    }
+                }
+                if (acceptedLufs != null) mixLufs = acceptedLufs;
+            }
+            for (Probe p : jobs) {
+                if (p.refined != null && p.refined.equals(p.row.finalAmp())) {
+                    p.after = p.samples.get(p.refined);
                 }
             }
         }
@@ -526,12 +545,13 @@ public final class CfgPrecisionFit {
     private static void pass(final boolean fitting, final double anchor, final CfgDoc doc,
                              final Probe[] jobs, final File fallbackFont, final String cliPath,
                              final File workBase, final AtomicBoolean cancelled,
-                             final Progress progress, int workers, final Map<Row, Probe> selected) throws IOException {
+                             final Progress progress, int workers, final Map<Row, Probe> selected,
+                             final boolean verify) throws IOException {
         if (jobs.length == 0) return;
         ExecutorService pool = Executors.newFixedThreadPool(workers);
         final AtomicInteger completed = new AtomicInteger();
         List<Future<Void>> futures = new ArrayList<>();
-        final String phase = fitting ? "fit" : "measure";
+        final String phase = verify ? "verify" : fitting ? "fit" : "measure";
         for (int worker = 0; worker < workers; worker++) {
             final int workerIndex = worker;
             futures.add(pool.submit(new Callable<Void>() {
@@ -543,12 +563,15 @@ public final class CfgPrecisionFit {
                             if (cancelled.get()) throw new CfgCancelledException();
                             Probe p = jobs[i];
                             try {
-                                if (!fitting) {
+                                if (verify) {
+                                    if (p.before != null) verifyAmp(p, anchor + p.reference, session, cancelled);
+                                } else if (!fitting) {
                                     if (p.phrase.isEmpty()) throw new IOException("発音鍵域なし");
                                     Reading r = session.render(p.row, p.row.original, p.phrase, false);
                                     if (!Double.isFinite(r.peakDb)) throw new IOException("無音");
                                     p.before = r.peakDb;
                                     p.after = r.peakDb;
+                                    if (p.row.original != null) p.samples.put(p.row.original, r.peakDb);
                                 } else if (p.before != null) {
                                     fitOne(p, anchor + p.reference, session, cancelled);
                                 }
@@ -608,14 +631,14 @@ public final class CfgPrecisionFit {
     private static void fitOne(final Probe p, final double target, final CfgRenderSession session,
                                final AtomicBoolean cancelled) throws IOException {
         if (p.before == null || !Double.isFinite(p.before) || !Double.isFinite(target)) return;
-        final Map<Integer, Double> peaks = new LinkedHashMap<>();
+        final Map<Integer, Double> peaks = p.samples;
         double bestError = Math.abs(p.before - target);
         if (p.row.original != null) peaks.put(p.row.original, p.before);
         int amp = p.row.original != null ? p.row.original : 100;
         for (int step = 0; step < 8; step++) {
             double pk;
             try {
-                pk = measurePeak(p, amp, peaks, session, cancelled);
+                pk = measurePeak(p, amp, session, cancelled);
             } catch (CfgCancelledException e) {
                 throw e;
             } catch (IOException e) {
@@ -637,7 +660,7 @@ public final class CfgPrecisionFit {
                 if (a < 1 || a > 800) break;
                 double pk;
                 try {
-                    pk = measurePeak(p, a, peaks, session, cancelled);
+                    pk = measurePeak(p, a, session, cancelled);
                 } catch (CfgCancelledException e) {
                     throw e;
                 } catch (IOException e) {
@@ -668,14 +691,66 @@ public final class CfgPrecisionFit {
         }
     }
 
-    private static double measurePeak(Probe p, int amp, Map<Integer, Double> peaks,
+    private static double measurePeak(Probe p, int amp,
                                       CfgRenderSession session, AtomicBoolean cancelled) throws IOException {
-        Double known = peaks.get(amp);
+        Double known = p.samples.get(amp);
         if (known != null) return known;
         Reading reading = session.render(p.row, amp, p.phrase, false);
         if (!Double.isFinite(reading.peakDb)) throw new IOException("無音");
-        peaks.put(amp, reading.peakDb);
+        p.samples.put(amp, reading.peakDb);
         return reading.peakDb;
+    }
+
+    // Re-measure the final integer amp and step to a better neighbour if the global shift changed it.
+    private static void verifyAmp(final Probe p, final double target, final CfgRenderSession session,
+                                  final AtomicBoolean cancelled) throws IOException {
+        Integer ampObj = p.row.finalAmp();
+        if (ampObj == null || ampObj <= 0) return;
+        int amp = ampObj;
+        // Do not display a ratio estimate if this particular rendering fails.
+        p.after = null;
+        double actual = measurePeak(p, amp, session, cancelled);
+        p.after = actual;
+        double error = Math.abs(actual - target);
+        int direction = target >= actual ? 1 : -1;
+        for (int step = 1; step <= 8 && error > 0.01; step++) {
+            int next = amp + direction * step;
+            if (next < 1 || next > 800) break;
+            double candidate;
+            try {
+                candidate = measurePeak(p, next, session, cancelled);
+            } catch (CfgCancelledException e) {
+                throw e;
+            } catch (IOException e) {
+                if (isMeasurementError(e)) break;
+                throw e;
+            }
+            double diff = Math.abs(candidate - target);
+            if (diff >= error - 1e-6 || (direction > 0 && candidate > -3.0)) break;
+            p.refined = next;
+            error = diff;
+            if ((candidate - target) * direction >= 0) break;
+        }
+    }
+
+    private static Double measureAcceptedMix(CfgDoc doc, File fallbackFont, String cliPath, File workBase,
+                                             File referenceMidi, AtomicBoolean cancelled,
+                                             double goal, double baselineLufs, double baselinePeak) throws IOException {
+        CfgRenderSession check = new CfgRenderSession(cliPath, fallbackFont,
+                CfgRenderSession.createWorkerDir(workBase, "mixcheck"), cancelled);
+        try {
+            CfgAcoustics.MixResult trial = check.renderMix(doc, referenceMidi);
+            return acceptTrialMix(trial.lufs, trial.peakDb, goal, baselineLufs, baselinePeak) ? trial.lufs : null;
+        } finally {
+            check.close();
+        }
+    }
+
+    static boolean acceptTrialMix(double trialLufs, double trialPeakDb, double goalLufs,
+                                  double baselineLufs, double baselinePeakDb) {
+        return Double.isFinite(trialLufs) && Double.isFinite(trialPeakDb)
+                && Math.abs(trialLufs - goalLufs) <= Math.abs(baselineLufs - goalLufs) + 1e-6
+                && trialPeakDb <= Math.max(-3.0, baselinePeakDb) + 1e-6;
     }
 
     private static int closestAmp(Map<Integer, Double> peaks, double target) {

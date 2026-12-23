@@ -22,6 +22,9 @@ static class PrecisionFit {
         public double? Before, After;
         public int? Final = row.Original;
         public double? UnclampedAmp;
+        public readonly Dictionary<int, double> Samples = new();
+        public readonly Dictionary<int, double> RecordedPeaks = new();
+        public int? Refined;
         public string Status = "測定済み";
     }
 
@@ -46,20 +49,49 @@ static class PrecisionFit {
             or 32 or 40 or 48 or 49 or 50 or 52 or 53 or 56 or 57 or 58 or 127 ? 128 + program : null;
     }
 
-    static async Task FitOne(Probe p, double target, string font, RenderSession session, CancellationToken ct) {
-        var measured = new Dictionary<int, double>();
-        async Task<double> Read(int a) {
-            if (!measured.TryGetValue(a, out double v)) {
-                var result = await session.Render(font, p.Row, a, p.Phrase, false, ct, requireAllBands: p.UseKWeighted);
-                double val = p.UseKWeighted ? result.Reading!.Level : result.Reading!.PeakDb;
-                if (!double.IsFinite(val)) throw new InvalidDataException("無音のため測定できません。");
-                measured[a] = v = val;
-            }
-            return v;
+    // Reuse PCM readings across the initial search and the final integer check.
+    static async Task<double> ReadAmp(Probe p, int amp, string font, RenderSession session, CancellationToken ct) {
+        if (p.Samples.TryGetValue(amp, out double cached)) return cached;
+        var r = (await session.Render(font, p.Row, amp, p.Phrase, false, ct, requireAllBands: p.UseKWeighted)).Reading!;
+        double value = p.UseKWeighted ? r.Level : r.PeakDb;
+        if (!double.IsFinite(value)) throw new InvalidDataException("無音のため測定できません。");
+        if (p.UseKWeighted) p.RecordedPeaks[amp] = r.PeakDb;
+        return p.Samples[amp] = value;
+    }
+
+    static async Task VerifyAmp(Probe p, double target, string font, RenderSession session, CancellationToken ct) {
+        if (p.Row.Final is not int amp || amp <= 0) return;
+        // Do not display a ratio estimate if this particular rendering fails.
+        p.After = null;
+        double actual = await ReadAmp(p, amp, font, session, ct);
+        p.After = actual;
+        double error = Math.Abs(actual - target);
+        int direction = Math.Sign(target - actual);
+        for (int step = 1; step <= 8 && error > 0.01; step++) {
+            int next = amp + direction * step;
+            if (next is < 1 or > 800) break;
+            double candidate;
+            try { candidate = await ReadAmp(p, next, font, session, ct); }
+            catch (InvalidDataException) { break; }
+            catch (IOException ex) when (ex.Message.StartsWith("TiMidity++:", StringComparison.Ordinal)) { break; }
+            double diff = Math.Abs(candidate - target);
+            double peak = p.UseKWeighted ? p.RecordedPeaks[next] : candidate;
+            if (diff >= error - 1e-6 || (direction > 0 && peak > -3.0)) break;
+            p.Refined = next;
+            error = diff;
+            if ((candidate - target) * direction >= 0) break;
         }
+    }
+
+    static async Task FitOne(Probe p, double target, string font, RenderSession session, CancellationToken ct) {
+        var measured = p.Samples;
+        Task<double> Read(int a) => ReadAmp(p, a, font, session, ct);
         if (!p.Before.HasValue || !double.IsFinite(p.Before.Value) || !double.IsFinite(target)) return;
         double bestError = Math.Abs(p.Before.Value - target);
-        if (p.Row.Original is int original) measured[original] = p.Before.Value;
+        if (p.Row.Original is int original) {
+            measured[original] = p.Before.Value;
+            if (p.UseKWeighted) p.RecordedPeaks[original] = p.BeforeReading!.PeakDb;
+        }
         int amp = p.Row.Original ?? 100;
         for (int step = 0; step < 8; step++) {
             double val;
@@ -182,7 +214,7 @@ static class PrecisionFit {
         int completed = 0;
         if (jobs.Length == 0) throw new InvalidDataException("測定できる基準音色が見つかりません。");
 
-        async Task Pass(bool fitting, double anchor) {
+        async Task Pass(bool fitting, double anchor, bool verify = false) {
             int workers = Math.Min(Math.Clamp(Environment.ProcessorCount, 1, 12), jobs.Length);
             using var passCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var passCt = passCts.Token;
@@ -194,7 +226,9 @@ static class PrecisionFit {
                         var p = jobs[i];
                         string sf = doc.FontFor(p.Row);
                         try {
-                            if (!fitting) {
+                            if (verify) {
+                                if (p.Before.HasValue) await VerifyAmp(p, anchor + p.Reference, sf, session, passCt);
+                            } else if (!fitting) {
                                 if (p.Phrase.Count == 0) throw new InvalidDataException("発音鍵域なし");
                                 var result = await session.Render(sf, p.Row, p.Row.Original, p.Phrase, false, passCt, requireAllBands: p.UseKWeighted);
                                 var reading = result.Reading!;
@@ -207,8 +241,8 @@ static class PrecisionFit {
                             }
                         } catch (InvalidDataException ex) { p.Status = ex.Message; }
                         catch (IOException ex) when (ex.Message.StartsWith("TiMidity++:", StringComparison.Ordinal)) { p.Status = ex.Message; }
-                        progress?.Report((Interlocked.Increment(ref completed), 2 * jobs.Length,
-                            fitting ? "音色のバランスを調整" : "元の音量を測定"));
+                        progress?.Report((Interlocked.Increment(ref completed), verify ? jobs.Length : 2 * jobs.Length,
+                            verify ? "最終音量を検算" : fitting ? "音色のバランスを調整" : "元の音量を測定"));
                     }
                 } catch {
                     passCts.Cancel();
@@ -301,6 +335,7 @@ static class PrecisionFit {
         double finalAnchor = fitAnchor;
         double? mixLufs = null;
         double? effectiveTargetLufs = null;
+        double bestMixPeak = double.NegativeInfinity;
         bool peakLimited = false;
 
         if (!preserveSourceLevel) {
@@ -313,13 +348,12 @@ static class PrecisionFit {
                 // Snapshot base amps (preserving unclamped ideal amp for boundary-clamped measured rows)
                 // to eliminate cumulative integer rounding drift and clamp lock-in on downward shifts.
                 var lufsRows = doc.Rows.Where(r => !explicitRows.Contains(r) && r.Final != 0).ToList();
-                var preShiftAmps = new Dictionary<Row, int>();
                 var baseAmps = new Dictionary<Row, double>();
                 var unresolvedImplicit = new List<Row>();
                 foreach (var r in lufsRows) {
                     if (r.Final is int a) {
-                        preShiftAmps[r] = a;
-                        double baseVal = (selected.TryGetValue(r, out var pr) && pr.UnclampedAmp is double u && double.IsFinite(u))
+                        var sourceRow = inheritedRows.GetValueOrDefault(r, r);
+                        double baseVal = (selected.TryGetValue(sourceRow, out var pr) && pr.UnclampedAmp is double u && double.IsFinite(u))
                             ? u : a;
                         baseAmps[r] = baseVal;
                     } else {
@@ -331,6 +365,7 @@ static class PrecisionFit {
                 double bestDist = Math.Abs(effectiveTargetLufs.Value - mix.Lufs);
                 double bestTotal = 0.0;
                 double bestMixLufs = mix.Lufs;
+                bestMixPeak = mix.PeakDb;
                 var bestSnapshot = lufsRows.ToDictionary(r => r, r => r.Manual);
 
                 double loudnessTotal = 0;
@@ -354,7 +389,6 @@ static class PrecisionFit {
                         foreach (var r in unresolvedImplicit) {
                             if (r.Manual is int resolved) {
                                 int resAmp = Math.Clamp((int)Math.Round(resolved * invFactor), 1, 800);
-                                preShiftAmps[r] = resAmp;
                                 baseAmps[r] = resAmp;
                             }
                         }
@@ -381,22 +415,11 @@ static class PrecisionFit {
                         bestDist = dist;
                         bestTotal = loudnessTotal;
                         bestMixLufs = mix.Lufs;
+                        bestMixPeak = mix.PeakDb;
                         foreach (var r in lufsRows) bestSnapshot[r] = r.Manual;
                     }
                 }
                 foreach (var kv in bestSnapshot) kv.Key.Manual = kv.Value;
-                var updatedProbes = new HashSet<Probe>();
-                foreach (var pair in selected) {
-                    var r = pair.Key;
-                    var p = pair.Value;
-                    if (p.After.HasValue && updatedProbes.Add(p)) {
-                        if (preShiftAmps.TryGetValue(r, out int pre) && pre > 0 && r.Final is int post && post > 0)
-                            p.After += 20.0 * Math.Log10((double)post / pre);
-                        else
-                            p.After += bestTotal;
-                        p.Final = r.Final;
-                    }
-                }
                 mixLufs = bestMixLufs;
                 totalMasterShift += bestTotal;
                 finalAnchor += bestTotal;
@@ -406,7 +429,9 @@ static class PrecisionFit {
                 // apply remaining positive delta uniformly up to safe headroom (-3.0 dBFS peak across all measured jobs).
                 double remainingDelta = requestedAnchor - fitAnchor;
                 if (remainingDelta > 1e-9) {
-                    double maxAfterPeak = jobs.Where(p => p.After.HasValue).Select(p => p.After!.Value).DefaultIfEmpty(-12.0).Max();
+                    double maxAfterPeak = jobs.Where(p => p.After.HasValue).Select(p =>
+                        !p.UseKWeighted ? p.After!.Value : p.Final is int a ? p.RecordedPeaks[a] : p.BeforeReading!.PeakDb
+                    ).DefaultIfEmpty(-12.0).Max();
                     double headroom = -3.0 - maxAfterPeak;
                     if (remainingDelta > headroom) {
                         remainingDelta = Math.Max(0, headroom);
@@ -414,26 +439,44 @@ static class PrecisionFit {
                     }
                     if (remainingDelta > 1e-9) {
                         var shiftRows = doc.Rows.Where(r => !explicitRows.Contains(r) && r.Final != 0).ToList();
-                        var preShiftAmps = shiftRows.Where(r => r.Final is > 0).ToDictionary(r => r, r => r.Final!.Value);
                         await CfgLevel.ScaleRows(doc, shiftRows, remainingDelta, engine, ct, progress);
-                        var updatedProbes = new HashSet<Probe>();
-                        foreach (var pair in selected) {
-                            var r = pair.Key;
-                            var p = pair.Value;
-                            if (p.After.HasValue && updatedProbes.Add(p)) {
-                                if (preShiftAmps.TryGetValue(r, out int pre) && pre > 0 && r.Final is int post && post > 0)
-                                    p.After += 20.0 * Math.Log10((double)post / pre);
-                                else
-                                    p.After += remainingDelta;
-                                p.Final = r.Final;
-                            }
-                        }
                         totalMasterShift += remainingDelta;
                         finalAnchor += remainingDelta;
                     }
                 }
                 levelMode = "dB";
             }
+        }
+
+        if (finalAnchor != fitAnchor) {
+            completed = 0;
+            await Pass(true, finalAnchor, verify: true);
+            var proposals = new Dictionary<Row, Probe>();
+            foreach (var (row, p) in selected)
+                if (p.Refined.HasValue) proposals[row] = p;
+            foreach (var (row, parent) in inheritedRows)
+                if (proposals.TryGetValue(parent, out var p)) proposals[row] = p;
+
+            // An entire shared probe (including inherited drums) must move or roll back together.
+            var saved = proposals.Keys.ToDictionary(r => r, r => r.Manual);
+            foreach (var (row, p) in proposals) row.Manual = p.Refined;
+            if (proposals.Count > 0 && effectiveTargetLufs is double goal && mixLufs is double baselineLufs) {
+                async Task<bool> AcceptMix() {
+                    var trial = await CfgLevel.MeasureMixLoudness(doc, engine, ct);
+                    if (!AcceptTrialMix(trial.Lufs, trial.PeakDb, goal, baselineLufs, bestMixPeak)) return false;
+                    mixLufs = trial.Lufs;
+                    return true;
+                }
+                if (!await AcceptMix()) {
+                    var protect = proposals.Where(kv => ReferenceMix.Uses(kv.Key.Addr)).Select(kv => kv.Value).ToHashSet();
+                    foreach (var (row, p) in proposals)
+                        if (protect.Contains(p)) row.Manual = saved[row];
+                    if (protect.Count == 0 || !await AcceptMix())
+                        foreach (var (row, manual) in saved) row.Manual = manual;
+                }
+            }
+            foreach (var p in jobs)
+                if (p.Refined is int a && p.Row.Final == a) p.After = p.Samples[a];
         }
 
         var rows = new List<PrecisionResult>();
@@ -524,5 +567,12 @@ static class PrecisionFit {
         return new PrecisionReport(engine, finalAnchor, sourceAnchor, levelMode, totalMasterShift, mixLufs, measured,
             rows.Count(r => r.Original != r.Final), rows.Count - measured, peakLimited, rows,
             inheritedRows.Count, medianErr, maxErr, clampedCount, effectiveTargetLufs, refSource);
+    }
+
+    internal static bool AcceptTrialMix(double trialLufs, double trialPeakDb, double goalLufs,
+        double baselineLufs, double baselinePeakDb) {
+        return double.IsFinite(trialLufs) && double.IsFinite(trialPeakDb)
+            && Math.Abs(trialLufs - goalLufs) <= Math.Abs(baselineLufs - goalLufs) + 1e-6
+            && trialPeakDb <= Math.Max(-3.0, baselinePeakDb) + 1e-6;
     }
 }

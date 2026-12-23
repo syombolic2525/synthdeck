@@ -63,8 +63,8 @@ extern char *tf_gets(char *buff, int n, struct timidity_file *tf);
 #define tf_getc(tf) (url_getc((tf)->url))
 extern long tf_read(void *buff, int32 size, int32 nitems,
 		    struct timidity_file *tf);
-extern long tf_seek(struct timidity_file *tf, long offset, int whence);
-extern long tf_tell(struct timidity_file *tf);
+extern int64 tf_seek(struct timidity_file *tf, int64 offset, int whence);
+extern int64 tf_tell(struct timidity_file *tf);
 extern int int_rand(int n);	/* random [0..n-1] */
 extern int check_file_extension(char *filename, char *ext, int decompress);
 

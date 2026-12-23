@@ -34,8 +34,14 @@ import java.util.Locale;
  */
 public class PianoRollView extends View {
 
+	public static final int MIDI_NOTE_MIN = 0;   // C-1
+	public static final int MIDI_NOTE_MAX = 127; // G9
 	public static final int NOTE_LOW = 21;   // A0
 	public static final int NOTE_HIGH = 108; // C8 (88 keys)
+	public static final String PREF_KEY_RANGE = "studioRollKeyRange";
+	public static final String KEY_RANGE_AUTO = "auto";
+	public static final String KEY_RANGE_88 = "88";
+	public static final String KEY_RANGE_128 = "128";
 	public static final float BASE_LOOKAHEAD_MS = 3000f;
 	public static final int SPEED_MIN_PERCENT = 20;
 	public static final int SPEED_MAX_PERCENT = 200;
@@ -47,8 +53,6 @@ public class PianoRollView extends View {
 	public static final String PREF_MOTION_SUSTAIN = "studioRollSustain";
 	public static final String PREF_MOTION_KEY_DEPTH = "studioRollKeyDepth";
 	public static final String PREF_MOTION_GLIDE = "studioRollGlide";
-	private static final int KEY_COUNT = NOTE_HIGH - NOTE_LOW + 1;
-	private static final int WHITE_KEY_COUNT = 52;
 	private static final int LIVE_COLS = 72;
 
 	public interface OnSpeedChangeListener {
@@ -73,6 +77,11 @@ public class PianoRollView extends View {
     private boolean motionSustain=true;
     private boolean motionKeyDepth=true;
     private boolean motionGlide=true;
+    private String keyRangeMode=KEY_RANGE_AUTO;
+    private int liveLow=NOTE_LOW;
+    private int liveHigh=NOTE_HIGH;
+    private int activeRangeLow=NOTE_LOW;
+    private int activeRangeHigh=NOTE_HIGH;
     private final Paint bloom=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final android.graphics.Matrix bloomMatrix=new android.graphics.Matrix();
     private final android.graphics.RadialGradient[] lights=new android.graphics.RadialGradient[16];
@@ -94,8 +103,15 @@ public class PianoRollView extends View {
         motionSustain=prefs.getBoolean(PREF_MOTION_SUSTAIN,true);
         setKeyDepthEnabled(prefs.getBoolean(PREF_MOTION_KEY_DEPTH,true));
         motionGlide=prefs.getBoolean(PREF_MOTION_GLIDE,true);
+        String nextRange=normalizeKeyRangeMode(prefs.getString(PREF_KEY_RANGE,KEY_RANGE_AUTO));
+        boolean rangeChanged=!nextRange.equals(keyRangeMode);
+        keyRangeMode=nextRange;
         channelColors="classic".equals(palette)?CLASSIC:"sunset".equals(palette)?SUNSET:"ocean".equals(palette)?OCEAN:STUDIO;
         setKeyLightEnabled(prefs.getBoolean("studioKeyLight",true));
+        if(rangeChanged) {
+            forceRedraw=true;
+            invalidate();
+        }
     }
 
     private int[] lightsPaletteRef;
@@ -130,22 +146,72 @@ public class PianoRollView extends View {
 			0xFFA988F2, 0xFF3CB8A8, 0xFFF0C65B, 0xFF7ADEE8
 	};
 
-	private static final float[] KEY_LEFT_UNIT = new float[128];
-	private static final float[] KEY_WIDTH_UNIT = new float[128];
-	private static final float[] KEY_CENTER_UNIT = new float[128];
+	private static final float[] FULL_KEY_LEFT_UNIT = new float[128];
+	private static final float[] FULL_KEY_WIDTH_UNIT = new float[128];
+	private static final float[] FULL_KEY_CENTER_UNIT = new float[128];
+	private static final int[] WHITE_BEFORE = new int[129];
 	static {
 		int whiteIdx = 0;
-		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+		for (int n = MIDI_NOTE_MIN; n <= MIDI_NOTE_MAX; n++) {
+			WHITE_BEFORE[n] = whiteIdx;
 			if (!isBlackKey(n)) {
-				KEY_LEFT_UNIT[n] = whiteIdx;
-				KEY_WIDTH_UNIT[n] = 1.0f;
+				FULL_KEY_LEFT_UNIT[n] = whiteIdx;
+				FULL_KEY_WIDTH_UNIT[n] = 1.0f;
 				whiteIdx++;
 			} else {
-				KEY_LEFT_UNIT[n] = whiteIdx - 0.34f;
-				KEY_WIDTH_UNIT[n] = 0.68f;
+				FULL_KEY_LEFT_UNIT[n] = whiteIdx - 0.34f;
+				FULL_KEY_WIDTH_UNIT[n] = 0.68f;
 			}
-			KEY_CENTER_UNIT[n] = KEY_LEFT_UNIT[n] + KEY_WIDTH_UNIT[n] * 0.5f;
+			FULL_KEY_CENTER_UNIT[n] = FULL_KEY_LEFT_UNIT[n] + FULL_KEY_WIDTH_UNIT[n] * 0.5f;
 		}
+		WHITE_BEFORE[128] = whiteIdx;
+	}
+
+	static String normalizeKeyRangeMode(String raw) {
+		if (KEY_RANGE_88.equals(raw)) return KEY_RANGE_88;
+		if (KEY_RANGE_128.equals(raw)) return KEY_RANGE_128;
+		return KEY_RANGE_AUTO;
+	}
+
+	static int packRange(int low, int high) {
+		return ((low & 0xFF) << 8) | (high & 0xFF);
+	}
+
+	static int unpackRangeLow(int packed) {
+		return (packed >>> 8) & 0xFF;
+	}
+
+	static int unpackRangeHigh(int packed) {
+		return packed & 0xFF;
+	}
+
+	static int whiteKeyCountInRange(int low, int high) {
+		int lo = Math.max(MIDI_NOTE_MIN, Math.min(MIDI_NOTE_MAX, low));
+		int hi = Math.max(lo, Math.min(MIDI_NOTE_MAX, high));
+		return Math.max(1, WHITE_BEFORE[hi + 1] - WHITE_BEFORE[lo]);
+	}
+
+	static int resolveKeyRange(String mode, boolean hasSongNotes, int songLow, int songHigh, int transpose) {
+		String norm = normalizeKeyRangeMode(mode);
+		if (KEY_RANGE_128.equals(norm)) {
+			return packRange(MIDI_NOTE_MIN, MIDI_NOTE_MAX);
+		}
+		if (KEY_RANGE_88.equals(norm)) {
+			return packRange(NOTE_LOW, NOTE_HIGH);
+		}
+		int low = NOTE_LOW;
+		int high = NOTE_HIGH;
+		if (hasSongNotes) {
+			int clampedLow = Math.max(MIDI_NOTE_MIN, Math.min(MIDI_NOTE_MAX, songLow));
+			int clampedHigh = Math.max(clampedLow, Math.min(MIDI_NOTE_MAX, songHigh));
+			int effLow = Math.max(MIDI_NOTE_MIN, Math.min(MIDI_NOTE_MAX, clampedLow + Math.min(0, transpose)));
+			int effHigh = Math.max(MIDI_NOTE_MIN, Math.min(MIDI_NOTE_MAX, clampedHigh + Math.max(0, transpose)));
+			if (effLow < low) low = effLow;
+			if (effHigh > high) high = effHigh;
+		}
+		if (isBlackKey(low) && low > MIDI_NOTE_MIN) low--;
+		if (isBlackKey(high) && high < MIDI_NOTE_MAX) high++;
+		return packRange(low, high);
 	}
 
 	private volatile MidiNoteTimeline timeline;
@@ -351,6 +417,8 @@ public class PianoRollView extends View {
 				this.playheadMs = 0f;
 				this.playbackStopped = false;
 				this.hasLiveHistory = false;
+				this.liveLow = NOTE_LOW;
+				this.liveHigh = NOTE_HIGH;
 				java.util.Arrays.fill(history, (byte) -1);
 				resetKeyAnimationState();
 			}
@@ -371,6 +439,8 @@ public class PianoRollView extends View {
 			this.playheadMs = 0f;
 		}
 		this.hasLiveHistory = false;
+		this.liveLow = NOTE_LOW;
+		this.liveHigh = NOTE_HIGH;
 		this.forceRedraw = true;
 		java.util.Arrays.fill(history, (byte) -1);
 		resetKeyAnimationState();
@@ -435,6 +505,8 @@ public class PianoRollView extends View {
 						int bit = Integer.numberOfTrailingZeros(bits);
 						bits &= bits - 1;
 						int note = w * 32 + bit;
+						if (note < liveLow) liveLow = note;
+						if (note > liveHigh) liveHigh = note;
 						if (history[base + note] == -1) {
 							history[base + note] = (byte) ch;
 							if (history[previous + note] != (byte) ch) liveAttackMs[note] = now;
@@ -468,11 +540,18 @@ public class PianoRollView extends View {
 	}
 
 	static float continuousKeyCenterUnit(float pitch) {
-		float clamped = Math.max(NOTE_LOW, Math.min(NOTE_HIGH, pitch));
+		return continuousKeyCenterUnit(pitch, NOTE_LOW, NOTE_HIGH);
+	}
+
+	static float continuousKeyCenterUnit(float pitch, int rangeLow, int rangeHigh) {
+		int rLow = Math.max(MIDI_NOTE_MIN, Math.min(MIDI_NOTE_MAX, rangeLow));
+		int rHigh = Math.max(rLow, Math.min(MIDI_NOTE_MAX, rangeHigh));
+		float offset = WHITE_BEFORE[rLow];
+		float clamped = Math.max(rLow, Math.min(rHigh, pitch));
 		int lo = (int) Math.floor(clamped);
-		if (lo >= NOTE_HIGH) return KEY_CENTER_UNIT[NOTE_HIGH];
+		if (lo >= rHigh) return FULL_KEY_CENTER_UNIT[rHigh] - offset;
 		float frac = clamped - lo;
-		return KEY_CENTER_UNIT[lo] + (KEY_CENTER_UNIT[lo + 1] - KEY_CENTER_UNIT[lo]) * frac;
+		return (FULL_KEY_CENTER_UNIT[lo] + (FULL_KEY_CENTER_UNIT[lo + 1] - FULL_KEY_CENTER_UNIT[lo]) * frac) - offset;
 	}
 
 	static float vibratoSemis(int modVal, int elapsedMs, int ch) {
@@ -517,7 +596,7 @@ public class PianoRollView extends View {
 	// In simple mode a bend moves the note bar, never the key the player struck.
 	private void markKey(int note, float pitch, int ch, byte velocity) {
 		if (!motionKeyDepth) pitch = note;
-		int key = Math.round(pitch);
+		int key = Math.max(MIDI_NOTE_MIN, Math.min(MIDI_NOTE_MAX, Math.round(pitch)));
 		activeKeyChannel[key] = (byte) ch;
 		activeKeyVel[key] = velocity;
 		if (!keyLight || glowPtCount >= MAX_GLOW_PTS) return;
@@ -533,7 +612,7 @@ public class PianoRollView extends View {
 	private boolean updateKeyAnimations(long nowUptimeMs) {
 		if (!motionKeyDepth) return false;
 		boolean anyFading = false;
-		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+		for (int n = MIDI_NOTE_MIN; n <= MIDI_NOTE_MAX; n++) {
 			byte activeCh = activeKeyChannel[n];
 			if (activeCh >= 0) {
 				keyLastChannel[n] = activeCh;
@@ -599,7 +678,9 @@ public class PianoRollView extends View {
 			if (JNIHandler.isChannelMuted(ch) || JNIHandler.isChannelDrum(ch)) continue;
 			int toNote = (tl.note[i] & 0xFF) + keyOff;
 			int fromNote = (fromRaw & 0xFF) + keyOff;
-			if (toNote < NOTE_LOW || toNote > NOTE_HIGH || fromNote < NOTE_LOW || fromNote > NOTE_HIGH) continue;
+			final int rLow = activeRangeLow;
+			final int rHigh = activeRangeHigh;
+			if (toNote < rLow || toNote > rHigh || fromNote < rLow || fromNote > rHigh) continue;
 			if (!clipped) {
 				canvas.save();
 				if (vertical) {
@@ -609,9 +690,9 @@ public class PianoRollView extends View {
 				}
 				clipped = true;
 			}
-			float fromPitch = Math.max(NOTE_LOW, Math.min(NOTE_HIGH,
+			float fromPitch = Math.max(rLow, Math.min(rHigh,
 					fromNote + (motionBend ? tl.pitchBendSemisAt(ch, fromMs) : 0f)));
-			float toPitch = Math.max(NOTE_LOW, Math.min(NOTE_HIGH,
+			float toPitch = Math.max(rLow, Math.min(rHigh,
 					toNote + (motionBend ? tl.pitchBendSemisAt(ch, sMs) : 0f)));
 			float a0 = vertical ? originAxis - ((fromMs - now) / windowMs) * axisSpan
 					: originAxis + ((fromMs - now) / windowMs) * axisSpan;
@@ -627,10 +708,10 @@ public class PianoRollView extends View {
 				a0 -= join;
 				a1 += join;
 			}
-			float c0 = vertical ? continuousKeyCenterUnit(fromPitch) * pitchScaleOrWhiteW
-					: viewH - (fromPitch - NOTE_LOW + 0.5f) * pitchScaleOrWhiteW;
-			float c1 = vertical ? continuousKeyCenterUnit(toPitch) * pitchScaleOrWhiteW
-					: viewH - (toPitch - NOTE_LOW + 0.5f) * pitchScaleOrWhiteW;
+			float c0 = vertical ? continuousKeyCenterUnit(fromPitch, rLow, rHigh) * pitchScaleOrWhiteW
+					: viewH - (fromPitch - rLow + 0.5f) * pitchScaleOrWhiteW;
+			float c1 = vertical ? continuousKeyCenterUnit(toPitch, rLow, rHigh) * pitchScaleOrWhiteW
+					: viewH - (toPitch - rLow + 0.5f) * pitchScaleOrWhiteW;
 			// The ends follow the notes' time axis. For very steep jumps, blend
 			// towards a diagonal so the inside edge cannot curl back on itself.
 			float reach = (a1 - a0) * 0.36f;
@@ -695,6 +776,16 @@ public class PianoRollView extends View {
 
 		canvas.drawColor(0xff09101c);
 		MidiNoteTimeline tl = this.timeline;
+		int packedRange;
+		if (tl != null && !timelinePending && tl.count > 0) {
+			packedRange = resolveKeyRange(keyRangeMode, true, tl.lowestNote, tl.highestNote, JNIHandler.keyOffset);
+		} else if (!timelinePending && hasLiveHistory) {
+			packedRange = resolveKeyRange(keyRangeMode, true, liveLow, liveHigh, 0);
+		} else {
+			packedRange = resolveKeyRange(keyRangeMode, false, NOTE_LOW, NOTE_HIGH, 0);
+		}
+		activeRangeLow = unpackRangeLow(packedRange);
+		activeRangeHigh = unpackRangeHigh(packedRange);
 		if (verticalFalling) {
 			drawVerticalSynthesia(canvas, w, h, tl);
 		} else {
@@ -703,9 +794,12 @@ public class PianoRollView extends View {
 	}
 
 	private void drawHorizontalRoll(Canvas canvas, int w, int h, MidiNoteTimeline tl) {
+		final int rLow = activeRangeLow;
+		final int rHigh = activeRangeHigh;
+		final int keyCount = Math.max(1, rHigh - rLow + 1);
 		final float keyW = Math.min(w * 0.125f, 30f * density);
 		final float rollW = Math.max(1f, w - keyW);
-		final float rowH = (float) h / KEY_COUNT;
+		final float rowH = (float) h / keyCount;
 		// Slender note vertical inset (~62% of lane height) for crisp chord separation
 		final float notePadY = Math.max(0.9f, rowH * 0.19f);
 		final float noteH = Math.max(1.5f, rowH - notePadY * 2f);
@@ -713,8 +807,8 @@ public class PianoRollView extends View {
 		final float radius = Math.min(2.2f * density, noteH * 0.48f);
 
 		// Calm studio slate pitch lanes with alternating octave bands + subtle C & F guides
-		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
-			float y = h - (n - NOTE_LOW + 1) * rowH;
+		for (int n = rLow; n <= rHigh; n++) {
+			float y = h - (n - rLow + 1) * rowH;
 			int pc = n % 12;
 			if (isBlackKey(n)) {
 				paint.setColor(0xff070c15);
@@ -781,7 +875,7 @@ public class PianoRollView extends View {
 				int ch = tl.channel[i] & 0xFF;
 				boolean isDrum = JNIHandler.isChannelDrum(ch);
 				int n = (tl.note[i] & 0xFF) + (isDrum ? 0 : keyOff);
-				if (n < NOTE_LOW || n > NOTE_HIGH) continue;
+				if (n < rLow || n > rHigh) continue;
 				boolean muted = JNIHandler.isChannelMuted(ch);
 				int relMs = tl.releaseMs != null ? tl.releaseMs[i] : eMs;
 				int keyRelMs = Math.max(sMs + 35, relMs);
@@ -802,13 +896,13 @@ public class PianoRollView extends View {
 				if (motionVibrato && sounding && !isDrum) {
 					pitchSemis += vibratoSemis(tl.modulationAt(ch, sampleMs), Math.max(0, sampleMs - sMs), ch);
 				}
-				float drawPitch = Math.max(NOTE_LOW, Math.min(NOTE_HIGH, n + pitchSemis));
+				float drawPitch = Math.max(rLow, Math.min(rHigh, n + pitchSemis));
 
 				if (keyHeld && !muted) markKey(n, drawPitch, ch, tl.velocity[i]);
 
 				float dyn = motionDynamics ? tl.dynamicsAt(ch, sampleMs) : 1f;
 				float barH = motionDynamics ? Math.max(1.5f, noteH * dynamicsScale(dyn)) : noteH;
-				float centerY = h - (drawPitch - NOTE_LOW + 0.5f) * rowH;
+				float centerY = h - (drawPitch - rLow + 0.5f) * rowH;
 				float yTop = centerY - barH * 0.5f;
 				float yBot = yTop + barH;
 				float dynBright = (motionDynamics && !muted) ? dynamicsBrightness(dyn) : 1f;
@@ -890,7 +984,7 @@ public class PianoRollView extends View {
 			final float colW = rollW / LIVE_COLS;
 			final long now = nowUptimeMs;
 			final int liveBase = head * 128;
-			for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+			for (int n = rLow; n <= rHigh; n++) {
 				byte ch = history[liveBase + n];
 				if (ch >= 0 && !JNIHandler.isChannelMuted(ch & 0xFF)) {
 					markKey(n, n, ch, (byte) 100);
@@ -900,12 +994,12 @@ public class PianoRollView extends View {
 				int col = (head - c + LIVE_COLS) % LIVE_COLS;
 				int base = col * 128;
 				float x = keyW + c * colW;
-				for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+				for (int n = rLow; n <= rHigh; n++) {
 					byte ch = history[base + n];
 					if (ch < 0) continue;
 					boolean muted = JNIHandler.isChannelMuted(ch & 0xFF);
 					paint.setColor(channelColor(ch & 0xFF, muted));
-					float yTop = h - (n - NOTE_LOW + 1) * rowH + notePadY;
+					float yTop = h - (n - rLow + 1) * rowH + notePadY;
 					rect.set(x, yTop, x + colW + 0.6f, yTop + noteH);
 					canvas.drawRoundRect(rect, radius, radius, paint);
 					if (c == 0 && !muted) drawAttack(canvas, false, now - liveAttackMs[n]);
@@ -931,8 +1025,8 @@ public class PianoRollView extends View {
 		final int idleWhiteH = Color.rgb(232, 237, 243);
 		final int idleBlackH = Color.rgb(22, 26, 35);
 		final int idleUnderBedH = Color.rgb(198, 206, 218);
-		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
-			float y = h - (n - NOTE_LOW + 1) * rowH;
+		for (int n = rLow; n <= rHigh; n++) {
+			float y = h - (n - rLow + 1) * rowH;
 			float yEnd = y + rowH - 0.5f;
 			float press = keyPressProgress(n, nowUptimeMs);
 			byte liveCh = activeKeyChannel[n] >= 0 ? activeKeyChannel[n] : (press > 0f ? keyLastChannel[n] : -1);
@@ -999,7 +1093,7 @@ public class PianoRollView extends View {
 				canvas.clipRect(keyW, 0, w, h);
 			}
 			for (int g = 0; g < glowPtCount; g++) {
-				float gy = h - (glowPitchBuf[g] - NOTE_LOW + 0.5f) * rowH;
+				float gy = h - (glowPitchBuf[g] - rLow + 0.5f) * rowH;
 				light(canvas, glowChBuf[g], keyW, gy, 25 * density, rowH * 1.7f);
 			}
 			if (!motionKeyDepth) canvas.restore();
@@ -1017,35 +1111,39 @@ public class PianoRollView extends View {
 	}
 
 	private void drawVerticalSynthesia(Canvas canvas, int w, int h, MidiNoteTimeline tl) {
+		final int rLow = activeRangeLow;
+		final int rHigh = activeRangeHigh;
+		final int whiteOffset = WHITE_BEFORE[rLow];
+		final int whiteCount = whiteKeyCountInRange(rLow, rHigh);
 		final float keyH = Math.min(h * 0.20f, 48f * density);
 		final float rollH = Math.max(1f, h - keyH);
-		final float whiteW = (float) w / WHITE_KEY_COUNT;
+		final float whiteW = (float) w / whiteCount;
 		final float radius = Math.min(2.4f * density, whiteW * 0.32f);
 		final float noteGapY = 0.75f * density;
 
 		// Alternating octave bands, black-key lanes & subtle C/F vertical guides
-		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+		for (int n = rLow; n <= rHigh; n++) {
 			if (!isBlackKey(n) && ((n / 12) & 1) == 0) {
-				float lx = KEY_LEFT_UNIT[n] * whiteW;
+				float lx = (FULL_KEY_LEFT_UNIT[n] - whiteOffset) * whiteW;
 				paint.setColor(0xff101c2c);
 				canvas.drawRect(lx, 0, lx + whiteW, rollH, paint);
 			}
 		}
-		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+		for (int n = rLow; n <= rHigh; n++) {
 			if (isBlackKey(n)) {
-				float lx = KEY_LEFT_UNIT[n] * whiteW;
+				float lx = (FULL_KEY_LEFT_UNIT[n] - whiteOffset) * whiteW;
 				paint.setColor(0xff070c15);
-				canvas.drawRect(lx, 0, lx + KEY_WIDTH_UNIT[n] * whiteW, rollH, paint);
+				canvas.drawRect(lx, 0, lx + FULL_KEY_WIDTH_UNIT[n] * whiteW, rollH, paint);
 			}
 		}
-		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+		for (int n = rLow; n <= rHigh; n++) {
 			int pc = n % 12;
 			if (pc == 0) {
-				float gx = KEY_LEFT_UNIT[n] * whiteW;
+				float gx = (FULL_KEY_LEFT_UNIT[n] - whiteOffset) * whiteW;
 				linePaint.setColor(0x4363cae0);
 				canvas.drawLine(gx, 0, gx, rollH, linePaint);
 			} else if (pc == 5) {
-				float gx = KEY_LEFT_UNIT[n] * whiteW;
+				float gx = (FULL_KEY_LEFT_UNIT[n] - whiteOffset) * whiteW;
 				linePaint.setColor(0x0DFFFFFF);
 				canvas.drawLine(gx, 0, gx, rollH, linePaint);
 			}
@@ -1099,7 +1197,7 @@ public class PianoRollView extends View {
 				int ch = tl.channel[i] & 0xFF;
 				boolean isDrum = JNIHandler.isChannelDrum(ch);
 				int n = (tl.note[i] & 0xFF) + (isDrum ? 0 : keyOff);
-				if (n < NOTE_LOW || n > NOTE_HIGH) continue;
+				if (n < rLow || n > rHigh) continue;
 				boolean muted = JNIHandler.isChannelMuted(ch);
 				int relMs = tl.releaseMs != null ? tl.releaseMs[i] : eMs;
 				int keyRelMs = Math.max(sMs + 35, relMs);
@@ -1120,16 +1218,16 @@ public class PianoRollView extends View {
 				if (motionVibrato && sounding && !isDrum) {
 					pitchSemis += vibratoSemis(tl.modulationAt(ch, sampleMs), Math.max(0, sampleMs - sMs), ch);
 				}
-				float drawPitch = Math.max(NOTE_LOW, Math.min(NOTE_HIGH, n + pitchSemis));
+				float drawPitch = Math.max(rLow, Math.min(rHigh, n + pitchSemis));
 
 				if (keyHeld && !muted) markKey(n, drawPitch, ch, tl.velocity[i]);
 
-				float rawW = KEY_WIDTH_UNIT[n] * whiteW;
+				float rawW = FULL_KEY_WIDTH_UNIT[n] * whiteW;
 				float padX = Math.min(rawW * 0.25f, Math.max(0.8f, rawW * 0.16f));
 				float baseW = Math.max(1.6f, rawW - padX * 2f);
 				float dyn = motionDynamics ? tl.dynamicsAt(ch, sampleMs) : 1f;
 				float barW = motionDynamics ? Math.max(1.6f, baseW * dynamicsScale(dyn)) : baseW;
-				float centerX = continuousKeyCenterUnit(drawPitch) * whiteW;
+				float centerX = continuousKeyCenterUnit(drawPitch, rLow, rHigh) * whiteW;
 				float x0 = centerX - barW * 0.5f;
 				float x1 = x0 + barW;
 				float dynBright = (motionDynamics && !muted) ? dynamicsBrightness(dyn) : 1f;
@@ -1206,7 +1304,7 @@ public class PianoRollView extends View {
 			final float rowStep = rollH / LIVE_COLS;
 			final long now = nowUptimeMs;
 			final int liveBase = head * 128;
-			for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+			for (int n = rLow; n <= rHigh; n++) {
 				byte ch = history[liveBase + n];
 				if (ch >= 0 && !JNIHandler.isChannelMuted(ch & 0xFF)) {
 					markKey(n, n, ch, (byte) 100);
@@ -1217,15 +1315,15 @@ public class PianoRollView extends View {
 				int base = col * 128;
 				float yBottom = rollH - c * rowStep;
 				float yTop = yBottom - rowStep;
-				for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+				for (int n = rLow; n <= rHigh; n++) {
 					byte ch = history[base + n];
 					if (ch < 0) continue;
 					boolean muted = JNIHandler.isChannelMuted(ch & 0xFF);
 					paint.setColor(channelColor(ch & 0xFF, muted));
-					float rawW = KEY_WIDTH_UNIT[n] * whiteW;
+					float rawW = FULL_KEY_WIDTH_UNIT[n] * whiteW;
 					float padX = Math.min(rawW * 0.25f, Math.max(0.8f, rawW * 0.16f));
-					float x0 = KEY_LEFT_UNIT[n] * whiteW + padX;
-					float x1 = KEY_LEFT_UNIT[n] * whiteW + rawW - padX;
+					float x0 = (FULL_KEY_LEFT_UNIT[n] - whiteOffset) * whiteW + padX;
+					float x1 = (FULL_KEY_LEFT_UNIT[n] - whiteOffset) * whiteW + rawW - padX;
 					rect.set(x0, yTop, x1, Math.min(rollH, yBottom + 0.6f));
 					canvas.drawRoundRect(rect, radius, radius, paint);
 					if (c == 0 && !muted) drawAttack(canvas, true, now - liveAttackMs[n]);
@@ -1246,7 +1344,7 @@ public class PianoRollView extends View {
 			canvas.save();
 			canvas.clipRect(0f, 0f, w, rollH);
 			for (int g = 0; g < glowPtCount; g++) {
-				float gx = continuousKeyCenterUnit(glowPitchBuf[g]) * whiteW;
+				float gx = continuousKeyCenterUnit(glowPitchBuf[g], rLow, rHigh) * whiteW;
 				light(canvas, glowChBuf[g], gx, rollH, whiteW * 1.75f, Math.min(rollH * .16f, 32 * density));
 			}
 			canvas.restore();
@@ -1254,9 +1352,9 @@ public class PianoRollView extends View {
 		// Clean studio white keys (calm when idle; subtle inset depression on press)
 		final int idleWhiteV = Color.rgb(234, 239, 245);
 		final float idleWhiteLipH = 2.6f * density;
-		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+		for (int n = rLow; n <= rHigh; n++) {
 			if (isBlackKey(n)) continue;
-			float x0 = KEY_LEFT_UNIT[n] * whiteW;
+			float x0 = (FULL_KEY_LEFT_UNIT[n] - whiteOffset) * whiteW;
 			float x1 = x0 + whiteW;
 			float lx = x0 + 0.4f;
 			float rx = x1 - 0.4f;
@@ -1297,10 +1395,10 @@ public class PianoRollView extends View {
 		// Clean studio black keys (calm when idle; subtle inset & foreshortening on press)
 		final float blackH = keyH * 0.62f;
 		final int idleBlackV = Color.rgb(20, 24, 32);
-		for (int n = NOTE_LOW; n <= NOTE_HIGH; n++) {
+		for (int n = rLow; n <= rHigh; n++) {
 			if (!isBlackKey(n)) continue;
-			float x0 = KEY_LEFT_UNIT[n] * whiteW;
-			float x1 = x0 + KEY_WIDTH_UNIT[n] * whiteW;
+			float x0 = (FULL_KEY_LEFT_UNIT[n] - whiteOffset) * whiteW;
+			float x1 = x0 + FULL_KEY_WIDTH_UNIT[n] * whiteW;
 			float press = keyPressProgress(n, nowUptimeMs);
 			byte liveCh = activeKeyChannel[n] >= 0 ? activeKeyChannel[n] : (press > 0f ? keyLastChannel[n] : -1);
 			boolean hasColor = liveCh >= 0 && press > 0f;

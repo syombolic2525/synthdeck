@@ -27,6 +27,11 @@
     <string name="viz_ocean">Lagoon</string>
     <string name="viz_sunset">Sunset</string>
     <string name="viz_classic">Classic</string>
+    <string name="viz_roll_range">Keyboard range</string>
+    <string name="viz_roll_range_hint">Auto-expand beyond 88 keys when a song needs it, or lock a fixed range</string>
+    <string name="viz_roll_range_auto">Auto (88+)</string>
+    <string name="viz_roll_range_88">88 keys</string>
+    <string name="viz_roll_range_128">Full 128</string>
     <string name="viz_glow">Glow around active keys</string>
     <string name="viz_glow_hint">Add a soft glow at the keyboard edge, even with key press depth off</string>
     <string name="settings_piano_motion">Piano roll motion</string>

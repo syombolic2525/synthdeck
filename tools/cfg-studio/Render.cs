@@ -78,7 +78,10 @@ sealed class RenderSession : IDisposable {
     async Task Run(CancellationToken ct) {
         File.Delete(Name("probe.wav"));
         var psi=new ProcessStartInfo(bin){WorkingDirectory=Dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        foreach(string arg in new[]{"-c","probe.cfg","-Ow","--resample=g","-s","48000","-A70,100","-EFreverb=d","-EFchorus=d","-EFdelay=d","--preserve-silence","-o","probe.wav","probe.mid"})psi.ArgumentList.Add(arg);
+        // Disable TiMidity's pre-resample cache for reproducible measurements: its
+        // greedy cache selection depends on sample addresses, so the same note can
+        // otherwise render with or without cached resampling on different runs.
+        foreach(string arg in new[]{"-c","probe.cfg","-Ow","--resample=g","-S","0","-s","48000","-A70,100","-EFreverb=d","-EFchorus=d","-EFdelay=d","--preserve-silence","-o","probe.wav","probe.mid"})psi.ArgumentList.Add(arg);
         using var proc=Process.Start(psi)??throw new IOException("TiMidity++ を起動できません。");
         static async Task<string> DrainCapped(StreamReader reader){
             var sb=new StringBuilder();var buf=new char[4096];int n;

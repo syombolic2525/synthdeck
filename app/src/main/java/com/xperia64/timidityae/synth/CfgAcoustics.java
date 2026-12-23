@@ -21,6 +21,18 @@ public final class CfgAcoustics {
     private CfgAcoustics() {}
     public static final int RATE = 48000;
     public static final int SLOT = 38400;
+    // TiMidity++ can truncate a tick-zero attack when another note follows.
+    private static final int PROBE_LEAD_MS = 10;
+    private static final int[] PROGRAMS = {24, 32, 50, 80, 10, 59, 4};
+    private static final int KICK = 36, SNARE = 38, HAT = 42, CRASH = 49;
+
+    static boolean referenceUses(Row row) {
+        if (row.bank != 0) return false;
+        int n = row.number;
+        if (row.drum) return n == KICK || n == SNARE || n == HAT || n == CRASH;
+        for (int program : PROGRAMS) if (n == program) return true;
+        return false;
+    }
 
     public static final class Hit {
         public final int note;
@@ -84,7 +96,7 @@ public final class CfgAcoustics {
         event(track, 0, cc, 91, 0);
         event(track, 0, cc, 93, 0);
         event(track, 0, 192 + ch, 0);
-        int gap = 0;
+        int gap = PROBE_LEAD_MS * 2; // 1000 PPQ at 120 BPM
         for (Hit h : hits) {
             event(track, gap, 144 + ch, h.note, h.velocity);
             event(track, 1080, 128 + ch, h.note, 0);
@@ -196,7 +208,7 @@ public final class CfgAcoustics {
     public static Reading measure(File wav, List<Hit> hits, boolean drum, boolean requireAllBands) throws IOException {
         byte[] bytes = readAll(wav);
         byte[] data = readWavData(bytes, false);
-        return measurePcm(data, hits, drum, requireAllBands);
+        return measurePcm(data, hits, drum, requireAllBands, RATE * PROBE_LEAD_MS / 1000);
     }
 
     public static Reading measurePcm(byte[] data, List<Hit> hits, boolean drum) throws IOException {
@@ -204,8 +216,13 @@ public final class CfgAcoustics {
     }
 
     public static Reading measurePcm(byte[] data, List<Hit> hits, boolean drum, boolean requireAllBands) throws IOException {
+        return measurePcm(data, hits, drum, requireAllBands, 0);
+    }
+
+    private static Reading measurePcm(byte[] data, List<Hit> hits, boolean drum, boolean requireAllBands,
+                                      int startFrame) throws IOException {
         if (hits.isEmpty() || data.length % 4 != 0
-                || data.length / 4 < (hits.size() - 1) * SLOT + RATE / 2) {
+                || data.length / 4 < (long) (hits.size() - 1) * SLOT + RATE / 2 + startFrame) {
             throw new IOException("測定用 WAV の長さが不正です。");
         }
         int window = drum ? RATE / 10 : RATE * 4 / 10;
@@ -214,10 +231,11 @@ public final class CfgAcoustics {
         double[] ring = new double[window];
         double[] maxima = new double[hits.size()];
         double sum = 0;
-        int frames = data.length / 4;
+        int frames = data.length / 4 - startFrame;
         for (int f = 0; f < frames; f++) {
-            int a = le16s(data, f * 4);
-            int b = le16s(data, f * 4 + 2);
+            int pos = (startFrame + f) * 4;
+            int a = le16s(data, pos);
+            int b = le16s(data, pos + 2);
             peak = Math.max(peak, Math.max(Math.abs(a), Math.abs(b)));
             double l = left.run(a / 32768.0);
             double rr = right.run(b / 32768.0);
@@ -404,9 +422,8 @@ public final class CfgAcoustics {
         Helper h = new Helper();
         h.add(0, 0, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20);
         h.add(0, 0, 0xff, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08);
-        int[] programs = {24, 32, 50, 80, 10, 59, 4};
-        for (int ch = 0; ch < programs.length; ch++) {
-            h.add(0, 1, 0xc0 | ch, programs[ch]);
+        for (int ch = 0; ch < PROGRAMS.length; ch++) {
+            h.add(0, 1, 0xc0 | ch, PROGRAMS[ch]);
             h.add(0, 1, 0xb0 | ch, 7, 105);
             h.add(0, 1, 0xb0 | ch, 11, 127);
             h.add(0, 1, 0xb0 | ch, 10, 64);
@@ -441,12 +458,12 @@ public final class CfgAcoustics {
             }
             h.note(baseBeat, 5, chords[chord][0] + 12, 86, 0.8);
             h.note(baseBeat + 2, 5, chords[chord][2] + 12, 84, 0.7);
-            h.note(baseBeat, 9, 36, 110, 0.2);
-            h.note(baseBeat + 2, 9, 36, 105, 0.2);
-            h.note(baseBeat + 1, 9, 38, 100, 0.2);
-            h.note(baseBeat + 3, 9, 38, 100, 0.2);
-            for (int step = 0; step < 8; step++) h.note(baseBeat + step * 0.5, 9, 42, 72, 0.15);
-            if (bar == 0 || bar == 4) h.note(baseBeat, 9, 49, 92, 0.9);
+            h.note(baseBeat, 9, KICK, 110, 0.2);
+            h.note(baseBeat + 2, 9, KICK, 105, 0.2);
+            h.note(baseBeat + 1, 9, SNARE, 100, 0.2);
+            h.note(baseBeat + 3, 9, SNARE, 100, 0.2);
+            for (int step = 0; step < 8; step++) h.note(baseBeat + step * 0.5, 9, HAT, 72, 0.15);
+            if (bar == 0 || bar == 4) h.note(baseBeat, 9, CRASH, 92, 0.9);
         }
         h.add(8 * 4 * ppq, 99, 0xff, 0x2f, 0x00);
         Collections.sort(events, new Comparator<Event>() {

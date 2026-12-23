@@ -1,0 +1,3 @@
+• Fixed TiMidity++ loading of SoundFonts larger than 2 GB, resolving missing instruments and precision-fit loudness errors with large libraries such as Monalisa.
+• Improved CFG Studio precision fitting: transient probe timing, final amp verification, LUFS convergence, and reproducible resampling (Windows 1.5.1).
+• Added a piano-roll keyboard-range setting (Auto / 88 keys / Full 128) so low and high notes stay visible.

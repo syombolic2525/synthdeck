@@ -99,7 +99,7 @@ typedef struct _SFPatchRec {
 typedef struct _SampleList {
 	Sample v;
 	struct _SampleList *next;
-	int32 start;
+	int64 start;
 	int32 len;
 	int32 cutoff_freq;
 	int16 resonance;
@@ -153,7 +153,7 @@ typedef struct _SFInsts {
 	char *fname;
 	int8 def_order, def_cutoff_allowed, def_resonance_allowed;
 	uint16 version, minorversion;
-	int32 samplepos, samplesize;
+	int64 samplepos, samplesize;
 	InstList *instlist[INSTHASHSIZE];
 	char **inst_namebuf;
 	SFExclude *sfexclude;
@@ -765,9 +765,9 @@ static Instrument *load_from_file(SFInsts *rec, InstList *ip)
 		int16 *tmp, s;
 #endif
 		ctl->cmsg(CMSG_INFO, VERB_DEBUG,
-			  "[%d] Rate=%d LV=%d HV=%d "
+			  "[%lld] Rate=%d LV=%d HV=%d "
 			  "Low=%d Hi=%d Root=%d Pan=%d",
-			  sp->start, sp->v.sample_rate, 
+			  (long long)sp->start, sp->v.sample_rate,
 			  sp->v.low_vel, sp->v.high_vel, 
 			  sp->v.low_freq, sp->v.high_freq, sp->v.root_freq,
 			  sp->v.panning);
@@ -1296,7 +1296,7 @@ static int make_patch(SFInfo *sf, int pridx, LayerTable *tbl)
     else
     {
 	SampleList *cur, *prev;
-	int32 start;
+	int64 start;
 
 	/* Insert sample */
 	start = sp->start;
@@ -1416,12 +1416,12 @@ static void set_sample_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
     }
 
     /* set loop position */
-    vp->v.loop_start = (tbl->val[SF_startloopAddrsHi] << 15)
+    vp->v.loop_start = (int64)(tbl->val[SF_startloopAddrsHi] << 15)
 	+ tbl->val[SF_startloopAddrs]
-	+ sp->startloop - vp->start;
-    vp->v.loop_end = (tbl->val[SF_endloopAddrsHi] << 15)
+	+ sp->startloop - (int64)vp->start;
+    vp->v.loop_end = (int64)(tbl->val[SF_endloopAddrsHi] << 15)
 	+ tbl->val[SF_endloopAddrs]
-	+ sp->endloop - vp->start;
+	+ sp->endloop - (int64)vp->start;
 
     /* set data length */
     vp->v.data_length = vp->len + 1;
@@ -1440,7 +1440,7 @@ static void set_sample_info(SFInfo *sf, SampleList *vp, LayerTable *tbl)
     /* Sample rate */
 	if(sp->samplerate > 192000) {sp->samplerate = 192000;}
 	else if(sp->samplerate < 400) {sp->samplerate = 400;}
-    vp->v.sample_rate = sp->samplerate;
+    vp->v.sample_rate = (int32)sp->samplerate;
 
     /* sample mode */
     vp->v.modes = MODES_16BIT;

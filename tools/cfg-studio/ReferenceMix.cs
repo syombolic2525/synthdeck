@@ -6,6 +6,11 @@ namespace CfgStudio;
 // Deterministic General MIDI mix used only to compare a CFG's overall loudness.
 // It exercises common melodic, bass, pad, and drum sounds without an external asset.
 static class ReferenceMix {
+    static readonly int[] Programs = [24, 32, 50, 80, 10, 59, 4];
+    const int Kick = 36, Snare = 38, Hat = 42, Crash = 49;
+    public static bool Uses(Address a) => a.Bank == 0 &&
+        (a.Drum ? a.Number is Kick or Snare or Hat or Crash : Programs.Contains(a.Number));
+
     public static void WriteMidi(string path) {
         const int ppq = 480;
         var events = new List<(int Tick, int Order, byte[] Data)>();
@@ -19,9 +24,8 @@ static class ReferenceMix {
 
         Add(0, 0, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20); // 120 BPM
         Add(0, 0, 0xff, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08);
-        int[] programs = [24, 32, 50, 80, 10, 59, 4];
-        for (int channel = 0; channel < programs.Length; channel++) {
-            Add(0, 1, (byte)(0xc0 | channel), (byte)programs[channel]);
+        for (int channel = 0; channel < Programs.Length; channel++) {
+            Add(0, 1, (byte)(0xc0 | channel), (byte)Programs[channel]);
             Add(0, 1, (byte)(0xb0 | channel), 7, 105);
             Add(0, 1, (byte)(0xb0 | channel), 11, 127);
             Add(0, 1, (byte)(0xb0 | channel), 10, 64);
@@ -59,12 +63,12 @@ static class ReferenceMix {
             }
             Note(baseBeat, 5, chords[chord][0] + 12, 86, 0.8);
             Note(baseBeat + 2, 5, chords[chord][2] + 12, 84, 0.7);
-            Note(baseBeat, 9, 36, 110, 0.2);
-            Note(baseBeat + 2, 9, 36, 105, 0.2);
-            Note(baseBeat + 1, 9, 38, 100, 0.2);
-            Note(baseBeat + 3, 9, 38, 100, 0.2);
-            for (int step = 0; step < 8; step++) Note(baseBeat + step * 0.5, 9, 42, 72, 0.15);
-            if (bar is 0 or 4) Note(baseBeat, 9, 49, 92, 0.9);
+            Note(baseBeat, 9, Kick, 110, 0.2);
+            Note(baseBeat + 2, 9, Kick, 105, 0.2);
+            Note(baseBeat + 1, 9, Snare, 100, 0.2);
+            Note(baseBeat + 3, 9, Snare, 100, 0.2);
+            for (int step = 0; step < 8; step++) Note(baseBeat + step * 0.5, 9, Hat, 72, 0.15);
+            if (bar is 0 or 4) Note(baseBeat, 9, Crash, 92, 0.9);
         }
         Add(8 * 4 * ppq, 99, 0xff, 0x2f, 0x00);
         events.Sort((a, b) => a.Tick != b.Tick ? a.Tick.CompareTo(b.Tick) : a.Order.CompareTo(b.Order));

@@ -571,10 +571,22 @@ void close_file(struct timidity_file *tf)
     errno = save_errno;
 }
 
-/* This is meant for skipping a few bytes. */
+/* Skip bytes, using the 64-bit seek path when available (large SF2 sample pools). */
 void skip(struct timidity_file *tf, size_t len)
 {
-    url_skip(tf->url, (long)len);
+    if(len == 0)
+	return;
+    if(url_seek64(tf->url, (url_off_t)len, SEEK_CUR) >= 0)
+	return;
+    while(len > 0)
+    {
+	char buf[4096];
+	size_t want = len < sizeof(buf) ? len : sizeof(buf);
+	long got = url_read(tf->url, buf, (long)want);
+	if(got <= 0)
+	    break;
+	len -= (size_t)got;
+    }
 }
 
 char *tf_gets(char *buff, int n, struct timidity_file *tf)
@@ -589,27 +601,27 @@ long tf_read(void *buff, int32 size, int32 nitems, struct timidity_file *tf)
     return url_nread(tf->url, buff, (size_t)size * (size_t)nitems) / size;
 }
 
-long tf_seek(struct timidity_file *tf, long offset, int whence)
+int64 tf_seek(struct timidity_file *tf, int64 offset, int whence)
 {
-    long prevpos;
+    int64 prevpos;
 
-    prevpos = url_seek(tf->url, offset, whence);
+    prevpos = url_seek64(tf->url, (url_off_t)offset, whence);
     if(prevpos == -1)
 	ctl->cmsg(CMSG_WARNING, VERB_NORMAL,
 		  "Warning: Can't seek file position");
     return prevpos;
 }
 
-long tf_tell(struct timidity_file *tf)
+int64 tf_tell(struct timidity_file *tf)
 {
-    long pos;
+    int64 pos;
 
-    pos = url_tell(tf->url);
+    pos = url_tell64(tf->url);
     if(pos == -1)
     {
 	ctl->cmsg(CMSG_WARNING, VERB_NORMAL,
 		  "Warning: Can't get current file position");
-	return (long)tf->url->nread;
+	return (int64)tf->url->nread;
     }
 
     return pos;

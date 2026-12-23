@@ -309,6 +309,35 @@ long url_tell(URL url)
     return url->url_tell(url);
 }
 
+url_off_t url_seek64(URL url, url_off_t offset, int whence)
+{
+    if(url->url_seek64 != NULL)
+    {
+	url_errno = URLERR_NONE;
+	errno = 0;
+	url->nread = 0;
+	return url->url_seek64(url, offset, whence);
+    }
+    if(offset < (url_off_t)LONG_MIN || offset > (url_off_t)LONG_MAX)
+    {
+	url_errno = URLERR_OPERM;
+	errno = EPERM;
+	return -1;
+    }
+    return (url_off_t)url_seek(url, (long)offset, whence);
+}
+
+url_off_t url_tell64(URL url)
+{
+    if(url->url_tell64 != NULL)
+    {
+	url_errno = URLERR_NONE;
+	errno = 0;
+	return url->url_tell64(url);
+    }
+    return (url_off_t)url_tell(url);
+}
+
 void url_skip(URL url, long n)
 {
     char tmp[BUFSIZ];

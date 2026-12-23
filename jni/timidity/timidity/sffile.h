@@ -49,7 +49,7 @@
 /* chunk record header */
 typedef struct _SFChunk {
 	char id[4];
-	int32 size;
+	uint32 size;
 } SFChunk;
 
 /* generator record */
@@ -88,16 +88,16 @@ typedef struct _SFInstHdr {
 /* sample info record */
 typedef struct _SFSampleInfo {
 	char name[20];
-	int32 startsample, endsample;
-	int32 startloop, endloop;
+	int64 startsample, endsample;
+	int64 startloop, endloop;
 	/* ver.2 additional info */
-	int32 samplerate;
+	int64 samplerate;
 	uint8 originalPitch;
 	int8 pitchCorrection;
 	uint16 samplelink;
 	uint16 sampletype;  /*1=mono, 2=right, 4=left, 8=linked, $8000=ROM*/
 	/* optional info */
-	int32 size; /* sample size */
+	int64 size; /* sample size */
 	int32 loopshot; /* short-shot loop size */
 } SFSampleInfo;
 
@@ -113,11 +113,11 @@ typedef struct _SFInfo {
 	/* version of this file */
 	uint16 version, minorversion;
 	/* sample position (from origin) & total size (in bytes) */
-	long samplepos;
-	int32 samplesize;
+	int64 samplepos;
+	int64 samplesize;
 
 	/* raw INFO chunk list */
-	long infopos, infosize;
+	int64 infopos, infosize;
 
 	/* preset headers */
 	int npresets;
