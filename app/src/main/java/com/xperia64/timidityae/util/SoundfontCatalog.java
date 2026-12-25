@@ -625,6 +625,85 @@ public final class SoundfontCatalog {
 				SongMixPresetStore.ExternalInstrumentSpec.fromCandidate(cand));
 	}
 
+	/**
+	 * Finds a unique .cfg source matching a saved patch after the original file was renamed
+	 * or its URI changed. Matching uses structural patch coordinates (bank, program and
+	 * target font) rather than the filename, and returns null when zero or multiple cfg
+	 * files match so a different instrument is never substituted silently.
+	 */
+	public static SourceItem findRenamedCfgSource(Context context, List<SourceItem> sources,
+	                                              boolean isDrum, int cfgEntryKind,
+	                                              String cfgTargetFile, int cfgBankOrKit,
+	                                              int cfgProgram, int sfBank, int sfPreset) {
+		if (sources == null || sources.isEmpty()) return null;
+		Map<String, List<SourceItem>> byLowerName = new HashMap<>();
+		for (SourceItem s : sources) {
+			if (s == null || s.displayName == null) continue;
+			String key = s.displayName.toLowerCase(Locale.ROOT);
+			List<SourceItem> bucket = byLowerName.get(key);
+			if (bucket == null) {
+				bucket = new ArrayList<>();
+				byLowerName.put(key, bucket);
+			}
+			bucket.add(s);
+		}
+		SourceItem found = null;
+		for (SourceItem src : sources) {
+			if (src == null || !src.isCfg) continue;
+			CfgSummary cfg = getCfgSummary(context, src, byLowerName);
+			if (cfg == null || !matchesSavedPatch(cfg, isDrum, cfgEntryKind, cfgTargetFile,
+					cfgBankOrKit, cfgProgram, sfBank, sfPreset)) continue;
+			if (found != null && !found.ref.equals(src.ref)) return null;
+			found = src;
+		}
+		return found;
+	}
+
+	private static boolean matchesSavedPatch(CfgSummary cfg, boolean isDrum, int cfgEntryKind,
+	                                         String cfgTargetFile, int cfgBankOrKit,
+	                                         int cfgProgram, int sfBank, int sfPreset) {
+		if (cfg == null) return false;
+		if (cfgEntryKind == 3 && isDrum) {
+			List<CfgSummary.PatchDef> defs = cfg.drumsets.get(cfgBankOrKit);
+			return defs != null && !defs.isEmpty();
+		}
+		if (isDrum) {
+			List<CfgSummary.PatchDef> defs = cfg.drumsets.get(cfgBankOrKit);
+			if (defs == null) return false;
+			for (CfgSummary.PatchDef d : defs) {
+				if (d.program == cfgProgram && d.kind == cfgEntryKind
+						&& patchTargetMatches(d, cfgTargetFile, sfBank, sfPreset)) return true;
+			}
+			return false;
+		}
+		for (CfgSummary.PatchDef d : cfg.melodic) {
+			if (d.bank == cfgBankOrKit && d.program == cfgProgram && d.kind == cfgEntryKind
+					&& patchTargetMatches(d, cfgTargetFile, sfBank, sfPreset)) return true;
+		}
+		return false;
+	}
+
+	private static boolean patchTargetMatches(CfgSummary.PatchDef d, String wantTarget,
+	                                          int sfBank, int sfPreset) {
+		if (d == null) return false;
+		if (wantTarget == null || wantTarget.isEmpty()) return true;
+		String wantBase = cfgBaseName(wantTarget);
+		String haveBase = cfgBaseName(d.targetFile);
+		if (!wantBase.isEmpty() && (haveBase.equalsIgnoreCase(wantBase)
+				|| matchesStagedBaseName(haveBase, wantBase)
+				|| matchesStagedBaseName(wantBase, haveBase))) {
+			return true;
+		}
+		return sfBank >= 0 && d.sfBank == sfBank && d.sfPreset == sfPreset;
+	}
+
+	private static String cfgBaseName(String path) {
+		if (path == null || path.isEmpty()) return "";
+		String norm = path.replace('\\', '/');
+		int slash = norm.lastIndexOf('/');
+		return slash >= 0 ? norm.substring(slash + 1) : norm;
+	}
+
 	private static List<SoundfontInfo.PresetEntry> getSf2Presets(Context context, SourceItem src) {
 		long stamp = stampOf(context, src);
 		synchronized (SoundfontCatalog.class) {

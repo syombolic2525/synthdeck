@@ -255,6 +255,68 @@ public class SongMixPresetStoreTest {
         assertFalse(SongMixPresetStore.matchesRuntime(null));
     }
 
+    @Test
+    public void findFallbackSourceResolvesRenamedCfgAndRejectsAmbiguity() throws Exception {
+        File dir = temp.newFolder("fallback_cfg");
+        File other = new File(dir, "other.cfg");
+        File renamed = new File(dir, "renamed.cfg");
+        File twin = new File(dir, "twin.cfg");
+        writeBytes(other, "bank 0\n1 %font \"piano.sf2\" 0 0\n");
+        writeBytes(renamed, "bank 0\n0 %font \"piano.sf2\" 0 0\n");
+        writeBytes(twin, "bank 0\n0 %font \"piano.sf2\" 0 0\n");
+
+        SongMixPresetStore.ExternalInstrumentSpec ext = new SongMixPresetStore.ExternalInstrumentSpec(
+                "cfg|content://old/old.cfg|m|0|0|piano.sf2|0|0",
+                "content://old/old.cfg", "old.cfg", "old",
+                "Piano", "Piano [old]", true, false,
+                0, 0, -1, 100, 64, -1,
+                SoundfontCatalog.KIND_SF2, "piano.sf2", 0, 0);
+
+        List<SoundfontCatalog.SourceItem> sources = new ArrayList<>();
+        sources.add(new SoundfontCatalog.SourceItem(
+                other.getAbsolutePath(), "other.cfg", true, false, true, other.length()));
+        sources.add(new SoundfontCatalog.SourceItem(
+                renamed.getAbsolutePath(), "renamed.cfg", true, false, true, renamed.length()));
+
+        SoundfontCatalog.SourceItem found = SongMixPresetStore.findFallbackSource(null, sources, ext);
+        assertNotNull(found);
+        assertEquals("renamed.cfg", found.displayName);
+
+        sources.add(new SoundfontCatalog.SourceItem(
+                twin.getAbsolutePath(), "twin.cfg", true, false, true, twin.length()));
+        assertNull(SongMixPresetStore.findFallbackSource(null, sources, ext));
+    }
+
+    @Test
+    public void findFallbackSourceRejectsAmbiguousSameNameSf2() {
+        SongMixPresetStore.ExternalInstrumentSpec ext = new SongMixPresetStore.ExternalInstrumentSpec(
+                "sf2|content://old/a.sf2|0|0", "content://old/a.sf2", "piano.sf2", "piano",
+                "Piano", "Piano [piano]", false, false,
+                0, 0, -1, -1, -1, -1, 0, null, 0, 0);
+        List<SoundfontCatalog.SourceItem> sources = new ArrayList<>();
+        sources.add(new SoundfontCatalog.SourceItem(
+                "/storage/a/piano.sf2", "piano.sf2", false, false, true, 100));
+        sources.add(new SoundfontCatalog.SourceItem(
+                "/storage/b/piano.sf2", "piano.sf2", false, false, true, 100));
+        assertNull(SongMixPresetStore.findFallbackSource(null, sources, ext));
+    }
+
+    @Test
+    public void relocatedCandidateUpdatesDisplayNameForRenamedCfg() {
+        SongMixPresetStore.ExternalInstrumentSpec ext = new SongMixPresetStore.ExternalInstrumentSpec(
+                "cfg|content://old/old.cfg|m|0|0|piano.sf2|0|0",
+                "content://old/old.cfg", "old.cfg", "old",
+                "Piano", "Piano [old]", true, false,
+                0, 0, -1, 100, 64, -1,
+                SoundfontCatalog.KIND_SF2, "piano.sf2", 0, 0);
+        SoundfontCatalog.SwapCandidate relocated =
+                ext.toCandidate("content://new/renamed.cfg", "renamed.cfg");
+        assertEquals("content://new/renamed.cfg", relocated.sourceRef);
+        assertEquals("renamed.cfg", relocated.sourceName);
+        assertEquals("renamed", relocated.shortSource);
+        assertTrue(relocated.key.contains("content://new/renamed.cfg"));
+    }
+
     private static void writeBytes(File f, String content) throws Exception {
         try (FileOutputStream fos = new FileOutputStream(f)) {
             fos.write(content.getBytes(StandardCharsets.UTF_8));

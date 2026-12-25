@@ -204,14 +204,25 @@ public final class SongMixPresetStore {
         }
 
         public SoundfontCatalog.SwapCandidate toCandidate(String overrideSourceRef) {
+            return toCandidate(overrideSourceRef, null);
+        }
+
+        public SoundfontCatalog.SwapCandidate toCandidate(String overrideSourceRef, String overrideSourceName) {
             boolean overridden = (overrideSourceRef != null && !overrideSourceRef.isEmpty() && !overrideSourceRef.equals(sourceRef));
             String ref = overridden ? overrideSourceRef : sourceRef;
+            String name = (overrideSourceName != null && !overrideSourceName.isEmpty())
+                    ? overrideSourceName : sourceName;
+            String shortSrc = shortSource;
+            if (overrideSourceName != null && !overrideSourceName.isEmpty()) {
+                int dot = name.lastIndexOf('.');
+                shortSrc = dot > 0 ? name.substring(0, dot) : name;
+            }
             String candKey = key;
             if (overridden && !sourceRef.isEmpty() && key.contains(sourceRef)) {
                 candKey = key.replace(sourceRef, ref);
             }
             return new SoundfontCatalog.SwapCandidate(
-                    candKey, ref, sourceName, shortSource,
+                    candKey, ref, name, shortSrc,
                     presetName, "", isCfg, isDrum, false, 0,
                     sfBank, sfPreset, sfKey, amp, pan, note,
                     cfgEntryKind, cfgTargetFile, cfgBankOrKit, cfgProgram);
@@ -888,18 +899,16 @@ public final class SongMixPresetStore {
                     if (!engineIncompatible) {
                         SoundfontCatalog.SwapCandidate cand = ext.toCandidate(null);
                         ok = SoundfontCatalog.applyCandidate(context, ov.channel, cand);
-                        // Fallback: if stored ref moved/expired, try matching by filename in discovered sources
-                        if (!ok && !ext.sourceName.isEmpty()) {
+                        // Fallback: resolve a moved/expired reference from discovered sources.
+                        if (!ok && (!ext.sourceName.isEmpty() || ext.isCfg)) {
                             if (fallbackSources == null) {
                                 fallbackSources = SoundfontCatalog.discoverSources(context, isFluid);
                             }
-                            for (SoundfontCatalog.SourceItem src : fallbackSources) {
-                                if (src != null && src.isCfg == ext.isCfg
-                                        && ext.sourceName.equalsIgnoreCase(src.displayName)
-                                        && !src.ref.equals(ext.sourceRef)) {
-                                    ok = SoundfontCatalog.applyCandidate(context, ov.channel, ext.toCandidate(src.ref));
-                                    if (ok) break;
-                                }
+                            SoundfontCatalog.SourceItem fallback =
+                                    findFallbackSource(context, fallbackSources, ext);
+                            if (fallback != null) {
+                                ok = SoundfontCatalog.applyCandidate(context, ov.channel,
+                                        ext.toCandidate(fallback.ref, fallback.displayName));
                             }
                         }
                     }
@@ -910,6 +919,8 @@ public final class SongMixPresetStore {
                         skippedInstSet.add(ov.channel);
                         String lbl = !ext.displayLabel.isEmpty() ? ext.displayLabel : ext.sourceName;
                         if (!lbl.isEmpty()) skippedLabels.add(lbl);
+                        Log.w(TAG, "Saved external instrument unavailable on ch " + ov.channel
+                                + ": " + lbl + " (" + ext.sourceRef + ")");
                     }
                 }
             } catch (Exception e) {
@@ -940,6 +951,35 @@ public final class SongMixPresetStore {
             }
         }
         return new ApplyReport(applied, skippedExt, skippedLabels);
+    }
+
+    /**
+     * Picks a replacement source for a saved external instrument. A unique same-name file is
+     * accepted for legacy moved references. When names are ambiguous or the .cfg was renamed,
+     * matching falls back to the saved patch structure so a different instrument is never
+     * substituted silently.
+     */
+    static SoundfontCatalog.SourceItem findFallbackSource(Context context,
+                                                          List<SoundfontCatalog.SourceItem> sources,
+                                                          ExternalInstrumentSpec ext) {
+        if (sources == null || sources.isEmpty() || ext == null) return null;
+        List<SoundfontCatalog.SourceItem> sameName = new ArrayList<>();
+        if (!ext.sourceName.isEmpty()) {
+            for (SoundfontCatalog.SourceItem src : sources) {
+                if (src == null || src.isCfg != ext.isCfg) continue;
+                if (!ext.sourceName.equalsIgnoreCase(src.displayName)) continue;
+                if (src.ref.equals(ext.sourceRef)) continue;
+                sameName.add(src);
+            }
+        }
+        if (sameName.size() == 1) return sameName.get(0);
+        if (ext.isCfg) {
+            SoundfontCatalog.SourceItem renamed = SoundfontCatalog.findRenamedCfgSource(
+                    context, sources, ext.isDrum, ext.cfgEntryKind, ext.cfgTargetFile,
+                    ext.cfgBankOrKit, ext.cfgProgram, ext.sfBank, ext.sfPreset);
+            if (renamed != null) return renamed;
+        }
+        return null;
     }
 
     // -------------------------------------------------------------------------

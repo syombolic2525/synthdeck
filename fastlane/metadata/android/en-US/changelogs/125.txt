@@ -1,0 +1,3 @@
+• Fixed song mix presets losing external SF2/CFG instruments after CFG files were re-measured or renamed.
+• Renamed CFG files are now resolved from saved bank, program, and target-font details. Ambiguous matches are skipped rather than substituting a different instrument.
+• Added diagnostics when an external instrument cannot be applied.

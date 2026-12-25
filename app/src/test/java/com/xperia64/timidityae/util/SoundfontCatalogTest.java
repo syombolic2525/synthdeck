@@ -1,6 +1,7 @@
 package com.xperia64.timidityae.util;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Rule;
@@ -166,6 +167,36 @@ public class SoundfontCatalogTest {
 		assertEquals(1, sum.soundfontRefs.size());
 		assertEquals("My Synth Font.sf2", sum.soundfontRefs.get(0));
 		assertEquals(1, sum.melodic.size());
+	}
+
+	@Test
+	public void findRenamedCfgSourceFindsUniqueStructuralMatchAndRejectsAmbiguity() throws Exception {
+		File dir = temp.newFolder("cfg_rename");
+		File other = new File(dir, "other.cfg");
+		File renamed = new File(dir, "renamed.cfg");
+		File twin = new File(dir, "twin.cfg");
+		writeUtf8(other, "bank 0\n1 %font \"piano.sf2\" 0 0\n");
+		writeUtf8(renamed, "bank 0\n0 %font \"piano.sf2\" 0 0\n");
+		writeUtf8(twin, "bank 0\n0 %font \"piano.sf2\" 0 0\n");
+
+		List<SoundfontCatalog.SourceItem> sources = new java.util.ArrayList<>();
+		sources.add(new SoundfontCatalog.SourceItem(
+				other.getAbsolutePath(), "other.cfg", true, false, true, other.length()));
+		sources.add(new SoundfontCatalog.SourceItem(
+				renamed.getAbsolutePath(), "renamed.cfg", true, false, true, renamed.length()));
+
+		SoundfontCatalog.SourceItem found = SoundfontCatalog.findRenamedCfgSource(
+				null, sources, false, SoundfontCatalog.KIND_SF2,
+				"piano.sf2", 0, 0, 0, 0);
+		assertTrue(found != null);
+		assertEquals(renamed.getAbsolutePath(), found.ref);
+
+		// Two cfg files containing the same patch make the renamed match ambiguous.
+		sources.add(new SoundfontCatalog.SourceItem(
+				twin.getAbsolutePath(), "twin.cfg", true, false, true, twin.length()));
+		assertNull(SoundfontCatalog.findRenamedCfgSource(
+				null, sources, false, SoundfontCatalog.KIND_SF2,
+				"piano.sf2", 0, 0, 0, 0));
 	}
 
 	private static void writeUtf8(File f, String text) throws Exception {
