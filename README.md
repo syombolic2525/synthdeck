@@ -75,14 +75,25 @@ Open **SoundFont manager → CFG Studio**, load `data030403.zip` (or `vol8p.csv`
 
 <table>
   <tr>
-    <th width="33%" align="center">Piano Roll</th>
-    <th width="33%" align="center">Live Channel Mixer &amp; Meters</th>
-    <th width="33%" align="center">64-Band FFT &amp; Waterfall</th>
+    <th width="50%" align="center">Piano Roll — Vertical Fall / 縦スクロール</th>
+    <th width="50%" align="center">Piano Roll — Horizontal Scroll / 横スクロール</th>
   </tr>
   <tr>
-    <td width="33%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="260" alt="Piano Roll" /></td>
-    <td width="33%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="260" alt="Channel Mixer" /></td>
-    <td width="33%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="260" alt="FFT Spectrum" /></td>
+    <td width="50%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.jpg" width="300" alt="Piano Roll vertical falling view" /></td>
+    <td width="50%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.jpg" width="300" alt="Piano Roll horizontal scrolling view" /></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <th width="33%" align="center">Meters / チャンネルメーター</th>
+    <th width="33%" align="center">Keys / 使用中鍵盤（1列・最大化）</th>
+    <th width="33%" align="center">FFT — Spectrum &amp; Waterfall</th>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.jpg" width="230" alt="Per-channel meters and waveform graphs" /></td>
+    <td width="33%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.jpg" width="230" alt="Live per-channel mini keyboards" /></td>
+    <td width="33%" align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.jpg" width="230" alt="FFT spectrum and waterfall" /></td>
   </tr>
 </table>
 
