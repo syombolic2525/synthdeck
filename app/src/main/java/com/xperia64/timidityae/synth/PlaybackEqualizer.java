@@ -124,6 +124,7 @@ public final class PlaybackEqualizer {
 		// Owned exclusively by the audio processing thread.
 		private Config cachedConfig = null;
 		private int cachedRate = 0;
+		private int cachedChannels = 0;
 		private final BiquadCoeff[] coeffs = new BiquadCoeff[BAND_COUNT];
 		private final double[] z1L = new double[BAND_COUNT];
 		private final double[] z2L = new double[BAND_COUNT];
@@ -137,7 +138,14 @@ public final class PlaybackEqualizer {
 		public void configure(boolean enabled, String presetId, int[] gainsTenths) {
 			int[] copy = sanitizeBands(gainsTenths);
 			String resolvedPreset = presetId == null ? matchPresetId(copy) : presetId;
-			config = new Config(enabled, resolvedPreset, copy);
+			Config next = new Config(enabled, resolvedPreset, copy);
+			if (!next.anyActive) {
+				resetPending = true;
+			}
+			config = next;
+			if (!next.anyActive) {
+				resetPending = true;
+			}
 		}
 
 		public boolean isEnabled() {
@@ -173,18 +181,22 @@ public final class PlaybackEqualizer {
 			}
 			int sr = sampleRate > 8000 ? sampleRate : 48000;
 			int ch = channels == 1 ? 1 : 2;
-			if (resetPending) clearStates();
+			if (resetPending || ch != cachedChannels) {
+				clearStates();
+				cachedChannels = ch;
+			}
 			if (cfg != cachedConfig || sr != cachedRate) {
 				rebuildCoeffs(cfg.gainsTenths, sr);
 				cachedConfig = cfg;
 				cachedRate = sr;
 			}
 			int frames = len / ch;
-			boolean limit = cfg.hasPositiveGain;
 			if (ch == 2) {
 				for (int f = 0; f < frames; f++) {
-					double l = src[srcOff + f * 2];
-					double r = src[srcOff + f * 2 + 1];
+					double inL = src[srcOff + f * 2];
+					double inR = src[srcOff + f * 2 + 1];
+					double l = Double.isFinite(inL) ? inL : 0.0;
+					double r = Double.isFinite(inR) ? inR : 0.0;
 					for (int b = 0; b < BAND_COUNT; b++) {
 						BiquadCoeff c = coeffs[b];
 						if (!c.active) continue;
@@ -198,12 +210,13 @@ public final class PlaybackEqualizer {
 						z2R[b] = c.b2 * r - c.a2 * yr;
 						r = yr;
 					}
-					dst[dstOff + f * 2] = limit ? softLimit(l) : (float) l;
-					dst[dstOff + f * 2 + 1] = limit ? softLimit(r) : (float) r;
+					dst[dstOff + f * 2] = softLimit(l);
+					dst[dstOff + f * 2 + 1] = softLimit(r);
 				}
 			} else {
 				for (int f = 0; f < frames; f++) {
-					double x = src[srcOff + f];
+					double inX = src[srcOff + f];
+					double x = Double.isFinite(inX) ? inX : 0.0;
 					for (int b = 0; b < BAND_COUNT; b++) {
 						BiquadCoeff c = coeffs[b];
 						if (!c.active) continue;
@@ -212,7 +225,7 @@ public final class PlaybackEqualizer {
 						z2L[b] = c.b2 * x - c.a2 * y;
 						x = y;
 					}
-					dst[dstOff + f] = limit ? softLimit(x) : (float) x;
+					dst[dstOff + f] = softLimit(x);
 				}
 			}
 			flushDenormals();
@@ -229,15 +242,16 @@ public final class PlaybackEqualizer {
 
 		private void flushDenormals() {
 			for (int b = 0; b < BAND_COUNT; b++) {
-				if (Math.abs(z1L[b]) < 1e-18) z1L[b] = 0.0;
-				if (Math.abs(z2L[b]) < 1e-18) z2L[b] = 0.0;
-				if (Math.abs(z1R[b]) < 1e-18) z1R[b] = 0.0;
-				if (Math.abs(z2R[b]) < 1e-18) z2R[b] = 0.0;
+				if (!Double.isFinite(z1L[b]) || Math.abs(z1L[b]) < 1e-18) z1L[b] = 0.0;
+				if (!Double.isFinite(z2L[b]) || Math.abs(z2L[b]) < 1e-18) z2L[b] = 0.0;
+				if (!Double.isFinite(z1R[b]) || Math.abs(z1R[b]) < 1e-18) z1R[b] = 0.0;
+				if (!Double.isFinite(z2R[b]) || Math.abs(z2R[b]) < 1e-18) z2R[b] = 0.0;
 			}
 		}
 
 		private void rebuildCoeffs(int[] gainsTenths, int sampleRate) {
 			for (int b = 0; b < BAND_COUNT; b++) {
+				boolean wasActive = coeffs[b] != null && coeffs[b].active;
 				double gainDb = gainsTenths[b] / 10.0;
 				if (Math.abs(gainDb) < 0.05) {
 					coeffs[b] = BiquadCoeff.BYPASS;
@@ -250,6 +264,12 @@ public final class PlaybackEqualizer {
 					coeffs[b] = designHighShelf(12000.0, gainDb, sampleRate);
 				} else {
 					coeffs[b] = designPeaking(BAND_FREQS_HZ[b], gainDb, PEAKING_Q, sampleRate);
+				}
+				if (wasActive != coeffs[b].active) {
+					z1L[b] = 0.0;
+					z2L[b] = 0.0;
+					z1R[b] = 0.0;
+					z2R[b] = 0.0;
 				}
 			}
 		}
@@ -363,6 +383,7 @@ public final class PlaybackEqualizer {
 	}
 
 	static float softLimit(double x) {
+		if (!Double.isFinite(x)) return 0f;
 		double ax = Math.abs(x);
 		if (ax <= 0.95) return (float) x;
 		double limited = 0.95 + 0.05 * Math.tanh((ax - 0.95) / 0.05);

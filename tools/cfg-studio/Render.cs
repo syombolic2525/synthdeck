@@ -8,14 +8,62 @@ namespace CfgStudio;
 
 sealed class RendererExitException(string message) : IOException(message);
 
+sealed class FontStageCache : IDisposable {
+    readonly string dir;
+    readonly SemaphoreSlim gate = new(1, 1);
+    readonly Dictionary<string, string> staged = new(StringComparer.OrdinalIgnoreCase);
+    public FontStageCache() {
+        dir = Path.Combine(Path.GetTempPath(), "SynthDeckCfgStudio", "cache-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+    }
+    public async Task<string> GetOrStage(string sf, CancellationToken ct) {
+        string full = Path.GetFullPath(sf);
+        await gate.WaitAsync(ct);
+        try {
+            if (staged.TryGetValue(full, out var existing) && File.Exists(existing)) return existing;
+            string dest = Path.Combine(dir, "font" + staged.Count + ".sf2");
+            long? terminal = SoundFont.NonzeroEndAddress(full);
+            if (terminal.HasValue || !RenderSession.TryHardLink(dest, full)) {
+                try {
+                    using var input = File.OpenRead(full);
+                    using var output = File.Create(dest);
+                    await input.CopyToAsync(output, 1024 * 1024, ct);
+                    // The EOP's bank and program are unused. Write only to our private copy.
+                    if (terminal is long address) { output.Position = address; output.Write(new byte[4]); }
+                } catch {
+                    try { if (File.Exists(dest)) File.Delete(dest); } catch { }
+                    throw;
+                }
+            }
+            staged[full] = dest;
+            return dest;
+        } finally {
+            gate.Release();
+        }
+    }
+    public void Dispose() {
+        gate.Dispose();
+        for (int attempt = 0; Directory.Exists(dir); attempt++) {
+            try { Directory.Delete(dir, true); return; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                if (attempt >= 6) return;
+                Thread.Sleep(30 << attempt);
+            }
+        }
+    }
+}
+
 sealed class RenderSession : IDisposable {
     public string Dir {get;}
     readonly string bin;
+    readonly FontStageCache? cache;
     readonly Dictionary<string,string> fonts=new(StringComparer.OrdinalIgnoreCase);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern bool CreateHardLink(string link,string existing,IntPtr reserved);
-    public RenderSession(string engine) {
+    internal static bool TryHardLink(string link,string existing) => CreateHardLink(link,existing,IntPtr.Zero);
+    public RenderSession(string engine, FontStageCache? cache = null) {
         if(!File.Exists(engine))throw new FileNotFoundException("TiMidity++ の実行ファイルを設定してください。",engine);
+        this.cache = cache;
         Dir=Path.Combine(Path.GetTempPath(),"SynthDeckCfgStudio",Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Dir);
         bin=Path.Combine(Dir,"timidity.exe");
@@ -26,6 +74,18 @@ sealed class RenderSession : IDisposable {
     async Task<string> Stage(string sf,CancellationToken ct) {
         if(fonts.TryGetValue(sf,out var existing))return existing;
         string basename="font"+fonts.Count+".sf2";string dest=Name(basename);
+        if (cache != null) {
+            string shared = await cache.GetOrStage(sf, ct);
+            if (!TryHardLink(dest, shared)) {
+                try {
+                    using var input = File.OpenRead(shared);
+                    using var output = File.Create(dest);
+                    await input.CopyToAsync(output, 1024 * 1024, ct);
+                } catch { try { if (File.Exists(dest)) File.Delete(dest); } catch { } throw; }
+            }
+            fonts.Add(sf, basename);
+            return basename;
+        }
         long? terminal=SoundFont.NonzeroEndAddress(sf);
         if(terminal.HasValue || !CreateHardLink(dest,sf,IntPtr.Zero)){
             try {

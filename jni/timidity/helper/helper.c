@@ -359,15 +359,21 @@ Java_com_xperia64_timidityae_JNIHandler_prepareTimidity(JNIEnv * env, jobject  o
 	 * dangling pointer as soon as the strings were released (audit N6). */
 	sConfigFile[0] = '\0'; sConfigFile2[0] = '\0'; if (config != NULL) {
 		const char* cfg = (*env)->GetStringUTFChars(env, config, NULL);
+		if (cfg == NULL) {
+			if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+			return set_prepare_result(-1);
+		}
 		helper_copy_path(sConfigFile, sizeof(sConfigFile), cfg);
-		if (cfg != NULL)
-			(*env)->ReleaseStringUTFChars(env, config, cfg);
+		(*env)->ReleaseStringUTFChars(env, config, cfg);
 	}
 	if (config2 != NULL) {
 		const char* cfg2 = (*env)->GetStringUTFChars(env, config2, NULL);
+		if (cfg2 == NULL) {
+			if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+			return set_prepare_result(-1);
+		}
 		helper_copy_path(sConfigFile2, sizeof(sConfigFile2), cfg2);
-		if (cfg2 != NULL)
-			(*env)->ReleaseStringUTFChars(env, config2, cfg2);
+		(*env)->ReleaseStringUTFChars(env, config2, cfg2);
 	}
 	configFile = sConfigFile;
 	configFile2 = sConfigFile2;
@@ -446,8 +452,10 @@ Java_com_xperia64_timidityae_JNIHandler_loadSongTimidity(JNIEnv * env, jobject  
 	char *filez[1];
 	jboolean isCopy;
 	filez[0]=(char*)(*env)->GetStringUTFChars(env, song, &isCopy);
-	if (filez[0] == NULL)
+	if (filez[0] == NULL) {
+		if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 		return -1;
+	}
 	__atomic_store_n(&droid_desired_pause, 0, __ATOMIC_RELEASE);
 	play_list(1,filez);
 	(*env)->ReleaseStringUTFChars(env, song, filez[0]);
@@ -505,7 +513,10 @@ Java_com_xperia64_timidityae_JNIHandler_setChannelExternalTimidityNative(JNIEnv 
 	(void)obj;
 	if (jpath == NULL) return;
 	const char *path = (*env)->GetStringUTFChars(env, jpath, NULL);
-	if (path == NULL) return;
+	if (path == NULL) {
+		if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+		return;
+	}
 	droid_queue_ext_inst_override((int)jchan, (int)jkind, path, (int)jisDrum,
 		(int)jsfBank, (int)jsfPreset, (int)jsfKey, (int)jamp, (int)jpan, (int)jnote);
 	(*env)->ReleaseStringUTFChars(env, jpath, path);

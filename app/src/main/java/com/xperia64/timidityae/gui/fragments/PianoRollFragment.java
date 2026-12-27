@@ -79,6 +79,7 @@ public class PianoRollFragment extends Fragment {
 	private TextView latencyBtn;
 	private AlertDialog calibrationDialog;
 	private AlertDialog speedDialog;
+	private AlertDialog styleDialog;
 	private int[] masks;
 	private boolean running;
 	private boolean verticalMode;
@@ -235,7 +236,11 @@ public class PianoRollFragment extends Fragment {
 
 	private void showStyleQuickDialog() {
 		android.content.Context ctx = getContext();
-		if (ctx == null || !isAdded()) return;
+		android.app.Activity act = getActivity();
+		if (ctx == null || act == null || act.isFinishing() || act.isDestroyed() || !isAdded()) return;
+		if (styleDialog != null && styleDialog.isShowing()) {
+			try { styleDialog.dismiss(); } catch (IllegalArgumentException ignored) {}
+		}
 		final SharedPreferences prefs = com.xperia64.timidityae.util.SettingsStorage.prefs(ctx);
 		final float dp = ctx.getResources().getDisplayMetrics().density;
 		android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
@@ -366,11 +371,16 @@ public class PianoRollFragment extends Fragment {
 			root.addView(sw);
 		}
 
-		new com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+		AlertDialog dlg = new com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
 				.setTitle(R.string.piano_style_title)
 				.setView(scroll)
 				.setPositiveButton(android.R.string.ok, null)
-				.show();
+				.create();
+		dlg.setOnDismissListener(d -> {
+			if (styleDialog == dlg) styleDialog = null;
+		});
+		styleDialog = dlg;
+		dlg.show();
 	}
 
 	@Override
@@ -415,6 +425,10 @@ public class PianoRollFragment extends Fragment {
 		if (speedDialog != null) {
 			try { speedDialog.dismiss(); } catch (IllegalArgumentException ignored) {}
 			speedDialog = null;
+		}
+		if (styleDialog != null) {
+			try { styleDialog.dismiss(); } catch (IllegalArgumentException ignored) {}
+			styleDialog = null;
 		}
 		++loadGeneration;
 		if (pendingLoad != null) {
@@ -859,6 +873,10 @@ public class PianoRollFragment extends Fragment {
 		if (speedDialog != null) {
 			try { speedDialog.dismiss(); } catch (IllegalArgumentException ignored) {}
 			speedDialog = null;
+		}
+		if (styleDialog != null) {
+			try { styleDialog.dismiss(); } catch (IllegalArgumentException ignored) {}
+			styleDialog = null;
 		}
 
 		final int padH = dp(ctx, 22);

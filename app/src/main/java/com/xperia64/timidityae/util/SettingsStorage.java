@@ -820,6 +820,7 @@ public class SettingsStorage {
 				if (DocumentFileUtils.docFileDevice != null && needLol.length >= 2) {
 					String probablyTheDirectory = needLol[0];
 					String probablyTheRoot = needLol[1];
+					String rootPrefix;
 					String needRename;
 					String value;
 					if (probablyTheDirectory != null && probablyTheDirectory.length() > 1
@@ -828,6 +829,7 @@ public class SettingsStorage {
 						if (rootIdx < 0) {
 							return;
 						}
+						rootPrefix = path.substring(0, rootIdx + probablyTheRoot.length());
 						needRename = path.substring(rootIdx + probablyTheRoot.length());
 						int lastSlash = path.lastIndexOf('/');
 						value = probablyTheDirectory + (lastSlash >= 0 ? path.substring(lastSlash) : "/" + path);
@@ -844,9 +846,17 @@ public class SettingsStorage {
 						e.printStackTrace();
 						return;
 					}
+					String backupName = null;
+					String backupPath = null;
 					if (new File(path).exists()) {
 						if (cfgIsAuto(path) || new File(path).length() <= 0) {
-							DocumentFileUtils.tryToDeleteFile(c, path);
+							backupName = needRename + ".bak." + System.currentTimeMillis();
+							backupPath = rootPrefix + backupName;
+							if (!DocumentFileUtils.renameDocumentFile(c, path, backupName)) {
+								new File(value).delete();
+								postToast(c, "Could not back up configuration file.");
+								return;
+							}
 						} else {
 							postToast(c, "Renaming manually edited cfg... (7)");
 							if (!DocumentFileUtils.renameDocumentFile(c, path, needRename + ".manualTimidityCfg." + Long.toString(System.currentTimeMillis()))) {
@@ -857,8 +867,13 @@ public class SettingsStorage {
 						}
 					}
 					if (!DocumentFileUtils.renameDocumentFile(c, value, needRename)) {
+						if (backupPath != null) {
+							DocumentFileUtils.renameDocumentFile(c, backupPath, needRename);
+						}
 						new File(value).delete();
 						postToast(c, "Could not write configuration file. Does SynthDeck have write access to the data folder? (3)");
+					} else if (backupPath != null) {
+						DocumentFileUtils.tryToDeleteFile(c, backupPath);
 					}
 				} else {
 					postToast(c, "Could not write configuration file. Does SynthDeck have write access to the data folder? (1)");
@@ -893,12 +908,15 @@ public class SettingsStorage {
 				}
 				File tmpFile = new File(path + ".tmp");
 				try {
-					try (java.io.Writer fw = new java.io.OutputStreamWriter(new java.io.FileOutputStream(tmpFile, false), java.nio.charset.StandardCharsets.UTF_8)) {
+					try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmpFile, false);
+							java.io.Writer fw = new java.io.OutputStreamWriter(fos, java.nio.charset.StandardCharsets.UTF_8)) {
 						fw.write(Globals.autoSoundfontHeader + "\n");
 						for (String s : soundfonts) {
 							if (s != null) fw.write(cfgSoundfontLine(s));
 						}
 						fw.write(dspCfgLines());
+						fw.flush();
+						fos.getFD().sync();
 					}
 					replaceConfigAtomically(tmpFile, theConfig);
 				} catch (IOException e) {

@@ -81,25 +81,28 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 		}
 		int lastSlash = currSongName.lastIndexOf('/');
 		String parent = lastSlash >= 0 ? currSongName.substring(0, lastSlash + 1) : "";
-		boolean canReallyWrite = true;
-		boolean alreadyExists = new File(parent + configFileName).exists();
+		boolean isStagedDoc = MusicDocument.source(context, currSongName) != null
+				|| currSongName.contains("/music-documents/");
+		boolean canReallyWrite = !isStagedDoc;
 		String needRename = null;
 		String probablyTheRoot = "";
 		String probablyTheDirectory;
 
-		// Safest way to check if we truly have write access to a file.
-		// We will be touching this file anyway.
-		// File.canWrite() lies with Lollipop's storage handling.
-		try {
-			new FileOutputStream(parent + configFileName, true).close();
-		} catch (IOException | SecurityException e) {
-			canReallyWrite = false;
+		if (canReallyWrite) {
+			// Probe directory writability via a temp sibling file so we never touch an existing preset's mtime.
+			File probe = new File(parent, ".synthdeck_write_test_" + System.nanoTime());
+			try {
+				new FileOutputStream(probe, false).close();
+			} catch (IOException | SecurityException e) {
+				canReallyWrite = false;
+			} finally {
+				probe.delete();
+			}
 		}
-		// Delete the test file if it was created and didn't actually exist.
-		if (!alreadyExists && canReallyWrite) {
-			new File(parent + configFileName).delete();
-		}
-		if (canReallyWrite && new File(parent).canWrite()) {
+		if (isStagedDoc) {
+			configFileName = SettingsStorage.normalizeDir(SettingsStorage.dataFolder) + configFileName;
+			canReallyWrite = true;
+		} else if (canReallyWrite && new File(parent).canWrite()) {
 			configFileName = parent + configFileName;
 		} else if (DocumentFileUtils.docFileDevice != null) {
 			// TODO
@@ -112,6 +115,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 			probablyTheRoot = (tmp != null && tmp.length >= 2 && tmp[1] != null) ? tmp[1] : "";
 			int rootIdx = !probablyTheRoot.isEmpty() ? parent.indexOf(probablyTheRoot) : -1;
 			if (probablyTheDirectory.length() > 1 && rootIdx >= 0) {
+				probablyTheRoot = parent.substring(0, rootIdx + probablyTheRoot.length());
 				needRename = parent.substring(rootIdx + probablyTheRoot.length()) + configFileName;
 				configFileName = probablyTheDirectory + '/' + configFileName;
 			} else {
@@ -197,14 +201,25 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 						String trueName = finalval;
 						boolean writeOk = true;
 						if (DocumentFileUtils.docFileDevice != null && needToRename != null) {
-							if (overwriteRoot != null) {
-								DocumentFileUtils.tryToDeleteFile(context, overwriteRoot + needToRename);
+							String backupPath = null;
+							if (overwriteRoot != null && new File(overwriteRoot + needToRename).exists()) {
+								String backupName = needToRename + ".bak." + System.currentTimeMillis();
+								if (DocumentFileUtils.renameDocumentFile(context, overwriteRoot + needToRename, backupName)) {
+									backupPath = overwriteRoot + backupName;
+								} else {
+									writeOk = false;
+									DocumentFileUtils.tryToDeleteFile(context, finalval);
+								}
 							}
-							if (DocumentFileUtils.renameDocumentFile(context, finalval, needToRename)) {
-								trueName = needToRename;
-							} else {
-								writeOk = false;
-								DocumentFileUtils.tryToDeleteFile(context, finalval);
+							if (writeOk) {
+								if (DocumentFileUtils.renameDocumentFile(context, finalval, needToRename)) {
+									trueName = needToRename;
+									if (backupPath != null) DocumentFileUtils.tryToDeleteFile(context, backupPath);
+								} else {
+									writeOk = false;
+									if (backupPath != null) DocumentFileUtils.renameDocumentFile(context, backupPath, needToRename);
+									DocumentFileUtils.tryToDeleteFile(context, finalval);
+								}
 							}
 						}
 						if (writeOk) {

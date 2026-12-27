@@ -23,6 +23,7 @@ import java.io.RandomAccessFile;
 
 public class WavWriter {
 	//private boolean writeToFile = false;
+	private final Object ioLock = new Object();
 	private long filesize = 0;
 	private String fileToWrite = "";
 	private File tempFile = null;
@@ -111,7 +112,8 @@ public class WavWriter {
 	}
 
 	public boolean setupOutputFile(String filename, boolean mono, long mySampleRate) {
-		closeExistingOutput();
+		synchronized (ioLock) {
+			closeExistingOutput();
 		failed = false;
 		long maxSampleRate = 0xFFFFFFFFL / (mono ? 2L : 4L);
 		if (filename == null || filename.isEmpty() || mySampleRate <= 0 || mySampleRate > maxSampleRate) {
@@ -150,6 +152,7 @@ public class WavWriter {
 			finishedWriting = true;
 			return false;
 		}
+		}
 	}
 
 	/**
@@ -159,7 +162,8 @@ public class WavWriter {
 	 * {@link #finishOutput()} returns.
 	 */
 	public boolean setupOutputFile(FileDescriptor fd, boolean mono, long mySampleRate) {
-		closeExistingOutput();
+		synchronized (ioLock) {
+			closeExistingOutput();
 		failed = false;
 		long maxSampleRate = 0xFFFFFFFFL / (mono ? 2L : 4L);
 		if (fd == null || !fd.valid() || mySampleRate <= 0 || mySampleRate > maxSampleRate) {
@@ -183,6 +187,7 @@ public class WavWriter {
 			this.fd = null;
 			finishedWriting = true;
 			return false;
+		}
 		}
 	}
 
@@ -211,18 +216,23 @@ public class WavWriter {
 
 	/** A partial recording may be kept in a new document, never over a previous local recording. */
 	public boolean canKeepPartial() {
-		return filesize > 0 && (fd != null || !new File(fileToWrite).exists());
+		synchronized (ioLock) {
+			return filesize > 0 && (fd != null || !new File(fileToWrite).exists());
+		}
 	}
 
 	/** Aborts an in-progress export without committing any staged temp file over an existing target. */
 	public void abortOutput() {
-		closeExistingOutput();
-		this.fd = null;
-		failed = true;
-		finishedWriting = true;
+		synchronized (ioLock) {
+			closeExistingOutput();
+			this.fd = null;
+			failed = true;
+			finishedWriting = true;
+		}
 	}
 
 	public void finishOutput() {
+		synchronized (ioLock) {
 		if (outFile == null) {
 			finishedWriting = true;
 			return;
@@ -310,6 +320,7 @@ public class WavWriter {
 			staged.delete();
 		}
 		finishedWriting = true;
+		}
 	}
 
 	private static void pwriteAll(FileDescriptor fd, byte[] buf, int bufOffset, int len, long fileOffset) throws Exception {
@@ -322,27 +333,29 @@ public class WavWriter {
 	}
 
 	public void write(byte[] data, int offset, int length) throws IOException {
-		if (outFile == null)
-			throw new IOException("WavWriter is not open");
-		if (data == null || offset < 0 || length < 0 || offset > data.length - length)
-			throw new IOException("Invalid PCM buffer bounds");
-		if (length == 0 || failed) return;
-		int blockAlign = mono ? 2 : 4;
-		if (length % blockAlign != 0) {
-			failed = true;
-			throw new IOException("Unaligned PCM write length: " + length);
-		}
-		long maxData = maxDataBytes();
-		if (filesize >= maxData || length > maxData - filesize) {
-			failed = true;
-			throw new IOException("WAV 4GB limit exceeded");
-		}
-		try {
-			outFile.write(data, offset, length);
-			filesize += length;
-		} catch (IOException e) {
-			failed = true;
-			throw e;
+		synchronized (ioLock) {
+			if (outFile == null)
+				throw new IOException("WavWriter is not open");
+			if (data == null || offset < 0 || length < 0 || offset > data.length - length)
+				throw new IOException("Invalid PCM buffer bounds");
+			if (length == 0 || failed) return;
+			int blockAlign = mono ? 2 : 4;
+			if (length % blockAlign != 0) {
+				failed = true;
+				throw new IOException("Unaligned PCM write length: " + length);
+			}
+			long maxData = maxDataBytes();
+			if (filesize >= maxData || length > maxData - filesize) {
+				failed = true;
+				throw new IOException("WAV 4GB limit exceeded");
+			}
+			try {
+				outFile.write(data, offset, length);
+				filesize += length;
+			} catch (IOException e) {
+				failed = true;
+				throw e;
+			}
 		}
 	}
 }

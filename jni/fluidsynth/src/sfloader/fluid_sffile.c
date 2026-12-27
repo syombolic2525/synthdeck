@@ -624,7 +624,15 @@ static int load_header(SFData *sf)
         return FALSE;
     }
 
-    sf->hydrapos = sf->fcbs->ftell(sf->sffd);
+    {
+        fluid_long_long_t hpos = sf->fcbs->ftell(sf->sffd);
+        if(hpos < 0)
+        {
+            FLUID_LOG(FLUID_ERR, "Failed to get HYDRA chunk position");
+            return FALSE;
+        }
+        sf->hydrapos = (uint64_t)hpos;
+    }
     sf->hydrasize = chunk.size;
 
     return TRUE;
@@ -926,7 +934,15 @@ static int process_sdta(SFData *sf, unsigned int size)
     }
 
     /* sample data follows */
-    sf->samplepos = sf->fcbs->ftell(sf->sffd);
+    {
+        fluid_long_long_t spos = sf->fcbs->ftell(sf->sffd);
+        if(spos < 0)
+        {
+            FLUID_LOG(FLUID_ERR, "Failed to get SMPL chunk position");
+            return FALSE;
+        }
+        sf->samplepos = (uint64_t)spos;
+    }
 
     /* used to check validity of sample headers */
     sf->samplesize = chunk.size;
@@ -945,7 +961,7 @@ static int process_sdta(SFData *sf, unsigned int size)
 
             if(chunk.id == SM24_FCC)
             {
-                int sm24size, sdtahalfsize;
+                uint64_t sm24size, sdtahalfsize;
 
                 FLUID_LOG(FLUID_DBG, "Found SM24 chunk");
 
@@ -962,14 +978,22 @@ static int process_sdta(SFData *sf, unsigned int size)
 
                 if(sdtahalfsize != sm24size)
                 {
-                    FLUID_LOG(FLUID_WARN, "SM24 not equal to half the size of SMPL chunk (0x%X != "
-                              "0x%X), ignoring SM24",
-                              sm24size, sdtahalfsize);
+                    FLUID_LOG(FLUID_WARN, "SM24 not equal to half the size of SMPL chunk (0x%llX != "
+                              "0x%llX), ignoring SM24",
+                              (unsigned long long)sm24size, (unsigned long long)sdtahalfsize);
                     goto ret; // no error
                 }
 
                 /* sample data24 follows */
-                sf->sample24pos = sf->fcbs->ftell(sf->sffd);
+                {
+                    fluid_long_long_t s24pos = sf->fcbs->ftell(sf->sffd);
+                    if(s24pos < 0)
+                    {
+                        FLUID_LOG(FLUID_WARN, "Failed to get SM24 chunk position, ignoring SM24");
+                        goto ret;
+                    }
+                    sf->sample24pos = (uint64_t)s24pos;
+                }
                 sf->sample24size = sm24size;
             }
         }
@@ -2456,7 +2480,7 @@ static int fluid_sffile_read_wav(SFData *sf, unsigned int start, unsigned int en
     fluid_rec_mutex_lock(sf->mtx);
 
     /* Load 16-bit sample data */
-    if(sf->fcbs->fseek(sf->sffd, sf->samplepos + (start * sizeof(short)), SEEK_SET) == FLUID_FAILED)
+    if(sf->fcbs->fseek(sf->sffd, (fluid_long_long_t)sf->samplepos + ((fluid_long_long_t)start * (fluid_long_long_t)sizeof(short)), SEEK_SET) == FLUID_FAILED)
     {
         FLUID_LOG(FLUID_ERR, "Failed to seek to sample position");
         goto error_exit_unlock;
@@ -2512,7 +2536,7 @@ static int fluid_sffile_read_wav(SFData *sf, unsigned int start, unsigned int en
 
         fluid_rec_mutex_lock(sf->mtx);
 
-        if(sf->fcbs->fseek(sf->sffd, sf->sample24pos + start, SEEK_SET) == FLUID_FAILED)
+        if(sf->fcbs->fseek(sf->sffd, (fluid_long_long_t)sf->sample24pos + (fluid_long_long_t)start, SEEK_SET) == FLUID_FAILED)
         {
             FLUID_LOG(FLUID_ERR, "Failed to seek position for 24-bit sample data in data file");
             goto error24_exit_unlock;
@@ -2782,8 +2806,8 @@ static int fluid_sffile_read_vorbis(SFData *sf, unsigned int start_byte, unsigne
 
     // Initialize file position indicator and SF_INFO structure
     sfdata.sffile = sf;
-    sfdata.start = sf->samplepos + start_byte;
-    sfdata.end = sf->samplepos + end_byte;
+    sfdata.start = (sf_count_t)sf->samplepos + (sf_count_t)start_byte;
+    sfdata.end = (sf_count_t)sf->samplepos + (sf_count_t)end_byte;
     sfdata.offset = -1;
 
     /* Seek to sfdata.start, the beginning of Ogg Vorbis data in Soundfont */

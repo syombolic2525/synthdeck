@@ -35,6 +35,7 @@ sealed class Row {
     public int? VerifiedAmp {get;set;}
     public double? TargetDb {get;set;}
     public double? AfterPeakDb {get;set;}
+    public bool AfterIsKWeighted {get;set;}
     public string Basis {get;set;}="";
     public string DisplayBasis=>KeepOriginal?"元に固定":Manual.HasValue?"手動設定":Basis;
     public string Detail {get;set;}="未測定";
@@ -55,8 +56,11 @@ sealed class Row {
             if (Final is int a && a > 0) {
                 if (Original is > 0) return (20 * Math.Log10((double)a / Original.Value)).ToString("+0.0;-0.0;0.0");
                 if (At100 is { } raw && Input is { } b) return (raw.Level + 20 * Math.Log10(a / 100d) - b.Level).ToString("+0.0;-0.0;0.0");
-                if (AfterPeakDb is double after && Input is { } inp && double.IsFinite(after) && double.IsFinite(inp.PeakDb))
-                    return (after - inp.PeakDb).ToString("+0.0;-0.0;0.0");
+                if (AfterPeakDb is double after && Input is { } inp) {
+                    double baseDb = AfterIsKWeighted ? inp.Level : inp.PeakDb;
+                    if (double.IsFinite(after) && double.IsFinite(baseDb))
+                        return (after - baseDb).ToString("+0.0;-0.0;0.0");
+                }
             }
             return "—";
         }
@@ -106,7 +110,7 @@ sealed class Cfg {
         return new Cfg { Font = fonts[0], LoadedFonts = fonts.ToList(), Rows = rows };
     }
     static readonly Regex Directive = new(@"^\s*(source|dir)\s+(""[^""]+""|[^\s#]+)", RegexOptions.IgnoreCase);
-    static void CollectExpandedLines(string cfgPath, HashSet<string> visited, int depth, List<(string Dir, string Line)> output) {
+    static void CollectExpandedLines(string cfgPath, HashSet<string> visited, int depth, List<(string[] Dirs, string Line)> output) {
         string full = Path.GetFullPath(cfgPath);
         if (depth > 4 || !visited.Add(full) || !File.Exists(full)) return;
         string currentDir = Path.GetDirectoryName(full)!;
@@ -135,16 +139,16 @@ sealed class Cfg {
                 }
                 continue;
             }
-            output.Add((searchDirs[0], raw));
+            output.Add((searchDirs.ToArray(), raw));
         }
     }
     public static Cfg? TryImportExpandedSources(string file) {
-        var expanded = new List<(string Dir, string Line)>();
+        var expanded = new List<(string[] Dirs, string Line)>();
         CollectExpandedLines(file, new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0, expanded);
         var loadedFonts = new Dictionary<string, SoundFont>(StringComparer.OrdinalIgnoreCase);
         var byAddress = new Dictionary<Address, Row>();
         int bank = -1; bool drum = false;
-        foreach (var (baseDir, l) in expanded) {
+        foreach (var (baseDirs, l) in expanded) {
             var h = Header.Match(l);
             if (h.Success) {
                 if (!int.TryParse(h.Groups[2].Value, out bank)) { bank = -1; continue; }
@@ -156,8 +160,11 @@ sealed class Cfg {
             string name = m.Groups["file"].Value.Trim('"');
             if (string.IsNullOrWhiteSpace(name)) continue;
             string? resolved = null;
-            foreach (string candidate in new[] { Path.GetFullPath(name, baseDir), Path.Combine(baseDir, Path.GetFileName(name)) }) {
-                if (File.Exists(candidate)) { resolved = candidate; break; }
+            foreach (string baseDir in baseDirs) {
+                foreach (string candidate in new[] { Path.GetFullPath(name, baseDir), Path.Combine(baseDir, Path.GetFileName(name)) }) {
+                    if (File.Exists(candidate)) { resolved = candidate; break; }
+                }
+                if (resolved != null) break;
             }
             if (resolved == null) continue;
             if (!loadedFonts.TryGetValue(resolved, out var sf)) {

@@ -24,7 +24,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import com.xperia64.timidityae.R;
 
-import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -45,7 +44,7 @@ public final class MidiFolderVault {
     private static final String KEY_LABEL = "midi_tree_label";
 
     public static final int REQ_PICK_MIDI_TREE = 51235;
-    private static WeakReference<Runnable> pendingCallback;
+    private static Runnable pendingCallback;
 
     private MidiFolderVault() {}
 
@@ -110,6 +109,19 @@ public final class MidiFolderVault {
                 .putString(KEY_LABEL, label)
                 .apply();
         return true;
+    }
+
+    static void restoreState(Context c, Uri prevTree, String prevLabel) {
+        if (c == null) return;
+        SharedPreferences.Editor ed = prefs(c).edit();
+        if (prevTree != null) {
+            ed.putString(KEY_TREE, prevTree.toString());
+            if (prevLabel != null && !prevLabel.isEmpty()) ed.putString(KEY_LABEL, prevLabel);
+            else ed.remove(KEY_LABEL);
+        } else {
+            ed.remove(KEY_TREE).remove(KEY_LABEL);
+        }
+        ed.apply();
     }
 
     public static void clearFolder(Context c) {
@@ -191,7 +203,7 @@ public final class MidiFolderVault {
 
     private static void launchSystemPicker(Activity a, Runnable onPicked) {
         if (a.isFinishing() || a.isDestroyed()) return;
-        pendingCallback = onPicked != null ? new WeakReference<>(onPicked) : null;
+        pendingCallback = onPicked;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
@@ -207,11 +219,14 @@ public final class MidiFolderVault {
         }
     }
 
+    public static void clearPendingCallback() {
+        pendingCallback = null;
+    }
+
     public static boolean handleActivityResult(Activity a, int requestCode, int resultCode, Intent data) {
         if (requestCode != REQ_PICK_MIDI_TREE) return false;
-        WeakReference<Runnable> ref = pendingCallback;
+        Runnable cb = pendingCallback;
         pendingCallback = null;
-        Runnable cb = ref != null ? ref.get() : null;
         if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
             finishSelection(a, data.getData(), cb);
         }

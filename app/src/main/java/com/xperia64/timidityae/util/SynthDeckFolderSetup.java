@@ -45,7 +45,7 @@ public final class SynthDeckFolderSetup {
 
 	public static final int REQ_SETUP_FOLDER = 51237;
 
-	private static WeakReference<Callback> pendingCallback;
+	private static Callback pendingCallback;
 
 	public interface Callback {
 		void onSetupComplete(Result result);
@@ -115,7 +115,7 @@ public final class SynthDeckFolderSetup {
 	/** Launches the system SAF folder picker to create or select {@code SynthDeck/}. */
 	public static void launchSetupPicker(Activity a, Callback callback) {
 		if (a == null || a.isFinishing() || a.isDestroyed()) return;
-		pendingCallback = callback != null ? new WeakReference<>(callback) : null;
+		pendingCallback = callback;
 		Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
 		intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
 				| Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -135,6 +135,10 @@ public final class SynthDeckFolderSetup {
 		}
 	}
 
+	public static void clearPendingCallback() {
+		pendingCallback = null;
+	}
+
 	/**
 	 * Call from every hosting Activity's {@code onActivityResult}.
 	 *
@@ -142,9 +146,8 @@ public final class SynthDeckFolderSetup {
 	 */
 	public static boolean handleActivityResult(Activity a, int requestCode, int resultCode, Intent data) {
 		if (requestCode != REQ_SETUP_FOLDER) return false;
-		WeakReference<Callback> ref = pendingCallback;
+		final Callback cb = pendingCallback;
 		pendingCallback = null;
-		final Callback cb = ref != null ? ref.get() : null;
 		if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null || a == null) {
 			return true;
 		}
@@ -208,13 +211,16 @@ public final class SynthDeckFolderSetup {
 			int existing = 0;
 
 			if (wrap) {
-				DocumentFile found = findSubdirIgnoreCase(root, ROOT_FOLDER_NAME);
-				if (found != null) {
-					target = found;
+				DocumentFile collision = findChildIgnoreCase(root, ROOT_FOLDER_NAME);
+				if (collision != null) {
+					if (!collision.isDirectory()) return new Result(false, "", 0, 0);
+					target = collision;
 					existing++;
 				} else {
 					target = root.createDirectory(ROOT_FOLDER_NAME);
-					if (target == null || !target.isDirectory()) {
+					if (target == null || !target.isDirectory()
+							|| target.getName() == null
+							|| !ROOT_FOLDER_NAME.equalsIgnoreCase(target.getName().trim())) {
 						return new Result(false, "", 0, 0);
 					}
 					created++;
@@ -222,21 +228,29 @@ public final class SynthDeckFolderSetup {
 			}
 
 			for (String sub : SUBFOLDERS) {
-				DocumentFile found = findSubdirIgnoreCase(target, sub);
-				if (found != null) {
+				DocumentFile collision = findChildIgnoreCase(target, sub);
+				if (collision != null) {
+					if (!collision.isDirectory()) return new Result(false, "", created, existing);
 					existing++;
 				} else {
 					DocumentFile made = target.createDirectory(sub);
-					if (made == null || !made.isDirectory()) {
+					if (made == null || !made.isDirectory()
+							|| made.getName() == null
+							|| !sub.equalsIgnoreCase(made.getName().trim())) {
 						return new Result(false, "", created, existing);
 					}
 					created++;
 				}
 			}
 
+			Uri prevMidiTree = MidiFolderVault.getTreeUri(c);
+			String prevMidiLabel = prevMidiTree != null ? MidiFolderVault.getLabel(c) : null;
 			boolean midiSaved = MidiFolderVault.saveFolder(c, treeUri);
-			boolean sfSaved = SoundfontVault.setLibraryTree(c, treeUri);
+			boolean sfSaved = midiSaved && SoundfontVault.setLibraryTree(c, treeUri);
 			if (!midiSaved || !sfSaved) {
+				if (midiSaved && !sfSaved) {
+					MidiFolderVault.restoreState(c, prevMidiTree, prevMidiLabel);
+				}
 				return new Result(false, "", created, existing);
 			}
 
@@ -258,7 +272,7 @@ public final class SynthDeckFolderSetup {
 		}
 	}
 
-	private static DocumentFile findSubdirIgnoreCase(DocumentFile parent, String name) {
+	private static DocumentFile findChildIgnoreCase(DocumentFile parent, String name) {
 		if (parent == null || name == null) return null;
 		String want = name.toLowerCase(Locale.ROOT);
 		DocumentFile[] children;
@@ -269,7 +283,7 @@ public final class SynthDeckFolderSetup {
 		}
 		if (children == null) return null;
 		for (DocumentFile child : children) {
-			if (child != null && child.isDirectory()) {
+			if (child != null) {
 				String childName = child.getName();
 				if (childName != null && childName.trim().toLowerCase(Locale.ROOT).equals(want)) {
 					return child;

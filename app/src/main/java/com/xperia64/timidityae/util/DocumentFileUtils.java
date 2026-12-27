@@ -230,7 +230,7 @@ public class DocumentFileUtils {
 			if (f != null) {
 				String ex = f.getAbsolutePath();
 				if (!ex.contains("Android")) {
-					break;
+					continue;
 				}
 				int androidIdx = ex.indexOf("/Android/"); if (androidIdx < 0) continue; ex = ex.substring(0, androidIdx + 1);
 				String ss1;

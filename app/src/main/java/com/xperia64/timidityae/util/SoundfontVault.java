@@ -1497,14 +1497,13 @@ public final class SoundfontVault {
 				continue;
 			}
 			if ("source".equalsIgnoreCase(tok[0]) || "trysource".equalsIgnoreCase(tok[0])) {
-				int dirsBefore = activeDirs.size();
 				for (int k = 1; k < tok.length; k++) {
 					String ref = tok[k];
 					if (ref.isEmpty() || ref.startsWith("#")) continue;
 					StagedTarget child = backend.resolveRef(sourceKey, cfgLibDir, activeDirs, ref, true);
 					if (child != null) {
 						String childRel = stageCfgNode(rootDir, child.key, child.stagedRelPath, backend,
-								activeDirs, stagedCfgRelPaths, stagedFileKeys,
+								new ArrayList<>(activeDirs), stagedCfgRelPaths, stagedFileKeys,
 								activeStack, keepRelPaths, depth + 1);
 						if (childRel != null) {
 							tok[k] = computeRelativePath(cfgStagedDir, childRel);
@@ -1515,7 +1514,6 @@ public final class SoundfontVault {
 						tok[k] = ref.replace('\\', '/');
 					}
 				}
-				if (activeDirs.size() != dirsBefore) resolvedFileRefs.clear();
 				rewritten.append(joinCfgTokens(tok)).append('\n');
 				continue;
 			}
@@ -1528,11 +1526,9 @@ public final class SoundfontVault {
 							name -> backend.resolveRef(sourceKey, cfgLibDir, activeDirs, name, false));
 					if (target != null) {
 						if (target.isConfig) {
-							int dirsBefore = activeDirs.size();
 							String childRel = stageCfgNode(rootDir, target.key, target.stagedRelPath, backend,
-										activeDirs, stagedCfgRelPaths, stagedFileKeys,
+										new ArrayList<>(activeDirs), stagedCfgRelPaths, stagedFileKeys,
 										activeStack, keepRelPaths, depth + 1);
-							if (activeDirs.size() != dirsBefore) resolvedFileRefs.clear();
 							if (childRel != null) {
 								tok[fileIdx] = computeRelativePath(cfgStagedDir, childRel);
 							} else {
@@ -1723,8 +1719,8 @@ public final class SoundfontVault {
 		if (isFileDirective(d)) {
 			return (start + 1 < tok.length) ? start + 1 : -1;
 		}
-		if (start == 1 && !isFileDirective(tok[0])) {
-			// GUS element line: "<program> <patch-file> [options]".
+		if (start == 1 && !isFileDirective(tok[0]) && !d.startsWith("%")) {
+			// GUS element line: "<program> <patch-file> [options]". Skip non-file % directives (e.g. %remove).
 			return start;
 		}
 		return -1;

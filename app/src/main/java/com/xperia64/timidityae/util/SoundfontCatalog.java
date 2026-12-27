@@ -728,7 +728,12 @@ public final class SoundfontCatalog {
 		if (cfg == null) return false;
 		if (cfgEntryKind == 3 && isDrum) {
 			List<CfgSummary.PatchDef> defs = cfg.drumsets.get(cfgBankOrKit);
-			return defs != null && !defs.isEmpty();
+			if (defs == null || defs.isEmpty()) return false;
+			if (cfgTargetFile == null || cfgTargetFile.isEmpty()) return true;
+			for (CfgSummary.PatchDef d : defs) {
+				if (patchTargetMatches(d, cfgTargetFile, sfBank, sfPreset)) return true;
+			}
+			return false;
 		}
 		if (isDrum) {
 			List<CfgSummary.PatchDef> defs = cfg.drumsets.get(cfgBankOrKit);
@@ -752,19 +757,49 @@ public final class SoundfontCatalog {
 		if (wantTarget == null || wantTarget.isEmpty()) return true;
 		String wantBase = cfgBaseName(wantTarget);
 		String haveBase = cfgBaseName(d.targetFile);
-		if (!wantBase.isEmpty() && (haveBase.equalsIgnoreCase(wantBase)
-				|| matchesStagedBaseName(haveBase, wantBase)
-				|| matchesStagedBaseName(wantBase, haveBase))) {
-			return true;
+		if (!wantBase.isEmpty() && !haveBase.isEmpty()) {
+			return haveBase.equalsIgnoreCase(wantBase)
+					|| matchesStagedBaseName(haveBase, wantBase)
+					|| matchesStagedBaseName(wantBase, haveBase);
 		}
 		return sfBank >= 0 && d.sfBank == sfBank && d.sfPreset == sfPreset;
 	}
 
+	static String decodePercent(String s) {
+		if (s == null || s.indexOf('%') < 0) return s;
+		int len = s.length();
+		java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(len);
+		for (int i = 0; i < len; ) {
+			char c = s.charAt(i);
+			if (c == '%' && i + 2 < len) {
+				int hi = Character.digit(s.charAt(i + 1), 16);
+				int lo = Character.digit(s.charAt(i + 2), 16);
+				if (hi >= 0 && lo >= 0) {
+					bytes.write((hi << 4) | lo);
+					i += 3;
+					continue;
+				}
+			}
+			int cp = s.codePointAt(i);
+			int cc = Character.charCount(cp);
+			byte[] utf8 = s.substring(i, i + cc).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			bytes.write(utf8, 0, utf8.length);
+			i += cc;
+		}
+		return new String(bytes.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+	}
+
 	private static String cfgBaseName(String path) {
 		if (path == null || path.isEmpty()) return "";
-		String norm = path.replace('\\', '/');
+		boolean isContentUri = path.startsWith("content://");
+		String norm = decodePercent(path).replace('\\', '/');
 		int slash = norm.lastIndexOf('/');
-		return slash >= 0 ? norm.substring(slash + 1) : norm;
+		if (slash >= 0) norm = norm.substring(slash + 1);
+		if (isContentUri) {
+			int colon = norm.lastIndexOf(':');
+			return colon >= 0 ? norm.substring(colon + 1) : norm;
+		}
+		return norm;
 	}
 
 	private static List<SoundfontInfo.PresetEntry> getSf2Presets(Context context, SourceItem src) {
@@ -818,8 +853,9 @@ public final class SoundfontCatalog {
 		SourceItem unique = null;
 		for (SourceItem item : matching) {
 			if (item.ref == null) continue;
-			String refLower = item.ref.replace('\\', '/').toLowerCase(Locale.ROOT);
-			if (refLower.equals(suffixLower) || refLower.endsWith(slashSuffix)) {
+			String refLower = decodePercent(item.ref).replace('\\', '/').toLowerCase(Locale.ROOT);
+			if (refLower.equals(suffixLower) || refLower.endsWith(slashSuffix)
+					|| refLower.endsWith(":" + suffixLower)) {
 				if (unique != null && !unique.ref.equals(item.ref)) return null;
 				unique = item;
 			}

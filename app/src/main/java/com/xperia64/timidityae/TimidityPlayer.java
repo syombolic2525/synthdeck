@@ -221,9 +221,12 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 				if (JNIHandler.maxTime > 0 && clamped > JNIHandler.maxTime) {
 					clamped = JNIHandler.maxTime;
 				}
-				JNIHandler.currTime = clamped;
-				JNIHandler.seekTo(clamped);
-				service.syncSessionPosition();
+				JNIHandler.PlaybackState st = JNIHandler.state;
+				if (st == JNIHandler.PlaybackState.STATE_PLAYING || st == JNIHandler.PlaybackState.STATE_PAUSED) {
+					JNIHandler.currTime = clamped;
+					JNIHandler.seekTo(clamped);
+					service.syncSessionPosition();
+				}
 				break;
 		}
 		invalidateState();

@@ -274,9 +274,27 @@
                     android:insetBottom="0dp"
                     android:maxLines="1"
                     android:minHeight="36dp"
-                    android:paddingHorizontal="8dp"
+                    android:paddingHorizontal="6dp"
                     android:paddingVertical="4dp"
                     android:text="@string/freeverb_title"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/equalizerButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:maxLines="1"
+                    android:minHeight="36dp"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="4dp"
+                    android:text="@string/eq_title"
                     android:textSize="12sp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -292,7 +310,7 @@
                     android:insetBottom="0dp"
                     android:maxLines="1"
                     android:minHeight="36dp"
-                    android:paddingHorizontal="8dp"
+                    android:paddingHorizontal="6dp"
                     android:paddingVertical="4dp"
                     android:text="@string/mop_export"
                     android:textSize="12sp" />

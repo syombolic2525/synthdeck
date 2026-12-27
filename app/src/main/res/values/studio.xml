@@ -66,7 +66,7 @@
     <string name="cfg_studio_no_source">Choose a SoundFont.</string>
     <string name="cfg_studio_duplicate_font">Two selected SF2s have the same filename. Rename one before adding it.</string>
     <string name="cfg_studio_table_title">SC-88Pro volume data (required, first time only)</string>
-    <string name="cfg_studio_table_desc">Reference levels for each SC-88Pro tone. Open the source page below, download data030403.zip ("v2003/4/3 sound data"), and load it directly without unzipping (extracted vol8p.csv also works). Saved for next time.</string>
+    <string name="cfg_studio_table_desc">Reference levels for each SC-88Pro tone. Open the source page below, download data030403.zip (\"v2003/4/3 sound data\"), and load it directly without unzipping (extracted vol8p.csv also works). Saved for next time.</string>
     <string name="cfg_studio_table">Load SC-88Pro volume data…</string>
     <string name="cfg_studio_table_replace">Change SC-88Pro volume data…</string>
     <string name="cfg_studio_table_unset">Not set — choose data030403.zip or vol8p.csv.</string>

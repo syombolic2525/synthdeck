@@ -323,4 +323,79 @@ public class SoundfontVaultCfgTest {
 				cfgDir, "/storage/emulated/0/Other/Shared.sf2");
 		assertTrue(externalRel.startsWith("_ext/") && externalRel.endsWith("_Shared.sf2"));
 	}
+
+	@Test
+	public void childDirDoesNotLeakIntoParentAndPercentRemoveIsSkipped() throws Exception {
+		List<String> refs = SoundfontVault.referencedFiles("bank 0\n0 %remove\n1 %font piano.sf2 0 0\n");
+		assertFalse("0 %remove must not be treated as a patch file", refs.contains("%remove"));
+		assertTrue(refs.contains("piano.sf2"));
+
+		File rootDir = Files.createTempDirectory("stage_dir_isolation").toFile();
+		try {
+			java.util.Map<String, String> files = new HashMap<>();
+			files.put("mem://root.cfg", "source sub/child.cfg\nbank 0\n1 %font \"shared.sf2\" 0 1\n");
+			files.put("mem://sub/child.cfg", "dir local\nbank 0\n0 %font \"child.sf2\" 0 0\n");
+
+			final java.util.List<String> parentLookupDirs = new ArrayList<>();
+			SoundfontVault.CfgStagingBackend backend = new SoundfontVault.CfgStagingBackend() {
+				@Override
+				public byte[] readConfigBytes(String sourceKey) {
+					String s = files.get(sourceKey);
+					return s != null ? s.getBytes(StandardCharsets.UTF_8) : null;
+				}
+
+				@Override
+				public String configRelDir(String sourceKey) {
+					return sourceKey.contains("/sub/") ? "sub" : "";
+				}
+
+				@Override
+				public String configFileName(String sourceKey) {
+					return sourceKey.contains("/sub/") ? "child.cfg" : "root.cfg";
+				}
+
+				@Override
+				public SoundfontVault.StagedTarget resolveRef(String ownerKey, String ownerLibDir,
+						List<String> activeDirs, String ref, boolean isConfigRef) {
+					if ("mem://root.cfg".equals(ownerKey) && "shared.sf2".equals(ref)) {
+						parentLookupDirs.addAll(activeDirs);
+						return new SoundfontVault.StagedTarget("mem://shared.sf2", "shared.sf2", "mem://shared.sf2", false);
+					}
+					if ("sub/child.cfg".equals(ref)) {
+						return new SoundfontVault.StagedTarget("mem://sub/child.cfg", "sub/child.cfg", "mem://sub/child.cfg", true);
+					}
+					if ("child.sf2".equals(ref)) {
+						return new SoundfontVault.StagedTarget("mem://local/child.sf2", "local/child.sf2", "mem://local/child.sf2", false);
+					}
+					return null;
+				}
+
+				@Override
+				public boolean placeTarget(File root, String rel, SoundfontVault.StagedTarget target) {
+					try {
+						File out = new File(root, rel);
+						File parent = out.getParentFile();
+						if (parent != null && !parent.isDirectory()) parent.mkdirs();
+						Files.write(out.toPath(), "SF".getBytes(StandardCharsets.US_ASCII));
+						return true;
+					} catch (Exception e) {
+						return false;
+					}
+				}
+			};
+
+			SoundfontVault.stageCfgTree(rootDir, "mem://root.cfg", backend);
+			assertFalse("Child's dir 'local' must not leak into parent activeDirs: " + parentLookupDirs,
+					parentLookupDirs.contains("local"));
+		} finally {
+			deleteDir(rootDir);
+		}
+	}
+
+	private static void deleteDir(File f) {
+		if (f == null || !f.exists()) return;
+		File[] kids = f.listFiles();
+		if (kids != null) for (File k : kids) deleteDir(k);
+		f.delete();
+	}
 }

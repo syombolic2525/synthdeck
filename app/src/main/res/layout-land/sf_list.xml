@@ -6,11 +6,33 @@
     android:paddingHorizontal="12dp"
     android:paddingVertical="4dp">
 
+    <TextView
+        android:id="@+id/sfOrderHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="4dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="4dp"
+        android:text="@string/sf_manager_order_hint"
+        android:textAppearance="?attr/textAppearanceLabelSmall"
+        android:textColor="?attr/colorOnSurfaceVariant" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/sfRecycler"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:fadeScrollbars="false"
         android:scrollbars="vertical" />
+
+    <TextView
+        android:id="@+id/sfEmptyText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:padding="16dp"
+        android:text="@string/sf_manager_empty"
+        android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:visibility="gone" />
 
 </LinearLayout>

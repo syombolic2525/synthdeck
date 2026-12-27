@@ -48,6 +48,7 @@ static class Acoustics {
     }
     public static byte[] Clip(string file,int seconds) {
         using var r=new BinaryReader(File.OpenRead(file));
+        if(r.BaseStream.Length<12)throw new InvalidDataException("WAV が不完全です。");
         string Id()=>Encoding.ASCII.GetString(r.ReadBytes(4));
         if(Id()!="RIFF")throw new InvalidDataException("WAV 形式が不正です。");
         long end=8L+r.ReadUInt32();if(Id()!="WAVE"||end>r.BaseStream.Length)throw new InvalidDataException("WAV が不完全です。");
@@ -75,6 +76,7 @@ static class Acoustics {
     }
     public static (double Lufs,double PeakDb) MixLoudness(string file) {
         using var r=new BinaryReader(File.OpenRead(file));
+        if(r.BaseStream.Length<12)throw new InvalidDataException("WAV が不完全です。");
         string Id()=>Encoding.ASCII.GetString(r.ReadBytes(4));
         if(Id()!="RIFF")throw new InvalidDataException("WAV 形式が不正です。");
         long end=8L+r.ReadUInt32();if(Id()!="WAVE"||end>r.BaseStream.Length)throw new InvalidDataException("WAV が不完全です。");
@@ -134,6 +136,7 @@ static class Acoustics {
     }
     public static Reading Measure(string file,List<Hit> hits,bool drum,bool requireAllBands=true) {
         using var r=new BinaryReader(File.OpenRead(file));
+        if(r.BaseStream.Length<12)throw new InvalidDataException("WAV が不完全です。");
         string Id()=>Encoding.ASCII.GetString(r.ReadBytes(4));
         if(Id()!="RIFF")throw new InvalidDataException("WAV を読み込めません。");
         long end=8L+r.ReadUInt32();if(Id()!="WAVE"||end>r.BaseStream.Length)throw new InvalidDataException("WAV が不完全です。");

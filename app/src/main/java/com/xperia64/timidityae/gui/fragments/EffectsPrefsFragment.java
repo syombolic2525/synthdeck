@@ -63,6 +63,8 @@ public class EffectsPrefsFragment extends StudioPreferences {
 		dspExtTva = findPreference(Constants.sett_dsp_ext_tva);
 		playbackEqPref = findPreference("playbackEq");
 		soxPref = findPreference("soxKey");
+		getChildFragmentManager().setFragmentResultListener("equalizer_closed", this,
+				(requestKey, bundle) -> refreshEqSummary());
 		if (playbackEqPref != null) {
 			playbackEqPref.setSummary(EqualizerDialog.summary(requireContext()));
 			playbackEqPref.setOnPreferenceClickListener(preference -> {

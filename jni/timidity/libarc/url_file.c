@@ -547,9 +547,11 @@ static url_off_t url_file_seek64(URL url, url_off_t offset, int whence)
     if(urlp->mapptr == NULL)
     {
 #ifdef __W32__
-	return _fseeki64(urlp->fp, offset, whence) == 0 ? 0 : -1;
+	ret = _ftelli64(urlp->fp);
+	return _fseeki64(urlp->fp, offset, whence) == 0 ? ret : -1;
 #else
-	return fseeko(urlp->fp, (off_t)offset, whence) == 0 ? 0 : -1;
+	ret = (url_off_t)ftello(urlp->fp);
+	return fseeko(urlp->fp, (off_t)offset, whence) == 0 ? ret : -1;
 #endif
     }
     ret = urlp->pos;

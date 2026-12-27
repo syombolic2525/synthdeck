@@ -221,6 +221,82 @@ public class SoundfontCatalogTest {
 		assertEquals(sgm.getAbsolutePath(), found.ref);
 	}
 
+	@Test
+	public void findRenamedCfgSourceRejectsDifferentTargetSf2EvenAtSameBankPreset() throws Exception {
+		File dir = temp.newFolder("cfg_diff_target");
+		File unrelated = new File(dir, "OtherSynth.cfg");
+		writeUtf8(unrelated, "bank 0\n0 %font \"FontB.sf2\" 0 0\ndrumset 0\n36 %font \"DrumB.sf2\" 128 0 36\n");
+
+		List<SoundfontCatalog.SourceItem> sources = new java.util.ArrayList<>();
+		sources.add(new SoundfontCatalog.SourceItem(
+				unrelated.getAbsolutePath(), "OtherSynth.cfg", true, false, true, unrelated.length()));
+
+		// Melodic (0,0) with FontA.sf2 must NOT match FontB.sf2
+		assertNull(SoundfontCatalog.findRenamedCfgSource(
+				null, sources, false, SoundfontCatalog.KIND_SF2,
+				"FontA.sf2", 0, 0, 0, 0, "OtherSynth_old.cfg"));
+
+		// Whole drumset (cfgEntryKind == 3) with DrumA.sf2 must NOT match DrumB.sf2
+		assertNull(SoundfontCatalog.findRenamedCfgSource(
+				null, sources, true, 3,
+				"DrumA.sf2", 0, 0, 128, 0, "OtherSynth_old.cfg"));
+	}
+
+	@Test
+	public void resolveUniqueByRefDecodesPercentEncodedSafUris() {
+		SoundfontCatalog.SourceItem a = new SoundfontCatalog.SourceItem(
+				"content://com.android.externalstorage.documents/document/primary%3Aa%2Fbank.sf2",
+				"bank.sf2", false, false, true, 100);
+		SoundfontCatalog.SourceItem b = new SoundfontCatalog.SourceItem(
+				"content://com.android.externalstorage.documents/document/primary%3Ab%2Fbank.sf2",
+				"bank.sf2", false, false, true, 100);
+		java.util.Map<String, List<SoundfontCatalog.SourceItem>> byLower = new java.util.HashMap<>();
+		byLower.put("bank.sf2", java.util.Arrays.asList(a, b));
+
+		SoundfontCatalog.SourceItem resolved = SoundfontCatalog.resolveUniqueByRef(byLower, "b/bank.sf2", false);
+		assertEquals(b, resolved);
+	}
+
+	@Test
+	public void decodePercentPreservesSurrogatePairs() {
+		assertEquals("🎵 Font.sf2", SoundfontCatalog.decodePercent("🎵%20Font.sf2"));
+	}
+
+	@Test
+	public void findRenamedCfgSourcePreservesColonInRegularFilenameAndStripsDocumentIdPrefix() throws Exception {
+		File dir = temp.newFolder("cfg_colon");
+		File cfgClock = new File(dir, "Clock.cfg");
+		File cfgZero = new File(dir, "Zero.cfg");
+		writeUtf8(cfgClock, "bank 0\n0 %font \"12:00.sf2\" 0 0\n");
+		writeUtf8(cfgZero, "bank 0\n0 %font \"00.sf2\" 0 0\n");
+
+		List<SoundfontCatalog.SourceItem> sources = new java.util.ArrayList<>();
+		sources.add(new SoundfontCatalog.SourceItem(
+				cfgClock.getAbsolutePath(), "Clock.cfg", true, false, true, cfgClock.length()));
+		sources.add(new SoundfontCatalog.SourceItem(
+				cfgZero.getAbsolutePath(), "Zero.cfg", true, false, true, cfgZero.length()));
+
+		SoundfontCatalog.SourceItem foundClock = SoundfontCatalog.findRenamedCfgSource(
+				null, sources, false, SoundfontCatalog.KIND_SF2,
+				"12:00.sf2", 0, 0, 0, 0, "Old.cfg");
+		assertEquals(cfgClock.getAbsolutePath(), foundClock.ref);
+
+		SoundfontCatalog.SourceItem foundZero = SoundfontCatalog.findRenamedCfgSource(
+				null, sources, false, SoundfontCatalog.KIND_SF2,
+				"00.sf2", 0, 0, 0, 0, "Old.cfg");
+		assertEquals(cfgZero.getAbsolutePath(), foundZero.ref);
+
+		File cfgFoo = new File(dir, "Foo.cfg");
+		writeUtf8(cfgFoo, "bank 0\n0 %font \"Foo.sf2\" 0 0\n");
+		SoundfontCatalog.SourceItem foundSaf = SoundfontCatalog.findRenamedCfgSource(
+				null, java.util.Collections.singletonList(new SoundfontCatalog.SourceItem(
+						cfgFoo.getAbsolutePath(), "Foo.cfg", true, false, true, cfgFoo.length())),
+				false, SoundfontCatalog.KIND_SF2,
+				"content://com.android.externalstorage.documents/document/primary%3AFoo.sf2",
+				0, 0, 0, 0, "Old.cfg");
+		assertEquals(cfgFoo.getAbsolutePath(), foundSaf.ref);
+	}
+
 	private static void writeUtf8(File f, String text) throws Exception {
 		try (FileOutputStream fos = new FileOutputStream(f)) {
 			fos.write(text.getBytes(StandardCharsets.UTF_8));

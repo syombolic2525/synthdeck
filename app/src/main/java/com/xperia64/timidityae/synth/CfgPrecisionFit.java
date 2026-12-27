@@ -254,6 +254,11 @@ public final class CfgPrecisionFit {
                 Math.max(1, jobs.length))));
 
         pass(false, 0, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, false);
+        int pass1Measured = 0;
+        for (Probe p : jobs) {
+            if (p.before != null) pass1Measured++;
+        }
+        if (pass1Measured == 0) throw new IOException("測定できる基準音色がありません。");
         List<Double> baseline = baselineOffsets(jobs);
         double sourceAnchor;
         if (baseline.size() >= 2) sourceAnchor = CfgAcoustics.median(baseline);
@@ -430,10 +435,14 @@ public final class CfgPrecisionFit {
                     if (baseAmps.isEmpty() && unresolvedImplicit.isEmpty()) break;
 
                     if (!unresolvedImplicit.isEmpty()) {
-                        scaleRows(fallbackFont, cliPath, workBase, unresolvedImplicit, loudnessDelta, cancelled, progress);
+                        Map<Row, Double> unclampedOut = new LinkedHashMap<>();
+                        scaleRows(fallbackFont, cliPath, workBase, unresolvedImplicit, loudnessDelta, cancelled, progress, unclampedOut);
                         double invFactor = Math.pow(10.0, -loudnessDelta / 20.0);
                         for (Row row : unresolvedImplicit) {
-                            if (row.manual != null) {
+                            Double rawBase = unclampedOut.get(row);
+                            if (rawBase != null && Double.isFinite(rawBase) && rawBase > 0.0) {
+                                baseAmps.put(row, rawBase);
+                            } else if (row.manual != null) {
                                 int resAmp = clamp((int) Math.rint(row.manual * invFactor), 1, 800);
                                 baseAmps.put(row, (double) resAmp);
                             }
@@ -832,6 +841,12 @@ public final class CfgPrecisionFit {
     private static void scaleRows(final File fallbackFont, final String cliPath, final File workBase,
                                   List<Row> rows, double delta, final AtomicBoolean cancelled,
                                   final Progress progress) throws IOException {
+        scaleRows(fallbackFont, cliPath, workBase, rows, delta, cancelled, progress, null);
+    }
+
+    private static void scaleRows(final File fallbackFont, final String cliPath, final File workBase,
+                                  List<Row> rows, double delta, final AtomicBoolean cancelled,
+                                  final Progress progress, final Map<Row, Double> unclampedBaseOut) throws IOException {
         if (rows.isEmpty() || !Double.isFinite(delta) || Math.abs(delta) < 1e-9) return;
         double factor = Math.pow(10.0, delta / 20.0);
         int shifted = 0, held = 0;
@@ -842,6 +857,9 @@ public final class CfgPrecisionFit {
             if (amp != null && amp == 0) continue;
             if (amp != null) {
                 int current = amp;
+                if (unclampedBaseOut != null && !unclampedBaseOut.containsKey(row)) {
+                    unclampedBaseOut.put(row, (double) current);
+                }
                 int next = clamp((int) Math.rint(current * factor), 1, 800);
                 if (next != current) { row.manual = next; shifted++; }
             } else if (row.original != null && row.original == 0) {
@@ -849,6 +867,9 @@ public final class CfgPrecisionFit {
             } else if (row.input != null && row.at100 != null) {
                 double baseline = 100.0 * Math.pow(10.0, (row.input.level - row.at100.level) / 20.0);
                 if (Double.isFinite(baseline) && baseline > 0) {
+                    if (unclampedBaseOut != null && !unclampedBaseOut.containsKey(row)) {
+                        unclampedBaseOut.put(row, baseline);
+                    }
                     row.manual = clamp((int) Math.rint(baseline * factor), 1, 800);
                     shifted++;
                 } else held++;
@@ -885,7 +906,14 @@ public final class CfgPrecisionFit {
                                 double baseline = 100.0 * Math.pow(10.0, (original.level - at100.level) / 20.0);
                                 if (!Double.isFinite(baseline) || baseline <= 0) throw new IOException("音量を測定できません");
                                 int next = clamp((int) Math.rint(baseline * factor), 1, 800);
-                                for (Row row : entry.getValue()) row.manual = next;
+                                for (Row row : entry.getValue()) {
+                                    row.manual = next;
+                                    if (unclampedBaseOut != null) {
+                                        synchronized (unclampedBaseOut) {
+                                            unclampedBaseOut.put(row, baseline);
+                                        }
+                                    }
+                                }
                                 localShifted += entry.getValue().size();
                             } catch (CfgCancelledException e) {
                                 throw e;

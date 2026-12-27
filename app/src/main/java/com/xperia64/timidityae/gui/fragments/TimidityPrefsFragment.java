@@ -66,6 +66,9 @@ public class TimidityPrefsFragment extends StudioPreferences {
 
 	// Timidity AE Data Settings
 	private Preference reinstallSoundfont;
+	private AlertDialog reinstallDialog;
+	private AlertDialog clearOverridesDialog;
+	private boolean btMidiPromptedOnce;
 	private Preference clearSongOverridesPref;
 	private Preference dataFoldPreference;
 	private EditTextPreference manDataFolder;
@@ -325,6 +328,13 @@ public class TimidityPrefsFragment extends StudioPreferences {
 				dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getResources().getString(android.R.string.cancel), new DialogInterface.OnClickListener() {
 					public void onClick(DialogInterface dialog, int buttonId) {}
 				});
+				if (reinstallDialog != null && reinstallDialog.isShowing()) {
+					try { reinstallDialog.dismiss(); } catch (Exception ignored) {}
+				}
+				reinstallDialog = dialog;
+				dialog.setOnDismissListener(d -> {
+					if (reinstallDialog == dialog) reinstallDialog = null;
+				});
 				dialog.show();
 				return true;
 			}
@@ -431,6 +441,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		synthEngine.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
 			@Override
 			public boolean onPreferenceChange(Preference pref, Object value) {
+				if (s == null || !isAdded()) return false;
 				SynthesisEngine engine = EngineManager.byId(String.valueOf(value));
 				if (engine == null || !engine.isAvailable()) {
 					Toast.makeText(s, R.string.synth_engine_unavailable, Toast.LENGTH_SHORT).show();
@@ -479,21 +490,32 @@ public class TimidityPrefsFragment extends StudioPreferences {
 	}
 
 	private void showLiveMidiPicker() {
-		if (s == null) return;
+		showLiveMidiPicker(false);
+	}
+
+	private void showLiveMidiPicker(boolean skipBtPrompt) {
+		if (s == null || !isAdded()) return;
 		SynthesisEngine active = EngineManager.active(s);
 		if (active == null || !active.supportsLiveMidi()) {
 			Toast.makeText(s, R.string.live_midi_needs_fluidsynth, Toast.LENGTH_LONG).show();
-			return;
-		}
-		if (!LiveMidiInput.canScanBluetooth(s)) {
-			requestPermissions(new String[]{"android.permission.BLUETOOTH_CONNECT"}, REQ_BT_MIDI);
 			return;
 		}
 		final List<MidiDeviceInfo> devices;
 		try {
 			devices = LiveMidiInput.devices(s);
 		} catch (SecurityException e) {
+			if (!skipBtPrompt && !LiveMidiInput.canScanBluetooth(s) && !btMidiPromptedOnce) {
+				btMidiPromptedOnce = true;
+				requestPermissions(new String[]{"android.permission.BLUETOOTH_CONNECT"}, REQ_BT_MIDI);
+				return;
+			}
 			Toast.makeText(s, R.string.live_midi_bt_denied, Toast.LENGTH_LONG).show();
+			return;
+		}
+		if (devices.isEmpty() && LiveMidiInput.current() == null
+				&& !skipBtPrompt && !LiveMidiInput.canScanBluetooth(s) && !btMidiPromptedOnce) {
+			btMidiPromptedOnce = true;
+			requestPermissions(new String[]{"android.permission.BLUETOOTH_CONNECT"}, REQ_BT_MIDI);
 			return;
 		}
 		final LiveMidiInput live = LiveMidiInput.current();
@@ -560,9 +582,10 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		if (code == REQ_BT_MIDI && isAdded() && s != null) {
 			if (results != null && results.length > 0
 					&& results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-				showLiveMidiPicker();
+				showLiveMidiPicker(true);
 			} else {
 				Toast.makeText(s, R.string.live_midi_bt_denied, Toast.LENGTH_LONG).show();
+				showLiveMidiPicker(true);
 			}
 		}
 	}
@@ -593,7 +616,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 						applyClearSongOverridesCount(0);
 						return;
 					}
-					new AlertDialog.Builder(s)
+					AlertDialog confirm = new AlertDialog.Builder(s)
 							.setTitle(R.string.sett_clear_song_overrides_confirm_title)
 							.setMessage(getString(R.string.sett_clear_song_overrides_confirm_msg, count))
 							.setPositiveButton(android.R.string.ok, (d, which) -> {
@@ -615,7 +638,15 @@ public class TimidityPrefsFragment extends StudioPreferences {
 								}, "clear-song-overrides").start();
 							})
 							.setNegativeButton(android.R.string.cancel, null)
-							.show();
+							.create();
+					if (clearOverridesDialog != null && clearOverridesDialog.isShowing()) {
+						try { clearOverridesDialog.dismiss(); } catch (Exception ignored) {}
+					}
+					clearOverridesDialog = confirm;
+					confirm.setOnDismissListener(d -> {
+						if (clearOverridesDialog == confirm) clearOverridesDialog = null;
+					});
+					confirm.show();
 				});
 			}, "count-song-overrides").start();
 			return true;
@@ -662,6 +693,14 @@ public class TimidityPrefsFragment extends StudioPreferences {
 			try { if (extractDialog.isShowing()) extractDialog.dismiss(); } catch (Exception ignored) {}
 			extractDialog = null;
 		}
+		if (reinstallDialog != null && reinstallDialog.isShowing()) {
+			try { reinstallDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		reinstallDialog = null;
+		if (clearOverridesDialog != null && clearOverridesDialog.isShowing()) {
+			try { clearOverridesDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		clearOverridesDialog = null;
 		if (liveMidiDialog != null) {
 			try { if (liveMidiDialog.isShowing()) liveMidiDialog.dismiss(); } catch (Exception ignored) {}
 			liveMidiDialog = null;

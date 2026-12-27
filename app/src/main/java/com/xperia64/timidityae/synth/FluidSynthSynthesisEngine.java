@@ -55,6 +55,7 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	private volatile boolean stopping;
 	private volatile boolean lastRenderFailed;
 	private final java.util.concurrent.atomic.AtomicInteger seekEpoch = new java.util.concurrent.atomic.AtomicInteger();
+	private final Object liveTrackLock = new Object();
 	private volatile AudioTrack liveAudioTrack;
 	private final LiveMidiPumpCoordinator pumpCoord = new LiveMidiPumpCoordinator(
 			() -> handle != 0,
@@ -66,11 +67,13 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 				}
 				@Override
 				public void unblockPump() {
-					AudioTrack tr = liveAudioTrack;
-					if (tr != null) {
-						try { tr.pause(); } catch (Exception ignored) {}
-						try { tr.flush(); } catch (Exception ignored) {}
-						try { tr.stop(); } catch (Exception ignored) {}
+					synchronized (liveTrackLock) {
+						AudioTrack tr = liveAudioTrack;
+						if (tr != null) {
+							try { tr.pause(); } catch (Exception ignored) {}
+							try { tr.flush(); } catch (Exception ignored) {}
+							try { tr.stop(); } catch (Exception ignored) {}
+						}
 					}
 				}
 			});
@@ -412,9 +415,9 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 				return -1;
 			}
 			if (FluidSynthJNI.nativePlayerStart(h) != 0) {
-				pumpCoord.endSongPlay();
 				Log.e(TAG, "player refused to start for " + song);
 				FluidSynthJNI.nativePlayerClose(h);
+				pumpCoord.endSongPlay();
 				return -1;
 			}
 			totalTicks = 0;
@@ -784,8 +787,6 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 				}
 				long swMs = tailBaseMs + Math.round((Math.max(0L, switchFrame - tailBaseFrame) * 1000.0 / Math.max(8000, sampleRate)) * tailFactor);
 				if (!tempoSegments.isEmpty() && tempoSegments.get(tempoSegments.size() - 1).switchFrame == switchFrame) { tempoSegments.set(tempoSegments.size() - 1, new TempoSegment(switchFrame, next, swMs)); } else { tempoSegments.add(new TempoSegment(switchFrame, next, swMs)); }
-				while (tempoSegments.size() > 16 && tempoSegments.get(0).switchFrame <= played) { TempoSegment dropped = tempoSegments.remove(0); anchorSongMs = dropped.songMs; anchorPlayedFrames = dropped.switchFrame; prevTempoFactor = dropped.factor; }
-				while (tempoSegments.size() > 64 && tempoSegments.get(0).switchFrame <= played) { TempoSegment dropped = tempoSegments.remove(0); anchorSongMs = dropped.songMs; anchorPlayedFrames = dropped.switchFrame; prevTempoFactor = dropped.factor; }
 				compactTempoSegments(tempoSegments, 64, sampleRate);
 				tempoFactor = next;
 				// Preserve all in-song MIDI Set Tempo events by scaling relative factor.
@@ -1056,8 +1057,10 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 					if (track.getState() != AudioTrack.STATE_INITIALIZED) {
 						return;
 					}
-					liveAudioTrack = track;
-					track.play();
+					synchronized (liveTrackLock) {
+						liveAudioTrack = track;
+						track.play();
+					}
 					float[] block = new float[LIVE_BLOCK_FRAMES * 2];
 					while (pumpCoord.shouldContinuePumping() && handle == h) {
 						long curH = acquireHandle();
@@ -1085,12 +1088,14 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 				} catch (Throwable t) {
 					Log.w(TAG, "live MIDI audio pump stopped", t);
 				} finally {
-					if (liveAudioTrack == track) liveAudioTrack = null;
-					if (track != null) {
-						try {
-							track.stop();
-						} catch (Exception ignored) {}
-						track.release();
+					synchronized (liveTrackLock) {
+						if (liveAudioTrack == track) liveAudioTrack = null;
+						if (track != null) {
+							try {
+								track.stop();
+							} catch (Exception ignored) {}
+							track.release();
+						}
 					}
 					if (onExit != null) {
 						onExit.run();

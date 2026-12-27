@@ -38,10 +38,10 @@ struct _fluid_samplecache_entry_t
     /* The following members all form the cache key */
     char *filename;
     time_t modification_time;
-    unsigned int sf_samplepos;
-    unsigned int sf_samplesize;
-    unsigned int sf_sample24pos;
-    unsigned int sf_sample24size;
+    uint64_t sf_samplepos;
+    uint64_t sf_samplesize;
+    uint64_t sf_sample24pos;
+    uint64_t sf_sample24size;
     unsigned int sample_start;
     unsigned int sample_end;
     int sample_type;

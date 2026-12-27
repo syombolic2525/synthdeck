@@ -91,10 +91,11 @@ static class Sc88Calibration {
         public Wave(string file) {
             input=new BinaryReader(File.OpenRead(file));
             try{
+                if(input.BaseStream.Length<12)throw new InvalidDataException("WAVが不完全です。");
                 string Id()=>Encoding.ASCII.GetString(input.ReadBytes(4));
                 if(Id()!="RIFF")throw new InvalidDataException("RIFF WAVを選択してください。");
                 long end=8L+input.ReadUInt32();if(Id()!="WAVE"||end>input.BaseStream.Length)throw new InvalidDataException("WAVが不完全です。");
-                int bits=0;
+                int bits=0;long dataStart=-1,dataCount=0;
                 while(input.BaseStream.Position+8<=end){
                     string id=Id();long count=input.ReadUInt32(),p=input.BaseStream.Position;
                     if(p+count>end)throw new InvalidDataException("WAVのチャンク長が不正です。");
@@ -105,9 +106,10 @@ static class Sc88Calibration {
                         if(fmt!=1||channels!=2||rate!=48000||bits is not (16 or 24)||block!=2*bits/8||bytes!=rate*block)
                             throw new InvalidDataException("48 kHz・ステレオ・16または24 bit整数PCMで書き出してください。");
                     }
-                    if(id=="data"&&bits!=0){width=bits/8;start=p;Frames=count/(width*2);return;}
+                    if(id=="data"&&dataStart<0){dataStart=p;dataCount=count;}
                     input.BaseStream.Position=p+count+(count&1);
                 }
+                if(bits!=0&&dataStart>=0){width=bits/8;start=dataStart;Frames=dataCount/(width*2);return;}
                 throw new InvalidDataException("WAVのPCMデータがありません。");
             }catch{input.Dispose();throw;}
         }

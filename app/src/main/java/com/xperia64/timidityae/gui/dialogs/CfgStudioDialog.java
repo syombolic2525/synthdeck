@@ -347,7 +347,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         if (busy) return;
         nativeFile.delete();
         host.getSharedPreferences("cfg_studio", android.content.Context.MODE_PRIVATE)
-                .edit().remove("native_label").apply();
+                .edit().remove("native_name").apply();
         nativeAddresses = Collections.emptySet();
         nativeLabel = null;
         result = null;
@@ -659,6 +659,11 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 if (input == null) throw new IOException();
                 byte[] bytes = CfgStudio.importTable(input);
                 CfgStudio.Table loaded = CfgStudio.Table.parse(bytes);
+                if (sessionGate.isDisposed()) return;
+                if (cancelled.get()) {
+                    post(() -> setBusy(false, R.string.cfg_studio_cancelled));
+                    return;
+                }
                 FileOutputStream out = tableFile.startWrite();
                 try {
                     out.write(bytes);
@@ -692,6 +697,11 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 Set<Integer> loaded = CfgStudio.readNativeAddresses(
                         new ByteArrayInputStream(bytes), fileName);
                 if (loaded.isEmpty()) throw new IOException("empty extension table");
+                if (sessionGate.isDisposed()) return;
+                if (cancelled.get()) {
+                    post(() -> setBusy(false, R.string.cfg_studio_cancelled));
+                    return;
+                }
                 FileOutputStream out = nativeFile.startWrite();
                 try {
                     out.write(bytes);
@@ -722,7 +732,17 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     }
 
     private void startPrecision() {
-        if (busy || selection.isEmpty()) return;
+        if (sessionGate.isDisposed() || busy || selection.isEmpty()) return;
+        try {
+            if (selection.size() == 1) {
+                CfgStudio.outputName(selection.get(0).name);
+            } else {
+                CfgStudio.outputName(selection.get(0).name, selection.size());
+            }
+        } catch (IOException e) {
+            setStatusText(R.string.cfg_studio_save_failed);
+            return;
+        }
         if (table == null) {
             setStatusText(R.string.cfg_studio_no_table);
             return;
@@ -747,9 +767,9 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         final List<Source> chosen = new ArrayList<>(selection);
         final CfgStudio.Table currentTable = table;
         final Set<Integer> currentNative = new HashSet<>(nativeAddresses);
-        cancelled.set(false);
-        result = null;
+        sessionGate.resetCancelIfActive();
         if (sessionGate.isDisposed()) return;
+        result = null;
         setBusy(true, R.string.cfg_studio_preparing);
         runWorker(() -> {
             try {
@@ -837,22 +857,20 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         String readable = SoundfontVault.readableReference(host, ref, Collections.emptyList());
         if (readable == null) throw new IOException("font is not readable");
         long total = -1;
-        InputStream input;
         if (readable.startsWith("content://")) {
-            input = resolver.openInputStream(Uri.parse(readable));
             try (android.os.ParcelFileDescriptor pfd = resolver.openFileDescriptor(
                     Uri.parse(readable), "r")) {
                 if (pfd != null) total = pfd.getStatSize();
             } catch (Exception ignored) { }
         } else {
-            File file = new File(readable);
-            total = file.length();
-            input = new FileInputStream(file);
+            total = new File(readable).length();
         }
-        if (input == null) throw new IOException("font is not readable");
         long copied = 0;
-        try (InputStream in = input;
+        try (InputStream in = readable.startsWith("content://")
+                ? resolver.openInputStream(Uri.parse(readable))
+                : new FileInputStream(new File(readable));
              FileOutputStream out = new FileOutputStream(dest, false)) {
+            if (in == null) throw new IOException("font is not readable");
             byte[] buffer = new byte[256 * 1024];
             for (int n; (n = in.read(buffer)) != -1; ) {
                 if (cancelled.get() || Thread.currentThread().isInterrupted()) {
@@ -914,8 +932,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 }
                 try (InputStream in = resolver.openInputStream(uri)) {
                     if (in == null) throw new IOException();
-                    byte[] actual = readAll(in);
-                    if (!java.util.Arrays.equals(actual, generated.cfg)) throw new IOException("verify");
+                    if (!streamMatchesBytes(in, generated.cfg)) throw new IOException("verify");
                 }
                 List<String> fontNames = new ArrayList<>(), fontRefs = new ArrayList<>();
                 for (Source source : chosen) {
@@ -970,6 +987,19 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 post(() -> setBusy(false, R.string.cfg_studio_save_failed));
             }
         });
+    }
+
+    static boolean streamMatchesBytes(InputStream in, byte[] expected) throws IOException {
+        byte[] buffer = new byte[65536];
+        int offset = 0;
+        for (int n; (n = in.read(buffer)) != -1; ) {
+            if (offset + n > expected.length) return false;
+            for (int i = 0; i < n; i++) {
+                if (buffer[i] != expected[offset + i]) return false;
+            }
+            offset += n;
+        }
+        return offset == expected.length;
     }
 
     private static byte[] readAll(InputStream in) throws IOException {

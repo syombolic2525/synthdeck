@@ -78,7 +78,9 @@ public final class LiveMidiInput {
 		try {
 			MidiDeviceInfo[] found = manager.getDevices();
 			if (found != null) {
+				boolean canBt = canScanBluetooth(context);
 				for (MidiDeviceInfo info : found) {
+					if (!canBt && info.getType() == MidiDeviceInfo.TYPE_BLUETOOTH) continue;
 					if (findSourcePort(info) != null) out.add(info);
 				}
 			}

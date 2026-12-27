@@ -107,6 +107,8 @@ public final class SetupGuideDialog {
 
 		openCfgStudio.setOnClickListener(v -> {
 			if (host.isFinishing() || host.isDestroyed()) return;
+			v.setEnabled(false);
+			v.postDelayed(() -> v.setEnabled(true), 500);
 			ArrayList<String> current = new ArrayList<>(SettingsStorage.getSoundfontList(host));
 			new CfgStudioDialog(host, current, (uri, use) -> {
 				if (callbacks != null) {

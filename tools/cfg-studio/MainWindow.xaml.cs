@@ -336,7 +336,8 @@ public partial class MainWindow : Window {
             var rep = await Task.Run(() => PrecisionFit.Export(
                 doc, prefs.Engine, null, prog, cancel.Token,
                 CfgLevel.TargetAnchorDb(levelShift), false, true,
-                CfgLevel.TargetLufs(levelShift), tablePath, nativePath, rec, applyToSource: true));
+                CfgLevel.TargetLufs(levelShift), tablePath, nativePath, rec, applyToSource: true,
+                fitMode: FitModePeakRadio.IsChecked == true ? FitMode.Peak : FitMode.Perceptual));
             inspectReport = rep;
             dirty = true;
             string errInfo = rep.MedianErrorDb.HasValue ? $"・中央誤差 {rep.MedianErrorDb.Value:0.00} dB" : "";
@@ -546,9 +547,10 @@ public partial class MainWindow : Window {
             return;
         }
         var parts = new List<string> { r.Family };
-        if (r.Input != null) parts.Add($"元ピーク {r.Input.PeakDb:0.0} dBFS");
-        if (r.AfterPeakDb.HasValue) parts.Add($"補正後 {r.AfterPeakDb.Value:0.0} dBFS");
-        if (r.TargetDb.HasValue) parts.Add($"SC-88Pro目標 {r.TargetDb.Value:0.0} dBFS");
+        string unit = r.AfterIsKWeighted ? "dB (K)" : "dBFS";
+        if (r.Input != null) parts.Add(r.AfterIsKWeighted ? $"元音量 {r.Input.Level:0.0} {unit}" : $"元ピーク {r.Input.PeakDb:0.0} {unit}");
+        if (r.AfterPeakDb.HasValue) parts.Add($"補正後 {r.AfterPeakDb.Value:0.0} {unit}");
+        if (r.TargetDb.HasValue) parts.Add($"SC-88Pro目標 {r.TargetDb.Value:0.0} {unit}");
         if (r.ResidualErrorDb is double err && double.IsFinite(err)) parts.Add($"誤差 {err:+0.00;-0.00;0.00} dB");
         Metrics.Text = string.Join("  ·  ", parts);
         ManualAmp.Text = r.Final?.ToString() ?? "";

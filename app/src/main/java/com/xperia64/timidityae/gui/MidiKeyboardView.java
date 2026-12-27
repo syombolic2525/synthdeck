@@ -281,6 +281,8 @@ public class MidiKeyboardView extends PlaybackAnalysisView {
 
     @Override
     protected void onDetachedFromWindow() {
+        removeCallbacks(exclusiveSoloRunnable);
+        tapCandidate = false;
         lanes.detach();
         super.onDetachedFromWindow();
     }

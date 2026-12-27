@@ -54,6 +54,7 @@ $argsList = @(
     "APP_ABI=$($Abis -join ',')",
     'APP_PLATFORM=android-24',
     'APP_OPTIM=release',
+    'APP_CFLAGS=-D_FILE_OFFSET_BITS=64',
     'APP_LDFLAGS=-Wl,-z,max-page-size=16384',
     "NDK_OUT=$objOut",
     "NDK_LIBS_OUT=$libsOut"

@@ -433,18 +433,38 @@ public final class SongMixPresetStore {
 
     private static String hashContentUriCached(Context context, String uriStr) {
         if (context == null || uriStr == null || uriStr.isEmpty()) return null;
-        String cacheTag = "u|" + uriStr;
-        synchronized (keyCache) {
-            String cached = keyCache.get(cacheTag);
-            if (cached != null) return cached;
+        Uri uri = Uri.parse(uriStr);
+        long size = -1L;
+        long mtime = -1L;
+        try (android.database.Cursor c = context.getContentResolver().query(
+                uri,
+                new String[]{
+                        android.provider.OpenableColumns.SIZE,
+                        android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                },
+                null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                if (!c.isNull(0)) size = c.getLong(0);
+                if (!c.isNull(1)) mtime = c.getLong(1);
+            }
+        } catch (Exception ignored) {}
+        boolean hasMeta = (size >= 0L || mtime > 0L);
+        String cacheTag = hasMeta ? ("u|" + uriStr + "|" + size + "|" + mtime) : null;
+        if (cacheTag != null) {
+            synchronized (keyCache) {
+                String cached = keyCache.get(cacheTag);
+                if (cached != null) return cached;
+            }
         }
-        try (InputStream in = context.getContentResolver().openInputStream(Uri.parse(uriStr))) {
+        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
             if (in != null) {
                 String contentKey = computeStreamSongKey(in);
                 if (contentKey != null) {
-                    synchronized (keyCache) {
-                        if (keyCache.size() > 256) keyCache.clear();
-                        keyCache.put(cacheTag, contentKey);
+                    if (cacheTag != null) {
+                        synchronized (keyCache) {
+                            if (keyCache.size() > 256) keyCache.clear();
+                            keyCache.put(cacheTag, contentKey);
+                        }
                     }
                     return contentKey;
                 }

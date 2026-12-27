@@ -324,20 +324,23 @@ public class JNIHandler {
 	}
 
 	/** Samples the active output route and smoothed downstream latency. */
+	private static final Object latencyLock = new Object();
 	private static AudioLatencyMonitor.Snapshot latestLatency;
 	private static java.lang.ref.WeakReference<AudioTrack> sampledTrack = new java.lang.ref.WeakReference<>(null);
 	private static long lastLatencySampleMs;
-	public static synchronized AudioLatencyMonitor.Snapshot getAudioLatencySnapshot(Context ctx) {
+	public static AudioLatencyMonitor.Snapshot getAudioLatencySnapshot(Context ctx) {
 		// Route and timestamp queries may call the system audio service. Keep them
-		// outside the output lock; the monitor already handles a released track.
-		AudioTrack track = mAudioTrack;
-		long now = SystemClock.elapsedRealtime();
-		if (latestLatency == null || track != sampledTrack.get() || now - lastLatencySampleMs >= 150) {
-			latestLatency = AudioLatencyMonitor.sample(track, ctx);
-			sampledTrack = new java.lang.ref.WeakReference<>(track);
-			lastLatencySampleMs = now;
+		// outside JNIHandler.class and audioTrackLock so playback controls never stall.
+		synchronized (latencyLock) {
+			AudioTrack track = mAudioTrack;
+			long now = SystemClock.elapsedRealtime();
+			if (latestLatency == null || track != sampledTrack.get() || now - lastLatencySampleMs >= 150) {
+				latestLatency = AudioLatencyMonitor.sample(track, ctx);
+				sampledTrack = new java.lang.ref.WeakReference<>(track);
+				lastLatencySampleMs = now;
+			}
+			return latestLatency;
 		}
-		return latestLatency;
 	}
 
 	/** True once the active backend has begun writing audio for the current song. */
@@ -540,22 +543,18 @@ public class JNIHandler {
 	private static volatile boolean timidityPausedSeekPending = false;
 	private static volatile boolean pauseAfterSeek = false;
 
-	public static void requestPauseAfterSeek() {
-		synchronized (seekLock) {
-			if (state == STATE_SEEKING) {
-				pauseAfterSeek = true;
-			} else if (state == STATE_PLAYING) {
-				pause();
-			}
+	public static synchronized void requestPauseAfterSeek() {
+		if (state == STATE_SEEKING) {
+			pauseAfterSeek = true;
+		} else if (state == STATE_PLAYING) {
+			pause();
 		}
 	}
 
-	public static void cancelPauseAfterSeek() {
-		synchronized (seekLock) {
-			pauseAfterSeek = false;
-			if (state == STATE_PAUSED) {
-				pause();
-			}
+	public static synchronized void cancelPauseAfterSeek() {
+		pauseAfterSeek = false;
+		if (state == STATE_PAUSED) {
+			pause();
 		}
 	}
 
@@ -807,10 +806,12 @@ public class JNIHandler {
 					}
 					synchronized (JNIHandler.class) {
 						if (state == STATE_SEEKING) state = oldstate;
-					}
-					if (pauseAfterSeek) {
-						pauseAfterSeek = false;
-						if (state == STATE_PLAYING) pause();
+						if (pauseAfterSeek) {
+							pauseAfterSeek = false;
+							if (state == STATE_PLAYING) {
+								pause();
+							}
+						}
 					}
 					break;
 				case FMT_TIMIDITY:
@@ -830,10 +831,12 @@ public class JNIHandler {
 					}
 					synchronized (JNIHandler.class) {
 						if (state == STATE_SEEKING) state = oldstate;
-					}
-					if (pauseAfterSeek) {
-						pauseAfterSeek = false;
-						if (state == STATE_PLAYING) pause();
+						if (pauseAfterSeek) {
+							pauseAfterSeek = false;
+							if (state == STATE_PLAYING) {
+								pause();
+							}
+						}
 					}
 					break;
 			}
@@ -1155,13 +1158,13 @@ public class JNIHandler {
 	private static final ThreadLocal<float[]> fadeScratch = new ThreadLocal<>();
 	private static final ThreadLocal<float[]> eqScratch = new ThreadLocal<>();
 	private static final ThreadLocal<float[]> pcmFloatScratch = new ThreadLocal<>();
+	private static volatile int deadObjectRetries = 0;
 
 	/** Complete-write loop for native 32-bit float PCM with 4 ms anti-click fade-in and dead-object recovery. */
 	private static void writeOutput(float[] data, int off, int len) {
 		int pos = off;
 		int rem = len;
 		int zeroRetries = 0;
-		int deadObjectRetries = 0;
 		while (rem > 0 && state != STATE_REQSTOP && state != STATE_STOPPING
 				&& state != STATE_IDLE && state != STATE_SEEKING && state != STATE_ERROR) {
 			AudioTrack t = mAudioTrack;
@@ -1224,6 +1227,7 @@ public class JNIHandler {
 					rem -= written;
 				} else if (written == AudioTrack.ERROR_DEAD_OBJECT) {
 					zeroRetries = 0;
+					if (state != STATE_PLAYING) return;
 					deadObjectRetries++;
 					if (deadObjectRetries > 3) {
 						Log.e(TAG, "AudioTrack ERROR_DEAD_OBJECT retry limit exceeded");
@@ -1232,7 +1236,21 @@ public class JNIHandler {
 						notifyStateSignal();
 						return;
 					}
-					if (!recreateOutput()) return;
+					if (!recreateOutput()) {
+						if (state == STATE_PLAYING && deadObjectRetries >= 3) {
+							Log.e(TAG, "AudioTrack recreate failed after retries");
+							errorReason = "Audio output disconnected";
+							state = STATE_ERROR;
+							notifyStateSignal();
+						} else if (state == STATE_PLAYING) {
+							try {
+								Thread.sleep(20);
+							} catch (InterruptedException e) {
+								Thread.currentThread().interrupt();
+							}
+						}
+						return;
+					}
 					try {
 						Thread.sleep(20);
 					} catch (InterruptedException e) {
@@ -1602,6 +1620,7 @@ public class JNIHandler {
 		pausedSeekTargetMs = -1L;
 		timidityPausedSeekPending = false;
 		pauseAfterSeek = false;
+		deadObjectRetries = 0;
 		errorReason = "";
 		keyOffset = 0;
 		tempoCount = 0;

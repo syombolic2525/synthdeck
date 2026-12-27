@@ -187,6 +187,7 @@ public class MusicService extends MediaSessionService {
 	private boolean pendingMidiEngineReload;
 	private int pendingReloadKeyOffset;
 	private int pendingReloadTempoCount;
+	private boolean pendingReloadPreserveKeyTempo;
 	private int pendingReloadAbA = -1;
 	private int pendingReloadAbB = -1;
 	private long pendingReloadUserMuteMask;
@@ -873,7 +874,8 @@ public class MusicService extends MediaSessionService {
 						final String output2 = intent.getStringExtra(Constants.msrv_outfile);
 						final String outputUri2 = intent.getStringExtra(Constants.msrv_outuri);
 						if (output2 == null && outputUri2 == null) break;
-						if (JNIHandler.isExportingWav() || reloadCoord.reloadRunning || !JNIHandler.isActive()) {
+						if (JNIHandler.isExportingWav() || reloadCoord.reloadRunning || !JNIHandler.isActive()
+								|| JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_TIMIDITY) {
 							Intent failed = new Intent(Constants.ta_rec);
 							failed.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
 							failed.putExtra(Constants.msrv_outuri, outputUri2);
@@ -891,17 +893,15 @@ public class MusicService extends MediaSessionService {
 								boolean recorded = false;
 								try {
 									if (currentGen != playGeneration.get()) return;
-									if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
-										JNIHandler.pause();
-										JNIHandler.waitUntilReady(25);
-									}
-									if (currentGen != playGeneration.get()) return;
+									boolean startedPaused = JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED;
 									JNIHandler.seekTo(0);
 									JNIHandler.waitUntilReady(25);
 									if (currentGen != playGeneration.get()) return;
-									JNIHandler.pause();
-									JNIHandler.waitUntilReady(25);
-									if (currentGen != playGeneration.get()) return;
+									if (!startedPaused || JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED) {
+										JNIHandler.pause();
+										JNIHandler.waitUntilReady(25);
+										if (currentGen != playGeneration.get()) return;
+									}
 									if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
 										JNIHandler.flushTrack();
 										if (prepareWaveOutput(output2, outputUri2)) {
@@ -912,7 +912,8 @@ public class MusicService extends MediaSessionService {
 												}
 												JNIHandler.pause();
 												JNIHandler.waitForPlaybackEnd();
-												recorded = JNIHandler.state != JNIHandler.PlaybackState.STATE_ERROR; if (JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR) JNIHandler.state = JNIHandler.PlaybackState.STATE_IDLE;
+												recorded = !JNIHandler.isExportingWav() && JNIHandler.state != JNIHandler.PlaybackState.STATE_ERROR;
+												if (JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR) JNIHandler.state = JNIHandler.PlaybackState.STATE_IDLE;
 											} finally {
 												if (JNIHandler.isExportingWav()) {
 													JNIHandler.abortOutputFile();
@@ -1712,6 +1713,7 @@ public class MusicService extends MediaSessionService {
 		pendingReloadSourceFormat = null;
 		pendingReloadKeyOffset = 0;
 		pendingReloadTempoCount = 0;
+		pendingReloadPreserveKeyTempo = false;
 		pendingReloadAbA = -1;
 		pendingReloadAbB = -1;
 		pendingReloadUserMuteMask = 0L;
@@ -1829,6 +1831,7 @@ public class MusicService extends MediaSessionService {
 			pendingReloadRuntimeMix = savedRuntimeMix;
 			pendingReloadKeyOffset = savedKey;
 			pendingReloadTempoCount = savedTempo;
+			pendingReloadPreserveKeyTempo = (currentFmt == JNIHandler.MediaFormat.FMT_TIMIDITY);
 			pendingReloadAbA = savedA;
 			pendingReloadAbB = savedB;
 			pendingReloadUserMuteMask = savedMutes;
@@ -1953,18 +1956,23 @@ public class MusicService extends MediaSessionService {
 				}
 			}
 			if (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY) {
-				if (pendingReloadKeyOffset != 0) {
-					int k = pendingReloadKeyOffset;
-					pendingReloadKeyOffset = 0;
-					JNIHandler.controlTimidity(k > 0 ? Constants.jni_tim_keyup : Constants.jni_tim_keydown, k);
-					JNIHandler.keyOffset = k;
+				if (pendingReloadPreserveKeyTempo) {
+					int targetKey = pendingReloadKeyOffset;
+					int dk = targetKey - JNIHandler.keyOffset;
+					if (dk != 0) {
+						JNIHandler.controlTimidity(dk > 0 ? Constants.jni_tim_keyup : Constants.jni_tim_keydown, dk);
+						JNIHandler.keyOffset = targetKey;
+					}
+					int targetTempo = pendingReloadTempoCount;
+					int dt = targetTempo - JNIHandler.tempoCount;
+					if (dt != 0) {
+						JNIHandler.controlTimidity(dt > 0 ? Constants.jni_tim_speedup : Constants.jni_tim_speeddown, Math.abs(dt));
+						JNIHandler.tempoCount = targetTempo;
+					}
 				}
-				if (pendingReloadTempoCount != 0) {
-					int t = pendingReloadTempoCount;
-					pendingReloadTempoCount = 0;
-					JNIHandler.controlTimidity(t > 0 ? Constants.jni_tim_speedup : Constants.jni_tim_speeddown, Math.abs(t));
-					JNIHandler.tempoCount = t;
-				}
+				pendingReloadPreserveKeyTempo = false;
+				pendingReloadKeyOffset = 0;
+				pendingReloadTempoCount = 0;
 				if (pendingReloadUserMuteMask != 0L || pendingReloadSoloMask != 0L) {
 					long mMask = pendingReloadUserMuteMask;
 					long sMask = pendingReloadSoloMask;
@@ -1980,6 +1988,7 @@ public class MusicService extends MediaSessionService {
 					AppBroadcast.send(getApplicationContext(), mixIntent);
 				}
 			} else {
+				pendingReloadPreserveKeyTempo = false;
 				pendingReloadKeyOffset = 0;
 				pendingReloadTempoCount = 0;
 				pendingReloadUserMuteMask = 0L;
@@ -2045,10 +2054,14 @@ public class MusicService extends MediaSessionService {
 			int idx = (shuffleMode == 1 && shuffledIndices != null) ? shuffledIndices.get(currSongNumber, currSongNumber) : currSongNumber;
 			if (idx >= 0 && idx < playList.size() && Globals.determineFormat(playList.get(idx)) == JNIHandler.MediaFormat.FMT_TIMIDITY) {
 				pendingMidiEngineReload = false;
+				boolean keepPos = preserveReloadState && (reloadCoord.pendingReloadPositionMs >= 0L || reloadCoord.pendingReloadPause);
+				long savedPos = keepPos ? reloadCoord.pendingReloadPositionMs : -1L;
+				boolean savedPause = keepPos && reloadCoord.pendingReloadPause;
 				fullStop = false;
 				shouldAdvance = false;
 				stopInternal(!preserveReloadState);
-				reloadCoord.beginReload(false, -1L, false);
+				if (!keepPos) JNIHandler.reloadSeekingInProgress = false;
+				reloadCoord.beginReload(keepPos, savedPos, savedPause);
 				reloadCoord.playAfterInit = true;
 				reloadHost.startEngineReload();
 				return;
@@ -2361,6 +2374,9 @@ public class MusicService extends MediaSessionService {
 									JNIHandler.startupPresetsPending = false;
 									if (!JNIHandler.reloadSeekingInProgress) JNIHandler.shouldPlayNow = true;
 								}
+							} else if (myGen == playGeneration.get() && JNIHandler.startupPresetsPending && !startupPresetsApplying) {
+								JNIHandler.startupPresetsPending = false;
+								if (!JNIHandler.reloadSeekingInProgress) JNIHandler.shouldPlayNow = true;
 							}
 							if (myGen != playGeneration.get()) return;
 							// Wait for this song to finish.
@@ -2630,7 +2646,7 @@ public class MusicService extends MediaSessionService {
 						&& s != JNIHandler.PlaybackState.STATE_SEEKING)) {
 				return;
 			}
-			if (wl != null && !wl.isHeld()) wl.acquire(PLAYBACK_WAKE_LOCK_MS);
+			if (wl != null) wl.acquire(PLAYBACK_WAKE_LOCK_MS);
 			boolean screenOn = (pm == null) || pm.isInteractive();
 			if (screenOn) {
 				double speedScale = (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY && JNIHandler.playbackPercentage > 0)

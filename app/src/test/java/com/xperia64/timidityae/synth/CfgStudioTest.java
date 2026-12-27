@@ -158,6 +158,37 @@ public class CfgStudioTest {
                 Double.isFinite(peakReading.level));
     }
 
+    @Test public void importTableAcceptsNestedVol8pCsvInZip() throws Exception {
+        java.io.ByteArrayOutputStream zipBuf = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(zipBuf)) {
+            zos.putNextEntry(new java.util.zip.ZipEntry("data030403/vol8p.csv"));
+            StringBuilder csv = new StringBuilder();
+            for (int p = 0; p < 128; p++) {
+                csv.append("0,").append(p).append(",1.0\n");
+            }
+            zos.write(csv.toString().getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        byte[] imported = CfgStudio.importTable(new java.io.ByteArrayInputStream(zipBuf.toByteArray()));
+        assertTrue(new String(imported, StandardCharsets.UTF_8).contains("0,0,1.0"));
+    }
+
+    @Test public void readNativeAddressesMatchesWindowsCsvAndImdRules() throws Exception {
+        String csv = "\uFEFF# comment\n0,1,ignored\n1,2,Grand Var\n8,12\n";
+        java.util.Set<Integer> csvSet = CfgStudio.readNativeAddresses(
+                new java.io.ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)), "ext.csv");
+        assertFalse("bank 0 must be excluded", csvSet.contains(1));
+        assertTrue("3-col CSV bank 1 prog 2 accepted", csvSet.contains(1 * 128 + 2));
+        assertTrue("2-col CSV bank 8 prog 12 accepted", csvSet.contains(8 * 128 + 12));
+
+        String imd = "[1to8]\n1=N,8,0,4,Tone\nfoo=N,1,0,2,BadKey\n[9To99]\n1=N,16,0,5,Bad\n";
+        java.util.Set<Integer> imdSet = CfgStudio.readNativeAddresses(
+                new java.io.ByteArrayInputStream(imd.getBytes(StandardCharsets.UTF_8)), "Sc88pro.imd");
+        assertTrue("lowercase [1to8] accepted", imdSet.contains(8 * 128 + 4));
+        assertFalse("non-integer IMD key rejected", imdSet.contains(1 * 128 + 2));
+        assertFalse("malformed [9To99] rejected", imdSet.contains(16 * 128 + 5));
+    }
+
     private static void presetInto(TreeMap<Integer, Preset> presets, Preset preset) {
         presets.put(preset.bank * 128 + preset.program, preset);
     }

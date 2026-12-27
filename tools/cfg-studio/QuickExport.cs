@@ -407,8 +407,9 @@ public partial class MainWindow {
                     try {
                         string? sfOverride = null;
                         if (item.Source.EndsWith(".cfg", StringComparison.OrdinalIgnoreCase) && Cfg.NearbyFonts(item.Source).Count == 0) {
-                            // Try source expansion silently before prompting user
-                            if (Cfg.TryImportExpandedSources(item.Source) == null) {
+                            // Try source expansion off the UI thread before prompting user
+                            var expanded = await Task.Run(() => Cfg.TryImportExpandedSources(item.Source));
+                            if (expanded == null) {
                                 sfOverride = Pick($"「{item.Name}」が参照する SF2 を選択", "SoundFont|*.sf2", Path.GetDirectoryName(item.Source));
                                 if (sfOverride == null) { item.Failed = true; item.Detail = "SF2 が未選択のためスキップ"; continue; }
                             }
@@ -481,6 +482,7 @@ public partial class MainWindow {
 
     void InspectLastResult(object s, RoutedEventArgs e) {
         if (work != null || lastExportedDoc == null) return;
+        if (!Discard()) return;
         LoadInspectedDoc(lastExportedDoc, lastExportedReport, lastSavedOutputPath);
         EditTab.IsChecked = true;
     }

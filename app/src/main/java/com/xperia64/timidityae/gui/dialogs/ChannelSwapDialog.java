@@ -747,6 +747,19 @@ public final class ChannelSwapDialog {
 
         applyTab.run();
         refreshHeader.run();
+        if (context.getResources().getConfiguration().orientation
+                != android.content.res.Configuration.ORIENTATION_LANDSCAPE && listView != null) {
+            android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+            int defaultListH = Math.round(216 * dp);
+            int maxCompactH = Math.round(dm.heightPixels * 0.32f);
+            if (maxCompactH > 0 && maxCompactH < defaultListH) {
+                ViewGroup.LayoutParams lp = listView.getLayoutParams();
+                if (lp != null) {
+                    lp.height = Math.max(Math.round(120 * dp), maxCompactH);
+                    listView.setLayoutParams(lp);
+                }
+            }
+        }
         dialog.show();
         if (context.getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE

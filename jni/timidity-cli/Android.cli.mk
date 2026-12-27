@@ -9,7 +9,7 @@ LOCAL_C_INCLUDES := \
  $(LOCAL_PATH)/src/libarc \
  $(LOCAL_PATH)/src/libunimod \
  $(LOCAL_PATH)/src/interface
-LOCAL_CFLAGS := -DHAVE_CONFIG_H -DSYNTHDECK_CFG_CLI -O3 -ffp-contract=off \
+LOCAL_CFLAGS := -DHAVE_CONFIG_H -DSYNTHDECK_CFG_CLI -D_FILE_OFFSET_BITS=64 -O3 -ffp-contract=off \
  -fno-strict-aliasing -fno-math-errno -fno-trapping-math \
  -Wno-format-security -Wno-deprecated-non-prototype \
  -Wno-void-pointer-to-int-cast -Wno-implicit-const-int-float-conversion

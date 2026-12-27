@@ -176,4 +176,68 @@ public class MusicServiceReloadFlowTest {
         assertTrue("Stale pauseWhenReady must restore shouldPlayNow=true", JNIHandler.shouldPlayNow);
         assertFalse("Stale pauseWhenReady must NOT pause the new song", service.paused);
     }
+
+    @Test
+    public void deferredMidiReload_withPreserveReloadState_doesNotClobberPendingRestore() {
+        // Simulate deferred reload triggered while non-MIDI played, followed by switchBackendIfNeeded()
+        try {
+            java.lang.reflect.Field pendingField = MusicService.class.getDeclaredField("pendingMidiEngineReload");
+            pendingField.setAccessible(true);
+            pendingField.setBoolean(service, true);
+            JNIHandler.reloadSeekingInProgress = true;
+            service.reloadCoord.pendingReloadPositionMs = 45000L;
+            service.reloadCoord.pendingReloadPause = true;
+
+            // Invoke private playInternal(true, 0) using reflection (exact production path)
+            java.lang.reflect.Method m = MusicService.class.getDeclaredMethod("playInternal", boolean.class, int.class);
+            m.setAccessible(true);
+            m.invoke(service, true, 0);
+
+            assertFalse("pendingMidiEngineReload consumed", pendingField.getBoolean(service));
+        } catch (Exception e) {
+            throw new AssertionError("Failed to invoke playInternal", e);
+        }
+
+        assertTrue("reload started", service.reloadCoord.reloadRunning);
+        assertEquals("pendingReloadPositionMs must survive deferred reload handoff",
+                45000L, service.reloadCoord.pendingReloadPositionMs);
+        assertTrue("pendingReloadPause must survive deferred reload handoff",
+                service.reloadCoord.pendingReloadPause);
+        assertTrue("playAfterInit must stay true", service.reloadCoord.playAfterInit);
+    }
+
+    @Test
+    public void restoreAfterLoad_computesKeyAndTempoDeltaRelativeToPreset() {
+        long gen = service.playGeneration.incrementAndGet();
+        JNIHandler.state = JNIHandler.PlaybackState.STATE_PLAYING;
+        JNIHandler.mediaBackendFormat = JNIHandler.MediaFormat.FMT_TIMIDITY;
+        JNIHandler.maxTime = 180;
+        JNIHandler.readyForSeek = true;
+        // Simulate startup preset already having applied keyOffset=+2, tempoCount=+4
+        JNIHandler.keyOffset = 2;
+        JNIHandler.tempoCount = 4;
+        try {
+            java.lang.reflect.Field kf = MusicService.class.getDeclaredField("pendingReloadKeyOffset");
+            java.lang.reflect.Field tf = MusicService.class.getDeclaredField("pendingReloadTempoCount");
+            java.lang.reflect.Field pf = MusicService.class.getDeclaredField("pendingReloadPreserveKeyTempo");
+            kf.setAccessible(true);
+            tf.setAccessible(true);
+            pf.setAccessible(true);
+            kf.setInt(service, 2);
+            tf.setInt(service, 4);
+            pf.setBoolean(service, true);
+
+            // Exact match with preset: pass positionMs=0 so seekTo(native) is skipped;
+            // no extra controlTimidity call may happen (would throw UnsatisfiedLinkError in JVM!)
+            service.restoreAfterLoad(gen, 0L, false, JNIHandler.MediaFormat.FMT_TIMIDITY);
+
+            assertEquals("keyOffset must remain 2 without double-apply", 2, JNIHandler.keyOffset);
+            assertEquals("tempoCount must remain 4 without double-apply", 4, JNIHandler.tempoCount);
+            assertEquals(0, kf.getInt(service));
+            assertEquals(0, tf.getInt(service));
+            assertFalse(pf.getBoolean(service));
+        } catch (Exception e) {
+            throw new AssertionError("Failed key/tempo delta check", e);
+        }
+    }
 }

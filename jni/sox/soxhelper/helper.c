@@ -178,8 +178,7 @@ Java_com_xperia64_timidityae_JNIHandler_soxChannels(JNIEnv * env, jobject this, 
 	int ch = (int)temp->signal.channels;
 	sox_close(temp);
 	/* Output is always normalized to stereo (2) for >=2ch sources, or mono (1) for 1ch. */
-	soxchannels = (ch >= 2) ? 2 : (ch == 1 ? 1 : 2);
-	return soxchannels;
+	return (ch >= 2) ? 2 : (ch == 1 ? 1 : 2);
 }
 
 JNIEXPORT int JNICALL

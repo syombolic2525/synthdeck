@@ -9,6 +9,7 @@
 package com.xperia64.timidityae.gui.fragments;
 
 import android.os.Bundle;
+import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.preference.Preference;
 
@@ -19,6 +20,7 @@ import com.xperia64.timidityae.gui.dialogs.QuickSoundfontPickerDialog;
 import com.xperia64.timidityae.gui.dialogs.ReleaseInfoDialogs;
 import com.xperia64.timidityae.gui.dialogs.SetupGuideDialog;
 import com.xperia64.timidityae.gui.dialogs.SoundfontDialog;
+import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.SettingsStorage;
 
 import java.io.IOException;
@@ -27,6 +29,7 @@ import java.util.ArrayList;
 public class RootPrefsFragment extends StudioPreferences {
 	@SuppressWarnings("unchecked")
 	SettingsActivity s;
+	private AlertDialog setupGuideDialog;
 
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
@@ -43,7 +46,10 @@ public class RootPrefsFragment extends StudioPreferences {
 		Preference setupGuide = findPreference("setupGuide");
 		if (setupGuide != null) {
 			setupGuide.setOnPreferenceClickListener(preference -> {
-				SetupGuideDialog.show(s, new SetupGuideDialog.HostCallbacks() {
+				if (setupGuideDialog != null && setupGuideDialog.isShowing()) {
+					try { setupGuideDialog.dismiss(); } catch (Exception ignored) {}
+				}
+				setupGuideDialog = SetupGuideDialog.show(s, new SetupGuideDialog.HostCallbacks() {
 					@Override
 					public void onFolderChanged() {
 						// PlaybackPrefsFragment refreshes its folder summary onResume.
@@ -64,6 +70,9 @@ public class RootPrefsFragment extends StudioPreferences {
 						ArrayList<String> updated;
 						if (use) {
 							updated = QuickSoundfontPickerDialog.buildSingleActiveList(current, uri);
+							s.prefs.edit().putBoolean(Constants.sett_man_config, false).apply();
+							SettingsStorage.manualConfig = false;
+							s.needUpdateSf = true;
 						} else {
 							updated = new ArrayList<>(current);
 							if (!updated.contains(uri) && !updated.contains("#" + uri)) {
@@ -120,6 +129,24 @@ public class RootPrefsFragment extends StudioPreferences {
 			tx.addToBackStack(SettingsActivity.ROOT_PREFS).commit();
 			return true;
 		});
+	}
+
+	@Override
+	public void onDestroyView() {
+		if (setupGuideDialog != null && setupGuideDialog.isShowing()) {
+			try { setupGuideDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		setupGuideDialog = null;
+		super.onDestroyView();
+	}
+
+	@Override
+	public void onDestroy() {
+		if (setupGuideDialog != null && setupGuideDialog.isShowing()) {
+			try { setupGuideDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		setupGuideDialog = null;
+		super.onDestroy();
 	}
 
 	@Override

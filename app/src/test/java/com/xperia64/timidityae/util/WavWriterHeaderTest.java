@@ -84,4 +84,47 @@ public class WavWriterHeaderTest {
 		byte[] h = WavWriter.wavHeader(false, 44100, 0);
 		assertFalse(le32(h, 40) != 0);
 	}
+
+	@Test
+	public void concurrentWriteAndAbortNeverThrowNonIoExceptions() throws Exception {
+		java.io.File file = java.io.File.createTempFile("wav-race", ".wav");
+		try {
+			final java.util.concurrent.atomic.AtomicReference<Throwable> unexpected =
+					new java.util.concurrent.atomic.AtomicReference<>();
+			final byte[] pcm = new byte[4096];
+			for (int round = 0; round < 30 && unexpected.get() == null; round++) {
+				final WavWriter writer = new WavWriter();
+				org.junit.Assert.assertTrue(writer.setupOutputFile(file.getPath(), false, 48000));
+				Thread writeThread = new Thread(() -> {
+					for (int i = 0; i < 64; i++) {
+						try {
+							writer.write(pcm, 0, pcm.length);
+						} catch (java.io.IOException expected) {
+							break;
+						} catch (Throwable t) {
+							unexpected.compareAndSet(null, t);
+							break;
+						}
+					}
+				});
+				Thread abortThread = new Thread(() -> {
+					try {
+						if ((System.nanoTime() & 1L) == 0L) Thread.yield();
+						writer.abortOutput();
+					} catch (Throwable t) {
+						unexpected.compareAndSet(null, t);
+					}
+				});
+				writeThread.start();
+				abortThread.start();
+				writeThread.join();
+				abortThread.join();
+			}
+			if (unexpected.get() != null) {
+				throw new AssertionError("Unexpected exception during concurrent write/abort", unexpected.get());
+			}
+		} finally {
+			file.delete();
+		}
+	}
 }

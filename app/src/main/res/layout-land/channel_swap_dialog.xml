@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
@@ -182,21 +183,41 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <EditText
-                    android:id="@+id/swapSearchInput"
+                <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="32dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:background="@drawable/bg_studio_search"
-                    android:hint="@string/mixer_sheet_search_hint"
-                    android:imeOptions="actionDone|flagNoExtractUi"
-                    android:inputType="text"
-                    android:importantForAutofill="no"
-                    android:maxLines="1"
-                    android:paddingHorizontal="10dp"
-                    android:textColor="?attr/colorOnSurface"
-                    android:textColorHint="?attr/colorOnSurfaceVariant"
-                    android:textSize="12sp" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <EditText
+                        android:id="@+id/swapSearchInput"
+                        android:layout_width="0dp"
+                        android:layout_height="32dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_studio_search"
+                        android:hint="@string/mixer_sheet_search_hint"
+                        android:imeOptions="actionDone|flagNoExtractUi"
+                        android:importantForAutofill="no"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:paddingHorizontal="10dp"
+                        android:textColor="?attr/colorOnSurface"
+                        android:textColorHint="?attr/colorOnSurfaceVariant"
+                        android:textSize="12sp" />
+
+                    <ImageButton
+                        android:id="@+id/swapSearchClear"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_marginStart="2dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/fb_search_clear"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_studio_close"
+                        android:visibility="gone"
+                        app:tint="?attr/colorOnSurfaceVariant" />
+                </LinearLayout>
 
                 <HorizontalScrollView
                     android:layout_width="match_parent"

@@ -138,17 +138,17 @@ struct _SFData
     SFVersion version; /* sound font version */
     SFVersion romver; /* ROM version */
 
-    unsigned int filesize;
+    uint64_t filesize;
 
-    unsigned int samplepos; /* position within sffd of the sample chunk */
-    unsigned int samplesize; /* length within sffd of the sample chunk */
+    uint64_t samplepos; /* position within sffd of the sample chunk */
+    uint64_t samplesize; /* length within sffd of the sample chunk */
 
-    unsigned int sample24pos; /* position within sffd of the sm24 chunk, set to zero if no 24 bit
+    uint64_t sample24pos; /* position within sffd of the sm24 chunk, set to zero if no 24 bit
                                  sample support */
-    unsigned int sample24size; /* length within sffd of the sm24 chunk */
+    uint64_t sample24size; /* length within sffd of the sm24 chunk */
 
-    unsigned int hydrapos;
-    unsigned int hydrasize;
+    uint64_t hydrapos;
+    uint64_t hydrasize;
 
     char *fname; /* file name */
     FILE *sffd; /* loaded sfont file descriptor */

@@ -38,7 +38,7 @@
 		android:maxSdkVersion="28"/>
 	<application
 		android:name="com.xperia64.timidityae.TimidityApplication"
-		android:allowBackup="true"
+		android:allowBackup="false"
 		android:extractNativeLibs="true"
 		android:banner="@drawable/banner"
 		android:icon="@mipmap/ic_launcher"
@@ -70,8 +70,6 @@
 
 				<data android:scheme="content"/>
 				<data android:scheme="file"/>
-				<data android:scheme="http"/>
-				<data android:scheme="https"/>
 
 				<data android:mimeType="audio/midi"/>
 				<data android:mimeType="audio/x-midi"/>

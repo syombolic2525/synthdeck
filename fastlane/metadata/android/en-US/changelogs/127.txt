@@ -1,0 +1,4 @@
+• Fixed edge cases around engine reload, seeking, equalizer state transitions, and WAV export.
+• Improved large SoundFont loading, SAF config saving, and renamed CFG reference resolution.
+• Refined CFG Studio cancellation handling, input parsing, and Android/Windows parity.
+• Cleaned up compact/landscape layouts and dialog lifecycle handling.

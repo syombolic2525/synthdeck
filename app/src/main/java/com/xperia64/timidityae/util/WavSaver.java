@@ -29,6 +29,7 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 	private final boolean current;
 	private final Handler handler = new Handler(Looper.getMainLooper());
 	private Uri target;
+	private java.util.concurrent.atomic.AtomicBoolean currentCompleted;
 	private ProgressDialog progress;
 	private final Runnable tick = new Runnable() {
 		@Override public void run() {
@@ -49,12 +50,26 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 		if (uri == null || context == null || context.isFinishing() || context.isDestroyed()) return;
 		if (!current && (song == null || song.isEmpty())) return;
 		if (target != null && !target.equals(uri)) {
+			final Uri prev = target;
+			final java.util.concurrent.atomic.AtomicBoolean prevCompleted = currentCompleted;
 			Intent cancelPrev = new Intent(Constants.msrv_rec);
 			cancelPrev.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-			cancelPrev.putExtra(Constants.msrv_outuri, target.toString());
+			cancelPrev.putExtra(Constants.msrv_outuri, prev.toString());
 			AppBroadcast.send(context.getApplicationContext(), cancelPrev);
+			if (!SettingsStorage.keepPartialWav) {
+				final android.content.Context cleanupCtx = context.getApplicationContext();
+				new Thread(() -> {
+					JNIHandler.waitForStop();
+					if (prevCompleted != null && prevCompleted.get()) return;
+					try { DocumentsContract.deleteDocument(cleanupCtx.getContentResolver(), prev); }
+					catch (Exception ignored) {}
+				}, "wav-cancel-prev").start();
+			}
 		}
-		target = uri; handler.removeCallbacks(tick); if (progress != null) { try { if (progress.isShowing()) progress.dismiss(); } catch (IllegalArgumentException ignored) {} progress = null; }
+		final java.util.concurrent.atomic.AtomicBoolean exportCompleted = new java.util.concurrent.atomic.AtomicBoolean(false);
+		target = uri;
+		currentCompleted = exportCompleted;
+		handler.removeCallbacks(tick); if (progress != null) { try { if (progress.isShowing()) progress.dismiss(); } catch (IllegalArgumentException ignored) {} progress = null; }
 		final android.content.Context appCtx = context.getApplicationContext();
 		progress = new ProgressDialog(context);
 		progress.setTitle(R.string.export_wav_title);
@@ -66,10 +81,12 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 			stop.putExtra(Constants.msrv_outuri, uri.toString());
 			AppBroadcast.send(appCtx, stop);
 			target = null;
+			currentCompleted = null;
 			handler.removeCallbacks(tick);
 			if (!SettingsStorage.keepPartialWav) {
 				new Thread(() -> {
 					JNIHandler.waitForStop();
+					if (exportCompleted.get()) return;
 					try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), uri); }
 					catch (Exception ignored) {}
 				}, "wav-cancel").start();
@@ -90,7 +107,9 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 
 	public void finishDocument(String uri, boolean failed) {
 		if (target == null || !target.toString().equals(uri)) return;
+		if (!failed && currentCompleted != null) currentCompleted.set(true);
 		target = null;
+		currentCompleted = null;
 		handler.removeCallbacks(tick);
 		if (context == null || context.isDestroyed() || context.isFinishing()) return;
 		if (progress != null) { try { if (progress.isShowing()) progress.dismiss(); } catch (IllegalArgumentException ignored) {} progress = null; }

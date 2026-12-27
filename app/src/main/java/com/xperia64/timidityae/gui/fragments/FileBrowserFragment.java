@@ -1290,6 +1290,7 @@ public class FileBrowserFragment extends ListFragment {
 		folderSwitchBtn = null;
 		safEmptyState = null;
 		safPickBtn = null;
+		safSetupBtn = null;
 		super.onDestroyView();
 	}
 

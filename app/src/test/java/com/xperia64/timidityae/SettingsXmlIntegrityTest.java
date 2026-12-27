@@ -75,4 +75,33 @@ public class SettingsXmlIntegrityTest {
 			assertTrue("Missing expected preference key: " + required, seenKeys.contains(required));
 		}
 	}
+
+	@Test
+	public void landscapeLayoutsExposeNewAndParityControls() throws Exception {
+		File landDir = new File("src/main/res/layout-land");
+		if (!landDir.isDirectory()) landDir = new File("app/src/main/res/layout-land");
+		assertTrue(landDir.isDirectory());
+
+		assertLayoutHasId(new File(landDir, "midi_options.xml"), "@+id/equalizerButton");
+		assertLayoutHasId(new File(landDir, "filebrowser.xml"), "@+id/fbSafSetupBtn");
+		assertLayoutHasId(new File(landDir, "sf_list.xml"), "@+id/sfOrderHint");
+		assertLayoutHasId(new File(landDir, "sf_list.xml"), "@+id/sfEmptyText");
+		assertLayoutHasId(new File(landDir, "channel_swap_dialog.xml"), "@+id/swapSearchClear");
+	}
+
+	private static void assertLayoutHasId(File file, String idAttr) throws Exception {
+		assertTrue("Missing layout " + file.getName(), file.isFile());
+		DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+		dbf.setNamespaceAware(true);
+		Document doc = dbf.newDocumentBuilder().parse(file);
+		String androidNs = "http://schemas.android.com/apk/res/android";
+		NodeList all = doc.getElementsByTagName("*");
+		for (int i = 0; i < all.getLength(); i++) {
+			Element el = (Element) all.item(i);
+			if (idAttr.equals(el.getAttributeNS(androidNs, "id"))) {
+				return;
+			}
+		}
+		throw new AssertionError(file.getName() + " is missing " + idAttr);
+	}
 }

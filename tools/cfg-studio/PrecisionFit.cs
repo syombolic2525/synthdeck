@@ -231,6 +231,7 @@ static class PrecisionFit {
         var jobs = unique.Values.ToArray();
         int completed = 0;
         if (jobs.Length == 0) throw new InvalidDataException("測定できる基準音色が見つかりません。");
+        using var fontCache = new FontStageCache();
 
         async Task Pass(bool fitting, double anchor, bool verify = false) {
             int workers = Math.Min(Math.Clamp(Environment.ProcessorCount, 1, 12), jobs.Length);
@@ -238,7 +239,7 @@ static class PrecisionFit {
             var passCt = passCts.Token;
             await Task.WhenAll(Enumerable.Range(0, workers).Select(async worker => {
                 try {
-                    using var session = new RenderSession(engine);
+                    using var session = new RenderSession(engine, fontCache);
                     for (int i = worker; i < jobs.Length; i += workers) {
                         passCt.ThrowIfCancellationRequested();
                         var p = jobs[i];
@@ -270,6 +271,8 @@ static class PrecisionFit {
         }
 
         await Pass(false, 0);
+        if (!jobs.Any(p => p.Before.HasValue))
+            throw new InvalidDataException("測定できる基準音色が見つかりません。");
         var baseline = BaselineOffsets(jobs);
         double sourceAnchor = baseline.Length >= 2 ? Acoustics.Median(baseline)
             : baseline.Length == 1 ? baseline[0] : CfgLevel.SharedAnchorDb;
@@ -347,7 +350,7 @@ static class PrecisionFit {
                 return Math.Round(fitAnchor - rowSrc, 4);
             })) {
                 if (Math.Abs(group.Key) > 1e-9)
-                    await CfgLevel.ScaleRows(doc, group.ToList(), group.Key, engine, ct, progress);
+                    await CfgLevel.ScaleRows(doc, group.ToList(), group.Key, engine, ct, progress, fontCache: fontCache);
             }
         }
 
@@ -405,12 +408,14 @@ static class PrecisionFit {
 
                     // Resolve any remaining implicit-amp rows once on first shift so they join baseAmps cleanly.
                     if (unresolvedImplicit.Count > 0) {
-                        await CfgLevel.ScaleRows(doc, unresolvedImplicit, loudnessDelta, engine, ct, progress);
+                        var unclampedOut = new Dictionary<Row, double>();
+                        await CfgLevel.ScaleRows(doc, unresolvedImplicit, loudnessDelta, engine, ct, progress, unclampedOut, fontCache);
                         double invFactor = Math.Pow(10, -loudnessDelta / 20.0);
                         foreach (var r in unresolvedImplicit) {
-                            if (r.Manual is int resolved) {
-                                int resAmp = Math.Clamp((int)Math.Round(resolved * invFactor), 1, 800);
-                                baseAmps[r] = resAmp;
+                            if (unclampedOut.TryGetValue(r, out double rawBase) && double.IsFinite(rawBase) && rawBase > 0) {
+                                baseAmps[r] = rawBase;
+                            } else if (r.Manual is int resolved) {
+                                baseAmps[r] = Math.Clamp(Math.Round(resolved * invFactor), 1, 800);
                             }
                         }
                         unresolvedImplicit.Clear();
@@ -460,7 +465,7 @@ static class PrecisionFit {
                     }
                     if (remainingDelta > 1e-9) {
                         var shiftRows = doc.Rows.Where(r => !explicitRows.Contains(r) && r.Final != 0).ToList();
-                        await CfgLevel.ScaleRows(doc, shiftRows, remainingDelta, engine, ct, progress);
+                        await CfgLevel.ScaleRows(doc, shiftRows, remainingDelta, engine, ct, progress, fontCache: fontCache);
                         totalMasterShift += remainingDelta;
                         finalAnchor += remainingDelta;
                     }
@@ -548,6 +553,7 @@ static class PrecisionFit {
                 }
                 dst.TargetDb = res.Target;
                 dst.AfterPeakDb = res.After;
+                dst.AfterIsKWeighted = p?.UseKWeighted ?? false;
                 dst.Basis = res.Status;
                 dst.Detail = res.Status;
             }

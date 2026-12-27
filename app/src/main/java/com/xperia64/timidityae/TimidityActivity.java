@@ -141,6 +141,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	private android.widget.ProgressBar miniProgress;
 	private String lastKnownTitle;
 	private boolean lastKnownPlaying;
+	private androidx.appcompat.app.AlertDialog soxDialog;
 	private boolean syncingBottomNav;
 
 	public interface SpecialAction {
@@ -278,7 +279,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					if (playFrag != null) playFrag.onTransportRewind();
 					break;
 				case Constants.ta_cmd_sox_dialog:
-					if (!isFinishing() && !isDestroyed()) new SoxEffectsDialog().create(TimidityActivity.this, getLayoutInflater());
+					if (!isFinishing() && !isDestroyed()) {
+						if (soxDialog != null && soxDialog.isShowing()) {
+							try { soxDialog.dismiss(); } catch (Exception ignored) {}
+						}
+						soxDialog = new SoxEffectsDialog().create(TimidityActivity.this, getLayoutInflater(), () -> soxDialog = null);
+					}
 					break;
 			}
 		}
@@ -1113,7 +1119,15 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			try { setupGuideDialog.dismiss(); } catch (Exception ignored) {}
 		}
 		setupGuideDialog = null;
+		if (soxDialog != null && soxDialog.isShowing()) {
+			try { soxDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		soxDialog = null;
 		if (extStorageDialog != null && extStorageDialog.isShowing()) { try { extStorageDialog.dismiss(); } catch (Exception ignored) {} } extStorageDialog = null;
+		if (isFinishing()) {
+			com.xperia64.timidityae.util.SynthDeckFolderSetup.clearPendingCallback();
+			com.xperia64.timidityae.util.MidiFolderVault.clearPendingCallback();
+		}
 		pendingServiceCommands.clear();
 		unregisterActivityReceiver();
 		super.onDestroy();

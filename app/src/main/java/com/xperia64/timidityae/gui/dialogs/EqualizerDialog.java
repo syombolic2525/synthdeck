@@ -122,11 +122,14 @@ public class EqualizerDialog extends DialogFragment {
 			bandsContainer.setAlpha(alpha);
 		};
 
+		final int[] lastSpinnerPos = { presetIndex(presetId[0]) };
+
 		Runnable syncSlidersFromState = () -> {
 			syncingUi = true;
 			try {
 				enableSwitch.setChecked(enabled[0]);
 				int idx = presetIndex(presetId[0]);
+				lastSpinnerPos[0] = idx;
 				if (presetSpinner.getSelectedItemPosition() != idx) {
 					presetSpinner.setSelection(idx, false);
 				}
@@ -184,6 +187,7 @@ public class EqualizerDialog extends DialogFragment {
 					}
 					presetId[0] = PlaybackEqualizer.matchPresetId(gains);
 					int idx = presetIndex(presetId[0]);
+					lastSpinnerPos[0] = idx;
 					if (presetSpinner.getSelectedItemPosition() != idx) {
 						syncingUi = true;
 						presetSpinner.setSelection(idx, false);
@@ -217,6 +221,8 @@ public class EqualizerDialog extends DialogFragment {
 			@Override
 			public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
 				if (syncingUi || position < 0 || position >= PRESET_IDS.length) return;
+				if (position == lastSpinnerPos[0]) return;
+				lastSpinnerPos[0] = position;
 				String chosen = PRESET_IDS[position];
 				if (PlaybackEqualizer.PRESET_CUSTOM.equals(chosen)) return;
 				PlaybackEqualizer.Preset preset = PlaybackEqualizer.presetById(chosen);
@@ -251,6 +257,11 @@ public class EqualizerDialog extends DialogFragment {
 	@Override
 	public void onDismiss(@NonNull DialogInterface dialog) {
 		super.onDismiss(dialog);
+		if (isAdded()) {
+			try {
+				getParentFragmentManager().setFragmentResult("equalizer_closed", Bundle.EMPTY);
+			} catch (IllegalStateException ignored) {}
+		}
 		if (dismissCallback != null) {
 			dismissCallback.onEqualizerClosed();
 		}

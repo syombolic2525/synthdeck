@@ -162,6 +162,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 					Log.w(TAG, "Invalid output tree URI: " + outputTree, e);
 					return true;
 				}
+				if (outputParent == null) return true;
 				startQueue();
 			}
 			return true;

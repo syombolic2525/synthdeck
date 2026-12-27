@@ -210,7 +210,7 @@ static class CfgLevel {
             measured = doc.Rows.Count(r => r.Final != 0);
             metric = "LUFS";
             var activeRows = scalableRows.Where(r => r.Final != 0).ToList();
-            var baseAmps = new Dictionary<Row, int>();
+            var baseAmps = new Dictionary<Row, double>();
             var unresolvedImplicit = new List<Row>();
             foreach (var r in activeRows) {
                 if (r.Final is int a) baseAmps[r] = a;
@@ -233,12 +233,15 @@ static class CfgLevel {
                 if (Math.Abs(step) <= 1e-9) break;
                 if (activeRows.Count == 0) break;
                 if (unresolvedImplicit.Count > 0) {
-                    var result = await ScaleRows(doc, unresolvedImplicit, step, engine, ct, progress);
+                    var unclampedOut = new Dictionary<Row, double>();
+                    var result = await ScaleRows(doc, unresolvedImplicit, step, engine, ct, progress, unclampedOut);
                     held = Math.Max(held, result.Held);
                     double invFactor = Math.Pow(10, -step / 20.0);
                     foreach (var r in unresolvedImplicit) {
-                        if (r.Manual is int resolved)
-                            baseAmps[r] = Math.Clamp((int)Math.Round(resolved * invFactor), 1, 800);
+                        if (unclampedOut.TryGetValue(r, out double rawBase) && double.IsFinite(rawBase) && rawBase > 0)
+                            baseAmps[r] = rawBase;
+                        else if (r.Manual is int resolved)
+                            baseAmps[r] = Math.Clamp(Math.Round(resolved * invFactor), 1, 800);
                     }
                     unresolvedImplicit.Clear();
                 }
@@ -246,7 +249,7 @@ static class CfgLevel {
                 double totalFactor = Math.Pow(10, nextTotal / 20.0);
                 int changedCount = 0;
                 foreach (var kv in baseAmps) {
-                    int nextAmp = Math.Clamp((int)Math.Round(kv.Value * totalFactor), 1, 800);
+                    int nextAmp = (int)Math.Clamp(Math.Round(kv.Value * totalFactor), 1, 800);
                     if (kv.Key.Final != nextAmp) {
                         kv.Key.Manual = nextAmp;
                         changedCount++;
@@ -325,7 +328,9 @@ static class CfgLevel {
 
     internal static async Task<(int Shifted, int Held)> ScaleRows(Cfg doc, IReadOnlyList<Row> rows,
         double delta, string engine, CancellationToken ct,
-        IProgress<(int Done, int Total, string Phase)>? progress = null) {
+        IProgress<(int Done, int Total, string Phase)>? progress = null,
+        Dictionary<Row, double>? unclampedBaseOut = null,
+        FontStageCache? fontCache = null) {
         if (rows.Count == 0 || !double.IsFinite(delta) || Math.Abs(delta) < 1e-9) return (0, 0);
         double factor = Math.Pow(10, delta / 20);
         int shifted = 0, held = 0;
@@ -336,6 +341,7 @@ static class CfgLevel {
             int? amp = row.Final;
             if (amp == 0) continue;
             if (amp is int current) {
+                unclampedBaseOut?.TryAdd(row, current);
                 int next = (int)Math.Clamp(Math.Round(current * factor), 1, 800);
                 if (next != current) {
                     row.Manual = next;
@@ -346,6 +352,7 @@ static class CfgLevel {
             } else if (row.Input is { } input && row.At100 is { } at100) {
                 double baseline = 100 * Math.Pow(10, (input.Level - at100.Level) / 20);
                 if (double.IsFinite(baseline) && baseline > 0) {
+                    unclampedBaseOut?.TryAdd(row, baseline);
                     row.Manual = (int)Math.Clamp(Math.Round(baseline * factor), 1, 800);
                     shifted++;
                 } else {
@@ -366,8 +373,9 @@ static class CfgLevel {
             int completed = 0;
             int workers = Math.Min(Math.Clamp(Environment.ProcessorCount, 1, 12), work.Length);
             var results = await Task.WhenAll(Enumerable.Range(0, workers).Select(async worker => {
-                using var session = new RenderSession(engine);
+                using var session = new RenderSession(engine, fontCache);
                 int localShifted = 0, localHeld = 0;
+                var localBases = unclampedBaseOut != null ? new List<(Row Row, double Base)>() : null;
                 for (int i = worker; i < work.Length; i += workers) {
                     ct.ThrowIfCancellationRequested();
                     var entry = work[i];
@@ -384,7 +392,10 @@ static class CfgLevel {
                         if (!double.IsFinite(baseline) || baseline <= 0)
                             throw new InvalidDataException("音量を測定できません");
                         int next = (int)Math.Clamp(Math.Round(baseline * factor), 1, 800);
-                        foreach (var row in entry.Value) row.Manual = next;
+                        foreach (var row in entry.Value) {
+                            row.Manual = next;
+                            localBases?.Add((row, baseline));
+                        }
                         localShifted += entry.Value.Count;
                     } catch (InvalidDataException) {
                         localHeld += entry.Value.Count;
@@ -393,11 +404,14 @@ static class CfgLevel {
                     }
                     progress?.Report((Interlocked.Increment(ref completed), work.Length, "全体音量を調整"));
                 }
-                return (Shifted: localShifted, Held: localHeld);
+                return (Shifted: localShifted, Held: localHeld, Bases: localBases);
             }));
             foreach (var result in results) {
                 shifted += result.Shifted;
                 held += result.Held;
+                if (unclampedBaseOut != null && result.Bases != null) {
+                    foreach (var (row, b) in result.Bases) unclampedBaseOut[row] = b;
+                }
             }
         }
         return (shifted, held);

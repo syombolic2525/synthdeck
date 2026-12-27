@@ -199,13 +199,16 @@ public class DownloadTask extends AsyncTask<String, Integer, String> {
 				return "Server returned HTTP " + code + " " + connection.getResponseMessage();
 			}
 
-			int fileLength = connection.getContentLength();
+			long fileLength = connection.getContentLengthLong();
 			input = connection.getInputStream();
 		Context context = context();
 		if (context == null) return "internal error: no context";
 			File cacheDir = Globals.getExternalCacheDir(context);
 			if (cacheDir == null) cacheDir = context.getCacheDir();
-			String safeName = (theFilename == null || theFilename.trim().isEmpty()) ? "download.mid" : new File(theFilename).getName();
+			String safeName = "download.mid";
+			if (theFilename != null && !theFilename.trim().isEmpty()) {
+				safeName = new File(theFilename.replace('\\', '/')).getName();
+			}
 			if (safeName == null || safeName.trim().isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {
 				safeName = "download.mid";
 			}

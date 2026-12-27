@@ -166,6 +166,7 @@ public final class CfgStudio {
                         raf.seek(t.start);
                         byte[] data = new byte[(int) t.length];
                         raf.readFully(data);
+                        if (tables.containsKey(t.id)) throw new IOException("SoundFont に重複したテーブルがあります: " + t.id);
                         tables.put(t.id, data);
                     }
                 }
@@ -251,7 +252,7 @@ public final class CfgStudio {
                         raf.seek(last);
                         byte[] eop = new byte[24];
                         raf.readFully(eop);
-                        if (!tag(eop, 0, "EOP")) return -1;
+                        if (!tag(eop, 0, "EOP\0")) return -1;
                         long address = last + 20;
                         raf.seek(address);
                         byte[] bankProgram = new byte[4];
@@ -581,13 +582,17 @@ public final class CfgStudio {
             try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(data))) {
                 int remaining = MAX_TABLE_BYTES;
                 boolean found = false;
-                for (int i = 0; i < 64; i++) {
+                for (int i = 0; i < 4096; i++) {
                     ZipEntry entry = zip.getNextEntry();
                     if (entry == null) break;
+                    if (entry.isDirectory()) continue;
                     byte[] contents = bounded(zip);
                     remaining -= contents.length;
                     if (remaining < 0) throw new IOException("ZIP 内のデータが大きすぎます。");
-                    if ("vol8p.csv".equalsIgnoreCase(entry.getName())) {
+                    String entryName = entry.getName();
+                    int slash = Math.max(entryName.lastIndexOf('/'), entryName.lastIndexOf('\\'));
+                    String baseName = slash >= 0 ? entryName.substring(slash + 1) : entryName;
+                    if ("vol8p.csv".equalsIgnoreCase(baseName)) {
                         data = contents;
                         found = true;
                         break;
@@ -655,13 +660,15 @@ public final class CfgStudio {
         if (text.startsWith("\ufeff")) text = text.substring(1);
         Set<Integer> out = new HashSet<>();
         if (name != null && name.toLowerCase(Locale.ROOT).endsWith(".csv")) {
-            for (String line : text.split("\r?\n")) {
-                String[] c = line.trim().split(",", -1);
-                if (c.length == 2) {
+            for (String raw : text.split("\r?\n")) {
+                String line = raw.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                String[] c = line.split(",", -1);
+                if (c.length >= 2) {
                     try {
                         int bank = Integer.parseInt(c[0].trim());
                         int program = Integer.parseInt(c[1].trim());
-                        if (bank >= 0 && bank < 128 && program >= 0 && program < 128) {
+                        if (bank > 0 && bank < 128 && program >= 0 && program < 128) {
                             out.add(bank * 128 + program);
                         }
                     } catch (NumberFormatException ignored) { }
@@ -669,25 +676,23 @@ public final class CfgStudio {
             }
             return out;
         }
-        Set<Integer> melodicSections = new HashSet<>();
-        for (int i = 0; i < 16; i++) melodicSections.add(8 * i + 1);
+        Set<String> melodicSections = new HashSet<>();
+        for (int i = 0; i < 16; i++) melodicSections.add("[" + (8 * i + 1) + "to" + (8 * i + 8) + "]");
         boolean melodic = false;
         for (String raw : text.split("\r?\n")) {
             String line = raw.trim();
             if (line.startsWith("[")) {
-                melodic = false;
-                if (line.endsWith("To8]") || line.matches("\\[(\\d+)To\\d+]")) {
-                    String[] parts = line.substring(1, line.length() - 1).split("To", -1);
-                    if (parts.length == 2) {
-                        try { melodic = melodicSections.contains(Integer.parseInt(parts[0])); }
-                        catch (NumberFormatException ignored) { }
-                    }
-                }
+                melodic = melodicSections.contains(line.toLowerCase(Locale.ROOT));
                 continue;
             }
             if (!melodic) continue;
             int eq = line.indexOf('=');
             if (eq < 1) continue;
+            try {
+                Integer.parseInt(line.substring(0, eq).trim());
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
             String[] f = line.substring(eq + 1).split(",", -1);
             if (f.length >= 5 && "N".equals(f[0]) && "0".equals(f[2])) {
                 try {

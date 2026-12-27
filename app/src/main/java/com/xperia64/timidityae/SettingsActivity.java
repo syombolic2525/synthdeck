@@ -371,7 +371,7 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		}
 	}
 
-	@Override protected void onDestroy() { if (settingsFinderDialog != null && settingsFinderDialog.isShowing()) { try { settingsFinderDialog.dismiss(); } catch (Exception ignored) {} } settingsFinderDialog = null; super.onDestroy(); } public void handleBackNavigation() {
+	@Override protected void onDestroy() { if (settingsFinderDialog != null && settingsFinderDialog.isShowing()) { try { settingsFinderDialog.dismiss(); } catch (Exception ignored) {} } settingsFinderDialog = null; if (isFinishing()) { com.xperia64.timidityae.util.SynthDeckFolderSetup.clearPendingCallback(); com.xperia64.timidityae.util.MidiFolderVault.clearPendingCallback(); } super.onDestroy(); } public void handleBackNavigation() {
 		if (mFragmentManager.getBackStackEntryCount() > 0) {
 			mFragmentManager.popBackStack();
 			return;

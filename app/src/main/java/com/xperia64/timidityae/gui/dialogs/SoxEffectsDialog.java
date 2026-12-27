@@ -335,8 +335,12 @@ public class SoxEffectsDialog {
 				if(fromUser && !pitchFromSetter)
 				{
 					pitchFromSetter = true;
-					pitchVal.setText(String.format(Locale.US, "%d", pitchVals[Math.max(0, Math.min(pitchVals.length - 1, progress))]));
-					refreshCommandTxt();
+					try {
+						pitchVal.setText(String.format(Locale.US, "%d", pitchVals[Math.max(0, Math.min(pitchVals.length - 1, progress))]));
+						refreshCommandTxt();
+					} finally {
+						pitchFromSetter = false;
+					}
 				}else{
 					pitchFromSetter = false;
 				}

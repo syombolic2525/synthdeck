@@ -305,7 +305,9 @@ static int process_list(int64 size, SFInfo *sf, struct timidity_file *fd)
 	SFChunk chunk;
 
 	/* read the following id string */
-	READID(chunk.id, fd); size -= 4;
+	if (size < 4) return -1;
+	if (READID(chunk.id, fd) <= 0) return -1;
+	size -= 4;
 	ctl->cmsg(CMSG_INFO, VERB_DEBUG, "%c%c%c%c:",
 		  chunk.id[0], chunk.id[1], chunk.id[2], chunk.id[3]);
 	switch (chunkid(chunk.id)) {
@@ -350,8 +352,10 @@ static int process_info(int64 size, SFInfo *sf, struct timidity_file *fd)
 		switch (chunkid(chunk.id)) {
 		case IFIL_ID:
 			/* soundfont file version */
+			if (chunk.size < 4) return -1;
 			READW(&sf->version, fd);
 			READW(&sf->minorversion, fd);
+			if (chunk.size > 4) FSKIP(chunk.size - 4, fd);
 			ctl->cmsg(CMSG_INFO, VERB_DEBUG,
 				  "  version %d, minor %d",
 				  sf->version, sf->minorversion);
@@ -361,6 +365,10 @@ static int process_info(int64 size, SFInfo *sf, struct timidity_file *fd)
 			if (chunk.size > 65536) {
 				if (chunk.size > 0) FSKIP(chunk.size, fd);
 				break;
+			}
+			if (sf->sf_name) {
+				free(sf->sf_name);
+				sf->sf_name = NULL;
 			}
 			sf->sf_name = (char*)safe_malloc((size_t)chunk.size + 1);
 			tf_read(sf->sf_name, 1, chunk.size, fd);
