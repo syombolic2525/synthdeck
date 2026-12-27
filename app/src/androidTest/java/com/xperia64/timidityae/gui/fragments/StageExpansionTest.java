@@ -40,6 +40,7 @@ public class StageExpansionTest {
         View child = new View(ctx);
         stage.addView(child);
         View expand = root.findViewById(R.id.expandStage);
+        View restore = root.findViewById(R.id.stageRestore);
         View quick = root.findViewById(R.id.soundfontQuickSwitchButton);
         View overflow = root.findViewById(R.id.playerOverflowButton);
         View strip = root.findViewById(R.id.stagePlaybackStrip);
@@ -49,11 +50,10 @@ public class StageExpansionTest {
         layout(root, width, height);
         assertTrue(root.getPaddingLeft() <= Math.round(3 * d));
         assertEquals(View.GONE, strip.getVisibility());
-        assertTrue(expand.getWidth() > 0 && expand.getRight() <= quick.getLeft());
+        assertTrue(expand.getWidth() > 0);
         assertTrue(quick.getRight() <= overflow.getLeft());
         assertEquals(ctx.getString(R.string.stage_expand), expand.getContentDescription());
         int normalWidth = stage.getWidth(), normalHeight = stage.getHeight();
-        int offsetFromEnd = stage.getWidth() - expand.getRight();
         assertTrue(normalWidth > 0 && normalHeight > 0);
         PlayerFragment.applyStageLayout(root, true);
         layout(root, width, height);
@@ -62,9 +62,9 @@ public class StageExpansionTest {
         assertEquals(View.VISIBLE, root.findViewById(R.id.stageSwitcherRow).getVisibility());
         assertEquals(View.VISIBLE, root.findViewById(R.id.stageSwitcherScroll).getVisibility());
         assertEquals(View.VISIBLE, root.findViewById(R.id.modeRoll).getVisibility());
-        assertEquals(ctx.getString(R.string.stage_restore), expand.getContentDescription());
-        assertEquals(offsetFromEnd, stage.getWidth() - expand.getRight());
-        assertTrue(expand.getRight() <= quick.getLeft());
+        assertNotNull(restore);
+        assertTrue(restore.getWidth() > 0);
+        assertEquals(ctx.getString(R.string.stage_restore), restore.getContentDescription());
         assertTrue(quick.getRight() <= overflow.getLeft());
         assertTrue(stage.getWidth() * stage.getHeight() > normalWidth * normalHeight);
         assertTrue(stage.getBottom() <= strip.getTop());

@@ -126,6 +126,7 @@ public final class ChannelSwapDialog {
         final ListView listView = root.findViewById(R.id.swapInstrumentList);
         final TextView footerResetInstBtn = root.findViewById(R.id.swapFooterResetInstBtn);
         final TextView footerSaveBtn = root.findViewById(R.id.swapFooterSaveBtn);
+        final TextView footerExportCfgBtn = root.findViewById(R.id.swapFooterExportCfgBtn);
         final TextView footerCloseBtn = root.findViewById(R.id.swapFooterCloseBtn);
 
         final int defaultSurfaceColor = MaterialColors.getColor(
@@ -224,6 +225,13 @@ public final class ChannelSwapDialog {
                     ViewCompat.setBackgroundTintList(footerSaveBtn, ColorStateList.valueOf(defaultSurfaceColor));
                     footerSaveBtn.setTextColor(defaultTextColor);
                 }
+            }
+            if (footerExportCfgBtn != null) {
+                footerExportCfgBtn.setEnabled(hasAny);
+                footerExportCfgBtn.setAlpha(hasAny ? 1f : 0.45f);
+                ViewCompat.setBackgroundTintList(footerExportCfgBtn,
+                        ColorStateList.valueOf(hasAny ? 0xff2c6a9e : defaultSurfaceColor));
+                footerExportCfgBtn.setTextColor(hasAny ? Color.WHITE : defaultTextColor);
             }
             if (footerCloseBtn != null) {
                 ViewCompat.setBackgroundTintList(footerCloseBtn, ColorStateList.valueOf(primaryContainer));
@@ -736,6 +744,13 @@ public final class ChannelSwapDialog {
                         onStateChanged.run();
                     }
                 }));
+            });
+        }
+        if (footerExportCfgBtn != null) {
+            footerExportCfgBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                dialog.dismiss();
+                MixToCfgExportDialog.show(context, onStateChanged);
             });
         }
         if (footerCloseBtn != null) {

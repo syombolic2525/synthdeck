@@ -970,7 +970,7 @@ public final class SoundfontCatalog {
 		return out;
 	}
 
-	static CfgSummary parseCfgFile(File cfgFile) {
+	public static CfgSummary parseCfgFile(File cfgFile) {
 		return parseCfgFile(cfgFile, new HashSet<>(), 0);
 	}
 

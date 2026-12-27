@@ -150,11 +150,9 @@ public class MeterKeyboardLayoutTest {
             View tabStrip = ((ViewGroup) scroll).getChildAt(0);
             assertTrue("Japanese stage tabs should fit beside the columns toggle",
                     tabStrip.getMeasuredWidth() <= scroll.getWidth() + 1);
-            View expand = root.findViewById(R.id.expandStage);
             View quick = root.findViewById(R.id.soundfontQuickSwitchButton);
             View overflow = root.findViewById(R.id.playerOverflowButton);
-            assertTrue(columnsToggle.getRight() <= expand.getLeft() + 1);
-            assertTrue(expand.getRight() <= quick.getLeft() + 1);
+            assertTrue(columnsToggle.getRight() <= quick.getLeft() + 1);
             assertTrue(quick.getRight() <= overflow.getLeft() + 1);
             assertTrue("stage tab row should stay compact",
                     root.findViewById(R.id.stageSwitcherRow).getHeight()

@@ -445,6 +445,12 @@ public class JNIHandler {
 	private static final String[] extInstLabels = new String[64];
 	private static final String[] extInstKeys = new String[64];
 	private static final com.xperia64.timidityae.util.SongMixPresetStore.ExternalInstrumentSpec[] extInstSpecs = new com.xperia64.timidityae.util.SongMixPresetStore.ExternalInstrumentSpec[64];
+	private static final int[] songOrigPrograms = new int[64];
+	private static final int[] songOrigVolumes = new int[64];
+	static {
+		java.util.Arrays.fill(songOrigPrograms, -1);
+		java.util.Arrays.fill(songOrigVolumes, -1);
+	}
 	public static ArrayList<Integer> volumes = new ArrayList<>();
 	public static ArrayList<Boolean> custVol = new ArrayList<>();
 	public static ArrayList<Boolean> drums = new ArrayList<>();
@@ -1608,6 +1614,8 @@ public class JNIHandler {
 					extInstLabels[i] = null;
 					extInstKeys[i] = null;
 					extInstSpecs[i] = null;
+					songOrigPrograms[i] = -1;
+					songOrigVolumes[i] = -1;
 				}
 			}
 		}
@@ -2244,7 +2252,12 @@ public class JNIHandler {
 	@SuppressWarnings("unused")
 	public static void updateProgramInfo(int ch, int prog) {
 		synchronized (channelStateLock) {
-			if (ch >= 0 && ch < programs.size()) programs.set(ch, prog);
+			if (ch >= 0 && ch < programs.size()) {
+				if (ch < songOrigPrograms.length && (ch >= custInst.size() || !Boolean.TRUE.equals(custInst.get(ch)))) {
+					songOrigPrograms[ch] = prog;
+				}
+				programs.set(ch, prog);
+			}
 		}
 	}
 
@@ -2270,6 +2283,27 @@ public class JNIHandler {
 	public static int getChannelVolume(int ch) {
 		synchronized (channelStateLock) {
 			return (ch >= 0 && ch < volumes.size()) ? volumes.get(ch) : 75;
+		}
+	}
+
+	public static int getChannelSongOriginalProgram(int ch) {
+		synchronized (channelStateLock) {
+			if (ch >= 0 && ch < songOrigPrograms.length && songOrigPrograms[ch] >= 0) {
+				return songOrigPrograms[ch];
+			}
+			return (ch >= 0 && ch < programs.size()) ? programs.get(ch) : 0;
+		}
+	}
+
+	public static int getChannelSongOriginalVolume(int ch) {
+		synchronized (channelStateLock) {
+			if (ch >= 0 && ch < songOrigVolumes.length && songOrigVolumes[ch] >= 0) {
+				return songOrigVolumes[ch];
+			}
+			if (ch >= 0 && ch < volumes.size() && (ch >= custVol.size() || !Boolean.TRUE.equals(custVol.get(ch)))) {
+				return volumes.get(ch);
+			}
+			return 100;
 		}
 	}
 
@@ -2376,6 +2410,9 @@ public class JNIHandler {
 		int p = Math.max(0, Math.min(127, prog));
 		synchronized (channelStateLock) {
 			ensureChannelState();
+			if (ch < songOrigPrograms.length && songOrigPrograms[ch] < 0 && !Boolean.TRUE.equals(custInst.get(ch))) {
+				songOrigPrograms[ch] = programs.get(ch);
+			}
 			custInst.set(ch, true);
 			programs.set(ch, p);
 			if (ch < extInstLabels.length) {
@@ -2412,6 +2449,9 @@ public class JNIHandler {
 		if (ok) {
 			synchronized (channelStateLock) {
 				ensureChannelState();
+				if (ch < songOrigPrograms.length && songOrigPrograms[ch] < 0 && !Boolean.TRUE.equals(custInst.get(ch))) {
+					songOrigPrograms[ch] = programs.get(ch);
+				}
 				custInst.set(ch, true);
 				if (sfPreset >= 0 && sfPreset <= 127) programs.set(ch, sfPreset);
 				if (ch < extInstLabels.length) {
@@ -2449,6 +2489,9 @@ public class JNIHandler {
 		if (ok) {
 			synchronized (channelStateLock) {
 				ensureChannelState();
+				if (ch < songOrigPrograms.length && songOrigPrograms[ch] < 0 && !Boolean.TRUE.equals(custInst.get(ch))) {
+					songOrigPrograms[ch] = programs.get(ch);
+				}
 				custInst.set(ch, true);
 				if (ch < extInstLabels.length) {
 					extInstLabels[ch] = displayLabel;
@@ -2504,6 +2547,9 @@ public class JNIHandler {
 		int v = Math.max(0, Math.min(127, vol));
 		synchronized (channelStateLock) {
 			ensureChannelState();
+			if (ch < songOrigVolumes.length && songOrigVolumes[ch] < 0 && !Boolean.TRUE.equals(custVol.get(ch))) {
+				songOrigVolumes[ch] = volumes.get(ch);
+			}
 			custVol.set(ch, true);
 			volumes.set(ch, v);
 		}
@@ -2531,7 +2577,12 @@ public class JNIHandler {
 	@SuppressWarnings("unused")
 	public static void updateVolInfo(int ch, int vol) {
 		synchronized (channelStateLock) {
-			if (ch >= 0 && ch < volumes.size()) volumes.set(ch, vol);
+			if (ch >= 0 && ch < volumes.size()) {
+				if (ch < songOrigVolumes.length && (ch >= custVol.size() || !Boolean.TRUE.equals(custVol.get(ch)))) {
+					songOrigVolumes[ch] = vol;
+				}
+				volumes.set(ch, vol);
+			}
 		}
 	}
 

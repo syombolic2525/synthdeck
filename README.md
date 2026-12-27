@@ -39,15 +39,15 @@
 - **Dual synthesis engines (`TiMidity++` + `FluidSynth 2.6.3`):** Switch backends anytime, with `.sf3` support and GUS `.cfg` bank, drum, `amp`, and `pan` mapping parity on FluidSynth.
 - **In-place external SoundFonts via Android SAF:** Select your folder once to read large `.sf2`, `.sf3`, and `.cfg` files directly without copying them into app storage or requesting All Files Access (`MANAGE_EXTERNAL_STORAGE`).
 - **60fps Piano Roll & Visualizers:** Vertical falling or horizontal scrolling piano roll with `0.2x`–`2.0x` speed, pinch zoom, and Bluetooth/local latency compensation, plus per-channel meters, mini keyboards, and a 64-band dual-rate FFT waterfall.
-- **Live Per-Channel Mixer & SoundFont Swapper:** Mute, multi-solo, adjust channel levels, or hot-swap instruments across registered `.sf2` / `.cfg` sources mid-song, with optional per-song presets.
-- **Audio Effects & Playback Tools:** 7-band real-time equalizer with presets, Freeverb and DSP effects, tempo and transpose, A–B repeat, synced lyrics, SAF WAV/batch export, and USB/Bluetooth MIDI keyboard input.
+- **Live Per-Channel Mixer & SoundFont Swapper:** Mute, multi-solo, adjust channel levels, or hot-swap instruments across registered `.sf2` / `.cfg` sources mid-song, with per-song presets and export to a new `.cfg`.
+- **Audio Effects & Playback Tools:** 7-band real-time equalizer with presets, Freeverb and DSP effects, tempo and transpose, A–B repeat, embedded MIDI text, GS/XG LCD messages and synced lyrics, SAF WAV/batch export, and USB/Bluetooth MIDI keyboard input.
 - **Ready out of the box + Built-in CFG Studio:** Bundles unmodified `TimGM6mb.sf2` (GNU GPLv2) for immediate playback, and includes CFG Studio on Android (plus an optional [Windows tool](tools/cfg-studio/README.md)) to balance SoundFont volumes toward SC-88Pro levels.
 
 - **2つの合成エンジン（TiMidity++ / FluidSynth 2.6.3）：** 設定から切り替え可能。FluidSynth でも `.sf3` と GUS `.cfg` のバンク・ドラム・`amp`/`pan` マッピングを再現します。
 - **コピー不要の外部音源読み込み（Android SAF）：** フォルダを一度選ぶだけで、大容量の `.sf2` / `.sf3` や日本語パスを含む `.cfg` をそのまま読み込めます（全ファイルアクセス権限は不要）。
 - **60fps ピアノロール＆各種ビジュアライザー：** 縦／横スクロール、0.2x〜2.0x 速度変更、ピンチズーム、Bluetooth 遅延補正に対応。チャンネルメーター、使用中鍵盤、64 バンド FFT ウォーターフォールも備えています。
-- **リアルタイムミキサー＆音色差し替え：** 再生中にチャンネル別の音量調整・ミュート・マルチソロ、登録済み `.sf2` / `.cfg` をまたいだ音色差し替え（曲別プリセット保存可）ができます。
-- **エフェクト＆再生機能：** プリセット付き 7 バンドイコライザ、Freeverb・DSP、テンポ／移調、A-B リピート、歌詞表示、SAF 経由の WAV 単体／一括書き出し、USB / Bluetooth MIDI キーボード入力に対応。
+- **リアルタイムミキサー＆音色差し替え：** 再生中にチャンネル別の音量調整・ミュート・マルチソロ、登録済み `.sf2` / `.cfg` をまたいだ音色差し替えができます。曲別プリセット保存や、元ファイルを残した別名 `.cfg` への書き出しにも対応。
+- **エフェクト＆再生機能：** プリセット付き 7 バンドイコライザ、Freeverb・DSP、テンポ／移調、A-B リピート、曲内テキスト・GS/XG 液晶メッセージ・歌詞表示、SAF 経由の WAV 単体／一括書き出し、USB / Bluetooth MIDI キーボード入力に対応。
 - **同梱音源＋内蔵 CFG Studio：** インストール直後から鳴らせる `TimGM6mb.sf2`（GNU GPLv2）を同梱。音源間の音量差を SC-88Pro 基準へ整える CFG Studio も Android 内に搭載しています（[Windows 版](tools/cfg-studio/README.md)あり）。
 
 ---

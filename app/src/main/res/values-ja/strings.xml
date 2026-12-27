@@ -104,7 +104,6 @@
 	<string name="mop_resamp">リサンプリング方式</string>
 	<string name="mop_tempo">テンポ: %2$d BPM (%1$d%%)</string>
 	<string name="mop_pitch">ピッチ: %s</string>
-	<string name="mop_voice">発音数: %1$d/%2$d</string>
 	<string name="mop_export">WAV書き出し</string>
 
 	<string name="trk_dinst">既定の音色</string>
@@ -267,7 +266,7 @@
 		<item>ピアノロール</item>
 		<item>チャンネル・ミキサー</item>
 		<item>FFT スペクトラム</item>
-		<item>歌詞</item>
+		<item>テキスト・歌詞</item>
 	</string-array>
 	<string-array name="resamp_items">
 		<item>キュービックスプライン</item>
@@ -416,7 +415,7 @@
 	<string name="stage_spectrum">FFT</string>
 	<string name="stage_meters">メーター</string>
 	<string name="stage_keyboard">鍵盤</string>
-	<string name="stage_lyrics">歌詞</string>
+	<string name="stage_lyrics">テキスト</string>
 	<string name="chip_key">キー %1$s</string>
 	<string name="plist_crea_short">新規作成</string>
 	<string name="plist_import_btn">.tpl / .m3u を取込</string>

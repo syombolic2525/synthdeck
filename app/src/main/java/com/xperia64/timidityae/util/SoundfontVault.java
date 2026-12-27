@@ -1039,6 +1039,54 @@ public final class SoundfontVault {
 				.putString(sha1(cfg), binding.toString()).commit();
 	}
 
+	/** Reads valid persisted SAF source bindings for a CFG if its contents still match. */
+	public static Map<String, String> readStudioSourceBindings(Context context, String cfg, byte[] contents) {
+		Map<String, String> out = new java.util.LinkedHashMap<>();
+		if (context == null || cfg == null || !cfg.startsWith("content://") || contents == null) return out;
+		String binding = context.getSharedPreferences("cfg_studio_sources", Context.MODE_PRIVATE)
+				.getString(sha1(cfg), null);
+		if (binding == null) return out;
+		String[] parts = binding.split("\n", -1);
+		if (parts.length >= 3 && parts[0].equals(sha1(new String(contents,
+				java.nio.charset.StandardCharsets.UTF_8)))) {
+			for (int i = 1; i + 1 < parts.length; i += 2) {
+				if (!parts[i].isEmpty() && !parts[i + 1].isEmpty()) {
+					out.put(parts[i], parts[i + 1]);
+				}
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * Returns true if {@code targetUri} refers to the same document as {@code ref},
+	 * comparing both raw URI strings and resolved external-storage POSIX paths.
+	 */
+	public static boolean isSameDocument(Context context, Uri targetUri, String ref) {
+		if (targetUri == null || ref == null || ref.isEmpty()) return false;
+		String uriStr = targetUri.toString();
+		if (uriStr.equals(ref)) return true;
+		String targetPath = normalizeComparablePath(directPathFor(context, targetUri));
+		String refPath = ref.startsWith("content://")
+				? normalizeComparablePath(directPathFor(context, Uri.parse(ref)))
+				: normalizeComparablePath(ref);
+		return targetPath != null && targetPath.equalsIgnoreCase(refPath);
+	}
+
+	private static String normalizeComparablePath(String path) {
+		if (path == null || path.isEmpty()) return null;
+		String norm = path.trim().replace('\\', '/');
+		if (norm.startsWith("/sdcard/")) {
+			norm = Environment.getExternalStorageDirectory().getAbsolutePath().replace('\\', '/')
+					+ norm.substring("/sdcard".length());
+		}
+		try {
+			return new File(norm).getCanonicalPath();
+		} catch (IOException ignored) {
+			return norm;
+		}
+	}
+
 	private static String stageCfgWithLazyLibrary(final Context c, String stored, final List<Entry>[] libCache) {
 		if (stored == null || stored.isEmpty()) return null;
 		File rootDir = new File(c.getFilesDir(), "sf-cfg/" + sha1(stored));
@@ -1065,23 +1113,25 @@ public final class SoundfontVault {
 		};
 
 		CfgStagingBackend backend = new CfgStagingBackend() {
-			private final Map<String, String> studioFonts = new HashMap<>();
+			private final Map<String, Map<String, String>> studioBindingsByCfg = new HashMap<>();
 
 			@Override
 			public byte[] readConfigBytes(String sourceKey) {
 				byte[] data = readAllBytes(c, sourceKey);
-				if (data != null && stored.equals(sourceKey) && stored.startsWith("content://")) {
+				if (data != null && sourceKey != null && sourceKey.startsWith("content://")) {
 					String binding = c.getSharedPreferences("cfg_studio_sources", Context.MODE_PRIVATE)
-							.getString(sha1(stored), null);
+							.getString(sha1(sourceKey), null);
 					if (binding != null) {
 						String[] parts = binding.split("\n", -1);
 						if (parts.length >= 3 && parts[0].equals(sha1(new String(data,
 								java.nio.charset.StandardCharsets.UTF_8)))) {
+							Map<String, String> map = new HashMap<>();
 							for (int i = 1; i + 1 < parts.length; i += 2) {
 								if (!parts[i].isEmpty() && !parts[i + 1].isEmpty()) {
-									studioFonts.put(parts[i], parts[i + 1]);
+									map.put(parts[i], parts[i + 1]);
 								}
 							}
+							if (!map.isEmpty()) studioBindingsByCfg.put(sourceKey, map);
 						}
 					}
 				}
@@ -1105,11 +1155,18 @@ public final class SoundfontVault {
 			@Override
 			public StagedTarget resolveRef(String sourceKey, String cfgRelDir, List<String> activeDirs,
 					String ref, boolean isConfigRef) {
-				if (stored.equals(sourceKey) && !isConfigRef) {
-					String font = studioFonts.get(ref);
-					if (font != null) {
-						String path = readableReference(c, font, java.util.Collections.emptyList());
-						if (path != null) return new StagedTarget(path, sanitizeFileName(ref), path, false);
+				Map<String, String> bound = studioBindingsByCfg.get(sourceKey);
+				if (bound != null) {
+					String boundTarget = bound.get(ref);
+					if (boundTarget != null) {
+						boolean targetIsCfg = isConfigRef || isCfgName(ref);
+						if (targetIsCfg) {
+							String path = readableReference(c, boundTarget, java.util.Collections.emptyList());
+							if (path != null) return new StagedTarget(path, sanitizeFileName(ref), path, true);
+						} else {
+							String path = readableReference(c, boundTarget, java.util.Collections.emptyList());
+							if (path != null) return new StagedTarget(path, sanitizeFileName(ref), path, false);
+						}
 					}
 				}
 				// 1. Fast O(1) sibling resolution next to the .cfg (works for both POSIX and SAF

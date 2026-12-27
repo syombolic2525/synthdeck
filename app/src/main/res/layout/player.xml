@@ -120,16 +120,24 @@
             android:textSize="12sp"
             android:visibility="gone" />
 
-        <ImageButton
-            android:id="@+id/expandStage"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+        <TextView
+            android:id="@+id/stageLatencyChip"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
             android:layout_marginStart="2dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/stage_expand"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_stage_expand"
-            app:tint="?attr/colorOnSurface" />
+            android:background="@drawable/bg_studio_chip"
+            android:clickable="true"
+            android:contentDescription="@string/piano_latency_dialog_title"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:paddingHorizontal="5dp"
+            android:text="@string/piano_latency_chip_default"
+            android:textColor="?attr/colorOnSurface"
+            android:textSize="11sp" />
 
         <ImageButton
             android:id="@+id/soundfontQuickSwitchButton"
@@ -422,6 +430,17 @@
                 android:contentDescription="@string/playback"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_studio_tune"
+                app:tint="?attr/colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/expandStage"
+                android:layout_width="0dp"
+                android:layout_height="30dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/stage_expand"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_stage_expand"
                 app:tint="?attr/colorOnSurfaceVariant" />
         </LinearLayout>
     </LinearLayout>

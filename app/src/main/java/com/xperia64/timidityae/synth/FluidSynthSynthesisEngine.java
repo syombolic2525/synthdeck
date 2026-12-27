@@ -299,12 +299,8 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 	}
 
 	private int loadSoundfonts(long h, String dir, String cfgName, Map<String, Integer> sfontIds) {
-		List<String> fonts = new ArrayList<>();
-		Set<String> seenFonts = new HashSet<>();
-		Set<String> seenCfgs = new HashSet<>();
-		List<File> searchDirs = new ArrayList<>();
 		File entry = new File(dir == null ? "" : dir, cfgName == null ? "timidity.cfg" : cfgName);
-		collectFonts(entry, fonts, seenFonts, seenCfgs, searchDirs, 0);
+		List<String> fonts = collectFontLoadOrder(entry);
 
 		int accepted = 0;
 		int total = fonts.size();
@@ -333,8 +329,31 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 		return accepted;
 	}
 
-	private void collectFonts(File cfg, List<String> out, Set<String> seenFonts, Set<String> seenCfgs,
-							  List<File> searchDirs, int depth) {
+	/**
+	 * Resolves FluidSynth soundfont load order so explicit {@code soundfont}
+	 * directives always load last (highest fallback priority for unmapped programs),
+	 * while {@code %font}-only patch soundfonts load earlier and stay explicitly
+	 * bound via {@link GusToneMap}.
+	 */
+	static List<String> collectFontLoadOrder(File entry) {
+		List<String> explicitSoundfonts = new ArrayList<>();
+		List<String> patchFonts = new ArrayList<>();
+		Set<String> seenExplicit = new HashSet<>();
+		Set<String> seenPatch = new HashSet<>();
+		Set<String> seenCfgs = new HashSet<>();
+		List<File> searchDirs = new ArrayList<>();
+		collectFonts(entry, explicitSoundfonts, seenExplicit, patchFonts, seenPatch, seenCfgs, searchDirs, 0);
+		List<String> out = new ArrayList<>(patchFonts.size() + explicitSoundfonts.size());
+		for (String pf : patchFonts) {
+			if (!seenExplicit.contains(pf)) out.add(pf);
+		}
+		out.addAll(explicitSoundfonts);
+		return out;
+	}
+
+	private static void collectFonts(File cfg, List<String> explicitOut, Set<String> seenExplicit,
+	                                 List<String> patchOut, Set<String> seenPatch,
+	                                 Set<String> seenCfgs, List<File> searchDirs, int depth) {
 		if (cfg == null || depth > MAX_CFG_DEPTH || !cfg.isFile()) return;
 		if (!seenCfgs.add(GusToneMap.canonicalKey(cfg))) return;
 
@@ -357,16 +376,20 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 			if ("source".equals(tok[0]) || "trysource".equals(tok[0])) {
 				for (int i = 1; i < tok.length; i++) {
 					File sub = GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[i]);
-					collectFonts(sub, out, seenFonts, seenCfgs, searchDirs, depth + 1);
+					collectFonts(sub, explicitOut, seenExplicit, patchOut, seenPatch, seenCfgs, searchDirs, depth + 1);
 				}
 				continue;
 			}
-			if ("soundfont".equals(tok[0]) || "%font".equals(tok[0])) {
-				addUniqueFont(GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[1]), out, seenFonts);
+			if ("soundfont".equals(tok[0])) {
+				addUniqueFont(GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[1]), explicitOut, seenExplicit);
+				continue;
+			}
+			if ("%font".equals(tok[0])) {
+				addUniqueFont(GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[1]), patchOut, seenPatch);
 				continue;
 			}
 			if (GusToneMap.isNumber(tok[0]) && tok.length >= 3 && "%font".equals(tok[1])) {
-				addUniqueFont(GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[2]), out, seenFonts);
+				addUniqueFont(GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[2]), patchOut, seenPatch);
 				continue;
 			}
 			if ("bank".equals(tok[0]) || "drumset".equals(tok[0])) {
@@ -375,7 +398,7 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 				if (argIdx + 3 < tok.length && GusToneMap.isNumber(tok[argIdx])
 						&& GusToneMap.isNumber(tok[argIdx + 1]) && "%font".equals(tok[argIdx + 2])) {
 					addUniqueFont(GusToneMap.resolveCfgFile(searchDirs, base, canonicalBase, tok[argIdx + 3]),
-							out, seenFonts);
+							patchOut, seenPatch);
 				}
 			}
 		}

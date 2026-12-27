@@ -162,4 +162,39 @@
     <string name="cfg_studio_mode_peak">SC-88Pro peak (default)</string>
     <string name="cfg_studio_mode_desc_perceptual">Matches ear-perceived loudness (K-weighted RMS) with real bass register probing to keep kicks and basses consistent across SoundFonts.</string>
     <string name="cfg_studio_mode_desc_peak">Matches raw sample peaks directly to vol8p.csv (standard behavior).</string>
+
+    <string name="lyr_meta_section_title">Song info</string>
+    <string name="lyr_meta_title">Title</string>
+    <string name="lyr_meta_copyright">Copyright</string>
+    <string name="lyr_meta_comments">Comments &amp; notes</string>
+    <string name="lyr_meta_lcd">GS / XG display messages</string>
+    <string name="lyr_system_memos">Embedded text &amp; notes (%1$d)</string>
+
+    <string name="mixer_export_cfg_short">→ CFG</string>
+    <string name="mix_cfg_title">Save channel edits as CFG</string>
+    <string name="mix_cfg_base_label">Base: %1$s</string>
+    <string name="mix_cfg_safe_note">Your original CFG and SoundFonts will never be overwritten.</string>
+    <string name="mix_cfg_mode_diff">Diff CFG (lightweight)</string>
+    <string name="mix_cfg_mode_copy">Full copy CFG</string>
+    <string name="mix_cfg_mode_diff_desc">References the original CFG via source and writes only your changed instruments/volumes.</string>
+    <string name="mix_cfg_mode_copy_desc">Copies the original CFG into a new file and appends your overrides at the end.</string>
+    <string name="mix_cfg_apply_vol">Apply channel volume edits to amp</string>
+    <string name="mix_cfg_loading">Reading active SoundFont and channel overrides…</string>
+    <string name="mix_cfg_no_changes">No instrument or volume overrides to export.</string>
+    <string name="mix_cfg_prepare_failed">Could not prepare CFG export from current overrides.</string>
+    <string name="mix_cfg_coord_melodic">Ch %1$d (Bank %2$d / Prog %3$d)</string>
+    <string name="mix_cfg_coord_drum">Ch %1$d (Drumset %2$d)</string>
+    <string name="mix_cfg_unresolved_item">Could not resolve source file for CFG</string>
+    <string name="mix_cfg_amp_value">amp=%1$d (%2$d%%)</string>
+    <string name="mix_cfg_amp_drum_scale">Drum amp scale: %1$d%%</string>
+    <string name="mix_cfg_preview_show">Show CFG preview ▾</string>
+    <string name="mix_cfg_preview_hide">Hide CFG preview ▴</string>
+    <string name="mix_cfg_save_as">Save as new CFG…</string>
+    <string name="mix_cfg_refuse_overwrite">Choose a new filename so the original CFG/SoundFont is not overwritten.</string>
+    <string name="mix_cfg_name_must_be_cfg">The filename must end with .cfg.</string>
+    <string name="mix_cfg_save_failed">Could not save the new CFG file.</string>
+    <string name="mix_cfg_done_title">CFG saved</string>
+    <string name="mix_cfg_done_message">Saved %1$s with %2$d overridden sound(s).\n\nSwitch to this CFG now, or add it to your SoundFont list while keeping the original intact?</string>
+    <string name="mix_cfg_switched">Switched to %1$s (original CFG kept in list)</string>
+    <string name="mix_cfg_added">Added %1$s to SoundFont list</string>
 </resources>

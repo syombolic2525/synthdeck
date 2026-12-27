@@ -160,4 +160,39 @@
     <string name="cfg_studio_mode_peak">SC-88Pro ピーク基準（標準）</string>
     <string name="cfg_studio_mode_desc_perceptual">K-weighted の聴感音量で揃え、ベースも実演奏音域（C2〜C4）で測定します。低音の量感を抑えたい音源向けです。</string>
     <string name="cfg_studio_mode_desc_peak">従来どおり、最大ピーク振幅を vol8p.csv に直接揃えます。</string>
+
+    <string name="lyr_meta_section_title">曲情報</string>
+    <string name="lyr_meta_title">曲名</string>
+    <string name="lyr_meta_copyright">著作権</string>
+    <string name="lyr_meta_comments">コメント・テキスト</string>
+    <string name="lyr_meta_lcd">GS / XG 液晶メッセージ</string>
+    <string name="lyr_system_memos">曲内テキスト・メモ (%1$d件)</string>
+
+    <string name="mixer_export_cfg_short">→ CFG</string>
+    <string name="mix_cfg_title">今の変更を新しい CFG に保存</string>
+    <string name="mix_cfg_base_label">土台: %1$s</string>
+    <string name="mix_cfg_safe_note">元の CFG や SoundFont は一切上書きされません。</string>
+    <string name="mix_cfg_mode_diff">差分 CFG（軽量）</string>
+    <string name="mix_cfg_mode_copy">複製 CFG（1ファイル）</string>
+    <string name="mix_cfg_mode_diff_desc">元の CFG を source で参照し、変更した音色・音量だけを上書き記述します。</string>
+    <string name="mix_cfg_mode_copy_desc">元の CFG の中身を新しいファイルへ丸ごと複製し、末尾に変更を追記します。</string>
+    <string name="mix_cfg_apply_vol">音量変更も amp に反映する</string>
+    <string name="mix_cfg_loading">現在の音源と変更内容を確認中…</string>
+    <string name="mix_cfg_no_changes">CFG に書き出せる音色・音量の変更がありません。</string>
+    <string name="mix_cfg_prepare_failed">変更内容から CFG を準備できませんでした。</string>
+    <string name="mix_cfg_coord_melodic">Ch %1$d（Bank %2$d / Prog %3$d）</string>
+    <string name="mix_cfg_coord_drum">Ch %1$d（Drumset %2$d）</string>
+    <string name="mix_cfg_unresolved_item">CFG 用の参照元ファイルを特定できませんでした</string>
+    <string name="mix_cfg_amp_value">amp=%1$d（%2$d%%）</string>
+    <string name="mix_cfg_amp_drum_scale">ドラム amp 倍率: %1$d%%</string>
+    <string name="mix_cfg_preview_show">CFG の内容を確認 ▾</string>
+    <string name="mix_cfg_preview_hide">CFG の内容を閉じる ▴</string>
+    <string name="mix_cfg_save_as">別名で CFG を保存…</string>
+    <string name="mix_cfg_refuse_overwrite">元の CFG / SoundFont と同じファイルは上書きできません。別名で保存してください。</string>
+    <string name="mix_cfg_name_must_be_cfg">ファイル名の末尾は .cfg にしてください。</string>
+    <string name="mix_cfg_save_failed">新しい CFG を保存できませんでした。</string>
+    <string name="mix_cfg_done_title">新しい CFG を保存しました</string>
+    <string name="mix_cfg_done_message">%1$s に %2$d 件の変更を書き出しました。\n\n元の CFG を一覧に残したままこの CFG に切り替えるか、一覧への追加のみ行えます。</string>
+    <string name="mix_cfg_switched">%1$s に切り替えました（元の CFG も一覧に残っています）</string>
+    <string name="mix_cfg_added">%1$s を音源一覧に追加しました</string>
 </resources>

@@ -100,7 +100,6 @@
 	<string name="mop_resamp">Resampling Algorithm</string>
 	<string name="mop_tempo">Tempo: %2$d BPM (%1$d%%)</string>
 	<string name="mop_pitch">Pitch: %s</string>
-	<string name="mop_voice">Voices: %1$d/%2$d</string>
 	<string name="mop_export">Export WAV</string>
 	<string name="trk_dinst">Default Instrument</string>
 	<string name="trk_dvol">Default Volume</string>
@@ -313,7 +312,7 @@
 		<item>Piano Roll</item>
 		<item>Channels &amp; Mixer</item>
 		<item>FFT Spectrum</item>
-		<item>Lyrics</item>
+		<item>Text &amp; Lyrics</item>
 	</string-array>
 	<string-array name="default_player_view_values">
 		<item>-1</item>
@@ -688,7 +687,7 @@
 	<string name="stage_spectrum">FFT</string>
 	<string name="stage_meters">Meters</string>
 	<string name="stage_keyboard">Keys</string>
-	<string name="stage_lyrics">Lyrics</string>
+	<string name="stage_lyrics">Text</string>
 	<string name="chip_key">Key %1$s</string>
 	<string name="plist_crea_short">New</string>
 	<string name="plist_import_btn">Import .tpl / .m3u</string>

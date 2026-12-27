@@ -20,7 +20,7 @@
     <string name="mop_delete_default_msg">Really delete default config file?</string>
     <string name="mop_write_error">Could not write config file: %1$s</string>
     <string name="mop_section_playback">Tempo &amp; Pitch</string>
-    <string name="mop_section_engine">Voices &amp; Resampling</string>
+    <string name="mop_section_engine">Resampling</string>
     <string name="mop_section_tools">Effects, Export &amp; Config</string>
     <string name="freeverb_open_settings">Open Effects Settings</string>
     <string name="sox_delay_left">Left (s)</string>

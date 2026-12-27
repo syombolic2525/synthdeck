@@ -159,7 +159,6 @@ public class PlayerMetadataLayoutTest {
 				View root = LayoutInflater.from(ctx).inflate(R.layout.midi_options, new FrameLayout(ctx), false);
 				TextView tempo = root.findViewById(R.id.tempoText);
 				TextView pitch = root.findViewById(R.id.pitchText);
-				TextView voices = root.findViewById(R.id.voiceText);
 				Button freeverb = root.findViewById(R.id.freeverbButton);
 				Button export = root.findViewById(R.id.exportButton);
 				float d = ctx.getResources().getDisplayMetrics().density;
@@ -169,7 +168,6 @@ public class PlayerMetadataLayoutTest {
 				for (int[] sample : new int[][]{{100, 180}, {200, 240}}) {
 					tempo.setText(String.format(Locale.JAPANESE, ctx.getString(R.string.mop_tempo), sample[0], sample[1]));
 					pitch.setText(String.format(Locale.JAPANESE, ctx.getString(R.string.mop_pitch), "+12"));
-					voices.setText(String.format(Locale.JAPANESE, ctx.getString(R.string.mop_voice), 1024, 1024));
 					root.measure(widthSpec, heightSpec);
 					root.layout(0, 0, root.getMeasuredWidth(), root.getMeasuredHeight());
 
@@ -228,14 +226,14 @@ public class PlayerMetadataLayoutTest {
 
 			ViewGroup utility = console.findViewById(R.id.utilityControlsRow);
 			assertNotNull(utility);
-			int[] expectedUtility = {R.id.loopButton, R.id.shuffleButton, R.id.controlsButton};
+			int[] expectedUtility = {R.id.loopButton, R.id.shuffleButton, R.id.controlsButton, R.id.expandStage};
 			assertEquals(expectedUtility.length, utility.getChildCount());
-			int minUtilW = Math.round(90f * d);
+			int minUtilW = Math.round(68f * d);
 			for (int i = 0; i < expectedUtility.length; i++) {
 				View btn = utility.getChildAt(i);
 				assertEquals(expectedUtility[i], btn.getId());
 				assertEquals(View.VISIBLE, btn.getVisibility());
-				assertTrue("utility button " + i + " width=" + btn.getWidth() + " < 90dp",
+				assertTrue("utility button " + i + " width=" + btn.getWidth() + " < 68dp",
 						btn.getWidth() >= minUtilW);
 			}
 

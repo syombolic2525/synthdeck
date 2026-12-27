@@ -77,6 +77,23 @@
                     android:visibility="gone" />
 
                 <TextView
+                    android:id="@+id/meterExportCfgBtn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/bg_studio_chip"
+                    android:clickable="true"
+                    android:contentDescription="@string/mix_cfg_title"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingHorizontal="8dp"
+                    android:text="@string/mixer_export_cfg_short"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <TextView
                     android:id="@+id/meterResetSwapBtn"
                     android:layout_width="wrap_content"
                     android:layout_height="24dp"

@@ -45,6 +45,7 @@ public class MeterFragment extends AudioAnalysisFragment implements MixerInterac
     private TextView clearSoloBtn;
     private TextView clearMuteBtn;
     private TextView saveSwapBtn;
+    private TextView exportCfgBtn;
     private TextView resetSwapBtn;
     private AlertDialog swapDialog;
     private AlertDialog clearConfirmDialog;
@@ -98,6 +99,7 @@ public class MeterFragment extends AudioAnalysisFragment implements MixerInterac
         clearSoloBtn = view.findViewById(R.id.meterClearSoloBtn);
         clearMuteBtn = view.findViewById(R.id.meterClearMuteBtn);
         saveSwapBtn = view.findViewById(R.id.meterSaveSwapBtn);
+        exportCfgBtn = view.findViewById(R.id.meterExportCfgBtn);
         resetSwapBtn = view.findViewById(R.id.meterResetSwapBtn);
 
         if (clearSoloBtn != null) {
@@ -146,6 +148,15 @@ public class MeterFragment extends AudioAnalysisFragment implements MixerInterac
                     refreshMixerSummary();
                     Toast.makeText(getContext(), ok ? R.string.mixer_save_done : R.string.mixer_save_failed, Toast.LENGTH_SHORT).show();
                 }));
+            });
+        }
+        if (exportCfgBtn != null) {
+            ViewCompat.setBackgroundTintList(exportCfgBtn, ColorStateList.valueOf(0xff2c6a9e));
+            exportCfgBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (!isAdded() || getContext() == null) return;
+                com.xperia64.timidityae.gui.dialogs.MixToCfgExportDialog.show(
+                        requireContext(), this::refreshMixerSummary);
             });
         }
         if (resetSwapBtn != null) {
@@ -458,6 +469,9 @@ public class MeterFragment extends AudioAnalysisFragment implements MixerInterac
             } else {
                 saveSwapBtn.setVisibility(View.GONE);
             }
+        }
+        if (exportCfgBtn != null) {
+            exportCfgBtn.setVisibility(swapCount > 0 ? View.VISIBLE : View.GONE);
         }
         if (resetSwapBtn != null) {
             if (swapCount > 0) {

@@ -77,36 +77,36 @@ public class PlayerVisualizerExpandTest {
             onView(withId(R.id.modeKeyboard)).perform(scrollTo(), click());
             onView(withId(R.id.keyboardColumnsToggle)).check(matches(isDisplayed()));
             screen.onActivity(activity -> activity.findViewById(R.id.expandStage).performClick());
-            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_restore)));
+            onView(withId(R.id.stageRestore)).check(matches(isDisplayed()));
             onView(withId(R.id.stagePlaybackStrip)).check(matches(isDisplayed()));
             onView(withId(R.id.modeMeters)).perform(scrollTo(), click());
             onView(withId(R.id.keyboardColumnsToggle)).check(matches(not(isDisplayed())));
-            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_expand)));
+            onView(withId(R.id.expandStage)).check(matches(isDisplayed()));
             onView(withId(R.id.stagePlaybackStrip)).check(matches(not(isDisplayed())));
 
             // Keyboard keeps its own expanded state when returning from Meters.
             onView(withId(R.id.modeKeyboard)).perform(scrollTo(), click());
-            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_restore)));
+            onView(withId(R.id.stageRestore)).check(matches(isDisplayed()));
             onView(withId(R.id.stagePlaybackStrip)).check(matches(isDisplayed()));
-            screen.onActivity(activity -> activity.findViewById(R.id.expandStage).performClick());
-            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_expand)));
+            screen.onActivity(activity -> activity.findViewById(R.id.stageRestore).performClick());
+            onView(withId(R.id.expandStage)).check(matches(isDisplayed()));
 
             // Expand Spectrum and verify independent states survive recreation.
             onView(withId(R.id.modeSpectrum)).perform(scrollTo(), click());
             screen.onActivity(activity -> activity.findViewById(R.id.expandStage).performClick());
-            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_restore)));
+            onView(withId(R.id.stageRestore)).check(matches(isDisplayed()));
             onView(withId(R.id.modeLyrics)).perform(scrollTo(), click());
             onView(withId(R.id.playButton)).check(matches(isDisplayed()));
 
             screen.recreate();
             onView(withId(R.id.songTitle)).check(matches(isDisplayed()));
-            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_expand)));
+            onView(withId(R.id.expandStage)).check(matches(isDisplayed()));
             onView(withId(R.id.modeMeters)).perform(scrollTo(), click());
-            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_expand)));
+            onView(withId(R.id.expandStage)).check(matches(isDisplayed()));
             onView(withId(R.id.modeSpectrum)).perform(scrollTo(), click());
-            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_restore)));
+            onView(withId(R.id.stageRestore)).check(matches(isDisplayed()));
             onView(withId(R.id.modeKeyboard)).perform(scrollTo(), click());
-            onView(withId(R.id.expandStage)).check(matches(withContentDescription(R.string.stage_expand)));
+            onView(withId(R.id.expandStage)).check(matches(isDisplayed()));
         } finally {
             if (hadKeyboardMode) SettingsStorage.setMeterKeyboardMode(context, previousKeyboardMode);
             else prefs.edit().remove(Constants.sett_meter_keyboard_mode).apply();

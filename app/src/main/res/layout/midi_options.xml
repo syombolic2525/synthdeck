@@ -188,7 +188,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Section 2: Voices & Resampling -->
+        <!-- Section 2: Resampling -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -205,60 +205,6 @@
             android:orientation="vertical"
             android:paddingHorizontal="10dp"
             android:paddingVertical="8dp">
-
-            <LinearLayout
-                android:id="@+id/voiceRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:baselineAligned="false"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/voiceText"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:fontFeatureSettings="tnum"
-                    android:maxLines="2"
-                    android:textAppearance="?attr/textAppearanceBodyMedium"
-                    android:textColor="?attr/colorOnSurface" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/vminus"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="38dp"
-                    android:layout_height="32dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:padding="0dp"
-                    android:text="@string/symbol_minus" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/vplus"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="38dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="4dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:padding="0dp"
-                    android:text="@string/symbol_plus" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/resampTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="@string/mop_resamp"
-                android:textAppearance="?attr/textAppearanceLabelMedium"
-                android:textColor="?attr/colorOnSurfaceVariant" />
 
             <Spinner
                 android:id="@+id/resampSpinner"

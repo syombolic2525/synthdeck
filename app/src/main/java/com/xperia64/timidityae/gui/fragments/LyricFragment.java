@@ -8,62 +8,122 @@
  ******************************************************************************/
 package com.xperia64.timidityae.gui.fragments;
 
+import android.annotation.SuppressLint;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.os.Bundle;
-import androidx.preference.PreferenceManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Layout;
 import android.text.Spannable;
-import android.text.SpannableString;
+import android.text.SpannableStringBuilder;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.fragment.app.Fragment;
+import androidx.preference.PreferenceManager;
 
 import com.google.android.material.color.MaterialColors;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
+import com.xperia64.timidityae.gui.MidiLcdView;
+import com.xperia64.timidityae.synth.MidiTextExtractor;
+import com.xperia64.timidityae.util.MidiTitleReader;
 import com.xperia64.timidityae.util.SettingsStorage;
 import com.xperia64.timidityae.util.TextDecoder;
 
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+
 /**
- * Karaoke/lyric view.
+ * Karaoke / lyric and embedded MIDI message view.
  *
- * <p>Updates arrive from {@link JNIHandler.LyricListener} the moment the engine
- * emits a lyric event. The line currently being sung is highlighted, auto-scrolling
- * yields to manual reading with a 1-tap "Resume live" pill, and users can adjust
- * font size or cycle charset encoding directly in-stage.</p>
+ * <p>Combines pure-Java MIDI metadata/message extraction (meta text, copyright,
+ * title, markers, karaoke lyrics, and Roland GS / Yamaha XG LCD text &amp;
+ * 16x16 dot-matrix bitmaps) with TiMidity++'s live lyric callback fallback so
+ * both TiMidity++ and FluidSynth display full embedded messages and timed lyrics.</p>
  */
 public class LyricFragment extends Fragment implements JNIHandler.LyricListener {
 
 	private static final String PREF_FOLLOW = "lyric_follow";
+	private static final long TICK_INTERVAL_MS = 120L;
+
+	private static final ExecutorService EXTRACTOR_EXEC = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "synthdeck-midi-text");
+		t.setDaemon(true);
+		return t;
+	});
 
 	private TextView lyrics;
 	private ScrollView scrollContainer;
 	private CheckBox followBox;
 	private TextView encodingLabel;
 	private TextView jumpLiveBtn;
+	private MidiLcdView lcdView;
+	private LinearLayout metaCard;
+	private TextView metaHeader;
+	private TextView metaBody;
+	private LinearLayout systemCard;
+	private TextView systemHeader;
+	private TextView systemBody;
 
 	private boolean follow = true;
 	private boolean userScrolled;
+	private boolean metaExpanded = true;
+	private boolean systemExpanded = false;
 	private int fontSizeSp = SettingsStorage.DEFAULT_LYRICS_FONT_SIZE_SP;
 
 	private String lastText = "";
 	private String lastEnc = "";
 	private String lastSongPath = "";
+	private String loadedSongPath = "";
+	private boolean extractionPending = false;
+	private final AtomicInteger loadGen = new AtomicInteger();
+
+	private MidiTextExtractor.SongTextData extractedData = MidiTextExtractor.SongTextData.EMPTY;
+	private List<MidiTextExtractor.LyricLine> extractedLines = Collections.emptyList();
+	private int[] lineCharStarts = new int[0];
+	private int[] lineCharEnds = new int[0];
+	private boolean timelineBufferBound = false;
+	private StyleSpan activeBoldSpan;
+	private ForegroundColorSpan activeColorSpan;
+	private int lastActiveLineIdx = -2;
+	private boolean lastHasContent = false;
+
+	private final Handler uiHandler = new Handler(Looper.getMainLooper());
+	private final Runnable tickRunnable = new Runnable() {
+		@Override
+		public void run() {
+			if (!isResumed() || lyrics == null) return;
+			updateLiveTimelineAndLcd();
+			if (needsClockTick()) {
+				uiHandler.postDelayed(this, TICK_INTERVAL_MS);
+			}
+		}
+	};
 
 	@Override
 	public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
 		return inflater.inflate(R.layout.lyrical_fragment, container, false);
 	}
 
+	@SuppressLint("ClickableViewAccessibility")
 	@Override
 	public void onViewCreated(View view, Bundle savedInstanceState) {
 		lyrics = view.findViewById(R.id.lyrics);
@@ -71,6 +131,13 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		followBox = view.findViewById(R.id.lyricFollow);
 		encodingLabel = view.findViewById(R.id.lyricEncoding);
 		jumpLiveBtn = view.findViewById(R.id.lyricJumpLive);
+		lcdView = view.findViewById(R.id.lyricLcdView);
+		metaCard = view.findViewById(R.id.lyricMetaCard);
+		metaHeader = view.findViewById(R.id.lyricMetaHeader);
+		metaBody = view.findViewById(R.id.lyricMetaBody);
+		systemCard = view.findViewById(R.id.lyricSystemCard);
+		systemHeader = view.findViewById(R.id.lyricSystemHeader);
+		systemBody = view.findViewById(R.id.lyricSystemBody);
 		View sizeDown = view.findViewById(R.id.lyricSizeDown);
 		View sizeUp = view.findViewById(R.id.lyricSizeUp);
 
@@ -89,11 +156,25 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 			if (isChecked) {
 				userScrolled = false;
 				syncJumpButton();
-				scrollToBottom();
+				scrollToLivePosition();
 			} else {
 				syncJumpButton();
 			}
 		});
+		if (metaHeader != null) {
+			metaHeader.setOnClickListener(v -> {
+				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+				metaExpanded = !metaExpanded;
+				renderMetaCard();
+			});
+		}
+		if (systemHeader != null) {
+			systemHeader.setOnClickListener(v -> {
+				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+				systemExpanded = !systemExpanded;
+				renderSystemCard();
+			});
+		}
 		if (sizeDown != null) {
 			sizeDown.setOnClickListener(v -> {
 				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -110,6 +191,7 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 			v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 			TextDecoder.cycleOverrideMode();
 			JNIHandler.redecodeLyrics();
+			rebuildDecodedExtractedLines();
 			render(true);
 		});
 		if (jumpLiveBtn != null) {
@@ -121,19 +203,32 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 					followBox.setChecked(true);
 				}
 				syncJumpButton();
-				scrollToBottom();
+				scrollToLivePosition();
 			});
 		}
+
+		// Pause auto-scroll as soon as the user drags the scroll view manually.
+		scrollContainer.setOnTouchListener((v, event) -> {
+			if (event.getActionMasked() == MotionEvent.ACTION_MOVE && follow && !userScrolled) {
+				if (!extractedLines.isEmpty() || !lastText.isEmpty()) {
+					userScrolled = true;
+					syncJumpButton();
+				}
+			}
+			return false;
+		});
 
 		scrollContainer.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
 			if (scrollContainer == null) return;
 			View child = scrollContainer.getChildAt(0);
 			if (child == null) return;
-			int limit = Math.max(0, child.getHeight() - scrollContainer.getHeight());
-			boolean scrolledAway = limit > 16 && scrollY < limit - 16;
-			if (userScrolled != scrolledAway) {
-				userScrolled = scrolledAway;
-				syncJumpButton();
+			if (extractedLines.isEmpty()) {
+				int limit = Math.max(0, child.getHeight() - scrollContainer.getHeight());
+				boolean scrolledAway = limit > 16 && scrollY < limit - 16;
+				if (userScrolled != scrolledAway) {
+					userScrolled = scrolledAway;
+					syncJumpButton();
+				}
 			}
 		});
 
@@ -154,8 +249,19 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 
 	private void syncJumpButton() {
 		if (jumpLiveBtn == null) return;
-		boolean show = userScrolled && lastText != null && !lastText.isEmpty();
+		boolean show = follow && userScrolled && lastHasContent && (!extractedLines.isEmpty() || !lastText.isEmpty());
 		jumpLiveBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+	}
+
+	private boolean needsClockTick() {
+		return (extractedData.hasLcd || !extractedLines.isEmpty());
+	}
+
+	private void scheduleTickIfNeeded() {
+		uiHandler.removeCallbacks(tickRunnable);
+		if (isResumed() && needsClockTick()) {
+			uiHandler.postDelayed(tickRunnable, TICK_INTERVAL_MS);
+		}
 	}
 
 	@Override
@@ -163,28 +269,45 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		super.onResume();
 		JNIHandler.addLyricListener(this);
 		render(true);
+		scheduleTickIfNeeded();
 	}
 
 	@Override
 	public void onPause() {
+		uiHandler.removeCallbacks(tickRunnable);
 		JNIHandler.removeLyricListener(this);
 		super.onPause();
 	}
 
 	@Override
 	public void onDestroyView() {
+		uiHandler.removeCallbacks(tickRunnable);
+		loadGen.incrementAndGet();
+		if (extractionPending) {
+			// Allow extraction to restart if the view is recreated while the same song plays
+			loadedSongPath = "";
+			extractionPending = false;
+		}
 		JNIHandler.removeLyricListener(this);
 		lyrics = null;
 		scrollContainer = null;
 		followBox = null;
 		encodingLabel = null;
 		jumpLiveBtn = null;
+		lcdView = null;
+		metaCard = null;
+		metaHeader = null;
+		metaBody = null;
+		systemCard = null;
+		systemHeader = null;
+		systemBody = null;
+		timelineBufferBound = false;
 		super.onDestroyView();
 	}
 
 	@Override
 	public void onLyricChanged() {
-		if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+		if (Looper.myLooper() == Looper.getMainLooper()) {
 			render(false);
 		} else {
 			View v = getView();
@@ -194,41 +317,130 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		}
 	}
 
-	/** Kept so the player fragment can force a redraw when it becomes visible. */
+	/** Called by PlayerFragment on visibility / periodic updates. */
 	public void updateLyrics() {
 		render(false);
 	}
 
+	private void ensureExtractedForSong(String songPath) {
+		if (songPath.equals(loadedSongPath)) return;
+		loadedSongPath = songPath;
+		extractedData = MidiTextExtractor.SongTextData.EMPTY;
+		extractedLines = Collections.emptyList();
+		lineCharStarts = new int[0];
+		lineCharEnds = new int[0];
+		timelineBufferBound = false;
+		lastActiveLineIdx = -2;
+		systemExpanded = false;
+		final int gen = loadGen.incrementAndGet();
+		if (songPath.isEmpty() || getContext() == null) {
+			extractionPending = false;
+			return;
+		}
+		extractionPending = true;
+		final Context appCtx = getContext().getApplicationContext();
+		EXTRACTOR_EXEC.execute(() -> {
+			MidiTextExtractor.SongTextData parsed = MidiTextExtractor.extract(appCtx, songPath);
+			uiHandler.post(() -> {
+				if (gen != loadGen.get() || lyrics == null || !isAdded()) return;
+				extractionPending = false;
+				String current = JNIHandler.currentSongPath != null ? JNIHandler.currentSongPath : "";
+				if (!songPath.equals(current)) return;
+				extractedData = parsed != null ? parsed : MidiTextExtractor.SongTextData.EMPTY;
+				rebuildDecodedExtractedLines();
+				metaExpanded = !extractedData.hasTimedLyrics();
+				systemExpanded = false;
+				render(true);
+				if (!follow && scrollContainer != null) {
+					scrollContainer.scrollTo(0, 0);
+				}
+				scheduleTickIfNeeded();
+			});
+		});
+	}
+
+	private void rebuildDecodedExtractedLines() {
+		extractedLines = extractedData.buildLyricLines();
+		timelineBufferBound = false;
+		lastActiveLineIdx = -2;
+	}
+
 	private void render(boolean force) {
 		if (lyrics == null || !isAdded()) return;
-		String text = JNIHandler.currentLyric;
-		boolean haveLyrics = text != null && !text.trim().isEmpty();
-		if (!haveLyrics) {
-			text = "";
-		}
 		String songPath = JNIHandler.currentSongPath != null ? JNIHandler.currentSongPath : "";
 		boolean songChanged = !songPath.equals(lastSongPath);
 		if (songChanged) {
 			lastSongPath = songPath;
 			userScrolled = false;
+			lastActiveLineIdx = -2;
+			timelineBufferBound = false;
+			if (scrollContainer != null) scrollContainer.scrollTo(0, 0);
 		}
+		ensureExtractedForSong(songPath);
+
+		String liveEngineText = JNIHandler.currentLyric;
+		boolean haveEngineLyrics = liveEngineText != null && !liveEngineText.trim().isEmpty();
+		if (!haveEngineLyrics) liveEngineText = "";
+
 		String enc = TextDecoder.getLastEncoding();
-		if (!force && !songChanged && text.equals(lastText) && enc.equals(lastEnc)) return;
-		if (!haveLyrics || text.length() < lastText.length()) {
-			userScrolled = false;
-		}
-		lastText = text;
-		lastEnc = enc;
+		boolean encChanged = !enc.equals(lastEnc);
+		boolean useExtractedTimeline = !extractedLines.isEmpty();
 
-		encodingLabel.setText(getString(R.string.lyr_encoding, enc));
-
-		if (!haveLyrics) {
-			lyrics.setText(getString(R.string.lyr_none));
-			lyrics.setAlpha(0.6f);
+		if (useExtractedTimeline) {
+			if (force || songChanged || encChanged) {
+				encodingLabel.setText(getString(R.string.lyr_encoding, enc));
+				renderMetaCard();
+				renderSystemCard();
+			}
+			if (!timelineBufferBound || force) {
+				bindExtractedTimelineBuffer();
+			}
+			updateLiveTimelineAndLcd();
+			lastText = liveEngineText;
+			lastEnc = enc;
+			lastHasContent = true;
 			syncJumpButton();
 			return;
 		}
-		lyrics.setText(highlightCurrentLine(text));
+
+		// No extracted timed lyrics: still render LCD + Song Info + collapsed Embedded Notes.
+		// For Standard MIDI (.mid/.kar/.rmi), MidiTextExtractor is authoritative so we do NOT
+		// fall back to TiMidity++'s raw currentLyric (which dumps 0x01 setup/SysEx text into lyrics).
+		timelineBufferBound = false;
+		updateLcdOnly();
+
+		boolean isSmf = MidiTitleReader.isMidiPath(songPath);
+		boolean useEngineFallback = !isSmf && haveEngineLyrics;
+		String effectiveLiveText = useEngineFallback ? liveEngineText : "";
+		if (!force && !songChanged && !encChanged && effectiveLiveText.equals(lastText)) return;
+
+		renderMetaCard();
+		renderSystemCard();
+
+		boolean hasPrimaryMetaOrLcd = hasPrimaryMetaContent() || extractedData.hasLcd;
+		if (!useEngineFallback || effectiveLiveText.length() < lastText.length()) {
+			userScrolled = false;
+		}
+		lastText = effectiveLiveText;
+		lastEnc = enc;
+		lastHasContent = useEngineFallback || hasPrimaryMetaOrLcd;
+
+		encodingLabel.setText(getString(R.string.lyr_encoding, enc));
+
+		if (!useEngineFallback) {
+			if (hasPrimaryMetaOrLcd) {
+				lyrics.setText("");
+				lyrics.setVisibility(View.GONE);
+			} else {
+				lyrics.setVisibility(View.VISIBLE);
+				lyrics.setText(getString(R.string.lyr_none));
+				lyrics.setAlpha(0.6f);
+			}
+			syncJumpButton();
+			return;
+		}
+		lyrics.setVisibility(View.VISIBLE);
+		lyrics.setText(highlightLastLine(liveEngineText));
 		lyrics.setAlpha(1f);
 		lyrics.invalidate();
 		syncJumpButton();
@@ -237,8 +449,186 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		}
 	}
 
-	private CharSequence highlightCurrentLine(String text) {
-		SpannableString span = new SpannableString(text);
+	/** Binds the full extracted lyric text once as an editable Spannable so highlight updates never trigger setText()/relayout. */
+	private void bindExtractedTimelineBuffer() {
+		if (lyrics == null || extractedLines.isEmpty()) return;
+		int mutedColor = MaterialColors.getColor(lyrics, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFF9FB2C2);
+		SpannableStringBuilder sb = new SpannableStringBuilder();
+		int n = extractedLines.size();
+		lineCharStarts = new int[n];
+		lineCharEnds = new int[n];
+		for (int i = 0; i < n; i++) {
+			MidiTextExtractor.LyricLine line = extractedLines.get(i);
+			if (i > 0) sb.append('\n');
+			int start = sb.length();
+			sb.append(line.text);
+			int end = sb.length();
+			lineCharStarts[i] = start;
+			lineCharEnds[i] = end;
+			if (line.isMarkerOrCue) {
+				sb.setSpan(new ForegroundColorSpan(mutedColor), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+			}
+		}
+		activeBoldSpan = new StyleSpan(Typeface.BOLD);
+		int primaryColor = MaterialColors.getColor(lyrics, com.google.android.material.R.attr.colorPrimary, 0xFF4DD0E1);
+		activeColorSpan = new ForegroundColorSpan(primaryColor);
+		lyrics.setVisibility(View.VISIBLE);
+		lyrics.setAlpha(1f);
+		lyrics.setText(sb, TextView.BufferType.SPANNABLE);
+		timelineBufferBound = true;
+		lastActiveLineIdx = -2;
+	}
+
+	private void updateLiveTimelineAndLcd() {
+		if (lyrics == null || !isAdded()) return;
+		updateLcdOnly();
+		if (extractedLines.isEmpty()) return;
+		if (!timelineBufferBound) bindExtractedTimelineBuffer();
+
+		int nowMs = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, JNIHandler.getPlaybackTimeMs()));
+		int activeIdx = findActiveLineIndex(nowMs);
+		if (activeIdx == lastActiveLineIdx) {
+			return;
+		}
+		lastActiveLineIdx = activeIdx;
+
+		CharSequence cs = lyrics.getText();
+		if (cs instanceof Spannable) {
+			Spannable sp = (Spannable) cs;
+			if (activeBoldSpan != null) sp.removeSpan(activeBoldSpan);
+			if (activeColorSpan != null) sp.removeSpan(activeColorSpan);
+			if (activeIdx >= 0 && activeIdx < lineCharStarts.length) {
+				int start = lineCharStarts[activeIdx];
+				int end = lineCharEnds[activeIdx];
+				if (start >= 0 && end > start && end <= sp.length()) {
+					sp.setSpan(activeBoldSpan, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+					sp.setSpan(activeColorSpan, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+				}
+			}
+		}
+
+		// Strictly obey Auto-scroll: never scroll when follow is OFF or user scrolled manually.
+		if (follow && !userScrolled && activeIdx >= 0 && activeIdx < lineCharStarts.length) {
+			scrollToCharOffset(lineCharStarts[activeIdx]);
+		}
+	}
+
+	private void updateLcdOnly() {
+		if (lcdView == null) return;
+		if (!extractedData.hasLcd) {
+			lcdView.setVisibility(View.GONE);
+			return;
+		}
+		int nowMs = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, JNIHandler.getPlaybackTimeMs()));
+		MidiTextExtractor.LcdState state = extractedData.lcdStateAt(nowMs);
+		lcdView.setVisibility(View.VISIBLE);
+		lcdView.setLcdState(state);
+	}
+
+	private int findActiveLineIndex(int nowMs) {
+		int active = -1;
+		for (int i = 0; i < extractedLines.size(); i++) {
+			if (extractedLines.get(i).startMs <= nowMs) {
+				active = i;
+			} else {
+				break;
+			}
+		}
+		return active;
+	}
+
+	private boolean hasPrimaryMetaContent() {
+		return !buildMetaCardText().isEmpty();
+	}
+
+	private void renderMetaCard() {
+		if (metaCard == null || metaHeader == null || metaBody == null || !isAdded()) return;
+		String bodyText = buildMetaCardText();
+		if (bodyText.isEmpty()) {
+			metaCard.setVisibility(View.GONE);
+			return;
+		}
+		metaCard.setVisibility(View.VISIBLE);
+		String arrow = metaExpanded ? " ▴" : " ▾";
+		String headerText = getString(R.string.lyr_meta_section_title) + arrow;
+		if (!headerText.contentEquals(metaHeader.getText())) metaHeader.setText(headerText);
+		if (!bodyText.contentEquals(metaBody.getText())) metaBody.setText(bodyText);
+		metaBody.setVisibility(metaExpanded ? View.VISIBLE : View.GONE);
+	}
+
+	private void renderSystemCard() {
+		if (systemCard == null || systemHeader == null || systemBody == null || !isAdded()) return;
+		List<String> notes = extractedData.collectEmbeddedNotes();
+		if (notes.isEmpty()) {
+			systemCard.setVisibility(View.GONE);
+			return;
+		}
+		systemCard.setVisibility(View.VISIBLE);
+		String arrow = systemExpanded ? " ▴" : " ▾";
+		String headerText = getString(R.string.lyr_system_memos, notes.size()) + arrow;
+		if (!headerText.contentEquals(systemHeader.getText())) systemHeader.setText(headerText);
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < notes.size(); i++) {
+			if (i > 0) sb.append('\n');
+			sb.append(notes.get(i));
+		}
+		String bodyText = sb.toString();
+		if (!bodyText.contentEquals(systemBody.getText())) systemBody.setText(bodyText);
+		systemBody.setVisibility(systemExpanded ? View.VISIBLE : View.GONE);
+	}
+
+	private String buildMetaCardText() {
+		StringBuilder sb = new StringBuilder();
+		Set<String> titles = new LinkedHashSet<>();
+		Set<String> copyrights = new LinkedHashSet<>();
+		Set<String> comments = new LinkedHashSet<>();
+		for (MidiTextExtractor.HeaderItem item : extractedData.headers) {
+			String text = item.decode();
+			if (text.isEmpty()) continue;
+			switch (item.kind) {
+				case TITLE:
+					titles.add(text);
+					break;
+				case COPYRIGHT:
+					copyrights.add(text);
+					break;
+				case COMMENT:
+				case LANGUAGE:
+					if (!MidiTextExtractor.isSystemMemo(text)) {
+						comments.add(text);
+					}
+					break;
+			}
+		}
+		if (!titles.isEmpty()) {
+			appendSection(sb, getString(R.string.lyr_meta_title), titles);
+		}
+		if (!copyrights.isEmpty()) {
+			appendSection(sb, getString(R.string.lyr_meta_copyright), copyrights);
+		}
+		if (!comments.isEmpty()) {
+			appendSection(sb, getString(R.string.lyr_meta_comments), comments);
+		}
+		List<String> lcdMsgs = extractedData.uniqueLcdMessages();
+		if (!lcdMsgs.isEmpty()) {
+			appendSection(sb, getString(R.string.lyr_meta_lcd), new LinkedHashSet<>(lcdMsgs));
+		}
+		return sb.toString().trim();
+	}
+
+	private static void appendSection(StringBuilder sb, String label, Set<String> items) {
+		if (sb.length() > 0) sb.append("\n\n");
+		sb.append(label).append('\n');
+		boolean first = true;
+		for (String item : items) {
+			if (!first) sb.append('\n');
+			sb.append(item);
+			first = false;
+		}
+	}
+
+	private CharSequence highlightLastLine(String text) {
+		SpannableStringBuilder span = new SpannableStringBuilder(text);
 		int end = text.length();
 		while (end > 0 && text.charAt(end - 1) == '\n') {
 			end--;
@@ -253,10 +643,31 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		return span;
 	}
 
-	private void scrollToBottom() {
-		if (scrollContainer == null) return;
+	private void scrollToLivePosition() {
+		if (!follow) return;
+		if (!extractedLines.isEmpty() && lastActiveLineIdx >= 0 && lastActiveLineIdx < lineCharStarts.length) {
+			scrollToCharOffset(lineCharStarts[lastActiveLineIdx]);
+		} else if (!lastText.isEmpty()) {
+			scrollToBottom();
+		}
+	}
+
+	private void scrollToCharOffset(final int charOffset) {
+		if (scrollContainer == null || lyrics == null || !follow || userScrolled) return;
 		scrollContainer.post(() -> {
-			if (scrollContainer != null) {
+			if (scrollContainer == null || lyrics == null || !follow || userScrolled) return;
+			Layout layout = lyrics.getLayout();
+			if (layout == null || charOffset < 0 || charOffset > lyrics.length()) return;
+			int line = layout.getLineForOffset(charOffset);
+			int targetY = lyrics.getTop() + layout.getLineTop(line) - scrollContainer.getHeight() / 3;
+			scrollContainer.smoothScrollTo(0, Math.max(0, targetY));
+		});
+	}
+
+	private void scrollToBottom() {
+		if (scrollContainer == null || !follow || userScrolled) return;
+		scrollContainer.post(() -> {
+			if (scrollContainer != null && follow && !userScrolled) {
 				scrollContainer.fullScroll(ScrollView.FOCUS_DOWN);
 			}
 		});

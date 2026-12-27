@@ -678,161 +678,31 @@ public class PianoRollFragment extends Fragment {
 				effectiveMs));
 	}
 
-	private void showLatencyCalibrationDialog() {
+	/** Reloads user audio-sync trim offsets after external dialog edits and refreshes immediately. */
+	public void onLatencyOffsetChanged() {
 		Context ctx = getContext();
-		Activity act = getActivity(); if (ctx == null || act == null || act.isFinishing() || act.isDestroyed() || !isAdded()) return;
+		if (ctx != null) {
+			SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(ctx);
+			btUserOffsetMs = clampOffset(prefs.getInt(PREF_OFFSET_BT_MS, 0));
+			localUserOffsetMs = clampOffset(prefs.getInt(PREF_OFFSET_LOCAL_MS, 0));
+		}
+		refreshLatencySnapshot(true);
+		smoother.reset();
+		if (rollView != null) {
+			if (rollView.hasTimeline()) updateScoreClock(0L);
+			rollView.invalidate();
+		}
+	}
+
+	private void showLatencyCalibrationDialog() {
+		Activity act = getActivity();
+		if (act == null || act.isFinishing() || act.isDestroyed() || !isAdded()) return;
 		if (calibrationDialog != null) {
 			try { calibrationDialog.dismiss(); } catch (IllegalArgumentException ignored) {}
 			calibrationDialog = null;
 		}
-
-		refreshLatencySnapshot(true);
-		final AudioLatencyMonitor.Snapshot openSnap = getSafeSnapshot();
-		final boolean editingBt = openSnap.isBluetooth;
-
-		final int padH = dp(ctx, 22);
-		final int padV = dp(ctx, 12);
-		final int colorOnSurface = resolveThemeColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0xFFECEFF4);
-		final int colorMuted = resolveThemeColor(ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB0B8C4);
-
-		LinearLayout root = new LinearLayout(ctx);
-		root.setOrientation(LinearLayout.VERTICAL);
-		root.setPadding(padH, padV, padH, dp(ctx, 4));
-
-		TextView routeView = new TextView(ctx);
-		routeView.setText(formatRouteLabel(ctx, openSnap));
-		routeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-		routeView.setTextColor(colorOnSurface);
-		root.addView(routeView);
-
-		final TextView statsView = new TextView(ctx);
-		statsView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-		statsView.setTextColor(colorMuted);
-		LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		statsLp.topMargin = dp(ctx, 6);
-		statsLp.bottomMargin = dp(ctx, 12);
-		root.addView(statsView, statsLp);
-
-		final SeekBar seekBar = new SeekBar(ctx);
-		seekBar.setMax((OFFSET_MAX_MS - OFFSET_MIN_MS) / OFFSET_STEP_MS);
-		root.addView(seekBar);
-
-		LinearLayout rangeRow = new LinearLayout(ctx);
-		rangeRow.setOrientation(LinearLayout.HORIZONTAL);
-		LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		rangeLp.topMargin = dp(ctx, 2);
-		rangeRow.addView(makeRangeLabel(ctx, getString(R.string.piano_latency_range_min), Gravity.START, colorMuted));
-		rangeRow.addView(makeRangeLabel(ctx, getString(R.string.piano_latency_range_zero), Gravity.CENTER_HORIZONTAL, colorMuted));
-		rangeRow.addView(makeRangeLabel(ctx, getString(R.string.piano_latency_range_max), Gravity.END, colorMuted));
-		root.addView(rangeRow, rangeLp);
-
-		LinearLayout btnRow = new LinearLayout(ctx);
-		btnRow.setOrientation(LinearLayout.HORIZONTAL);
-		btnRow.setGravity(Gravity.CENTER);
-		LinearLayout.LayoutParams btnRowLp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		btnRowLp.topMargin = dp(ctx, 14);
-
-		TextView minusBtn = makeChipButton(ctx, getString(R.string.piano_latency_minus_25), colorOnSurface);
-		TextView resetBtn = makeChipButton(ctx, getString(R.string.piano_latency_auto_reset), colorOnSurface);
-		TextView plusBtn = makeChipButton(ctx, getString(R.string.piano_latency_plus_25), colorOnSurface);
-
-		LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		chipLp.setMarginEnd(dp(ctx, 8));
-		btnRow.addView(minusBtn, chipLp);
-
-		LinearLayout.LayoutParams midChipLp = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		midChipLp.setMarginEnd(dp(ctx, 8));
-		btnRow.addView(resetBtn, midChipLp);
-
-		btnRow.addView(plusBtn, new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-		root.addView(btnRow, btnRowLp);
-
-		final boolean[] updatingSeek = { false };
-		final Runnable refreshDialogLabels = new Runnable() {
-			@Override
-			public void run() {
-				int offset = editingBt ? btUserOffsetMs : localUserOffsetMs;
-				int total = AudioLatencyMonitor.calibratedLatency(openSnap, offset);
-				String signedOffset = offset > 0
-						? "+" + offset
-						: String.format(Locale.US, "%d", offset);
-				statsView.setText(ctx.getString(R.string.piano_latency_stats,
-						AudioLatencyMonitor.calibratedLatency(openSnap, 0), signedOffset, total));
-				updatingSeek[0] = true;
-				seekBar.setProgress((offset - OFFSET_MIN_MS) / OFFSET_STEP_MS);
-				updatingSeek[0] = false;
-			}
-		};
-
-		refreshDialogLabels.run();
-
-		seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-			@Override
-			public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-				if (!fromUser || updatingSeek[0]) return;
-				int newOffset = clampOffset(OFFSET_MIN_MS + progress * OFFSET_STEP_MS);
-				applyUserOffset(editingBt, newOffset);
-				refreshDialogLabels.run();
-			}
-
-			@Override
-			public void onStartTrackingTouch(SeekBar sb) {
-			}
-
-			@Override
-			public void onStopTrackingTouch(SeekBar sb) {
-			}
-		});
-
-		minusBtn.setOnClickListener(new View.OnClickListener() {
-			@Override
-			public void onClick(View v) {
-				int cur = editingBt ? btUserOffsetMs : localUserOffsetMs;
-				applyUserOffset(editingBt, clampOffset(cur - 25));
-				refreshDialogLabels.run();
-			}
-		});
-
-		resetBtn.setOnClickListener(new View.OnClickListener() {
-			@Override
-			public void onClick(View v) {
-				applyUserOffset(editingBt, 0);
-				refreshDialogLabels.run();
-			}
-		});
-
-		plusBtn.setOnClickListener(new View.OnClickListener() {
-			@Override
-			public void onClick(View v) {
-				int cur = editingBt ? btUserOffsetMs : localUserOffsetMs;
-				applyUserOffset(editingBt, clampOffset(cur + 25));
-				refreshDialogLabels.run();
-			}
-		});
-
-		ScrollView scroll = new ScrollView(ctx);
-		scroll.setFillViewport(true);
-		scroll.addView(root);
-
-		calibrationDialog = new MaterialAlertDialogBuilder(ctx)
-				.setTitle(R.string.piano_latency_dialog_title)
-				.setView(scroll)
-				.setPositiveButton(R.string.done, null)
-				.setOnDismissListener(new DialogInterface.OnDismissListener() {
-					@Override
-					public void onDismiss(DialogInterface dialog) {
-						if (calibrationDialog == dialog) {
-							calibrationDialog = null;
-						}
-					}
-				})
-				.show();
+		calibrationDialog = com.xperia64.timidityae.gui.dialogs.AudioLatencyCalibrationDialog.show(
+				act, this::onLatencyOffsetChanged);
 	}
 
 	private long livePollIntervalMs() {

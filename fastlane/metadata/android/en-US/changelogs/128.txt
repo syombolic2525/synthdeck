@@ -1,0 +1,4 @@
+• Added embedded MIDI text, metadata, GS/XG LCD message/bitmap display, and collapsed notes in the renamed Text tab.
+• Added non-destructive Mixer → CFG export (differential source or standalone copy) to save swaps and volume edits as a new .cfg.
+• Added seek bar and restore button to the maximized playback strip and moved the maximize button to the controls row.
+• Added the audio-sync/Bluetooth latency chip to the top tab bar and trimmed polyphony controls from the TiMidity++ dialog.
