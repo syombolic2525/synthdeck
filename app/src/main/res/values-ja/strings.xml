@@ -432,6 +432,7 @@
 	<string name="helps">SoX エフェクトヘルプ</string>
 	<string name="thelper">・ファイル / プレイリストから MIDI・MOD・音声ファイルを選んで再生できます。\n・ステージ切替タブで「ピアノ / チャンネル / FFT / 歌詞」を 1 タップ（または横スワイプ）で切り替えられます。\n・チャンネル画面では音色ごとのメーターと鍵盤を切り替えられ、M（ミュート）・S（複数ソロ）・カードタップによるリアルタイム音色入れ替えと音量調整も行えます。\n・設定 → シンセ設定から SoundFont (.sf2 / .sf3 / GUS .cfg) や TiMidity++ / FluidSynth エンジンを切り替えられます。</string>
 	<string name="shelper">SoX エフェクトは速度・テンポ・ピッチ・ディレイや手動エフェクトチェーンを音声ファイル再生時に適用します。\n詳細は SoX マニュアルをご参照ください: http://sox.sourceforge.net/sox.html</string>
+	<string name="piano_roll_poly">同時発音数 %1$s</string>
 	<string name="piano_orient_horiz">← 横</string>
 	<string name="piano_orient_vert">↓ 縦</string>
 	<string name="piano_speed_chip_default">1.0x</string>

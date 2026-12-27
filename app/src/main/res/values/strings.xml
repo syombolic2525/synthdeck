@@ -700,6 +700,7 @@
 	<string name="sett_vol_invalid">Invalid volume. Must be between 0 and 800</string>
 	<string name="wav_error">Error</string>
 	<string name="cfg_loaded">Loaded</string>
+	<string name="piano_roll_poly">Voices %1$s</string>
 	<string name="piano_orient_horiz">← Scroll</string>
 	<string name="piano_orient_vert">↓ Fall</string>
 	<string name="piano_speed_chip_default">1.0x</string>

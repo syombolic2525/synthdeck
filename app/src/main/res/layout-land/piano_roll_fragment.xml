@@ -7,10 +7,23 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="end|center_vertical"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="8dp"
         android:paddingVertical="2dp">
+
+        <TextView
+            android:id="@+id/pianoRollSummary"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textAppearance="?attr/textAppearanceLabelSmall"
+            android:textColor="?attr/colorOnSurfaceVariant" />
 
         <TextView
             android:id="@+id/pianoRollSpeedBtn"
@@ -40,8 +53,7 @@
             android:paddingVertical="3dp"
             android:text="@string/piano_latency_chip_default"
             android:textAppearance="?attr/textAppearanceLabelSmall"
-            android:textColor="?attr/colorOnSurface"
-            android:visibility="gone" />
+            android:textColor="?attr/colorOnSurface" />
 
         <TextView
             android:id="@+id/pianoRollStyleBtn"
