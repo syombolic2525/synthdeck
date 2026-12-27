@@ -92,4 +92,10 @@ public class CfgStudioDialogLifecycleTest {
 		assertEquals("DIALOG_2_SAVE:DONE", sharedSaveTarget.toString());
 		gate2.dispose();
 	}
+
+	@Test
+	public void volumeDataSourcePageUrlIsValidHttpsUrl() {
+		assertEquals("https://timidity.s11.xrea.com/storeroom.htm",
+				ReleaseInfoDialogs.safeHttpsUrl(CfgStudioDialog.VOLUME_DATA_PAGE_URL));
+	}
 }

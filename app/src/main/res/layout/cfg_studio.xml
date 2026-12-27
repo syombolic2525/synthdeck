@@ -36,6 +36,7 @@
         <Button android:id="@+id/cfgSite" style="?android:attr/borderlessButtonStyle"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:gravity="start|center_vertical" android:textAllCaps="false"
+            android:textColor="?attr/colorPrimary"
             android:text="@string/cfg_studio_site" />
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="12dp" android:textStyle="bold"
@@ -59,6 +60,14 @@
             android:layout_height="wrap_content" android:paddingStart="12dp"
             android:paddingEnd="12dp" android:textSize="12sp"
             android:text="@string/cfg_studio_native_unset" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="14dp" android:textStyle="bold"
+            android:text="@string/cfg_studio_mode_title" />
+        <Spinner android:id="@+id/cfgFitMode" android:layout_width="match_parent"
+            android:layout_height="40dp" android:layout_marginTop="2dp" />
+        <TextView android:id="@+id/cfgFitModeDesc" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:paddingStart="4dp" android:paddingEnd="4dp"
+            android:textSize="12sp" android:text="@string/cfg_studio_mode_desc_peak" />
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="14dp" android:textStyle="bold"
             android:text="@string/cfg_studio_level_title" />

@@ -410,6 +410,15 @@
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <StackPanel Grid.Column="0" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+              <TextBlock Text="音量の合わせ方" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center"/>
+              <RadioButton x:Name="FitModePeakRadio" Content="SC-88Pro ピーク基準（標準）" GroupName="FitMode"
+                           IsChecked="True" Margin="12,0,0,0" Foreground="#E2E8F0" Checked="FitModeChanged"
+                           ToolTip="従来どおり、最大ピーク振幅を vol8p.csv に直接揃えます。"/>
+              <RadioButton x:Name="FitModePerceptualRadio" Content="聴感ラウドネス（K-weighted）" GroupName="FitMode"
+                           Margin="12,0,0,0" Foreground="#CBD5E1" Checked="FitModeChanged"
+                           ToolTip="K-weighted の聴感音量で揃え、ベースも実演奏音域（C2〜C4）で測定します。"/>
+            </StackPanel>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <TextBlock Text="全体音量の基準" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center"/>
               <Button Content="-6" Style="{StaticResource ChipBtn}" Margin="12,0,0,0" Tag="-6" Click="ApplyLevelPreset"/>

@@ -17,6 +17,7 @@ import androidx.preference.TwoStatePreference;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
+import com.xperia64.timidityae.gui.dialogs.EqualizerDialog;
 import com.xperia64.timidityae.gui.dialogs.SoxEffectsDialog;
 import com.xperia64.timidityae.synth.EngineManager;
 import com.xperia64.timidityae.util.Constants;
@@ -37,6 +38,7 @@ public class EffectsPrefsFragment extends StudioPreferences {
 	private TwoStatePreference dspExtEq;
 	private TwoStatePreference dspExtInsertion;
 	private TwoStatePreference dspExtTva;
+	private Preference playbackEqPref;
 	private Preference soxPref;
 	private boolean applyingDspPreset = false;
 
@@ -59,7 +61,20 @@ public class EffectsPrefsFragment extends StudioPreferences {
 		dspExtEq = findPreference(Constants.sett_dsp_ext_eq);
 		dspExtInsertion = findPreference(Constants.sett_dsp_ext_insertion);
 		dspExtTva = findPreference(Constants.sett_dsp_ext_tva);
+		playbackEqPref = findPreference("playbackEq");
 		soxPref = findPreference("soxKey");
+		if (playbackEqPref != null) {
+			playbackEqPref.setSummary(EqualizerDialog.summary(requireContext()));
+			playbackEqPref.setOnPreferenceClickListener(preference -> {
+				if (!isAdded() || isStateSaved()) return true;
+				if (getChildFragmentManager().findFragmentByTag("equalizer") == null) {
+					EqualizerDialog dlg = new EqualizerDialog();
+					dlg.setOnDismissCallback(this::refreshEqSummary);
+					dlg.show(getChildFragmentManager(), "equalizer");
+				}
+				return true;
+			});
+		}
 
 		if (dspFreeverbReturn != null) {
 			dspFreeverbReturn.setValue(JNIHandler.freeverbReturn(requireContext()));
@@ -345,8 +360,15 @@ public class EffectsPrefsFragment extends StudioPreferences {
 		if (dspFreeverbReturn != null) {
 			dspFreeverbReturn.setValue(JNIHandler.freeverbReturn(requireContext()));
 		}
+		refreshEqSummary();
 		refreshSoxSummary();
 		updateDspUi(null, null);
+	}
+
+	private void refreshEqSummary() {
+		if (playbackEqPref != null && isAdded() && getContext() != null) {
+			playbackEqPref.setSummary(EqualizerDialog.summary(getContext()));
+		}
 	}
 
 	@Override

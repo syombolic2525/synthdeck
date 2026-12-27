@@ -5,6 +5,10 @@
 				  android:layout_height="match_parent">
 
 	<PreferenceCategory android:title="@string/sett_dsp">
+		<Preference
+			android:key="playbackEq"
+			android:summary="@string/eq_summary_off"
+			android:title="@string/eq_title"/>
 		<ListPreference
 			android:defaultValue="0"
 			android:entries="@array/dsp_preset_items"

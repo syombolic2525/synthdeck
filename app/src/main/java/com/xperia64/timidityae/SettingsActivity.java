@@ -455,6 +455,9 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 		if (com.xperia64.timidityae.util.MidiFolderVault.handleActivityResult(this, requestCode, resultCode, data)) {
 			return;
 		}
+		if (com.xperia64.timidityae.util.SynthDeckFolderSetup.handleActivityResult(this, requestCode, resultCode, data)) {
+			return;
+		}
 		if (requestCode == 42) {
 			if (resultCode == RESULT_OK && data != null && data.getData() != null) {
 				Uri treeUri = data.getData();

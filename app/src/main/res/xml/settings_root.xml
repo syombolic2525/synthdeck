@@ -24,6 +24,10 @@
 
 	<PreferenceCategory android:title="@string/sett_about_category">
 		<Preference
+			android:key="setupGuide"
+			android:summary="@string/setup_guide_sum"
+			android:title="@string/setup_guide"/>
+		<Preference
 			android:key="aboutSynthDeck"
 			android:summary="@string/about_synthdeck_sum"
 			android:title="@string/about_synthdeck"/>

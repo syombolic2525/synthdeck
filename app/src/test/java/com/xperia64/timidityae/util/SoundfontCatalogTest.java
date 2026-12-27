@@ -187,7 +187,7 @@ public class SoundfontCatalogTest {
 
 		SoundfontCatalog.SourceItem found = SoundfontCatalog.findRenamedCfgSource(
 				null, sources, false, SoundfontCatalog.KIND_SF2,
-				"piano.sf2", 0, 0, 0, 0);
+				"piano.sf2", 0, 0, 0, 0, "old.cfg");
 		assertTrue(found != null);
 		assertEquals(renamed.getAbsolutePath(), found.ref);
 
@@ -196,7 +196,29 @@ public class SoundfontCatalogTest {
 				twin.getAbsolutePath(), "twin.cfg", true, false, true, twin.length()));
 		assertNull(SoundfontCatalog.findRenamedCfgSource(
 				null, sources, false, SoundfontCatalog.KIND_SF2,
-				"piano.sf2", 0, 0, 0, 0));
+				"piano.sf2", 0, 0, 0, 0, "old.cfg"));
+	}
+
+	@Test
+	public void findRenamedCfgSourceDisambiguatesByClosestOriginalName() throws Exception {
+		File dir = temp.newFolder("cfg_rename_sgm");
+		File sgm = new File(dir, "SGM-V2.01_SC88Pro.cfg");
+		File fourFonts = new File(dir, "SC88Pro_4fonts_StdDrums.cfg");
+		writeUtf8(sgm, "bank 0\n101 %font \"SGM-V2.01.sf2\" 0 101 amp=40\n");
+		writeUtf8(fourFonts, "bank 0\n101 %font \"SGM-V2.01.sf2\" 0 101 amp=30\n");
+
+		List<SoundfontCatalog.SourceItem> sources = new java.util.ArrayList<>();
+		sources.add(new SoundfontCatalog.SourceItem(
+				sgm.getAbsolutePath(), "SGM-V2.01_SC88Pro.cfg", true, false, true, sgm.length()));
+		sources.add(new SoundfontCatalog.SourceItem(
+				fourFonts.getAbsolutePath(), "SC88Pro_4fonts_StdDrums.cfg", true, false, true, fourFonts.length()));
+
+		SoundfontCatalog.SourceItem found = SoundfontCatalog.findRenamedCfgSource(
+				null, sources, false, SoundfontCatalog.KIND_SF2,
+				"SGM-V2.01.sf2", 0, 101, 0, 101,
+				"SGM-V2.01_S23_SC88Pro.cfg");
+		assertTrue(found != null);
+		assertEquals(sgm.getAbsolutePath(), found.ref);
 	}
 
 	private static void writeUtf8(File f, String text) throws Exception {

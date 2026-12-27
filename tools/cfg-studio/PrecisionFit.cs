@@ -8,16 +8,32 @@ sealed record PrecisionReport(string Renderer, double Anchor, double SourceAncho
     int Inherited = 0, double? MedianErrorDb = null, double? MaxErrorDb = null, int ClampedCount = 0,
     double? TargetLufs = null, string ReferenceSource = "vol8p.csv");
 
+enum FitMode { Peak, Perceptual }
+
 static class PrecisionFit {
     const double SafeFitCeilingDb = -3.5;
     const double SilentTableInverseLimit = 100.0; // -40 dB floor in vol8p.csv
 
+    internal static double ExpectedCrestDb(bool drum, int number) {
+        if (drum) {
+            if (number is 35 or 36 or 41 or 43 or 45) return 18.0;
+            if (number is 47 or 48 or 50) return 16.5;
+            if (number is 42 or 44 or 46 or 51 or 53 or 59 or 69 or 70 or 80 or 81) return 20.5;
+            if (number is 49 or 52 or 55 or 57) return 15.5;
+            return 15.0;
+        }
+        if (number is >= 16 and <= 23) return 14.0;
+        if (number is 29 or 30 or (>= 80 and <= 87)) return 10.0;
+        return 15.0;
+    }
+
     sealed record Key(string Font, string Mapping, int Note, int TargetBank, int TargetNumber);
-    sealed class Probe(Row row, List<Hit> phrase, double reference, bool useKWeighted) {
+    sealed class Probe(Row row, List<Hit> phrase, double reference, bool useKWeighted, bool requireAllBands) {
         public Row Row { get; } = row;
         public List<Hit> Phrase { get; } = phrase;
         public double Reference { get; } = reference;
         public bool UseKWeighted { get; } = useKWeighted;
+        public bool RequireAllBands { get; } = requireAllBands;
         public Reading? BeforeReading;
         public double? Before, After;
         public int? Final = row.Original;
@@ -52,7 +68,7 @@ static class PrecisionFit {
     // Reuse PCM readings across the initial search and the final integer check.
     static async Task<double> ReadAmp(Probe p, int amp, string font, RenderSession session, CancellationToken ct) {
         if (p.Samples.TryGetValue(amp, out double cached)) return cached;
-        var r = (await session.Render(font, p.Row, amp, p.Phrase, false, ct, requireAllBands: p.UseKWeighted)).Reading!;
+        var r = (await session.Render(font, p.Row, amp, p.Phrase, false, ct, requireAllBands: p.RequireAllBands)).Reading!;
         double value = p.UseKWeighted ? r.Level : r.PeakDb;
         if (!double.IsFinite(value)) throw new InvalidDataException("無音のため測定できません。");
         if (p.UseKWeighted) p.RecordedPeaks[amp] = r.PeakDb;
@@ -143,7 +159,8 @@ static class PrecisionFit {
         IProgress<(int Done, int Total, string Phase)>? progress, CancellationToken ct,
         double? anchorTarget = null, bool preserveSourceLevel = false, bool allowReplace = true,
         double? targetLufs = null, string? tablePath = null, string? nativePath = null,
-        Sc88Recording? recording = null, bool applyToSource = false) {
+        Sc88Recording? recording = null, bool applyToSource = false, FitMode fitMode = FitMode.Peak) {
+        bool perceptual = fitMode == FitMode.Perceptual;
         if (output != null && !Path.GetExtension(output).Equals(".cfg", StringComparison.OrdinalIgnoreCase))
             throw new IOException("保存先には .cfg を指定してください。");
         if (anchorTarget.HasValue && !double.IsFinite(anchorTarget.Value))
@@ -193,7 +210,7 @@ static class PrecisionFit {
                 int keyBank = r.Addr.Drum ? 128 + r.Addr.Bank : r.Addr.Bank;
                 var key = new Key(doc.FontFor(r), r.Mapping("", r.Original), r.Addr.Number, keyBank, r.Addr.Number);
                 if (!unique.TryGetValue(key, out var p))
-                    unique[key] = p = new Probe(r, Acoustics.Phrase(r), refDb, true);
+                    unique[key] = p = new Probe(r, Acoustics.Phrase(r), refDb, true, true);
                 selected[r] = p;
                 recordedUsed++;
                 continue;
@@ -203,10 +220,11 @@ static class PrecisionFit {
             if (bank == null || !table.TryGetValue((bank.Value, r.Addr.Number), out double inv)
                 || !double.IsFinite(inv) || inv <= 0 || inv >= SilentTableInverseLimit) continue;
             double volRefDb = -20 * Math.Log10(inv);
+            if (perceptual) volRefDb -= ExpectedCrestDb(r.Addr.Drum, r.Addr.Number);
             if (!double.IsFinite(volRefDb)) continue;
             var volKey = new Key(doc.FontFor(r), r.Mapping("", r.Original), r.Addr.Number, bank.Value, r.Addr.Number);
             if (!unique.TryGetValue(volKey, out var probe))
-                unique[volKey] = probe = new Probe(r, Acoustics.Phrase(r), volRefDb, false);
+                unique[volKey] = probe = new Probe(r, Acoustics.Phrase(r, perceptual), volRefDb, perceptual, false);
             selected[r] = probe;
         }
 
@@ -230,7 +248,7 @@ static class PrecisionFit {
                                 if (p.Before.HasValue) await VerifyAmp(p, anchor + p.Reference, sf, session, passCt);
                             } else if (!fitting) {
                                 if (p.Phrase.Count == 0) throw new InvalidDataException("発音鍵域なし");
-                                var result = await session.Render(sf, p.Row, p.Row.Original, p.Phrase, false, passCt, requireAllBands: p.UseKWeighted);
+                                var result = await session.Render(sf, p.Row, p.Row.Original, p.Phrase, false, passCt, requireAllBands: p.RequireAllBands);
                                 var reading = result.Reading!;
                                 double val = p.UseKWeighted ? reading.Level : reading.PeakDb;
                                 if (!double.IsFinite(val)) throw new InvalidDataException("無音のため測定できません。");
@@ -258,9 +276,12 @@ static class PrecisionFit {
         double requestedAnchor = preserveSourceLevel ? sourceAnchor : anchorTarget ?? CfgLevel.SharedAnchorDb;
 
         // Guarantee ZERO premature per-voice clipping during FitOne relative balance fitting:
-        // keep every job's fit target <= SafeFitCeilingDb (-3.5 dBFS), then shift uniformly afterwards if needed.
-        double maxRef = jobs.Where(p => p.Before.HasValue).Select(p => p.Reference).DefaultIfEmpty(-3.5).Max();
-        double fitAnchor = Math.Min(requestedAnchor, SafeFitCeilingDb - maxRef);
+        // keep every job's predicted peak target <= SafeFitCeilingDb (-3.5 dBFS), then shift uniformly afterwards if needed.
+        double maxPeakRef = jobs.Where(p => p.Before.HasValue)
+            .Select(p => p.Reference + (p.UseKWeighted && p.BeforeReading != null
+                ? Math.Max(0.0, p.BeforeReading.PeakDb - p.Before!.Value) : 0.0))
+            .DefaultIfEmpty(-3.5).Max();
+        double fitAnchor = Math.Min(requestedAnchor, SafeFitCeilingDb - maxPeakRef);
 
         await Pass(true, fitAnchor);
         ct.ThrowIfCancellationRequested();
@@ -561,8 +582,8 @@ static class PrecisionFit {
         }
 
         string refSource = recordedUsed > 0
-            ? (recording!.Source + (measured > recordedUsed ? " + vol8p.csv" : ""))
-            : "vol8p.csv";
+            ? (recording!.Source + (measured > recordedUsed ? (perceptual ? " + vol8p.csv (聴感)" : " + vol8p.csv") : ""))
+            : (perceptual ? "vol8p.csv (聴感ラウドネス)" : "vol8p.csv");
 
         return new PrecisionReport(engine, finalAnchor, sourceAnchor, levelMode, totalMasterShift, mixLufs, measured,
             rows.Count(r => r.Original != r.Final), rows.Count - measured, peakLimited, rows,

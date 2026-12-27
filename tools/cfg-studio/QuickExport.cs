@@ -326,6 +326,7 @@ public partial class MainWindow {
 
         QuickAddBtn.IsEnabled = QuickLastBtn.IsEnabled = QuickAddMoreBtn.IsEnabled = QuickClearBtn.IsEnabled = idle;
         QuickLevelShift.IsEnabled = idle;
+        FitModePerceptualRadio.IsEnabled = FitModePeakRadio.IsEnabled = idle;
 
         int pending = combine ? (queue.All(x => x.Output != null) ? 0 : 1) : queue.Count(x => x.Output == null);
         QuickBtn.IsEnabled = idle && engineReady && any;
@@ -345,6 +346,7 @@ public partial class MainWindow {
         string? tablePath = string.IsNullOrWhiteSpace(prefs.TablePath) ? null : prefs.TablePath;
         string? nativePath = string.IsNullOrWhiteSpace(prefs.NativePath) ? null : prefs.NativePath;
         Sc88Recording? rec = prefs.UseCapture ? balance.Recording : null;
+        FitMode fitMode = FitModePeakRadio.IsChecked == true ? FitMode.Peak : FitMode.Perceptual;
 
         // If all items were already saved and user clicked again, reset outputs so they re-run cleanly.
         if ((combine && queue.All(x => x.Output != null)) || (!combine && queue.All(x => x.Output != null)))
@@ -371,7 +373,7 @@ public partial class MainWindow {
                 var (doc, result) = await Task.Run(async () => {
                     var combined = App.OpenCombinedFonts(items.Select(x => x.Source).ToList());
                     var rep = await PrecisionFit.Export(combined, prefs.Engine, output, prog, cancel.Token,
-                        targetAnchor, false, false, targetLufs, tablePath, nativePath, rec, applyToSource: true);
+                        targetAnchor, false, false, targetLufs, tablePath, nativePath, rec, applyToSource: true, fitMode: fitMode);
                     return (combined, rep);
                 });
 
@@ -415,7 +417,7 @@ public partial class MainWindow {
                         var (doc, result) = await Task.Run(async () => {
                             var d = App.OpenDoc(item.Source, sfOverride);
                             var rep = await PrecisionFit.Export(d, prefs.Engine, output, prog, cancel.Token,
-                                targetAnchor, false, false, targetLufs, tablePath, nativePath, rec, applyToSource: true);
+                                targetAnchor, false, false, targetLufs, tablePath, nativePath, rec, applyToSource: true, fitMode: fitMode);
                             return (d, rep);
                         });
                         item.Output = output;

@@ -9,14 +9,17 @@ static class Acoustics {
     public const int Rate=48000, Slot=38400;
     // A tick-zero attack can be truncated by TiMidity++ when another note follows.
     const int ProbeLeadMs=10;
-    public static List<Hit> Phrase(Row row) {
+    public static List<Hit> Phrase(Row row, bool perceptualBassRegister = false) {
         List<Hit> hits=[];
+        int[] wantedNotes = (perceptualBassRegister && !row.Addr.Drum && row.Addr.Number is >= 32 and <= 39)
+            ? [36, 48, 60]
+            : [48, 60, 72];
         foreach(int vel in new[]{64,96,127}) {
             if(row.Addr.Drum){hits.Add(new(row.Addr.Number,vel));continue;}
             var keys=Enumerable.Range(0,128).Where(k=>row.Preset.Zones.Any(z=>z.Has(k,vel))).ToList();
             if(keys.Count==0)continue;
             var chosen=new HashSet<int>();
-            foreach(int wanted in new[]{48,60,72}) chosen.Add(keys.MinBy(k=>Math.Abs(k-wanted)));
+            foreach(int wanted in wantedNotes) chosen.Add(keys.MinBy(k=>Math.Abs(k-wanted)));
             hits.AddRange(chosen.Order().Select(k=>new Hit(k,vel)));
         }
         return hits;

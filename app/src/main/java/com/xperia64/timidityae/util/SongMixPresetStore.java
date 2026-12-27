@@ -976,7 +976,8 @@ public final class SongMixPresetStore {
         if (ext.isCfg) {
             SoundfontCatalog.SourceItem renamed = SoundfontCatalog.findRenamedCfgSource(
                     context, sources, ext.isDrum, ext.cfgEntryKind, ext.cfgTargetFile,
-                    ext.cfgBankOrKit, ext.cfgProgram, ext.sfBank, ext.sfPreset);
+                    ext.cfgBankOrKit, ext.cfgProgram, ext.sfBank, ext.sfPreset,
+                    !ext.sourceName.isEmpty() ? ext.sourceName : ext.sourceRef);
             if (renamed != null) return renamed;
         }
         return null;

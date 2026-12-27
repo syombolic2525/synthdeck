@@ -122,6 +122,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	/** VIEW intents that arrive before the engine has finished init. */
 	private Intent pendingIntentData;
 	private boolean engineReady = false;
+	private boolean pendingOnboardingGuide = false;
 	/** True on tablets: the file browser is a pane, not a pager page. */
 	private boolean twoPane = false;
 	private boolean stageExpanded;
@@ -341,6 +342,11 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public void yetAnotherInit() {
+		// Capture first-run state before initialize() flips sett_first_run to false.
+		final boolean wasFirstRun = SettingsStorage.firstRun;
+		if (wasFirstRun) {
+			pendingOnboardingGuide = true;
+		}
 		// First-run setup creates the data folders and rewrites a few
 		// preferences: disk writes. Run it on a worker, then continue on main.
 		new Thread(new Runnable() {
@@ -785,7 +791,22 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		AppBroadcast.send(this, ready);
 		Intent pending = pendingIntentData;
 		pendingIntentData = null;
-		handleIntentData(pending != null ? pending : getIntent());
+		Intent launch = pending != null ? pending : getIntent();
+		boolean isViewIntent = launch != null && Intent.ACTION_VIEW.equals(launch.getAction());
+		handleIntentData(launch);
+		boolean shouldShowGuide = pendingOnboardingGuide;
+		pendingOnboardingGuide = false;
+		if (com.xperia64.timidityae.util.SynthDeckFolderSetup.shouldAutoShowGuide(
+				shouldShowGuide,
+				com.xperia64.timidityae.util.SynthDeckFolderSetup.isGuideShown(this),
+				isViewIntent,
+				com.xperia64.timidityae.util.MidiFolderVault.hasFolder(this),
+				com.xperia64.timidityae.util.SoundfontVault.hasLibrary(this))) {
+			openSetupGuide();
+		} else if (!shouldShowGuide && !com.xperia64.timidityae.util.SynthDeckFolderSetup.isGuideShown(this)) {
+			// Existing users upgrading from earlier versions are never shown the first-run guide automatically.
+			com.xperia64.timidityae.util.SynthDeckFolderSetup.markGuideShown(this);
+		}
 	}
 
 	/**
@@ -1087,7 +1108,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if (quickSfDialog != null && quickSfDialog.isShowing()) {
 			try { quickSfDialog.dismiss(); } catch (Exception ignored) {}
 		}
-		quickSfDialog = null; if (extStorageDialog != null && extStorageDialog.isShowing()) { try { extStorageDialog.dismiss(); } catch (Exception ignored) {} } extStorageDialog = null;
+		quickSfDialog = null;
+		if (setupGuideDialog != null && setupGuideDialog.isShowing()) {
+			try { setupGuideDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		setupGuideDialog = null;
+		if (extStorageDialog != null && extStorageDialog.isShowing()) { try { extStorageDialog.dismiss(); } catch (Exception ignored) {} } extStorageDialog = null;
 		pendingServiceCommands.clear();
 		unregisterActivityReceiver();
 		super.onDestroy();
@@ -1227,6 +1253,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			if (playFrag != null) {
 				if (pageId(viewPager.getCurrentItem()) != 1) showPage(1, true);
 				playFrag.toggleABRepeat();
+			}
+			return true;
+		}
+		if (item.getItemId() == R.id.menuEqualizer) {
+			if (!isFinishing() && !isDestroyed() && !getSupportFragmentManager().isStateSaved()
+					&& getSupportFragmentManager().findFragmentByTag("equalizer") == null) {
+				new com.xperia64.timidityae.gui.dialogs.EqualizerDialog().show(getSupportFragmentManager(), "equalizer");
 			}
 			return true;
 		}
@@ -1566,7 +1599,63 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		}
 	}
 
-	private androidx.appcompat.app.AlertDialog quickSfDialog; private AlertDialog extStorageDialog;
+	private androidx.appcompat.app.AlertDialog quickSfDialog;
+	private androidx.appcompat.app.AlertDialog setupGuideDialog;
+	private AlertDialog extStorageDialog;
+
+	public void openSetupGuide() {
+		if (isFinishing() || isDestroyed()) return;
+		if (setupGuideDialog != null && setupGuideDialog.isShowing()) {
+			try { setupGuideDialog.dismiss(); } catch (Exception ignored) {}
+		}
+		setupGuideDialog = com.xperia64.timidityae.gui.dialogs.SetupGuideDialog.show(this,
+				new com.xperia64.timidityae.gui.dialogs.SetupGuideDialog.HostCallbacks() {
+					@Override
+					public void onFolderChanged() {
+						if (fileFrag != null) fileFrag.onMidiFolderPicked();
+					}
+
+					@Override
+					public void onOpenSoundfonts() {
+						openSoundfontManager();
+					}
+
+					@Override
+					public void onCfgStudioSaved(String uri, boolean use) {
+						applyStudioSoundfontResult(uri, use);
+					}
+				});
+	}
+
+	private void applyStudioSoundfontResult(String uri, boolean use) {
+		if (isFinishing() || isDestroyed() || uri == null || uri.trim().isEmpty()) return;
+		final android.content.SharedPreferences prefs = SettingsStorage.prefs(this);
+		final String prevRaw = prefs.getString(Constants.sett_soundfonts, null);
+		final boolean prevManual = prefs.getBoolean(Constants.sett_man_config, false);
+		final ArrayList<String> currentList = new ArrayList<>(SettingsStorage.getSoundfontList(this));
+		final ArrayList<String> updated;
+		if (use) {
+			updated = com.xperia64.timidityae.gui.dialogs.QuickSoundfontPickerDialog.buildSingleActiveList(currentList, uri);
+		} else {
+			updated = new ArrayList<>(currentList);
+			if (!updated.contains(uri) && !updated.contains("#" + uri)) {
+				updated.add("#" + uri);
+			}
+		}
+		try {
+			String serialized = com.xperia64.timidityae.util.ObjectSerializer.serialize(updated);
+			prefs.edit()
+					.putString(Constants.sett_soundfonts, serialized)
+					.putBoolean(Constants.sett_man_config, false)
+					.apply();
+			SettingsStorage.manualConfig = false;
+			Intent reload = new Intent(Constants.msrv_rec);
+			reload.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_reload_libs);
+			reload.putExtra(Constants.msrv_prev_soundfonts, prevRaw);
+			reload.putExtra(Constants.msrv_prev_manual_cfg, prevManual);
+			sendServiceCommand(reload);
+		} catch (IOException ignored) {}
+	}
 
 	public void showQuickSoundfontPicker() {
 		if (quickSfDialog != null && quickSfDialog.isShowing()) {
@@ -1924,6 +2013,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			return;
 		}
 		if (com.xperia64.timidityae.util.MidiFolderVault.handleActivityResult(this, requestCode, resultCode, data)) {
+			return;
+		}
+		if (com.xperia64.timidityae.util.SynthDeckFolderSetup.handleActivityResult(this, requestCode, resultCode, data)) {
 			return;
 		}
 		if (batchExport != null && batchExport.onActivityResult(requestCode, resultCode, data)) {

@@ -1574,10 +1574,19 @@ public class PlayerFragment extends Fragment {
 				if (isAdded() && !isStateSaved() && getChildFragmentManager().findFragmentByTag("freeverb") == null) new FreeverbDialog().show(getChildFragmentManager(), "freeverb");
 			});
 		}
+		Button eqBtn = (Button) midiDialogView.findViewById(R.id.equalizerButton);
+		if (eqBtn != null) {
+			eqBtn.setOnClickListener(v -> {
+				if (midiInfoDialog != null && midiInfoDialog.isShowing()) midiInfoDialog.dismiss();
+				if (isAdded() && !isStateSaved() && getChildFragmentManager().findFragmentByTag("equalizer") == null) {
+					new com.xperia64.timidityae.gui.dialogs.EqualizerDialog().show(getChildFragmentManager(), "equalizer");
+				}
+			});
+		}
 		Button export = (Button) midiDialogView.findViewById(R.id.exportButton);
 		if (freeverbBtn != null && freeverbBtn.getVisibility() == View.GONE
-				&& export != null && export.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams) {
-			((android.view.ViewGroup.MarginLayoutParams) export.getLayoutParams()).setMarginStart(0);
+				&& eqBtn != null && eqBtn.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams) {
+			((android.view.ViewGroup.MarginLayoutParams) eqBtn.getLayoutParams()).setMarginStart(0);
 		}
 		Button saveCfg = (Button) midiDialogView.findViewById(R.id.saveCfg);
 		Button loadCfg = (Button) midiDialogView.findViewById(R.id.loadCfg);

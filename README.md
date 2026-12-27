@@ -51,6 +51,24 @@ An unofficial fork based on [TiMidity AE](https://github.com/xperia64/timidity-a
 - **Default Built-in SoundFont / 既定の同梱音源**
   Bundles unmodified `TimGM6mb.sf2` (GNU GPLv2) so you can play immediately out of the box, then point SynthDeck to any `.sf2`, `.sf3`, or TiMidity `.cfg` folder on your device via SAF.
 
+### First-time setup on Android / Android 版の初期セットアップ
+
+On a fresh install, SynthDeck shows a short **Getting started** guide (also available anytime under **Settings → About → Getting started**):
+
+1. **Create SynthDeck folders (optional but recommended):** Tap **Set up SynthDeck folders** (or use the same button on the empty Files tab) and create or pick a folder named `SynthDeck` inside `Documents` or `Music`. SynthDeck creates `SynthDeck/midi`, `SynthDeck/soundfonts`, and `SynthDeck/playlists` inside it and registers them with read-only SAF access (no All Files Access needed).
+2. **Add external SoundFonts (optional):** Built-in `TimGM6mb.sf2` works immediately. To use your own `.sf2`, `.sf3`, or `.cfg`, copy them into `SynthDeck/soundfonts` (or any folder) and register them in **SoundFont Manager**.
+3. **Prepare CFG Studio data (optional):** Only needed if you want to rebalance SoundFont volumes toward SC-88Pro levels on Android.
+   - **Required once:** Download `data030403.zip` from [Saito's TiMidity++ storeroom](https://timidity.s11.xrea.com/storeroom.htm) (*"各種音源データ v2003/4/3"*). Load the ZIP directly without unzipping (`vol8p.csv` also works).
+   - **Optional (bank > 0 extension tones):** Load `Sc88pro.imd` (from MIDI tone definitions such as TMIDI Player) or a UTF-8 CSV with `bank,program` lines.
+
+新規インストール時は初回起動時に **「はじめかた」** ガイドが表示されます（あとから **「設定 → このアプリについて → はじめかた」** でもいつでも開けます）。
+
+1. **SynthDeck フォルダを用意する（推奨）:** 「SynthDeck フォルダを用意する」ボタン（ファイルタブの未設定画面にも表示）から `Documents` や `Music` などで `SynthDeck` フォルダを作成・選択すると、`SynthDeck/midi`・`soundfonts`・`playlists` を自動作成し、安全な SAF 権限で登録します（全ファイルアクセス権限は不要）。
+2. **外部サウンドフォントを登録する（任意）:** 内蔵 `TimGM6mb.sf2` はすぐ鳴らせます。お好みの `.sf2` / `.sf3` / `.cfg` を `SynthDeck/soundfonts` などに置き、「サウンドフォント管理」から登録してください。
+3. **CFG Studio 用の音量データを準備する（任意）:** Android 上で SF2 の音量バランスを SC-88Pro 基準に整えたいときだけ使います。
+   - **必須（初回のみ）:** [Saito さんの配布ページ](https://timidity.s11.xrea.com/storeroom.htm) の「各種音源データ v2003/4/3」から `data030403.zip` をダウンロードし、解凍せずそのまま読み込んでください（展開済みの `vol8p.csv` も使えます）。
+   - **任意（バンク0以外の拡張音色）:** 拡張音色も個別に調整したい場合のみ、TMIDI Player 等の音色定義に含まれる `Sc88pro.imd`、または `bank,program` 形式の UTF-8 CSV を読み込めます。
+
 ### Balancing SoundFonts / 音源ごとの音量差が気になるときは
 
 A `.cfg` file tells SynthDeck which sounds to use and how loud to play them. SynthDeck includes the TiMidity++ precision CFG Studio on Android as well as in the optional Windows tool [SynthDeck CFG Studio](tools/cfg-studio/README.md). Both adjust instrument, drum, and overall levels toward the SC-88Pro balance so volume jumps are reduced when you switch SoundFonts.

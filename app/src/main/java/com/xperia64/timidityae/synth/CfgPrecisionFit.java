@@ -35,6 +35,32 @@ public final class CfgPrecisionFit {
     private static final double SAFE_FIT_CEILING_DB = -3.5;
     private static final double SILENT_TABLE_INVERSE_LIMIT = 100.0;
 
+    /** Balance measurement mode: classic vol8p peak or crest-calibrated K-weighted perceptual loudness. */
+    public enum FitMode {
+        PEAK,
+        PERCEPTUAL
+    }
+
+    /**
+     * Expected SC-88Pro K-weighted crest factor (PeakDb - K-RMS) per GM instrument role.
+     * Subtracted from vol8p.csv peak targets in {@link FitMode#PERCEPTUAL} mode so SoundFonts
+     * with deeper/longer kicks, basses, or pads match perceived loudness rather than raw peak.
+     */
+    public static double expectedCrestDb(boolean drum, int number) {
+        if (drum) {
+            if (number == 35 || number == 36 || number == 41 || number == 43 || number == 45) return 18.0;
+            if (number == 47 || number == 48 || number == 50) return 16.5;
+            if (number == 42 || number == 44 || number == 46
+                    || number == 51 || number == 53 || number == 59
+                    || number == 69 || number == 70 || number == 80 || number == 81) return 20.5;
+            if (number == 49 || number == 52 || number == 55 || number == 57) return 15.5;
+            return 15.0;
+        }
+        if (number >= 16 && number <= 23) return 14.0;
+        if (number == 29 || number == 30 || (number >= 80 && number <= 87)) return 10.0;
+        return 15.0;
+    }
+
     /** Validates the user-selected offset from the standard overall reference. */
     public static double validateLevelShiftDb(double levelShiftDb) {
         if (!Double.isFinite(levelShiftDb) || levelShiftDb < MIN_LEVEL_SHIFT_DB
@@ -111,18 +137,22 @@ public final class CfgPrecisionFit {
         final Row row;
         final List<CfgAcoustics.Hit> phrase;
         final double reference;
+        final boolean useKWeighted;
         Double before;
+        Double beforePeakDb;
         Double after;
         Integer finalAmp;
         Double unclampedAmp;
         final Map<Integer, Double> samples = new LinkedHashMap<>();
+        final Map<Integer, Double> recordedPeaks = new LinkedHashMap<>();
         Integer refined;
         String status = "測定済み";
 
-        Probe(Row row, List<CfgAcoustics.Hit> phrase, double reference) {
+        Probe(Row row, List<CfgAcoustics.Hit> phrase, double reference, boolean useKWeighted) {
             this.row = row;
             this.phrase = phrase;
             this.reference = reference;
+            this.useKWeighted = useKWeighted;
             this.finalAmp = row.original;
         }
     }
@@ -183,6 +213,13 @@ public final class CfgPrecisionFit {
     public static Result export(Inputs inputs, String fontName, String cliPath,
                                 File workBase, Progress progress, AtomicBoolean cancelled,
                                 double levelShiftDb) throws IOException {
+        return export(inputs, fontName, cliPath, workBase, progress, cancelled, levelShiftDb, FitMode.PEAK);
+    }
+
+    public static Result export(Inputs inputs, String fontName, String cliPath,
+                                File workBase, Progress progress, AtomicBoolean cancelled,
+                                double levelShiftDb, FitMode fitMode) throws IOException {
+        final boolean perceptual = fitMode == FitMode.PERCEPTUAL;
         final double shiftDb = validateLevelShiftDb(levelShiftDb);
         if (inputs == null || inputs.fonts == null || inputs.fonts.isEmpty()
                 || inputs.fonts.get(0) == null || inputs.fonts.get(0).file == null) {
@@ -204,8 +241,9 @@ public final class CfgPrecisionFit {
                 double inv = table.inverse(bank, row.number);
                 if (!Double.isFinite(inv) || inv <= 0.0 || inv >= SILENT_TABLE_INVERSE_LIMIT) continue;
                 double ref = -20.0 * Math.log10(inv);
+                if (perceptual) ref -= expectedCrestDb(row.drum, row.number);
                 if (!Double.isFinite(ref)) continue;
-                probe = new Probe(row, CfgAcoustics.phrase(row), ref);
+                probe = new Probe(row, CfgAcoustics.phrase(row, perceptual), ref, perceptual);
                 unique.put(key, probe);
             }
             selected.put(row, probe);
@@ -223,16 +261,21 @@ public final class CfgPrecisionFit {
         else sourceAnchor = SHARED_ANCHOR_DB;
         double requestedAnchor = targetAnchorDb(shiftDb);
 
-        // Headroom-safe fitAnchor: prevent per-voice -3 dBFS clipping during relative fitting.
-        double maxRef = -3.5;
+        // Headroom-safe fitAnchor: prevent per-voice -3.5 dBFS clipping during relative fitting.
+        double maxPeakRef = -3.5;
         boolean hasMaxRef = false;
         for (Probe p : jobs) {
-            if (p.before != null && (!hasMaxRef || p.reference > maxRef)) {
-                maxRef = p.reference;
-                hasMaxRef = true;
+            if (p.before != null) {
+                double crest = (p.useKWeighted && p.beforePeakDb != null && Double.isFinite(p.beforePeakDb))
+                        ? Math.max(0.0, p.beforePeakDb - p.before) : 0.0;
+                double peakRef = p.reference + crest;
+                if (!hasMaxRef || peakRef > maxPeakRef) {
+                    maxPeakRef = peakRef;
+                    hasMaxRef = true;
+                }
             }
         }
-        double fitAnchor = Math.min(requestedAnchor, SAFE_FIT_CEILING_DB - maxRef);
+        double fitAnchor = Math.min(requestedAnchor, SAFE_FIT_CEILING_DB - maxPeakRef);
 
         pass(true, fitAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, false);
         for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
@@ -441,9 +484,18 @@ public final class CfgPrecisionFit {
                 double maxAfter = -12.0;
                 boolean hasAfter = false;
                 for (Probe p : jobs) {
-                    if (p.after != null && (!hasAfter || p.after > maxAfter)) {
-                        maxAfter = p.after;
-                        hasAfter = true;
+                    if (p.after != null) {
+                        double afterPeak;
+                        if (p.useKWeighted) {
+                            Double recPk = p.finalAmp != null ? p.recordedPeaks.get(p.finalAmp) : null;
+                            afterPeak = recPk != null ? recPk : (p.beforePeakDb != null ? p.beforePeakDb : p.after);
+                        } else {
+                            afterPeak = p.after;
+                        }
+                        if (!hasAfter || afterPeak > maxAfter) {
+                            maxAfter = afterPeak;
+                            hasAfter = true;
+                        }
                     }
                 }
                 double headroom = -3.0 - maxAfter;
@@ -568,10 +620,15 @@ public final class CfgPrecisionFit {
                                 } else if (!fitting) {
                                     if (p.phrase.isEmpty()) throw new IOException("発音鍵域なし");
                                     Reading r = session.render(p.row, p.row.original, p.phrase, false);
-                                    if (!Double.isFinite(r.peakDb)) throw new IOException("無音");
-                                    p.before = r.peakDb;
-                                    p.after = r.peakDb;
-                                    if (p.row.original != null) p.samples.put(p.row.original, r.peakDb);
+                                    double val = p.useKWeighted ? r.level : r.peakDb;
+                                    if (!Double.isFinite(val)) throw new IOException("無音");
+                                    p.before = val;
+                                    p.beforePeakDb = r.peakDb;
+                                    p.after = val;
+                                    if (p.row.original != null) {
+                                        p.samples.put(p.row.original, val);
+                                        if (p.useKWeighted) p.recordedPeaks.put(p.row.original, r.peakDb);
+                                    }
                                 } else if (p.before != null) {
                                     fitOne(p, anchor + p.reference, session, cancelled);
                                 }
@@ -696,9 +753,11 @@ public final class CfgPrecisionFit {
         Double known = p.samples.get(amp);
         if (known != null) return known;
         Reading reading = session.render(p.row, amp, p.phrase, false);
-        if (!Double.isFinite(reading.peakDb)) throw new IOException("無音");
-        p.samples.put(amp, reading.peakDb);
-        return reading.peakDb;
+        double val = p.useKWeighted ? reading.level : reading.peakDb;
+        if (!Double.isFinite(val)) throw new IOException("無音");
+        p.samples.put(amp, val);
+        if (p.useKWeighted) p.recordedPeaks.put(amp, reading.peakDb);
+        return val;
     }
 
     // Re-measure the final integer amp and step to a better neighbour if the global shift changed it.
@@ -726,7 +785,8 @@ public final class CfgPrecisionFit {
                 throw e;
             }
             double diff = Math.abs(candidate - target);
-            if (diff >= error - 1e-6 || (direction > 0 && candidate > -3.0)) break;
+            double peak = p.useKWeighted ? p.recordedPeaks.getOrDefault(next, candidate) : candidate;
+            if (diff >= error - 1e-6 || (direction > 0 && peak > -3.0)) break;
             p.refined = next;
             error = diff;
             if ((candidate - target) * direction >= 0) break;

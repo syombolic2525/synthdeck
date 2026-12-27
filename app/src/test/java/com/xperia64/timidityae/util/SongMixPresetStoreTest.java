@@ -302,6 +302,33 @@ public class SongMixPresetStoreTest {
     }
 
     @Test
+    public void findFallbackSourcePicksClosestNameWhenCombinedCfgSharesPatch() throws Exception {
+        File dir = temp.newFolder("fallback_sgm");
+        File sgm = new File(dir, "SGM-V2.01_SC88Pro.cfg");
+        File fourFonts = new File(dir, "SC88Pro_4fonts_StdDrums.cfg");
+        writeBytes(sgm, "bank 0\n101 %font \"SGM-V2.01.sf2\" 0 101 amp=40\n");
+        writeBytes(fourFonts, "bank 0\n101 %font \"SGM-V2.01.sf2\" 0 101 amp=30\n");
+
+        SongMixPresetStore.ExternalInstrumentSpec ext = new SongMixPresetStore.ExternalInstrumentSpec(
+                "cfg|/sdcard/TimidityAE/soundfont/SGM-V2.01_S23_SC88Pro.cfg|m|0|101|SGM-V2.01.sf2|0|101",
+                "/sdcard/TimidityAE/soundfont/SGM-V2.01_S23_SC88Pro.cfg",
+                "SGM-V2.01_S23_SC88Pro.cfg", "SGM-V2.01_S23_SC88Pro",
+                "Goblin", "Goblin [SGM-V2.01_S23_SC88Pro]", true, false,
+                0, 101, -1, 40, 64, -1,
+                SoundfontCatalog.KIND_SF2, "SGM-V2.01.sf2", 0, 101);
+
+        List<SoundfontCatalog.SourceItem> sources = new ArrayList<>();
+        sources.add(new SoundfontCatalog.SourceItem(
+                sgm.getAbsolutePath(), "SGM-V2.01_SC88Pro.cfg", true, false, true, sgm.length()));
+        sources.add(new SoundfontCatalog.SourceItem(
+                fourFonts.getAbsolutePath(), "SC88Pro_4fonts_StdDrums.cfg", true, false, true, fourFonts.length()));
+
+        SoundfontCatalog.SourceItem found = SongMixPresetStore.findFallbackSource(null, sources, ext);
+        assertNotNull(found);
+        assertEquals("SGM-V2.01_SC88Pro.cfg", found.displayName);
+    }
+
+    @Test
     public void relocatedCandidateUpdatesDisplayNameForRenamedCfg() {
         SongMixPresetStore.ExternalInstrumentSpec ext = new SongMixPresetStore.ExternalInstrumentSpec(
                 "cfg|content://old/old.cfg|m|0|0|piano.sf2|0|0",

@@ -50,6 +50,9 @@ public partial class MainWindow : Window {
         UseCapture.IsChecked = prefs.UseCapture && balance.Recording != null;
         ModeCombineRadio.IsChecked = prefs.CombineMultiple;
         ModeBatchRadio.IsChecked = !prefs.CombineMultiple;
+        bool usePerceptual = string.Equals(prefs.FitMode, "perceptual", StringComparison.OrdinalIgnoreCase);
+        FitModePerceptualRadio.IsChecked = usePerceptual;
+        FitModePeakRadio.IsChecked = !usePerceptual;
         FileList.ItemsSource = queue;
         ready = true;
 
@@ -92,6 +95,14 @@ public partial class MainWindow : Window {
         if (LevelShiftHint == null) return;
         double shift = CfgLevel.SanitizeLevelShift(prefs.LevelShiftDb);
         LevelShiftHint.Text = $"目標: {CfgLevel.TargetLufs(shift):0.00} LUFS（フル構成） / {CfgLevel.TargetAnchorDb(shift):+0.00;-0.00;0.00} dB（一部構成）";
+    }
+
+    void FitModeChanged(object s, RoutedEventArgs e) {
+        if (!ready || work != null) return;
+        prefs.FitMode = FitModePeakRadio.IsChecked == true ? "peak" : "perceptual";
+        try { prefs.Save(); } catch (IOException) { }
+        InvalidateQueueOutputs();
+        RefreshQuick();
     }
 
     void QuickLevelShiftChanged(object s, TextChangedEventArgs e) {

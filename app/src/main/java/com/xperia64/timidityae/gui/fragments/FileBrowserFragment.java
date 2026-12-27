@@ -63,6 +63,7 @@ public class FileBrowserFragment extends ListFragment {
 	private View folderSwitchBtn;
 	private View safEmptyState;
 	private View safPickBtn;
+	private View safSetupBtn;
 	private String searchQuery = "";
 	private final android.os.Handler searchHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 	private Runnable pendingSearch;
@@ -144,6 +145,7 @@ public class FileBrowserFragment extends ListFragment {
 		folderSwitchBtn = view.findViewById(R.id.fbFolderBtn);
 		safEmptyState = view.findViewById(R.id.fbSafEmptyState);
 		safPickBtn = view.findViewById(R.id.fbSafPickBtn);
+		safSetupBtn = view.findViewById(R.id.fbSafSetupBtn);
 		safMode = com.xperia64.timidityae.util.SafPathResolver.shouldUseSafMode() || com.xperia64.timidityae.util.MidiFolderVault.hasFolder(mActivity);
 		if (folderSwitchBtn != null) {
 			folderSwitchBtn.setVisibility(safMode ? View.VISIBLE : View.GONE);
@@ -151,6 +153,14 @@ public class FileBrowserFragment extends ListFragment {
 		}
 		if (safPickBtn != null) {
 			safPickBtn.setOnClickListener(v -> pickMidiFolder());
+		}
+		if (safSetupBtn != null) {
+			safSetupBtn.setOnClickListener(v -> {
+				if (mActivity == null) return;
+				com.xperia64.timidityae.util.SynthDeckFolderSetup.launchSetupPicker(mActivity, result -> {
+					if (result != null && result.success) onMidiFolderPicked();
+				});
+			});
 		}
 		if (searchClearBtn != null) {
 			searchClearBtn.setOnClickListener(v -> {

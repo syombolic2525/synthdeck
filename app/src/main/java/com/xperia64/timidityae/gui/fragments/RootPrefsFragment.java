@@ -15,7 +15,10 @@ import androidx.preference.Preference;
 import com.xperia64.timidityae.BuildConfig;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
+import com.xperia64.timidityae.gui.dialogs.QuickSoundfontPickerDialog;
 import com.xperia64.timidityae.gui.dialogs.ReleaseInfoDialogs;
+import com.xperia64.timidityae.gui.dialogs.SetupGuideDialog;
+import com.xperia64.timidityae.gui.dialogs.SoundfontDialog;
 import com.xperia64.timidityae.util.SettingsStorage;
 
 import java.io.IOException;
@@ -37,6 +40,42 @@ public class RootPrefsFragment extends StudioPreferences {
 		bindSection("dsKey", DisplayPrefsFragment::new);
 		bindSection("playbackKey", PlaybackPrefsFragment::new);
 
+		Preference setupGuide = findPreference("setupGuide");
+		if (setupGuide != null) {
+			setupGuide.setOnPreferenceClickListener(preference -> {
+				SetupGuideDialog.show(s, new SetupGuideDialog.HostCallbacks() {
+					@Override
+					public void onFolderChanged() {
+						// PlaybackPrefsFragment refreshes its folder summary onResume.
+					}
+
+					@Override
+					public void onOpenSoundfonts() {
+						if (s == null || s.isFinishing() || s.isDestroyed()) return;
+						s.tmpSounds = SettingsStorage.getSoundfontList(s);
+						new SoundfontDialog().create(s.tmpSounds, s, s, s.getLayoutInflater(),
+								s.prefs.getString("defaultPath", android.os.Environment.getExternalStorageDirectory().getPath()));
+					}
+
+					@Override
+					public void onCfgStudioSaved(String uri, boolean use) {
+						if (s == null || s.isFinishing() || s.isDestroyed()) return;
+						ArrayList<String> current = new ArrayList<>(SettingsStorage.getSoundfontList(s));
+						ArrayList<String> updated;
+						if (use) {
+							updated = QuickSoundfontPickerDialog.buildSingleActiveList(current, uri);
+						} else {
+							updated = new ArrayList<>(current);
+							if (!updated.contains(uri) && !updated.contains("#" + uri)) {
+								updated.add("#" + uri);
+							}
+						}
+						s.writeSoundfonts(updated);
+					}
+				});
+				return true;
+			});
+		}
 		Preference aboutSynthDeck = findPreference("aboutSynthDeck");
 		if (aboutSynthDeck != null) {
 			aboutSynthDeck.setSummary(getString(R.string.about_synthdeck_sum, BuildConfig.VERSION_NAME));

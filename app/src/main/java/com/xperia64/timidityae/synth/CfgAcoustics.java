@@ -47,8 +47,15 @@ public final class CfgAcoustics {
     }
 
     public static List<Hit> phrase(Row row) {
+        return phrase(row, false);
+    }
+
+    public static List<Hit> phrase(Row row, boolean perceptualBassRegister) {
         List<Hit> hits = new ArrayList<>();
         if (row == null || (!row.drum && (row.preset == null || row.preset.zones == null))) return hits;
+        int[] wantedNotes = (perceptualBassRegister && !row.drum && row.number >= 32 && row.number <= 39)
+                ? new int[]{36, 48, 60}
+                : new int[]{48, 60, 72};
         for (int vel : new int[]{64, 96, 127}) {
             if (row.drum) { hits.add(new Hit(row.number, vel)); continue; }
             List<Integer> keys = new ArrayList<>();
@@ -59,7 +66,7 @@ public final class CfgAcoustics {
             }
             if (keys.isEmpty()) continue;
             TreeSet<Integer> chosen = new TreeSet<>();
-            for (int wanted : new int[]{48, 60, 72}) {
+            for (int wanted : wantedNotes) {
                 int best = keys.get(0);
                 int bestDiff = Math.abs(best - wanted);
                 for (int k : keys) {

@@ -1,0 +1,4 @@
+• Added a 7-band playback equalizer with presets (available during playback, effects settings, and menu).
+• Added an optional K-weighted perceptual loudness mode to CFG Studio alongside the default SC-88Pro peak mode.
+• Added a first-run getting started guide, SynthDeck folder setup helper, and CFG Studio asset links (distribution page only).
+• Improved renamed CFG resolution when multiple candidates match the same patch.

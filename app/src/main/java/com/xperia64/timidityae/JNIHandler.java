@@ -23,6 +23,7 @@ import android.util.Log;
 import com.xperia64.timidityae.gui.AudioTap;
 import com.xperia64.timidityae.synth.AudioLatencyMonitor;
 import com.xperia64.timidityae.synth.EngineManager;
+import com.xperia64.timidityae.synth.PlaybackEqualizer;
 import com.xperia64.timidityae.synth.SynthesisEngine;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.Globals;
@@ -297,6 +298,7 @@ public class JNIHandler {
 
 	private static void resetTrackClock() {
 		AudioTap.reset(0);
+		PlaybackEqualizer.resetState();
 		trackFramesPrior = 0L;
 		flushResidualHeadFrames = 0L;
 		pausedSeekTargetMs = -1L;
@@ -1151,6 +1153,7 @@ public class JNIHandler {
 	}
 
 	private static final ThreadLocal<float[]> fadeScratch = new ThreadLocal<>();
+	private static final ThreadLocal<float[]> eqScratch = new ThreadLocal<>();
 	private static final ThreadLocal<float[]> pcmFloatScratch = new ThreadLocal<>();
 
 	/** Complete-write loop for native 32-bit float PCM with 4 ms anti-click fade-in and dead-object recovery. */
@@ -1172,6 +1175,18 @@ public class JNIHandler {
 				int fadeRem = fadeInFramesRemaining;
 				float[] writeBuf = data;
 				int writeOff = pos;
+				if (PlaybackEqualizer.global().isAudiblyActive() && chunk >= channels) {
+					float[] eqBuf = eqScratch.get();
+					if (eqBuf == null || eqBuf.length < chunk) {
+						eqBuf = new float[chunk];
+						eqScratch.set(eqBuf);
+					}
+					int eqRate = lastOutRate > 0 ? lastOutRate : (rate > 0 ? rate : 48000);
+					if (PlaybackEqualizer.global().process(writeBuf, writeOff, eqBuf, 0, chunk, channels, eqRate)) {
+						writeBuf = eqBuf;
+						writeOff = 0;
+					}
+				}
 				if (fadeRem > 0 && chunk >= channels) {
 					int chunkFrames = chunk / channels;
 					int applyFrames = Math.min(chunkFrames, fadeRem);
@@ -1182,7 +1197,7 @@ public class JNIHandler {
 						scratch = new float[chunk];
 						fadeScratch.set(scratch);
 					}
-					System.arraycopy(data, pos, scratch, 0, chunk);
+					System.arraycopy(writeBuf, writeOff, scratch, 0, chunk);
 					for (int f = 0; f < applyFrames; f++) {
 						float frac = (float) (startDone + f + 1) / (float) total;
 						float g = 0.5f - 0.5f * (float) Math.cos(Math.PI * frac);
@@ -1499,6 +1514,8 @@ public class JNIHandler {
 				mMediaPlayer = new MediaPlayer();
 
 			Context appContext = TimidityApplication.appContext();
+			PlaybackEqualizer.restore(appContext);
+			PlaybackEqualizer.resetState();
 			SynthesisEngine prevEngine = fluidEngine;
 			SynthesisEngine chosen = (appContext == null) ? null : EngineManager.active(appContext);
 			SynthesisEngine nextFluid = (chosen != null && EngineManager.ID_FLUIDSYNTH.equals(chosen.id())
@@ -2012,6 +2029,7 @@ public class JNIHandler {
 		AudioTrack mutedTrack = null;
 		synchronized (audioTrackLock) {
 			armFadeIn();
+			PlaybackEqualizer.resetState();
 			AudioTrack t = mAudioTrack;
 			if (t == null) {
 				AudioTap.reset(0);

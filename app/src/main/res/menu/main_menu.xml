@@ -37,6 +37,11 @@
 		android:titleCondensed="@string/action_ab">
 	</item>
 	<item
+		android:id="@+id/menuEqualizer"
+		android:title="@string/eq_title"
+		android:titleCondensed="@string/eq_title">
+	</item>
+	<item
 		android:id="@+id/asettings"
 		android:title="@string/action_settings"
 		android:titleCondensed="@string/action_settings">

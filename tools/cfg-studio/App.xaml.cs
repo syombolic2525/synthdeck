@@ -14,6 +14,7 @@ sealed class Preferences {
     public bool UseCapture {get;set;}=false;
     public bool CombineMultiple {get;set;}=true;
     public double LevelShiftDb {get;set;}=0;
+    public string FitMode {get;set;}="peak";
     public static string FilePath=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SynthDeck CFG Studio","settings.json");
     public static Preferences Load(){try{var p=JsonSerializer.Deserialize<Preferences>(File.ReadAllText(FilePath))??new();p.LevelShiftDb=CfgLevel.SanitizeLevelShift(p.LevelShiftDb);return p;}catch{return new();}}
     public void Save(){
@@ -131,8 +132,9 @@ public partial class App:Application {
                     string outputPath=Path.GetFullPath(Arg("--out")??throw new ArgumentException("--out が必要です。"));
                     if(File.Exists(outputPath))throw new IOException("出力先が存在します。");
                     Sc88Recording? rec=Arg("--sc88-recording") is string capPath?Sc88Recording.Load(capPath):null;
+                    FitMode fitMode=string.Equals(Arg("--fit-mode"),"perceptual",StringComparison.OrdinalIgnoreCase)?FitMode.Perceptual:FitMode.Peak;
                     var result=await PrecisionFit.Export(doc,engine,outputPath,null,CancellationToken.None,
-                        RequestedAnchor(),false,true,RequestedLufs(),tableArg,nativeArg,rec);
+                        RequestedAnchor(),false,true,RequestedLufs(),tableArg,nativeArg,rec,false,fitMode);
                     if(report!=null)WriteReportText(report,JsonSerializer.Serialize(result));
                     return;
                 }

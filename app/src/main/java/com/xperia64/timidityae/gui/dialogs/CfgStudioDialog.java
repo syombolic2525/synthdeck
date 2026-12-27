@@ -13,10 +13,13 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -57,6 +60,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Android front end for the TiMidity++ precision CFG measurement engine. */
 final class CfgStudioDialog implements DefaultLifecycleObserver {
+    static final String VOLUME_DATA_PAGE_URL = "https://timidity.s11.xrea.com/storeroom.htm";
+
     interface OnSaved {
         void saved(String uri, boolean use);
     }
@@ -80,6 +85,8 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     private final AlertDialog dialog;
     private final Button choose, loadTable, loadNative, clearNative, site, cancel;
     private final EditText levelShift;
+    private final Spinner fitModeSpinner;
+    private final TextView fitModeDesc;
     private final Button levelReset, levelMinus3, levelPlus3;
     private final LinearLayout sourceList;
     private final TextView sourceHint, tableState, nativeState, levelHint, status;
@@ -98,6 +105,8 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     private CfgPrecisionFit.Result result;
     private boolean busy, ready;
     private boolean updatingLevelShift;
+    private boolean updatingFitMode;
+    private CfgPrecisionFit.FitMode fitMode = CfgPrecisionFit.FitMode.PEAK;
 
     CfgStudioDialog(AppCompatActivity host, List<String> registered, OnSaved onSaved) {
         this.host = host;
@@ -111,6 +120,8 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         loadTable = content.findViewById(R.id.cfgTable);
         loadNative = content.findViewById(R.id.cfgNative);
         clearNative = content.findViewById(R.id.cfgNativeClear);
+        fitModeSpinner = content.findViewById(R.id.cfgFitMode);
+        fitModeDesc = content.findViewById(R.id.cfgFitModeDesc);
         levelShift = content.findViewById(R.id.cfgLevelShift);
         levelReset = content.findViewById(R.id.cfgLevelReset);
         levelMinus3 = content.findViewById(R.id.cfgLevelMinus3);
@@ -170,14 +181,32 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             }
         });
         updateLevelHint();
-        site.setOnClickListener(v -> {
-            try {
-                host.startActivity(new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://timidity.s11.xrea.com/storeroom.htm")));
-            } catch (RuntimeException e) {
-                setStatusText(R.string.fb_no_picker);
+        ArrayAdapter<String> modeAdapter = new ArrayAdapter<>(host,
+                android.R.layout.simple_spinner_item,
+                new String[]{
+                        host.getString(R.string.cfg_studio_mode_peak),
+                        host.getString(R.string.cfg_studio_mode_perceptual)
+                });
+        modeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        fitModeSpinner.setAdapter(modeAdapter);
+        fitModeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (updatingFitMode) return;
+                CfgPrecisionFit.FitMode next = position == 1
+                        ? CfgPrecisionFit.FitMode.PERCEPTUAL : CfgPrecisionFit.FitMode.PEAK;
+                if (next != fitMode) {
+                    fitMode = next;
+                    fitModeDesc.setText(fitMode == CfgPrecisionFit.FitMode.PERCEPTUAL
+                            ? R.string.cfg_studio_mode_desc_perceptual : R.string.cfg_studio_mode_desc_peak);
+                    host.getSharedPreferences("cfg_studio", AppCompatActivity.MODE_PRIVATE)
+                            .edit().putString("fit_mode", fitMode == CfgPrecisionFit.FitMode.PERCEPTUAL ? "perceptual" : "peak").apply();
+                    if (ready) invalidateResultForLevelChange();
+                }
             }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
+        site.setOnClickListener(v -> SetupGuideDialog.openExternalUrl(host, VOLUME_DATA_PAGE_URL));
     }
 
     void show() {
@@ -268,6 +297,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         clearNative.setEnabled(!busy);
         clearNative.setVisibility(nativeLabel != null ? View.VISIBLE : View.GONE);
         levelShift.setEnabled(!busy);
+        fitModeSpinner.setEnabled(!busy);
         levelReset.setEnabled(!busy);
         levelMinus3.setEnabled(!busy);
         levelPlus3.setEnabled(!busy);
@@ -471,6 +501,10 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                     "cfg_studio", AppCompatActivity.MODE_PRIVATE).getString("level_shift_db", "0.0"));
         } catch (IllegalArgumentException ignored) { }
         final double initialLevelShift = loadedLevelShift;
+        String storedMode = host.getSharedPreferences("cfg_studio", AppCompatActivity.MODE_PRIVATE)
+                .getString("fit_mode", "peak");
+        final CfgPrecisionFit.FitMode initialFitMode = "perceptual".equalsIgnoreCase(storedMode)
+                ? CfgPrecisionFit.FitMode.PERCEPTUAL : CfgPrecisionFit.FitMode.PEAK;
         post(() -> {
             sources.addAll(paths);
             names.addAll(labels);
@@ -478,6 +512,12 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             tableLabel = loadedTableLabel;
             nativeAddresses = loadedNative;
             nativeLabel = loadedNativeLabel;
+            updatingFitMode = true;
+            fitMode = initialFitMode;
+            fitModeSpinner.setSelection(fitMode == CfgPrecisionFit.FitMode.PERCEPTUAL ? 1 : 0, false);
+            fitModeDesc.setText(fitMode == CfgPrecisionFit.FitMode.PERCEPTUAL
+                    ? R.string.cfg_studio_mode_desc_perceptual : R.string.cfg_studio_mode_desc_peak);
+            updatingFitMode = false;
             updatingLevelShift = true;
             levelShift.setText(formatLevelShift(initialLevelShift));
             updatingLevelShift = false;
@@ -698,8 +738,12 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         } catch (IllegalArgumentException e) {
             return;
         }
+        final CfgPrecisionFit.FitMode currentMode = fitMode;
         host.getSharedPreferences("cfg_studio", AppCompatActivity.MODE_PRIVATE)
-                .edit().putString("level_shift_db", formatLevelShift(levelShiftDb)).apply();
+                .edit()
+                .putString("level_shift_db", formatLevelShift(levelShiftDb))
+                .putString("fit_mode", currentMode == CfgPrecisionFit.FitMode.PEAK ? "peak" : "perceptual")
+                .apply();
         final List<Source> chosen = new ArrayList<>(selection);
         final CfgStudio.Table currentTable = table;
         final Set<Integer> currentNative = new HashSet<>(nativeAddresses);
@@ -710,7 +754,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         runWorker(() -> {
             try {
                 CfgPrecisionFit.Result generated = measureSelection(
-                        chosen, currentTable, currentNative, cli.getAbsolutePath(), levelShiftDb);
+                        chosen, currentTable, currentNative, cli.getAbsolutePath(), levelShiftDb, currentMode);
                 post(() -> {
                     result = generated;
                     setBusy(false, R.string.cfg_studio_finish);
@@ -731,7 +775,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
 
     private CfgPrecisionFit.Result measureSelection(List<Source> chosen,
             CfgStudio.Table currentTable, Set<Integer> currentNative, String cliPath,
-            double levelShiftDb) throws IOException {
+            double levelShiftDb, CfgPrecisionFit.FitMode currentMode) throws IOException {
         File runDir = new File(host.getCacheDir(), "cfgstudio/" + UUID.randomUUID());
         try {
             if (!runDir.isDirectory() && !runDir.mkdirs()) throw new IOException("working directory");
@@ -749,7 +793,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             CfgStudio.Inputs inputs = new CfgStudio.Inputs(fonts, currentTable, currentNative);
             String singleName = chosen.size() == 1 ? chosen.get(0).name : null;
             return CfgPrecisionFit.export(inputs, singleName, cliPath, runDir,
-                    (phase, done, total) -> postProgress(phase, done, total), cancelled, levelShiftDb);
+                    (phase, done, total) -> postProgress(phase, done, total), cancelled, levelShiftDb, currentMode);
         } finally {
             deleteTree(runDir);
         }
