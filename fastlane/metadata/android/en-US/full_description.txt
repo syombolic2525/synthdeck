@@ -1,12 +1,12 @@
-SynthDeck is an open-source MIDI, MOD, and audio player built for people who still love customizing their local MIDI collection with their favorite SoundFonts (.sf2 / .sf3) and TiMidity++ .cfg setups.
+SynthDeck is an open-source MIDI, MOD, and audio player built for people who love customizing their local music collection with their own SoundFonts (.sf2 / .sf3) and TiMidity++ .cfg setups.
 
 KEY FEATURES
-• Dual Synthesis Backends: Enhanced TiMidity++ and FluidSynth 2.6.3 with full GUS .cfg bank, drum, amp, and pan mapping parity
-• Storage Access Framework (SAF) Ready: Pick your SoundFont folder once and read huge .sf2 / .sf3 / .cfg files directly in place without copying them into app storage or requesting All Files Access
-• Live Per-Channel Mixer & Swapper: Mute, solo, adjust channel volumes, or hot-swap instruments across every SoundFont and .cfg in your library with optional per-song presets
-• Audio-Synced 60fps Studio Piano Roll: Horizontal scroll or vertical falling mode, 0.2x–2.0x speed control + pinch zoom, and automatic Bluetooth/local audio latency compensation
-• Real-Time Visualizers & Controls: 64-band dual-rate FFT waterfall spectrum, channel velocity meters, live Freeverb trim, DSP presets, tempo & transpose, A–B repeat, lyrics, WAV export, and USB/Bluetooth live MIDI input
+• Dual Synthesis Backends: Enhanced TiMidity++ and FluidSynth 2.6.3 with GUS .cfg bank, drum, amp, and pan mapping parity
+• Storage Access Framework (SAF) Ready: Pick your SoundFont folder once and read large .sf2 / .sf3 / .cfg files directly in place without copying them into app storage or requesting All Files Access
+• Live Per-Channel Mixer & Swapper: Mute, multi-solo, adjust channel levels, or hot-swap instruments across registered SoundFonts and .cfg files with optional per-song presets
+• 60fps Audio-Synced Piano Roll: Vertical falling or horizontal scroll mode, 0.2x–2.0x speed control + pinch zoom, and automatic Bluetooth/local latency compensation
+• Visualizers, Effects & Tools: 64-band dual-rate FFT waterfall, per-channel meters and mini keyboards, 7-band equalizer with presets, Freeverb and DSP effects, tempo & transpose, A–B repeat, lyrics, WAV export, and USB/Bluetooth MIDI keyboard input
 
-Built-in CFG Studio measures instrument, drum, and overall levels with the same TiMidity++ precision path as the desktop tool, so you can create balanced .cfg files on Android and reduce volume jumps between SoundFonts.
+Built-in CFG Studio measures instrument, drum, and overall levels with the same TiMidity++ precision path as the Windows tool, so you can create balanced .cfg files on Android and reduce volume jumps between SoundFonts.
 
 An unofficial fork based on TiMidity AE by xperia64, incorporating enhancements from the custom "unko" build of TiMidity++. Many thanks to the original authors for their work.

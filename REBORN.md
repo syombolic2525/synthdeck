@@ -1,5 +1,7 @@
 # TiMidity AE Reborn - maintainer notes
 
+> **Archive notice:** Historical maintainer notes from the initial v4.0.0 rebuild. For current public release builds (`app.synthdeck.player`), signing, tests, and native packaging, see [BUILD-PUBLIC.md](BUILD-PUBLIC.md).
+
 This tree is a full rebuild of TiMidity AE 3.0.5
 (`com.xperia64.timidityae`, versionCode 95) from the upstream GPL-2.0
 sources (https://github.com/xperia64/timidity-ae, branch `3.0`, head

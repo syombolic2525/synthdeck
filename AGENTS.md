@@ -25,3 +25,10 @@ Applies to ChatGPT, Codex and other AI agents working with repositories register
    - After push, verify remote branch/commit identity.
    - After creating a PR, record its URL/number.
    - Never report backup complete unless the bundle/mirror exists and its read-back verification succeeds.
+
+6. Documentation, screenshots & release notes.
+   - Before editing `README.md`, `PRIVACY.md`, `tools/cfg-studio/README.md`, `fastlane/metadata/android/*`, or drafting GitHub Release notes, read `docs/DOCS_AND_RELEASE_GUIDE.md`.
+   - Keep copy concise, factual, and understated: write features for first-time readers (no release-note phrasing like "clarified/refreshed", no marketing hype, no micro-toggle instructions or internal calibration numbers in top-level README bullets).
+   - Keep English and Japanese descriptions aligned in scope and tone, and verify version/SDK/permission/UI-label claims against `app/build.gradle`, `AndroidManifest.xml`, `strings.xml`/`studio.xml`, and `tools/cfg-studio/MainWindow.xaml`.
+   - Crop Android status bars and navigation bars from all phone screenshots, verify no personal info or EXIF remains, match dimensions for side-by-side layout, and sync both `en-US` and `ja-JP`.
+   - Treat `REBORN.md` as historical v4.0.0 archive only; point current build/signing docs to `BUILD-PUBLIC.md`.
