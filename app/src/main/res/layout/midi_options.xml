@@ -206,14 +206,6 @@
             android:paddingHorizontal="10dp"
             android:paddingVertical="8dp">
 
-            <TextView
-                android:id="@+id/resampTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/mop_resamp"
-                android:textAppearance="?attr/textAppearanceLabelMedium"
-                android:textColor="?attr/colorOnSurfaceVariant" />
-
             <Spinner
                 android:id="@+id/resampSpinner"
                 android:layout_width="match_parent"
