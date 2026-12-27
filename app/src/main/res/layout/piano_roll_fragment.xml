@@ -7,23 +7,10 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
+        android:gravity="end|center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="8dp"
         android:paddingVertical="4dp">
-
-        <TextView
-            android:id="@+id/pianoRollSummary"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:fontFeatureSettings="tnum"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:textAppearance="?attr/textAppearanceLabelSmall"
-            android:textColor="?attr/colorOnSurfaceVariant" />
 
         <TextView
             android:id="@+id/pianoRollSpeedBtn"

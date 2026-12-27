@@ -137,7 +137,6 @@ public class PlayerFragment extends Fragment {
 	private AlertDialog cfgConfirmDialog; private AlertDialog soxDialog;
 	private TextView tempo;
 	private TextView pitch;
-	private TextView voices;
 	private SeekBar tempoSeek;
 	private SeekBar pitchSeek;
 
@@ -385,8 +384,6 @@ public class PlayerFragment extends Fragment {
 					tempoSeek.setProgress(Math.max(0, Math.min(150, JNIHandler.playbackPercentage - 50)));
 				if (pitchSeek != null && !pitchSeek.isPressed())
 					pitchSeek.setProgress(Math.max(0, Math.min(24, JNIHandler.keyOffset + 12)));
-				if (voices != null)
-					voices.setText(String.format(getResources().getString(R.string.mop_voice), JNIHandler.voice, JNIHandler.maxvoice));
 			}
 			try {
 				if (JNIHandler.mMediaPlayer != null && (JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_MEDIAPLAYER) && JNIHandler.mMediaPlayer.isPlaying()) {
@@ -747,7 +744,6 @@ public class PlayerFragment extends Fragment {
 		specFrag = null;
 		tempo = null;
 		pitch = null;
-		voices = null;
 		tempoSeek = null;
 		pitchSeek = null;
 		super.onDestroyView();
@@ -1561,8 +1557,6 @@ public class PlayerFragment extends Fragment {
 		Button slowDown = (Button) midiDialogView.findViewById(R.id.slowDown);
 		Button keyUp = (Button) midiDialogView.findViewById(R.id.keyUp);
 		Button keyDown = (Button) midiDialogView.findViewById(R.id.keyDown);
-		Button vplus = (Button) midiDialogView.findViewById(R.id.vplus);
-		Button vminus = (Button) midiDialogView.findViewById(R.id.vminus);
 		Button freeverbBtn = (Button) midiDialogView.findViewById(R.id.freeverbButton);
 		if (freeverbBtn != null) {
 			boolean showFreeverb = Globals.libLoaded
@@ -1596,11 +1590,9 @@ public class PlayerFragment extends Fragment {
 				&& (new File(mActivity.currSongName + ".def.tcf").exists() || new File(mActivity.currSongName + ".def.tzf").exists()));
 		tempo = (TextView) midiDialogView.findViewById(R.id.tempoText);
 		pitch = (TextView) midiDialogView.findViewById(R.id.pitchText);
-		voices = (TextView) midiDialogView.findViewById(R.id.voiceText);
 
 		tempo.setText(String.format(getResources().getString(R.string.mop_tempo), JNIHandler.playbackPercentage, displayBpm()));
 		pitch.setText(String.format(getResources().getString(R.string.mop_pitch), ((JNIHandler.keyOffset > 0) ? "+" : "") + Integer.toString(JNIHandler.keyOffset)));
-		voices.setText(String.format(getResources().getString(R.string.mop_voice), JNIHandler.voice, JNIHandler.maxvoice));
 		tempoSeek = (SeekBar) midiDialogView.findViewById(R.id.tempoSeek);
 		pitchSeek = (SeekBar) midiDialogView.findViewById(R.id.pitchSeek);
 		tempoSeek.setProgress(Math.max(0, Math.min(150, JNIHandler.playbackPercentage - 50)));
@@ -1648,9 +1640,6 @@ public class PlayerFragment extends Fragment {
 			if (pitch != null) {
 				pitch.setText(String.format(getResources().getString(R.string.mop_pitch),
 						((JNIHandler.keyOffset > 0) ? "+" : "") + Integer.toString(JNIHandler.keyOffset)));
-			}
-			if (voices != null) {
-				voices.setText(String.format(getResources().getString(R.string.mop_voice), JNIHandler.voice, JNIHandler.maxvoice));
 			}
 			if (tempoSeek != null && !tempoSeek.isPressed()) {
 				tempoSeek.setProgress(Math.max(0, Math.min(150, pct - 50)));
@@ -1719,26 +1708,6 @@ public class PlayerFragment extends Fragment {
 			public void onClick(View arg0) {
 				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 				JNIHandler.controlTimidity(Constants.jni_tim_keydown, -1);
-				seekHandler.postDelayed(refreshMidiLabels, 80L);
-			}
-
-		});
-		vplus.setOnClickListener(new OnClickListener() {
-
-			@Override
-			public void onClick(View arg0) {
-				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-				JNIHandler.controlTimidity(Constants.jni_tim_voiceincr, 5);
-				seekHandler.postDelayed(refreshMidiLabels, 80L);
-			}
-
-		});
-		vminus.setOnClickListener(new OnClickListener() {
-
-			@Override
-			public void onClick(View arg0) {
-				arg0.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-				JNIHandler.controlTimidity(Constants.jni_tim_voicedecr, 5);
 				seekHandler.postDelayed(refreshMidiLabels, 80L);
 			}
 
@@ -1940,7 +1909,6 @@ public class PlayerFragment extends Fragment {
 			public void onDismiss(DialogInterface dialog) {
 				tempo = null;
 				pitch = null;
-				voices = null;
 				tempoSeek = null;
 				pitchSeek = null;
 			}

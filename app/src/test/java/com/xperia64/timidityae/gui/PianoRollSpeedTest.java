@@ -2,8 +2,6 @@ package com.xperia64.timidityae.gui;
 
 import static org.junit.Assert.assertEquals;
 
-import com.xperia64.timidityae.gui.fragments.PianoRollFragment;
-
 import org.junit.Test;
 
 public class PianoRollSpeedTest {
@@ -55,13 +53,4 @@ public class PianoRollSpeedTest {
 		assertEquals("2.0x", PianoRollView.formatSpeedLabel(200));
 	}
 
-	@Test
-	public void formatPolyphonyCounterRightAlignsActiveVoices() {
-		assertEquals("  0/256", PianoRollFragment.formatPolyphonyCounter(0, 256));
-		assertEquals("  8/256", PianoRollFragment.formatPolyphonyCounter(8, 256));
-		assertEquals(" 42/256", PianoRollFragment.formatPolyphonyCounter(42, 256));
-		assertEquals("256/256", PianoRollFragment.formatPolyphonyCounter(256, 256));
-		assertEquals("  42/1024", PianoRollFragment.formatPolyphonyCounter(42, 1024));
-		assertEquals("  0/0", PianoRollFragment.formatPolyphonyCounter(-5, -1));
-	}
 }

@@ -20,7 +20,7 @@
     <string name="mop_delete_default_msg">デフォルト設定ファイルを削除しますか？</string>
     <string name="mop_write_error">設定ファイルを書き込めませんでした: %1$s</string>
     <string name="mop_section_playback">テンポ・キー</string>
-    <string name="mop_section_engine">発音数・リサンプリング</string>
+    <string name="mop_section_engine">リサンプリング</string>
     <string name="mop_section_tools">エフェクト・書き出し・曲別設定</string>
     <string name="freeverb_open_settings">エフェクト設定を開く</string>
     <string name="sox_delay_left">左 (秒)</string>

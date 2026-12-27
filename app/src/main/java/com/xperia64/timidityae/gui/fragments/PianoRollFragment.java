@@ -15,9 +15,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.style.TypefaceSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -73,7 +70,6 @@ public class PianoRollFragment extends Fragment {
 	private static volatile MidiNoteTimeline cachedTimeline;
 
 	private PianoRollView rollView;
-	private TextView summary;
 	private TextView modeBtn;
 	private TextView speedBtn;
 	private TextView latencyBtn;
@@ -99,12 +95,7 @@ public class PianoRollFragment extends Fragment {
 	private boolean lastRenderedIsBt = false;
 	private long lastFrameUptimeMs = 0L;
 	private long lastLivePollUptimeMs = 0L;
-	private long lastSummaryUptimeMs = 0L;
 	private long lastLatencyPollUptimeMs = 0L;
-	private int lastSummaryVoice = Integer.MIN_VALUE;
-	private int lastSummaryMaxVoice = Integer.MIN_VALUE;
-	private boolean lastSummaryEngine = false;
-	private boolean lastSummaryInitialized = false;
 	private long pausedSettleUntilUptimeMs = 0L;
 
 	private final Runnable frameLoop = new Runnable() {
@@ -149,7 +140,6 @@ public class PianoRollFragment extends Fragment {
 	@Override
 	public void onViewCreated(View view, Bundle savedInstanceState) {
 		rollView = view.findViewById(R.id.pianoRollView);
-		summary = view.findViewById(R.id.pianoRollSummary);
 		modeBtn = view.findViewById(R.id.pianoRollModeBtn);
 		speedBtn = view.findViewById(R.id.pianoRollSpeedBtn);
 		latencyBtn = view.findViewById(R.id.pianoRollLatencyBtn);
@@ -436,12 +426,9 @@ public class PianoRollFragment extends Fragment {
 			pendingLoad = null;
 		}
 		loadedSongKey = null;
-		lastSummaryInitialized = false;
-		lastSummaryUptimeMs = 0L;
 		lastRenderedEffectiveLatencyMs = Integer.MIN_VALUE;
 		pausedSettleUntilUptimeMs = 0L;
 		rollView = null;
-		summary = null;
 		modeBtn = null;
 		speedBtn = null;
 		latencyBtn = null;
@@ -595,40 +582,6 @@ public class PianoRollFragment extends Fragment {
 			}
 		}
 
-		if (summary != null && nowUptime - lastSummaryUptimeMs >= 150L) {
-			lastSummaryUptimeMs = nowUptime;
-			int v = JNIHandler.voice;
-			int mv = JNIHandler.maxvoice;
-			if (!lastSummaryInitialized || engine != lastSummaryEngine
-					|| (engine && (v != lastSummaryVoice || mv != lastSummaryMaxVoice))) {
-				lastSummaryInitialized = true;
-				lastSummaryEngine = engine;
-				lastSummaryVoice = v;
-				lastSummaryMaxVoice = mv;
-				if (engine) {
-					String counter = formatPolyphonyCounter(v, mv);
-					String full = getString(R.string.piano_roll_poly, counter);
-					int start = full.indexOf(counter);
-					if (start >= 0) {
-						SpannableString span = new SpannableString(full);
-						span.setSpan(new TypefaceSpan("monospace"), start, start + counter.length(),
-								Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-						summary.setText(span);
-					} else {
-						summary.setText(full);
-					}
-				} else {
-					summary.setText(null);
-				}
-			}
-		}
-	}
-
-	public static String formatPolyphonyCounter(int voices, int maxVoices) {
-		int safeVoices = Math.max(0, voices);
-		int safeMax = Math.max(0, maxVoices);
-		int width = Math.max(3, Integer.toString(safeMax).length());
-		return String.format(Locale.US, "%" + width + "d/%d", safeVoices, safeMax);
 	}
 
 	private AudioLatencyMonitor.Snapshot getSafeSnapshot() {

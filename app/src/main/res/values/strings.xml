@@ -100,7 +100,6 @@
 	<string name="mop_resamp">Resampling Algorithm</string>
 	<string name="mop_tempo">Tempo: %2$d BPM (%1$d%%)</string>
 	<string name="mop_pitch">Pitch: %s</string>
-	<string name="mop_voice">Voices: %1$d/%2$d</string>
 	<string name="mop_export">Export WAV</string>
 	<string name="trk_dinst">Default Instrument</string>
 	<string name="trk_dvol">Default Volume</string>
@@ -701,7 +700,6 @@
 	<string name="sett_vol_invalid">Invalid volume. Must be between 0 and 800</string>
 	<string name="wav_error">Error</string>
 	<string name="cfg_loaded">Loaded</string>
-	<string name="piano_roll_poly">Voices %1$s</string>
 	<string name="piano_orient_horiz">← Scroll</string>
 	<string name="piano_orient_vert">↓ Fall</string>
 	<string name="piano_speed_chip_default">1.0x</string>
