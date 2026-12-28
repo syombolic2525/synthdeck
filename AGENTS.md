@@ -32,3 +32,9 @@ Applies to ChatGPT, Codex and other AI agents working with repositories register
    - Keep English and Japanese descriptions aligned in scope and tone, and verify version/SDK/permission/UI-label claims against `app/build.gradle`, `AndroidManifest.xml`, `strings.xml`/`studio.xml`, and `tools/cfg-studio/MainWindow.xaml`.
    - Crop Android status bars and navigation bars from all phone screenshots, verify no personal info or EXIF remains, match dimensions for side-by-side layout, and sync both `en-US` and `ja-JP`.
    - Treat `REBORN.md` as historical v4.0.0 archive only; point current build/signing docs to `BUILD-PUBLIC.md`.
+
+7. Open PRs, WIP & prior-fix hygiene.
+   - Before starting a bug fix, UI change, or new branch, run `gh pr list --state open`, `git branch -vv`, and `git status --short --branch` to catch open PRs, unmerged preview branches, or uncommitted WIP.
+   - Also check prior project decisions/memory (e.g., Semantica `brain_recall`) when available so the same screen or bug is not fixed twice on diverging branches.
+   - After installing a side-branch preview build on a device, record the PR number, branch name, unmerged status, and scope right away, and merge or close the PR promptly once accepted or superseded.
+   - For Android Gradle builds (`Gradle 8.14.3`), use **JDK 17 or JDK 21** (not JDK 25, which fails compiling modified Groovy build scripts with `Unsupported class file major version 69`).
