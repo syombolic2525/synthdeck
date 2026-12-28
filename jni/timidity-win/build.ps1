@@ -15,8 +15,12 @@ if (-not [System.IO.Path]::IsPathRooted($OutDir)) {
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-$gcc = 'C:\Users\user\scoop\apps\gcc\current\bin\gcc.exe'
-if (-not (Test-Path -LiteralPath $gcc)) {
+$gcc = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+    Join-Path $env:USERPROFILE 'scoop\apps\gcc\current\bin\gcc.exe'
+} else {
+    ''
+}
+if ([string]::IsNullOrWhiteSpace($gcc) -or -not (Test-Path -LiteralPath $gcc)) {
     $gcc = (Get-Command gcc.exe -ErrorAction SilentlyContinue).Source
 }
 if ([string]::IsNullOrWhiteSpace($gcc) -or -not (Test-Path -LiteralPath $gcc)) {
