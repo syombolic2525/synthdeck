@@ -1579,8 +1579,13 @@ public final class SoundfontVault {
 			if (fileIdx >= 0) {
 				String ref = tok[fileIdx];
 				if (!ref.isEmpty() && !ref.startsWith("#")) {
-					StagedTarget target = resolvedFileRefs.computeIfAbsent(ref,
-							name -> backend.resolveRef(sourceKey, cfgLibDir, activeDirs, name, false));
+					StagedTarget target;
+					if (resolvedFileRefs.containsKey(ref)) {
+						target = resolvedFileRefs.get(ref);
+					} else {
+						target = backend.resolveRef(sourceKey, cfgLibDir, activeDirs, ref, false);
+						resolvedFileRefs.put(ref, target);
+					}
 					if (target != null) {
 						if (target.isConfig) {
 							String childRel = stageCfgNode(rootDir, target.key, target.stagedRelPath, backend,

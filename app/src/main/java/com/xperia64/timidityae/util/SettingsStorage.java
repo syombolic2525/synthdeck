@@ -332,14 +332,21 @@ public class SettingsStorage {
 		}
 	}
 
+	public static final float MAX_APP_FONT_SCALE = 1.15f;
+
 	public static float getAppFontScale(Context c) {
 		if (c == null) return DEFAULT_APP_FONT_SCALE;
 		try {
-			String raw = prefs(c).getString(PREF_APP_FONT_SCALE, "1.0");
+			SharedPreferences p = prefs(c);
+			String raw = p.getString(PREF_APP_FONT_SCALE, "1.0");
 			if (raw == null || raw.isEmpty()) return DEFAULT_APP_FONT_SCALE;
 			float v = Float.parseFloat(raw);
 			if (!Float.isFinite(v)) return DEFAULT_APP_FONT_SCALE;
-			return Math.max(0.80f, Math.min(1.40f, v));
+			if (v > MAX_APP_FONT_SCALE) {
+				p.edit().putString(PREF_APP_FONT_SCALE, "1.15").apply();
+				return MAX_APP_FONT_SCALE;
+			}
+			return Math.max(0.80f, v);
 		} catch (Exception ignored) {
 			return DEFAULT_APP_FONT_SCALE;
 		}

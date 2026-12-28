@@ -107,11 +107,6 @@ public class PlayerFragment extends Fragment {
 	// Stage controls & direct switcher
 	private ImageButton soundfontQuickSwitchButton;
 	private ImageButton playerOverflowButton;
-	private TextView stageLatencyChip;
-	private AlertDialog latencyDialog;
-	private int lastRenderedLatencyMs = Integer.MIN_VALUE;
-	private boolean lastRenderedLatencyBt = false;
-	private boolean lastRenderedLatencyTrimmed = false;
 	private TextView[] modePills;
 	private TextView keyboardColumnsToggle;
 	private android.widget.HorizontalScrollView stageSwitcherScroll;
@@ -216,7 +211,6 @@ public class PlayerFragment extends Fragment {
 		if (songTitle != null) songTitle.setSelected(true);
 		if (songFileName != null) songFileName.setSelected(true);
 		refreshSongTitle();
-		updateLatencyChip(true);
 		int currentDefaultPref = SettingsStorage.getDefaultPlayerViewPref(getContext());
 		if (currentDefaultPref != lastAppliedDefaultPref) {
 			lastAppliedDefaultPref = currentDefaultPref;
@@ -490,29 +484,6 @@ public class PlayerFragment extends Fragment {
 			setTextIfChanged(songStats, showStats ? statsText : "");
 		}
 		fitSongInfoRow();
-		updateLatencyChip(false);
-	}
-
-	private void updateLatencyChip(boolean force) {
-		if (stageLatencyChip == null || !isAdded() || getContext() == null) return;
-		com.xperia64.timidityae.synth.AudioLatencyMonitor.Snapshot snap =
-				com.xperia64.timidityae.gui.dialogs.AudioLatencyCalibrationDialog.sampleSafe(getContext());
-		int offset = com.xperia64.timidityae.gui.dialogs.AudioLatencyCalibrationDialog.readUserOffsetMs(
-				getContext(), snap.isBluetooth);
-		int effectiveMs = com.xperia64.timidityae.synth.AudioLatencyMonitor.calibratedLatency(snap, offset);
-		boolean trimmed = offset != 0;
-		if (!force && effectiveMs == lastRenderedLatencyMs
-				&& snap.isBluetooth == lastRenderedLatencyBt
-				&& trimmed == lastRenderedLatencyTrimmed) {
-			return;
-		}
-		lastRenderedLatencyMs = effectiveMs;
-		lastRenderedLatencyBt = snap.isBluetooth;
-		lastRenderedLatencyTrimmed = trimmed;
-		stageLatencyChip.setSelected(snap.isBluetooth || trimmed);
-		stageLatencyChip.setText(getString(
-				snap.isBluetooth ? R.string.piano_latency_chip_bt : R.string.piano_latency_chip_local,
-				effectiveMs));
 	}
 
 	/**
@@ -702,7 +673,6 @@ public class PlayerFragment extends Fragment {
 		timeCounter = v.findViewById(R.id.timeCount);
 		soundfontQuickSwitchButton = v.findViewById(R.id.soundfontQuickSwitchButton);
 		playerOverflowButton = v.findViewById(R.id.playerOverflowButton);
-		stageLatencyChip = v.findViewById(R.id.stageLatencyChip);
 		stageTitle = v.findViewById(R.id.stageTitle);
 		stageTime = v.findViewById(R.id.stageTime);
 		stagePlayPause = v.findViewById(R.id.stagePlayPause);
@@ -735,11 +705,6 @@ public class PlayerFragment extends Fragment {
 			try { cfgConfirmDialog.dismiss(); } catch (Exception ignored) {}
 		}
 		cfgConfirmDialog = null; if (soxDialog != null && soxDialog.isShowing()) { try { soxDialog.dismiss(); } catch (Exception ignored) {} } soxDialog = null;
-		if (latencyDialog != null && latencyDialog.isShowing()) {
-			try { latencyDialog.dismiss(); } catch (Exception ignored) {}
-		}
-		latencyDialog = null;
-		lastRenderedLatencyMs = Integer.MIN_VALUE;
 		if (midiContainer != null) {
 			midiContainer.setOnStageSwipeListener(null);
 		}
@@ -766,7 +731,6 @@ public class PlayerFragment extends Fragment {
 		stageProgress = null;
 		soundfontQuickSwitchButton = null;
 		playerOverflowButton = null;
-		stageLatencyChip = null;
 		stageSwitcherScroll = null;
 		midiContainer = null;
 		modePills = null;
@@ -1051,22 +1015,6 @@ public class PlayerFragment extends Fragment {
 					});
 				}
 			}
-		}
-		if (stageLatencyChip != null) {
-			stageLatencyChip.setOnClickListener(v -> {
-				v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-				if (!isAdded() || getActivity() == null) return;
-				if (latencyDialog != null && latencyDialog.isShowing()) {
-					try { latencyDialog.dismiss(); } catch (Exception ignored) {}
-				}
-				latencyDialog = com.xperia64.timidityae.gui.dialogs.AudioLatencyCalibrationDialog.show(
-						getActivity(), () -> {
-							updateLatencyChip(true);
-							if (rollFrag != null) rollFrag.onLatencyOffsetChanged();
-							wakeActiveVisualizer();
-						});
-			});
-			updateLatencyChip(true);
 		}
 		if (keyboardColumnsToggle != null) {
 			keyboardColumnsToggle.setOnClickListener(new OnClickListener() {

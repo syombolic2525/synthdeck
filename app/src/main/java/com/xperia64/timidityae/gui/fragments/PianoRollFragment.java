@@ -73,10 +73,22 @@ public class PianoRollFragment extends Fragment {
 	private static volatile MidiNoteTimeline cachedTimeline;
 
 	private PianoRollView rollView;
+	private ViewGroup headerTopRow;
+	private ViewGroup chipsRow;
+	private ViewGroup chipsWrapRow;
 	private TextView summary;
 	private TextView modeBtn;
 	private TextView speedBtn;
 	private TextView latencyBtn;
+	private View.OnLayoutChangeListener headerLayoutListener;
+	private boolean headerPlacePending = false;
+	private final Runnable headerPlaceRunnable = new Runnable() {
+		@Override
+		public void run() {
+			headerPlacePending = false;
+			updateHeaderChipPlacement();
+		}
+	};
 	private AlertDialog calibrationDialog;
 	private AlertDialog speedDialog;
 	private AlertDialog styleDialog;
@@ -149,10 +161,21 @@ public class PianoRollFragment extends Fragment {
 	@Override
 	public void onViewCreated(View view, Bundle savedInstanceState) {
 		rollView = view.findViewById(R.id.pianoRollView);
+		headerTopRow = view.findViewById(R.id.pianoRollTopRow);
+		chipsRow = view.findViewById(R.id.pianoRollChipsRow);
+		chipsWrapRow = view.findViewById(R.id.pianoRollChipsWrapRow);
 		summary = view.findViewById(R.id.pianoRollSummary);
 		modeBtn = view.findViewById(R.id.pianoRollModeBtn);
 		speedBtn = view.findViewById(R.id.pianoRollSpeedBtn);
 		latencyBtn = view.findViewById(R.id.pianoRollLatencyBtn);
+		if (headerTopRow != null) {
+			headerLayoutListener = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+				if ((right - left) != (oldRight - oldLeft)) {
+					scheduleHeaderChipPlacement();
+				}
+			};
+			headerTopRow.addOnLayoutChangeListener(headerLayoutListener);
+		}
 		masks = new int[64 * 4];
 
 		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(requireContext());
@@ -227,11 +250,64 @@ public class PianoRollFragment extends Fragment {
 		}
 
 		// timeline loaded in onResume()/tickFrame()
+		scheduleHeaderChipPlacement();
+	}
+
+	private void scheduleHeaderChipPlacement() {
+		if (headerTopRow == null || headerPlacePending) return;
+		headerPlacePending = true;
+		headerTopRow.post(headerPlaceRunnable);
+	}
+
+	private void updateHeaderChipPlacement() {
+		if (headerTopRow == null || chipsRow == null || chipsWrapRow == null || summary == null || !isAdded()) {
+			return;
+		}
+		int availW = headerTopRow.getWidth() - headerTopRow.getPaddingLeft() - headerTopRow.getPaddingRight();
+		if (availW <= 0) return;
+
+		int unspec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+		chipsRow.measure(unspec, unspec);
+		int chipsW = chipsRow.getMeasuredWidth();
+
+		int minSummaryW = 0;
+		CharSequence cur = summary.getText();
+		if (cur != null && cur.length() > 0) {
+			String sample = cur.toString();
+			if (lastSummaryEngine) {
+				int maxV = Math.max(0, lastSummaryMaxVoice);
+				String wideCounter = formatPolyphonyCounter(maxV, maxV);
+				sample = getString(R.string.piano_roll_poly, wideCounter);
+			}
+			float textW = summary.getPaint().measureText(sample);
+			int marginEnd = 0;
+			ViewGroup.LayoutParams slp = summary.getLayoutParams();
+			if (slp instanceof ViewGroup.MarginLayoutParams) {
+				marginEnd = ((ViewGroup.MarginLayoutParams) slp).getMarginEnd();
+			}
+			minSummaryW = (int) Math.ceil(textW) + summary.getPaddingLeft() + summary.getPaddingRight() + marginEnd + 4;
+		}
+
+		boolean wrap = (chipsW + minSummaryW) > availW;
+		ViewGroup targetParent = wrap ? chipsWrapRow : headerTopRow;
+		if (chipsRow.getParent() != targetParent) {
+			ViewGroup oldParent = (ViewGroup) chipsRow.getParent();
+			if (oldParent != null) oldParent.removeView(chipsRow);
+			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+					ViewGroup.LayoutParams.WRAP_CONTENT,
+					ViewGroup.LayoutParams.WRAP_CONTENT);
+			targetParent.addView(chipsRow, lp);
+		}
+		int targetVis = wrap ? View.VISIBLE : View.GONE;
+		if (chipsWrapRow.getVisibility() != targetVis) {
+			chipsWrapRow.setVisibility(targetVis);
+		}
 	}
 
 	private void updateModeButtonLabel() {
 		if (modeBtn == null || !isAdded()) return;
 		modeBtn.setText(verticalMode ? R.string.piano_orient_vert : R.string.piano_orient_horiz);
+		scheduleHeaderChipPlacement();
 	}
 
 	private void showStyleQuickDialog() {
@@ -440,6 +516,17 @@ public class PianoRollFragment extends Fragment {
 		lastSummaryUptimeMs = 0L;
 		lastRenderedEffectiveLatencyMs = Integer.MIN_VALUE;
 		pausedSettleUntilUptimeMs = 0L;
+		if (headerTopRow != null) {
+			headerTopRow.removeCallbacks(headerPlaceRunnable);
+			if (headerLayoutListener != null) {
+				headerTopRow.removeOnLayoutChangeListener(headerLayoutListener);
+				headerLayoutListener = null;
+			}
+		}
+		headerPlacePending = false;
+		headerTopRow = null;
+		chipsRow = null;
+		chipsWrapRow = null;
 		rollView = null;
 		summary = null;
 		modeBtn = null;
@@ -620,6 +707,7 @@ public class PianoRollFragment extends Fragment {
 				} else {
 					summary.setText(null);
 				}
+				scheduleHeaderChipPlacement();
 			}
 		}
 	}
@@ -667,15 +755,18 @@ public class PianoRollFragment extends Fragment {
 		if (latencyBtn == null || !isAdded()) return;
 		AudioLatencyMonitor.Snapshot snap = getSafeSnapshot();
 		int effectiveMs = getEffectiveLatencyMs();
+		boolean trimmed = getActiveUserOffsetMs(snap) != 0;
 		if (!force && effectiveMs == lastRenderedEffectiveLatencyMs && snap.isBluetooth == lastRenderedIsBt) {
+			latencyBtn.setSelected(snap.isBluetooth || trimmed);
 			return;
 		}
 		lastRenderedEffectiveLatencyMs = effectiveMs;
 		lastRenderedIsBt = snap.isBluetooth;
-		latencyBtn.setSelected(snap.isBluetooth);
+		latencyBtn.setSelected(snap.isBluetooth || trimmed);
 		latencyBtn.setText(getString(
 				snap.isBluetooth ? R.string.piano_latency_chip_bt : R.string.piano_latency_chip_local,
 				effectiveMs));
+		scheduleHeaderChipPlacement();
 	}
 
 	/** Reloads user audio-sync trim offsets after external dialog edits and refreshes immediately. */
@@ -713,6 +804,7 @@ public class PianoRollFragment extends Fragment {
 		if (speedBtn == null || !isAdded()) return;
 		speedBtn.setText(PianoRollView.formatSpeedLabel(speedPercent));
 		speedBtn.setSelected(speedPercent != PianoRollView.SPEED_DEFAULT_PERCENT);
+		scheduleHeaderChipPlacement();
 	}
 
 	private void applySpeedPercent(int newSpeedPercent, boolean persist) {
