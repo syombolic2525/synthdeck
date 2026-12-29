@@ -44,11 +44,12 @@ pwsh -File jni/timidity-cli/build-cli.ps1 -InstallToApp
 
 GitHub Releases へ公開する前に、各 ABI（`arm64-v8a` / `armeabi-v7a`）に対して以下を実行・確認する。
 
-1. **ユニットテスト**: `./gradlew -PpublicRelease=true -Pabis=arm64-v8a :app:testReleaseUnitTest` が全件パスすること（`PublicReleaseSetupTest`・`ExternalSoundfontRenderTest` を含む）。
+1. **JVM ユニットテスト**: `./gradlew -PpublicRelease=true -Pabis=arm64-v8a :app:testReleaseUnitTest` が全件パスすること。
 2. **Android Lint**: `./gradlew -PpublicRelease=true :app:lintRelease` でエラー 0 件を確認すること。
-3. **16 KB ページアライン**: 各リリース APK を `zipalign -f -P 16 4` で整列し、署名後に `zipalign -c -P 16 4 <signed.apk>` が成功すること。
-4. **署名と検証**: 配布鍵で `apksigner sign` し、`apksigner verify --print-certs <signed.apk>` で APK Signature Scheme v2/v3 検証 OK および証明書 SHA-256（`5fcface8...46d0cb`）一致を確認すること。
-5. **ABI 構成・権限確認**: `aapt2 dump badging` / APK 内容検査で各 APK が対象 ABI のみを含み、`MANAGE_EXTERNAL_STORAGE` を要求していないことを確認すること。
-6. **チェックサムと安全検査**: `SHA256SUMS.txt` を生成し、リポジトリの `Repo safety` ワークフローがパスしていること。
+3. **実機／エミュレーターテスト（Instrumented Test）**: 必要に応じて `-PrcInstrumented=true :app:assembleReleaseAndroidTest` でビルドし、`app/src/androidTest/` の `PublicReleaseSetupTest`・`ExternalSoundfontRenderTest` 等を実機またはエミュレーター上で確認すること。
+4. **16 KB ページアライン**: 各リリース APK を `zipalign -f -P 16 4` で整列し、署名後に `zipalign -c -P 16 4 <signed.apk>` が成功すること。
+5. **署名と検証**: 配布鍵で `apksigner sign` し、`apksigner verify --print-certs <signed.apk>` で APK Signature Scheme v2/v3 検証 OK および証明書 SHA-256（`5fcface8...46d0cb`）一致を確認すること。
+6. **ABI 構成・権限確認**: `aapt2 dump badging` / APK 内容検査で各 APK が対象 ABI のみを含み、`MANAGE_EXTERNAL_STORAGE` および `INTERNET` を要求していないことを確認すること。
+7. **チェックサムと安全検査**: `SHA256SUMS.txt` を生成し、リポジトリの CI（`Android CI` / `Repo safety`）がパスしていること。
 
 Upstream: https://github.com/xperia64/timidity-ae/tree/3.0

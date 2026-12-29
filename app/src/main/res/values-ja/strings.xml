@@ -223,7 +223,6 @@
 	<string name="err_is_directory">これはファイルではなくフォルダです</string>
 	<string name="err_not_loaded">TiMidity が読み込まれていません。timidity.cfg が正しいか確認してください。</string>
 	<string name="saver_wrote">%1$s を保存しました</string>
-	<string name="err_download">ダウンロードに失敗しました: %1$s</string>
 	<string name="cfg_path_null">設定フォルダが指定されていません</string>
 	<string name="cfg_sf_null">サウンドフォントのリストが空です</string>
 

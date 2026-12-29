@@ -22,11 +22,18 @@ import java.io.OutputStream;
 import java.io.RandomAccessFile;
 
 public class WavWriter {
+	/** Callback that commits a finalized local WAV file into a non-file destination (e.g. SAF). */
+	public interface StagedCommitter {
+		void commit(File finalizedWav) throws IOException;
+	}
+
 	//private boolean writeToFile = false;
 	private final Object ioLock = new Object();
 	private long filesize = 0;
 	private String fileToWrite = "";
 	private File tempFile = null;
+	private StagedCommitter stagedCommitter = null;
+	private boolean targetHadExistingContent = false;
 	/**
 	 * Non-null when the destination is a SAF document: the bytes go through
 	 * this descriptor and the two size fields of the header are patched with
@@ -125,6 +132,8 @@ public class WavWriter {
 		finishedWriting = false;
 		fileToWrite = filename;
 		this.fd = null;
+		this.stagedCommitter = null;
+		this.targetHadExistingContent = false;
 		filesize = 0;
 		outFile = null;
 		File target = new File(fileToWrite);
@@ -174,6 +183,8 @@ public class WavWriter {
 		finishedWriting = false;
 		fileToWrite = "";
 		this.tempFile = null;
+		this.stagedCommitter = null;
+		this.targetHadExistingContent = false;
 		this.fd = fd;
 		filesize = 0;
 		outFile = null;
@@ -188,6 +199,59 @@ public class WavWriter {
 			finishedWriting = true;
 			return false;
 		}
+		}
+	}
+
+	/**
+	 * Stages the WAV recording in a local temporary file under {@code stagingDir}
+	 * and invokes {@code committer} only after the 44-byte WAV header is finalized.
+	 * This protects existing SAF targets from truncation on error or cancellation
+	 * and avoids requiring positioned pwrite support on cloud SAF providers.
+	 */
+	public boolean setupStagedOutput(File stagingDir, boolean mono, long mySampleRate,
+									 boolean targetHadExistingContent, StagedCommitter committer) {
+		synchronized (ioLock) {
+			closeExistingOutput();
+			failed = false;
+			long maxSampleRate = 0xFFFFFFFFL / (mono ? 2L : 4L);
+			if (stagingDir == null || committer == null || mySampleRate <= 0 || mySampleRate > maxSampleRate) {
+				finishedWriting = true;
+				return false;
+			}
+			this.mono = mono;
+			finishedWriting = false;
+			this.fileToWrite = "";
+			this.fd = null;
+			this.stagedCommitter = committer;
+			this.targetHadExistingContent = targetHadExistingContent;
+			filesize = 0;
+			outFile = null;
+			if (!stagingDir.exists() && !stagingDir.mkdirs() && !stagingDir.isDirectory()) {
+				this.stagedCommitter = null;
+				finishedWriting = true;
+				return false;
+			}
+			File tmp = null;
+			try {
+				tmp = File.createTempFile(".synthdeck-wav-", ".tmp", stagingDir);
+				OutputStream os = new FileOutputStream(tmp);
+				BufferedOutputStream bos = new BufferedOutputStream(os);
+				outFile = new DataOutputStream(bos);
+				outFile.write(wavHeader(mono, mySampleRate, 0));
+				tempFile = tmp;
+				return true;
+			} catch (IOException e) {
+				e.printStackTrace();
+				if (outFile != null) {
+					try { outFile.close(); } catch (IOException ignored) {}
+					outFile = null;
+				}
+				if (tmp != null) tmp.delete();
+				tempFile = null;
+				this.stagedCommitter = null;
+				finishedWriting = true;
+				return false;
+			}
 		}
 	}
 
@@ -212,12 +276,16 @@ public class WavWriter {
 			tempFile.delete();
 			tempFile = null;
 		}
+		stagedCommitter = null;
+		targetHadExistingContent = false;
 	}
 
-	/** A partial recording may be kept in a new document, never over a previous local recording. */
+	/** A partial recording may be kept in a new document, never over a previous local or SAF recording. */
 	public boolean canKeepPartial() {
 		synchronized (ioLock) {
-			return filesize > 0 && (fd != null || !new File(fileToWrite).exists());
+			if (filesize <= 0) return false;
+			if (stagedCommitter != null) return !targetHadExistingContent;
+			return fd != null || !new File(fileToWrite).exists();
 		}
 	}
 
@@ -277,6 +345,9 @@ public class WavWriter {
 
 		File staged = tempFile;
 		tempFile = null;
+		StagedCommitter committer = stagedCommitter;
+		stagedCommitter = null;
+		targetHadExistingContent = false;
 		if (staged == null) {
 			failed = true;
 			finishedWriting = true;
@@ -296,6 +367,18 @@ public class WavWriter {
 			failed = true;
 			staged.delete();
 			e.printStackTrace();
+			finishedWriting = true;
+			return;
+		}
+		if (committer != null) {
+			try {
+				committer.commit(staged);
+			} catch (IOException | RuntimeException e) {
+				failed = true;
+				Log.w("WavWriter", "Could not commit staged WAV to destination", e);
+			} finally {
+				staged.delete();
+			}
 			finishedWriting = true;
 			return;
 		}

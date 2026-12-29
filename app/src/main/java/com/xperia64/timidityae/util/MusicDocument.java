@@ -124,6 +124,31 @@ public final class MusicDocument {
         return value == null ? null : Uri.parse(value);
     }
 
+    /** Upper bound for staging shared or SAF audio/MIDI documents into app cache (256 MiB). */
+    public static final long MAX_PREPARED_DOCUMENT_BYTES = 256L * 1024L * 1024L;
+
+    /**
+     * Copies up to {@code maxBytes} from {@code in} to {@code out}, failing if the stream
+     * is empty or exceeds {@code maxBytes}.
+     */
+    public static long copyBounded(InputStream in, java.io.OutputStream out, long maxBytes) throws IOException {
+        if (in == null || out == null) throw new IOException("Document stream unavailable");
+        if (maxBytes <= 0L) throw new IOException("Invalid size limit");
+        byte[] buffer = new byte[65536];
+        int count;
+        long total = 0L;
+        while ((count = in.read(buffer)) != -1) {
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+            total += count;
+            if (total > maxBytes) {
+                throw new IOException("Document exceeds size limit (" + maxBytes + " bytes)");
+            }
+            out.write(buffer, 0, count);
+        }
+        if (total <= 0L) throw new IOException("Empty document");
+        return total;
+    }
+
     /** Always reopen the provider, including after cache eviction or an edit to the original. */
     public static void prepare(Context context, Uri source, String path) throws IOException {
         if (context == null || source == null || path == null) throw new IOException("Invalid document arguments");
@@ -135,15 +160,7 @@ public final class MusicDocument {
             try (InputStream in = context.getContentResolver().openInputStream(source);
                  FileOutputStream out = new FileOutputStream(part)) {
                 if (in == null) throw new IOException("Document unavailable");
-                byte[] buffer = new byte[65536];
-                int count;
-                long total = 0;
-                while ((count = in.read(buffer)) != -1) {
-                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
-                    out.write(buffer, 0, count);
-                    total += count;
-                }
-                if (total <= 0) throw new IOException("Empty document");
+                copyBounded(in, out, MAX_PREPARED_DOCUMENT_BYTES);
             }
             Os.rename(part.getPath(), dst.getPath());
         } catch (ErrnoException | SecurityException e) {

@@ -516,16 +516,70 @@ public class JNIHandler {
 		return new File(song + alternative).isFile() ? song + alternative : null;
 	}
 
+	/** Immutable mixer solo/mute snapshot bound to a WAV export session (0/0 is a valid snapshot). */
+	public static final class ExportMixerSnapshot {
+		public final boolean explicit;
+		public final long soloMask;
+		public final long userMuteMask;
+
+		public ExportMixerSnapshot(boolean explicit, long soloMask, long userMuteMask) {
+			this.explicit = explicit;
+			this.soloMask = soloMask;
+			this.userMuteMask = userMuteMask;
+		}
+	}
+
+	private static volatile ExportMixerSnapshot pendingExportMixerSnapshot = null;
+
+	public static void setPendingExportMixerSnapshot(ExportMixerSnapshot snapshot) {
+		pendingExportMixerSnapshot = snapshot;
+	}
+
+	public static void clearPendingExportMixerSnapshot() {
+		pendingExportMixerSnapshot = null;
+	}
+
+	static ExportMixerSnapshot getPendingExportMixerSnapshot() {
+		return pendingExportMixerSnapshot;
+	}
+
+	/** Applies an explicit export mixer snapshot to mixerState and active synth engine. */
+	static boolean applyPendingExportMixerSnapshotIfPresent() {
+		ExportMixerSnapshot snap = pendingExportMixerSnapshot;
+		if (snap == null || !snap.explicit) return false;
+		restoreChannelMuteSoloMasks(snap.soloMask, snap.userMuteMask);
+		return true;
+	}
+
+	/**
+	 * Called by engines such as FluidSynth after native player open/reset and before
+	 * the first audio frame is rendered. Applies any pending WAV export mixer snapshot
+	 * and releases the render gate when no startup preset is waiting.
+	 */
+	public static void onEnginePlayerOpenedBeforeRender() {
+		if (!isWritingWav()) return;
+		applyPendingExportMixerSnapshotIfPresent();
+		if (startupPreset == null && startupMixPreset == null && !reloadSeekingInProgress) {
+			shouldPlayNow = true;
+		}
+	}
+
 	// Called by TiMidity after loading the score and instruments, before rendering its first frame.
 	static volatile boolean startupPresetReady;
 	@androidx.annotation.Keep
-	private static boolean readyToRenderSong() {
+	static boolean readyToRenderSong() {
 		readyForSeek = true;
 		PlaybackState s = state;
 		if (s == STATE_REQSTOP || s == STATE_STOPPING || s == STATE_IDLE || s == STATE_ERROR || s == STATE_UNINIT) {
 			return true;
 		}
+		if (isWritingWav()) {
+			applyPendingExportMixerSnapshotIfPresent();
+		}
 		if ((startupPreset == null && startupMixPreset == null && !reloadSeekingInProgress) || shouldPlayNow) {
+			if (isWritingWav()) {
+				shouldPlayNow = true;
+			}
 			return true;
 		}
 		startupPresetReady = true;
@@ -537,6 +591,9 @@ public class JNIHandler {
 		if (skipSeekToZero && reloadSeekingInProgress) {
 			// Reload path: leave shouldPlayNow gated until restoreAfterLoad() finishes seeking.
 			return;
+		}
+		if (isWritingWav()) {
+			applyPendingExportMixerSnapshotIfPresent();
 		}
 		if ((startupPreset != null || startupMixPreset != null) && fluidEngine == null && !isWritingWav()) {
 			shouldPlayNow = true;
@@ -588,6 +645,11 @@ public class JNIHandler {
 
 	public static boolean isReadyToRenderSong() {
 		if (!shouldPlayNow) {
+			if (isWritingWav() && startupPreset == null && startupMixPreset == null && !reloadSeekingInProgress) {
+				applyPendingExportMixerSnapshotIfPresent();
+				shouldPlayNow = true;
+				return true;
+			}
 			startupPresetReady = true;
 			return false;
 		}
@@ -1024,6 +1086,20 @@ public class JNIHandler {
 		}
 	}
 
+	public static boolean setupOutputFile(File stagingDir, boolean targetHadExistingContent,
+										  WavWriter.StagedCommitter committer) {
+		synchronized (wavOutputLock) {
+			abortOutputFile();
+			WavWriter w = new WavWriter();
+			if (!w.setupStagedOutput(stagingDir, (channelMode < 2), rate, targetHadExistingContent, committer)) {
+				currentWavWriter = null;
+				return false;
+			}
+			currentWavWriter = w;
+			return true;
+		}
+	}
+
 	private static volatile android.os.ParcelFileDescriptor outputPfd = null;
 
 	static boolean closeOutputPfd() {
@@ -1044,6 +1120,7 @@ public class JNIHandler {
 		synchronized (wavOutputLock) {
 			WavWriter w = currentWavWriter;
 			currentWavWriter = null;
+			pendingExportMixerSnapshot = null;
 			if (w != null && !w.finishedWriting) {
 				try {
 					w.abortOutput();
@@ -1666,8 +1743,13 @@ public class JNIHandler {
 		startupPresetsPending = false;
 		resetChannelArrays();
 		if (mediaBackendFormat == MediaFormat.FMT_TIMIDITY) {
-			shouldPlayNow = !reloadSeekingInProgress;
+			boolean gatedForExportSnapshot = isWritingWav()
+					&& pendingExportMixerSnapshot != null && pendingExportMixerSnapshot.explicit;
+			shouldPlayNow = !reloadSeekingInProgress && !gatedForExportSnapshot;
 			clearChannelMutesTimidity();
+			if (gatedForExportSnapshot) {
+				applyPendingExportMixerSnapshotIfPresent();
+			}
 		} else {
 			shouldPlayNow = true;
 		}
@@ -1911,7 +1993,9 @@ public class JNIHandler {
 										if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
 										startupMixPreset = mixPreset;
 										startupPresetsPending = (preset != null || mixPreset != null);
-										shouldPlayNow = (!startupPresetsPending && !reloadSeekingInProgress);
+										boolean gatedForExportSnapshot = exportingWav
+												&& pendingExportMixerSnapshot != null && pendingExportMixerSnapshot.explicit;
+										shouldPlayNow = (!startupPresetsPending && !reloadSeekingInProgress && !gatedForExportSnapshot);
 									} else if (reloadSeekingInProgress) {
 										shouldPlayNow = false;
 									}
@@ -1951,6 +2035,9 @@ public class JNIHandler {
 										state = STATE_PLAYING;
 									}
 									SynthesisEngine eng = fluidEngine;
+									if (exportingWav && eng == null) {
+										applyPendingExportMixerSnapshotIfPresent();
+									}
 									int loadResult = (eng != null)
 											? eng.play(songTitle)
 											: loadSongTimidity(songTitle);
@@ -1968,6 +2055,7 @@ public class JNIHandler {
 											switchedToWav = (w != null);
 											boolean written = finishWavOutput(w, state, SettingsStorage.keepPartialWav);
 											currentWavWriter = null;
+											pendingExportMixerSnapshot = null;
 											boolean closed = closeOutputPfd();
 											if (!closed || !written) {
 												errorReason = "WAV output failed";
