@@ -1,0 +1,3 @@
+• Improved SAF WAV export safety, solo/mute snapshot accuracy, and error handling on unreadable MIDI files.
+• Removed the unused INTERNET permission for fully offline operation.
+• Internal cleanup and expanded automated tests and CI checks.
