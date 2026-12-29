@@ -1609,6 +1609,15 @@ public class PlayerFragment extends Fragment {
 				}
 			});
 		}
+		Button sdxBtn = (Button) midiDialogView.findViewById(R.id.sdxLabButton);
+		if (sdxBtn != null) {
+			sdxBtn.setOnClickListener(v -> {
+				if (midiInfoDialog != null && midiInfoDialog.isShowing()) midiInfoDialog.dismiss();
+				if (isAdded() && !isStateSaved() && getChildFragmentManager().findFragmentByTag("sdx_lab") == null) {
+					new com.xperia64.timidityae.gui.dialogs.SdxLabDialog().show(getChildFragmentManager(), "sdx_lab");
+				}
+			});
+		}
 		Button export = (Button) midiDialogView.findViewById(R.id.exportButton);
 		if (freeverbBtn != null && freeverbBtn.getVisibility() == View.GONE
 				&& eqBtn != null && eqBtn.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams) {

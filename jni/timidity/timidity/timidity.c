@@ -1407,6 +1407,10 @@ static int read_config_file_inner(char *name, int self, int allow_missing_file)
 	   (unsigned char)linebuf[2] == 0xBF) {
 	    memmove(linebuf, linebuf + 3, strlen(linebuf + 3) + 1);
 	}
+	if(strncmp(linebuf, "#sdx", 4) == 0 && (linebuf[4] == ' ' || linebuf[4] == '\t')) {
+	    sdx_parse_cfg_line(linebuf + 4, bank, dr);
+	    continue;
+	}
 	if(strncmp(linebuf, "#extension", 10) == 0) {
 	    extension_flag = 1;
 	    i = 10;
@@ -5682,6 +5686,7 @@ MAIN_INTERFACE void timidity_start_initialize(void)
 
 MAIN_INTERFACE int timidity_pre_load_configuration(void)
 {
+    sdx_reset_config();
 #if defined(__W32__)
     /* Windows */
     char *strp;

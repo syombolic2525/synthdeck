@@ -197,4 +197,17 @@
     <string name="mix_cfg_done_message">Saved %1$s with %2$d overridden sound(s).\n\nSwitch to this CFG now, or add it to your SoundFont list while keeping the original intact?</string>
     <string name="mix_cfg_switched">Switched to %1$s (original CFG kept in list)</string>
     <string name="mix_cfg_added">Added %1$s to SoundFont list</string>
+
+    <!-- Natural Polish (subtle TiMidity++ articulation & stage refinement) -->
+    <string name="natural_polish_title">Natural Polish</string>
+    <string name="natural_polish_engine_notice">Available when using the TiMidity++ engine.</string>
+    <string name="natural_polish_enable">Enable Natural Polish</string>
+    <string name="natural_polish_hint">Subtly refines articulation and stereo stage placement while preserving instrument balance and treble clarity (TiMidity++ only).</string>
+    <string name="natural_polish_nuance">Performance nuance</string>
+    <string name="natural_polish_nuance_hint">Touch variation, L/R feel, dynamics, and low-mid clarity</string>
+    <string name="natural_polish_stage">Stage imaging</string>
+    <string name="natural_polish_stage_hint">Drum kit map, piano spread, and ensemble seating (0% keeps original pan)</string>
+    <string name="natural_polish_reset">Reset to default</string>
+    <string name="natural_polish_summary_off">Off</string>
+    <string name="natural_polish_summary_on">On · Nuance %1$d%% / Stage %2$d%%</string>
 </resources>

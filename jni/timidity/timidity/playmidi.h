@@ -460,6 +460,8 @@ typedef struct {
 #ifdef ENABLE_PAN_DELAY
   int32 *pan_delay_buf, pan_delay_rpt, pan_delay_wpt, pan_delay_spt;
 #endif	/* ENABLE_PAN_DELAY */
+  uint32 sdx_event_id; /* Shared by every voice of one MIDI Note On. */
+  SdxVoiceState sdx;
 } Voice;
 
 /* Voice status options: */

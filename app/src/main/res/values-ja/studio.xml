@@ -195,4 +195,17 @@
     <string name="mix_cfg_done_message">%1$s に %2$d 件の変更を書き出しました。\n\n元の CFG を一覧に残したままこの CFG に切り替えるか、一覧への追加のみ行えます。</string>
     <string name="mix_cfg_switched">%1$s に切り替えました（元の CFG も一覧に残っています）</string>
     <string name="mix_cfg_added">%1$s を音源一覧に追加しました</string>
+
+    <!-- Natural Polish (subtle TiMidity++ articulation & stage refinement) -->
+    <string name="natural_polish_title">ナチュラル補正</string>
+    <string name="natural_polish_engine_notice">※ TiMidity++ エンジン使用時に有効です。</string>
+    <string name="natural_polish_enable">ナチュラル補正を有効にする</string>
+    <string name="natural_polish_hint">音色バランスと高音の抜けを保ったまま、演奏の細かな抑揚と自然なステージ配置を整えます（TiMidity++ 専用）。</string>
+    <string name="natural_polish_nuance">演奏ニュアンス</string>
+    <string name="natural_polish_nuance_hint">連打・左右感・強弱の表情・低中域の整理</string>
+    <string name="natural_polish_stage">ステージ配置</string>
+    <string name="natural_polish_stage_hint">ドラム定位・鍵盤ステレオ・伴奏の広がり（0%で原曲パン維持）</string>
+    <string name="natural_polish_reset">標準に戻す</string>
+    <string name="natural_polish_summary_off">オフ</string>
+    <string name="natural_polish_summary_on">オン · ニュアンス %1$d%% / ステージ %2$d%%</string>
 </resources>

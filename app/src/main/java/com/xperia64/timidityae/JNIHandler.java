@@ -48,6 +48,28 @@ public class JNIHandler {
 	private static native void setFreeverbReturnNative(int percent);
 	private static native void setExtendedDspNative(int enabled);
 	private static native void setExtendedDspMaskNative(int mask);
+	private static native void setSdxLiveNative(int enabled, int presetId, int scope,
+			int stagePct, int fatiguePct, int handAltPct, int groovePct, int dynamicsPct,
+			int densityPct, int leadProtect);
+	private static native void getSdxTelemetryNative(int[] out);
+
+	public static void setSdxLive(boolean enabled, int presetId, int scope,
+			int stagePct, int fatiguePct, int handAltPct, int groovePct, int dynamicsPct,
+			int densityPct, boolean leadProtect) {
+		try {
+			setSdxLiveNative(enabled ? 1 : 0, presetId, scope,
+					stagePct, fatiguePct, handAltPct, groovePct, dynamicsPct,
+					densityPct, leadProtect ? 1 : 0);
+		} catch (UnsatisfiedLinkError ignored) {}
+	}
+
+	public static int[] getSdxTelemetry() {
+		int[] out = new int[9];
+		try {
+			getSdxTelemetryNative(out);
+		} catch (UnsatisfiedLinkError ignored) {}
+		return out;
+	}
 
 	public static final int EXTENDED_DSP_DELAY = 1 << 0;
 	public static final int EXTENDED_DSP_EQ = 1 << 1;
@@ -1562,6 +1584,7 @@ public class JNIHandler {
 			} else {
 				restoreFreeverbReturn(appContext);
 				restoreExtendedDsp(appContext);
+				com.xperia64.timidityae.synth.SdxLabState.restore(appContext);
 				int timCode = prepareTimidity(path, path + file, (channelMode == 1) ? 1 : 0, safeResamp,
 						preserveSilence ? 1 : 0, reloading ? 1 : 0, freeInsts ? 1 : 0, verbosity, v,
 						SettingsStorage.polyphony);

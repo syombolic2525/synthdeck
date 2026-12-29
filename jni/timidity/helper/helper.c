@@ -60,6 +60,11 @@ extern int opt_drum_effect;
 extern int opt_tva_attack;
 extern int opt_tva_decay;
 extern int opt_tva_release;
+extern void sdx_set_live_override(int enabled, int preset_id, int scope,
+                                  int stage_pct, int fatigue_pct, int hand_alt_pct,
+                                  int groove_pct, int dynamics_pct,
+                                  int density_pct, int lead_protect);
+extern void sdx_get_telemetry(int out9[9]);
 
 #define EXT_DSP_DELAY     (1 << 0)
 #define EXT_DSP_EQ        (1 << 1)
@@ -495,6 +500,35 @@ Java_com_xperia64_timidityae_JNIHandler_setExtendedDspMaskNative(JNIEnv *env, jc
 	__atomic_store_n(&sExtendedDspMask, clamped, __ATOMIC_RELEASE);
 	/* Applied atomically on the next prepareTimidity() reload to avoid
 	 * mid-block torn reads of opt_* on the synthesis thread. */
+}
+
+JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_JNIHandler_setSdxLiveNative(JNIEnv *env, jclass cls,
+	jint enabled, jint presetId, jint scope,
+	jint stagePct, jint fatiguePct, jint handAltPct,
+	jint groovePct, jint dynamicsPct,
+	jint densityPct, jint leadProtect)
+{
+	(void)env;
+	(void)cls;
+	sdx_set_live_override((int)enabled, (int)presetId, (int)scope,
+		(int)stagePct, (int)fatiguePct, (int)handAltPct,
+		(int)groovePct, (int)dynamicsPct,
+		(int)densityPct, (int)leadProtect);
+}
+
+JNIEXPORT void JNICALL
+Java_com_xperia64_timidityae_JNIHandler_getSdxTelemetryNative(JNIEnv *env, jclass cls, jintArray outArr)
+{
+	(void)cls;
+	if (outArr == NULL) return;
+	jsize len = (*env)->GetArrayLength(env, outArr);
+	if (len < 9) return;
+	int tmp[9];
+	sdx_get_telemetry(tmp);
+	jint jtmp[9];
+	for (int i = 0; i < 9; i++) jtmp[i] = (jint)tmp[i];
+	(*env)->SetIntArrayRegion(env, outArr, 0, 9, jtmp);
 }
 
 

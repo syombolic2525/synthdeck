@@ -555,6 +555,7 @@ public final class SoundfontCatalog {
 		if (!stagedCfgFile.isFile()) return false;
 		CfgSummary staged = parseCfgFile(stagedCfgFile, new HashSet<>(), 0);
 		if (staged == null) return false;
+		File stageRoot = SoundfontVault.stagedRoot(context, stagedCfgFile);
 		List<File> searchDirs = buildSearchDirs(stagedCfgFile.getParentFile(), staged.dirs);
 
 		if (cand.cfgEntryKind == 3 && cand.isDrum) {
@@ -572,7 +573,7 @@ public final class SoundfontCatalog {
 			boolean allowPat = !JNIHandler.isUsingFluidSynth();
 			for (CfgSummary.PatchDef d : defs) {
 				if (d.kind == KIND_GUS_PAT && !allowPat) continue;
-				File target = resolveInDirs(d.targetFile, searchDirs);
+				File target = resolveInDirs(d.targetFile, searchDirs, stageRoot);
 				if (target == null) continue;
 				keys.add(d.program);
 				kinds.add(d.kind);
@@ -594,13 +595,13 @@ public final class SoundfontCatalog {
 		}
 
 		// Single melodic/drum %font, soundfont, or .pat inside the staged .cfg
-		File resolved = resolveInDirs(cand.cfgTargetFile, searchDirs);
+		File resolved = resolveInDirs(cand.cfgTargetFile, searchDirs, stageRoot);
 		if (resolved == null && !staged.soundfontRefs.isEmpty()) {
 			// Fallback to matching soundfont directive inside staged cfg
 			String wantBase = cand.cfgTargetFile != null
 					? new File(cand.cfgTargetFile.replace('\\', '/')).getName() : "";
 			for (String ref : staged.soundfontRefs) {
-				File f = resolveInDirs(ref, searchDirs);
+				File f = resolveInDirs(ref, searchDirs, stageRoot);
 				if (f != null && (wantBase.isEmpty() || matchesStagedBaseName(f.getName(), wantBase))) {
 					resolved = f;
 					break;
@@ -611,7 +612,7 @@ public final class SoundfontCatalog {
 			// Also match by (bank, prog) inside staged melodic patches (since staging rewrites paths)
 			for (CfgSummary.PatchDef d : staged.melodic) {
 				if (d.bank == cand.cfgBankOrKit && d.program == cand.cfgProgram && d.kind == cand.cfgEntryKind) {
-					resolved = resolveInDirs(d.targetFile, searchDirs);
+					resolved = resolveInDirs(d.targetFile, searchDirs, stageRoot);
 					if (resolved != null) break;
 				}
 			}
@@ -1176,6 +1177,10 @@ public final class SoundfontCatalog {
 	}
 
 	private static File resolveInDirs(String rawPath, List<File> dirs) {
+		return resolveInDirs(rawPath, dirs, null);
+	}
+
+	static File resolveInDirs(String rawPath, List<File> dirs, File stageRoot) {
 		if (rawPath == null || rawPath.isEmpty() || dirs == null) return null;
 		String norm = rawPath.replace('\\', '/');
 		File direct = new File(norm);
@@ -1190,18 +1195,23 @@ public final class SoundfontCatalog {
 			}
 			String dirPrefix = dirCanon.endsWith(File.separator) ? dirCanon : (dirCanon + File.separator);
 			File candidate = new File(d, norm);
-			if (candidate.isFile() && isUnderCanonicalDir(candidate, dirPrefix)) return candidate;
+			if (candidate.isFile() && isAllowedTarget(candidate, dirPrefix, stageRoot)) return candidate;
 			if (!norm.toLowerCase(Locale.ROOT).endsWith(".pat")) {
 				File withPat = new File(d, norm + ".pat");
-				if (withPat.isFile() && isUnderCanonicalDir(withPat, dirPrefix)) return withPat;
+				if (withPat.isFile() && isAllowedTarget(withPat, dirPrefix, stageRoot)) return withPat;
 			}
 		}
 		return null;
 	}
 
-	private static boolean isUnderCanonicalDir(File file, String dirPrefix) {
+	private static boolean isAllowedTarget(File file, String dirPrefix, File stageRoot) {
 		try {
-			return file.getCanonicalPath().startsWith(dirPrefix);
+			if (file.getCanonicalPath().startsWith(dirPrefix)) return true;
+			// Vault stages large SF2/PAT files as leaf links. Only trust a link
+			// whose parent is still inside this CFG's private staging tree.
+			if (stageRoot == null || !dirPrefix.startsWith(stageRoot.getPath() + File.separator)) return false;
+			String parent = file.getParentFile().getCanonicalPath() + File.separator;
+			return parent.startsWith(dirPrefix) && file.canRead();
 		} catch (IOException e) {
 			return false;
 		}

@@ -90,6 +90,8 @@ typedef struct _Sample {
 #define SF_SAMPLETYPE_LINKED 8
 #define SF_SAMPLETYPE_ROM 0x8000
 
+#include "sdx_engine.h"
+
 typedef struct {
   int type;
   int samples;
@@ -135,6 +137,7 @@ typedef struct {
 	struct Quantity_ **trem, **vib;
 	int16 vel_to_fc, key_to_fc, vel_to_resonance;
 	int8 reverb_send, chorus_send, delay_send;
+	SdxPatchSpec sdx;
 } ToneBankElement;
 
 /* A hack to delay instrument loading until after reading the

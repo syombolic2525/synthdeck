@@ -690,6 +690,17 @@ public final class SoundfontVault {
         return -1L;
     }
 
+	static File stagedRoot(Context c, File cfg) {
+		try {
+			File vault = new File(c.getFilesDir(), "sf-cfg").getCanonicalFile();
+			File dir = cfg.getCanonicalFile().getParentFile();
+			while (dir != null && !vault.equals(dir.getParentFile())) dir = dir.getParentFile();
+			return dir;
+		} catch (IOException e) {
+			return null;
+		}
+	}
+
 	private static boolean isInCfgStagingDir(Context c, File f) {
 		try {
 			String cfgRoot = new File(c.getFilesDir(), "sf-cfg").getCanonicalPath() + File.separator;

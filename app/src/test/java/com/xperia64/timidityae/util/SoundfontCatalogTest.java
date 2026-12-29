@@ -13,6 +13,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -23,6 +25,34 @@ public class SoundfontCatalogTest {
 
 	@Rule
 	public TemporaryFolder temp = new TemporaryFolder();
+
+	@Test
+	public void vaultLinksResolveOnlyInsideTheirOwnStage() throws Exception {
+		File root = temp.newFolder("stage").getCanonicalFile();
+		File other = temp.newFolder("other").getCanonicalFile();
+		File real = temp.newFile("real.sf2");
+		File link = new File(root, "8MbGM_Enhanced18.sf2");
+		try {
+			Files.createSymbolicLink(link.toPath(), real.toPath());
+		} catch (java.nio.file.FileSystemException ex) {
+			if (File.separatorChar != '\\') throw ex;
+			org.junit.Assume.assumeNoException("Windows symlink privilege unavailable", ex);
+		}
+		List<File> dirs = Collections.singletonList(root);
+		assertEquals(link, SoundfontCatalog.resolveInDirs(link.getName(), dirs, root));
+		// Windows File.getCanonicalPath does not dereference symlinks.
+		if (link.getCanonicalFile().equals(real.getCanonicalFile())) {
+			assertNull(SoundfontCatalog.resolveInDirs(link.getName(), dirs, null));
+			assertNull(SoundfontCatalog.resolveInDirs(link.getName(), dirs, other));
+		}
+		Files.createSymbolicLink(new File(root, "snare.pat").toPath(), real.toPath());
+		assertEquals("snare.pat", SoundfontCatalog.resolveInDirs("snare", dirs, root).getName());
+		Files.createSymbolicLink(new File(root, "escape").toPath(), other.toPath());
+		Files.write(new File(other, "outside.sf2").toPath(), new byte[]{1});
+		if (new File(root, "escape").getCanonicalFile().equals(other))
+			assertNull(SoundfontCatalog.resolveInDirs("escape/outside.sf2", dirs, root));
+		assertNull(SoundfontCatalog.resolveInDirs("../other/outside.sf2", dirs, root));
+	}
 
 	@Test
 	public void listSf2PresetsReadsAllHeadersAndSkipsTerminator() throws Exception {

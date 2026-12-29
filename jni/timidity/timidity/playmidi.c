@@ -2738,7 +2738,47 @@ static void init_voice_tremolo(int v)
   vp->tremolo_depth = vp->sample->tremolo_depth;
 }
 
-static void start_note(MidiEvent *e, int i, int vid, int cnt)
+static const SdxPatchSpec *sdx_lookup_patch_spec(int ch, int note)
+{
+	int bk = channel[ch].bank;
+	if (ISDRUMCHANNEL(ch)) {
+		int n = note & 0x7f;
+		ToneBank *db;
+		instrument_map(channel[ch].mapID, &bk, &n);
+		db = ((unsigned)bk < 128 && drumset[bk]) ? drumset[bk] : drumset[0];
+		return (db && n >= 0 && n < 128) ? &db->tone[n].sdx : NULL;
+	} else {
+		int p = channel[ch].program;
+		ToneBank *tb;
+		if (p < 0 || p >= 128) return NULL;
+		instrument_map(channel[ch].mapID, &bk, &p);
+		tb = ((unsigned)bk < 128 && tonebank[bk]) ? tonebank[bk] : tonebank[0];
+		return (tb && p >= 0 && p < 128) ? &tb->tone[p].sdx : NULL;
+	}
+}
+
+/* vid belongs to a (channel, key) queue and is often zero. It cannot
+ * identify a musical note across channels, keys or stereo sample layers. */
+static int sdx_count_active_notes(void)
+{
+	/* Largest density threshold 64, plus 12 notes to saturate the curve. */
+	uint32 seen[76];
+	int i, active = 0;
+	for (i = 0; i < upper_voices; i++) {
+		if (voice[i].status == VOICE_ON) {
+			int k;
+			for (k = 0; k < active; k++)
+				if (seen[k] == voice[i].sdx_event_id) break;
+			if (k == active) {
+				seen[active++] = voice[i].sdx_event_id;
+				if (active == 76) break;
+			}
+		}
+	}
+	return active;
+}
+
+static void start_note(MidiEvent *e, int i, int vid, int cnt, int active_n)
 {
   int j, ch, note;
 
@@ -2780,6 +2820,17 @@ static void start_note(MidiEvent *e, int i, int vid, int cnt)
   init_voice_filter(i);		/* resonant lowpass filter */
   init_voice_vibrato(i);	/* vibrato */
   voice[i].panning = get_panning(ch, note, i);	/* pan */
+  if (active_n > 0) {
+      const SdxPatchSpec *pspec = sdx_lookup_patch_spec(ch, note);
+      int ch_pan = (channel[ch].panning != NO_PANNING) ? (int)channel[ch].panning : 64;
+      sdx_on_voice_start(&voice[i].sdx, pspec, voice[i].sdx_event_id, ch, note, channel[ch].program,
+                         ISDRUMCHANNEL(ch), channel[ch].sustain, ch_pan,
+                         play_mode->rate, current_sample, active_n,
+                         &voice[i].velocity, &voice[i].orig_frequency,
+                         &voice[i].panning, &voice[i].delay);
+  } else {
+      memset(&voice[i].sdx, 0, sizeof(voice[i].sdx));
+  }
   init_voice_pan_delay(i);	/* panning-delay */
   init_voice_portamento(i);	/* portamento or legato */
 
@@ -3232,7 +3283,7 @@ static void note_on_prescan(MidiEvent *ev)
 		for(i = 0; i < nv; i++)
 		{
 		    vp = voice + vlist[i];
-		    start_note(ev, vlist[i], 0, nv - i - 1);
+		    start_note(ev, vlist[i], 0, nv - i - 1, 0);
 			vp->delay += random_delay;
 			vp->modenv_delay += random_delay;
 		    resamp_cache_refer_on(vp, ev->time);
@@ -3247,6 +3298,9 @@ static void note_on(MidiEvent *e)
     int i, nv, v, ch, note;
     int vlist[32];
     int vid;
+    static uint32 sdx_next_event;
+    uint32 event_id;
+    int active_n;
 	int32 random_delay = 0;
 
 	ch = e->channel;
@@ -3267,6 +3321,12 @@ static void note_on(MidiEvent *e)
 	return;
 
     vid = new_vidq(e->channel, note);
+    event_id = ++sdx_next_event;
+    /* find_samples has already marked these slots VOICE_ON. Replace any
+     * recycled IDs on every layer before counting, including while bypassed. */
+    for (i = 0; i < nv; i++)
+        voice[vlist[i]].sdx_event_id = event_id;
+    active_n = !prescanning_flag && sdx_is_any_active() ? sdx_count_active_notes() : 0;
 
 	recompute_bank_parameter(ch, note);
 	recompute_channel_filter(ch, note);
@@ -3284,7 +3344,7 @@ static void note_on(MidiEvent *e)
 	    channel[ch].panning = int_rand(128);
 	    ctl_mode_event(CTLE_PANNING, 1, ch, channel[ch].panning);
 	}
-	start_note(e, v, vid, nv - i - 1);
+	start_note(e, v, vid, nv - i - 1, active_n);
 	voice[v].delay += random_delay;
 	voice[v].modenv_delay += random_delay;
 #ifdef SMOOTH_MIXING
@@ -6580,6 +6640,7 @@ static void skip_to(int32 until_time)
   //__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "skip to jump");
   reset_midi(0);
   reset_gs_xg_effects_on_seek();
+  sdx_reset_playback();
   buffered_count=0;
   buffer_pointer=common_buffer;
   current_event=event_list;

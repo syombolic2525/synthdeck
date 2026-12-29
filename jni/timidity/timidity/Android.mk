@@ -45,6 +45,7 @@ LOCAL_SRC_FILES+= readmidi.c
 LOCAL_SRC_FILES+= recache.c
 LOCAL_SRC_FILES+= resample.c
 LOCAL_SRC_FILES+= reverb.c
+LOCAL_SRC_FILES+= sdx_engine.c
 LOCAL_SRC_FILES+= sbkconv.c
 LOCAL_SRC_FILES+= sffile.c
 LOCAL_SRC_FILES+= sfitem.c
