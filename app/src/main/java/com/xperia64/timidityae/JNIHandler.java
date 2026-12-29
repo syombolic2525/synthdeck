@@ -551,6 +551,19 @@ public class JNIHandler {
 		return true;
 	}
 
+	/**
+	 * Called by engines such as FluidSynth after native player open/reset and before
+	 * the first audio frame is rendered. Applies any pending WAV export mixer snapshot
+	 * and releases the render gate when no startup preset is waiting.
+	 */
+	public static void onEnginePlayerOpenedBeforeRender() {
+		if (!isWritingWav()) return;
+		applyPendingExportMixerSnapshotIfPresent();
+		if (startupPreset == null && startupMixPreset == null && !reloadSeekingInProgress) {
+			shouldPlayNow = true;
+		}
+	}
+
 	// Called by TiMidity after loading the score and instruments, before rendering its first frame.
 	static volatile boolean startupPresetReady;
 	@androidx.annotation.Keep
@@ -632,6 +645,11 @@ public class JNIHandler {
 
 	public static boolean isReadyToRenderSong() {
 		if (!shouldPlayNow) {
+			if (isWritingWav() && startupPreset == null && startupMixPreset == null && !reloadSeekingInProgress) {
+				applyPendingExportMixerSnapshotIfPresent();
+				shouldPlayNow = true;
+				return true;
+			}
 			startupPresetReady = true;
 			return false;
 		}
@@ -2017,11 +2035,8 @@ public class JNIHandler {
 										state = STATE_PLAYING;
 									}
 									SynthesisEngine eng = fluidEngine;
-									if (exportingWav) {
+									if (exportingWav && eng == null) {
 										applyPendingExportMixerSnapshotIfPresent();
-										if (eng != null && !startupPresetsPending && !reloadSeekingInProgress) {
-											shouldPlayNow = true;
-										}
 									}
 									int loadResult = (eng != null)
 											? eng.play(songTitle)

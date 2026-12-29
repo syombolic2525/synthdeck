@@ -33,7 +33,8 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 	private final Handler handler = new Handler(Looper.getMainLooper());
 	private Uri target;
 	private java.util.concurrent.atomic.AtomicBoolean currentCompleted;
-	private boolean targetHadExistingContent;
+	private java.util.concurrent.atomic.AtomicBoolean currentCancelled;
+	private java.util.concurrent.atomic.AtomicReference<Boolean> targetHadExistingContent;
 	private ProgressDialog progress;
 	private final Runnable tick = new Runnable() {
 		@Override public void run() {
@@ -64,12 +65,19 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 
 	/**
 	 * Returns true when a cancelled SAF export may safely delete the placeholder document.
-	 * Existing files that already held content before export started are never deleted.
+	 * Existing files (or files whose prior state is unknown) are never deleted.
 	 */
+	public static boolean shouldDeleteCancelledSafDocument(Boolean targetHadExistingContent,
+														   boolean keepPartialWav,
+														   boolean exportCompleted) {
+		return !exportCompleted && Boolean.FALSE.equals(targetHadExistingContent) && !keepPartialWav;
+	}
+
+	/** Overload kept for direct primitive callers. */
 	public static boolean shouldDeleteCancelledSafDocument(boolean targetHadExistingContent,
 														   boolean keepPartialWav,
 														   boolean exportCompleted) {
-		return !exportCompleted && !targetHadExistingContent && !keepPartialWav;
+		return shouldDeleteCancelledSafDocument(Boolean.valueOf(targetHadExistingContent), keepPartialWav, exportCompleted);
 	}
 
 	/** Non-destructive check whether a SAF document already contains non-zero bytes. */
@@ -100,24 +108,31 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 		if (target != null && !target.equals(uri)) {
 			final Uri prev = target;
 			final java.util.concurrent.atomic.AtomicBoolean prevCompleted = currentCompleted;
-			final boolean prevHadContent = targetHadExistingContent;
+			final java.util.concurrent.atomic.AtomicBoolean prevCancelled = currentCancelled;
+			final java.util.concurrent.atomic.AtomicReference<Boolean> prevHadContent = targetHadExistingContent;
+			if (prevCancelled != null) prevCancelled.set(true);
 			Intent cancelPrev = new Intent(Constants.msrv_rec);
 			cancelPrev.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
 			cancelPrev.putExtra(Constants.msrv_outuri, prev.toString());
 			AppBroadcast.send(appCtx, cancelPrev);
-			if (shouldDeleteCancelledSafDocument(prevHadContent, SettingsStorage.keepPartialWav, false)) {
+			if (!SettingsStorage.keepPartialWav) {
 				new Thread(() -> {
 					JNIHandler.waitForStop();
 					if (prevCompleted != null && prevCompleted.get()) return;
+					Boolean had = prevHadContent != null ? prevHadContent.get() : null;
+					if (!shouldDeleteCancelledSafDocument(had, SettingsStorage.keepPartialWav, false)) return;
 					try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), prev); }
 					catch (Exception ignored) {}
 				}, "wav-cancel-prev").start();
 			}
 		}
 		final java.util.concurrent.atomic.AtomicBoolean exportCompleted = new java.util.concurrent.atomic.AtomicBoolean(false);
-		final boolean existedBeforeExport = hasDocumentContent(appCtx, uri);
+		final java.util.concurrent.atomic.AtomicBoolean exportCancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+		final java.util.concurrent.atomic.AtomicBoolean dispatched = new java.util.concurrent.atomic.AtomicBoolean(false);
+		final java.util.concurrent.atomic.AtomicReference<Boolean> existedBeforeExport = new java.util.concurrent.atomic.AtomicReference<>(null);
 		target = uri;
 		currentCompleted = exportCompleted;
+		currentCancelled = exportCancelled;
 		targetHadExistingContent = existedBeforeExport;
 		handler.removeCallbacks(tick); if (progress != null) { try { if (progress.isShowing()) progress.dismiss(); } catch (IllegalArgumentException ignored) {} progress = null; }
 		progress = new ProgressDialog(context);
@@ -125,39 +140,69 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 		progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
 		progress.setCancelable(false);
 		progress.setButton(DialogInterface.BUTTON_NEGATIVE, context.getString(android.R.string.cancel), (dialog, which) -> {
-			Intent stop = new Intent(Constants.msrv_rec);
-			stop.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-			stop.putExtra(Constants.msrv_outuri, uri.toString());
-			AppBroadcast.send(appCtx, stop);
+			exportCancelled.set(true);
+			if (dispatched.get()) {
+				Intent stop = new Intent(Constants.msrv_rec);
+				stop.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
+				stop.putExtra(Constants.msrv_outuri, uri.toString());
+				AppBroadcast.send(appCtx, stop);
+			}
 			target = null;
 			currentCompleted = null;
-			targetHadExistingContent = false;
+			currentCancelled = null;
+			targetHadExistingContent = null;
 			handler.removeCallbacks(tick);
-			if (shouldDeleteCancelledSafDocument(existedBeforeExport, SettingsStorage.keepPartialWav, false)) {
+			if (dispatched.get() && !SettingsStorage.keepPartialWav) {
 				new Thread(() -> {
 					JNIHandler.waitForStop();
 					if (exportCompleted.get()) return;
+					if (!shouldDeleteCancelledSafDocument(existedBeforeExport.get(), SettingsStorage.keepPartialWav, false)) return;
 					try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), uri); }
 					catch (Exception ignored) {}
 				}, "wav-cancel").start();
 			}
 		});
 		progress.show();
-		Intent request = new Intent(Constants.msrv_rec);
-		request.putExtra(Constants.msrv_cmd, current ? Constants.msrv_cmd_write_curr : Constants.msrv_cmd_write_new);
-		request.putExtra(Constants.msrv_infile, song);
-		request.putExtra(Constants.msrv_outuri, uri.toString());
-		if (hasMixerSnapshot) {
-			request.putExtra("exportHasMixerSnapshot", true);
-			request.putExtra("exportSoloMask", soloMask);
-			request.putExtra("exportMuteMask", userMuteMask);
-		}
-		if (context instanceof com.xperia64.timidityae.TimidityActivity) {
-			((com.xperia64.timidityae.TimidityActivity) context).sendServiceCommand(request);
-		} else {
-			AppBroadcast.send(context, request);
-		}
-		handler.post(tick);
+		new Thread(() -> {
+			final boolean hadContent = hasDocumentContent(appCtx, uri);
+			existedBeforeExport.set(hadContent);
+			if (exportCancelled.get()) {
+				if (shouldDeleteCancelledSafDocument(hadContent, SettingsStorage.keepPartialWav, false)) {
+					try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), uri); }
+					catch (Exception ignored) {}
+				}
+				return;
+			}
+			handler.post(() -> {
+				if (exportCancelled.get() || target == null || !target.equals(uri)
+						|| context == null || context.isFinishing() || context.isDestroyed()) {
+					if (shouldDeleteCancelledSafDocument(hadContent, SettingsStorage.keepPartialWav, false)) {
+						new Thread(() -> {
+							try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), uri); }
+							catch (Exception ignored) {}
+						}, "wav-cancel-probe").start();
+					}
+					return;
+				}
+				dispatched.set(true);
+				Intent request = new Intent(Constants.msrv_rec);
+				request.putExtra(Constants.msrv_cmd, current ? Constants.msrv_cmd_write_curr : Constants.msrv_cmd_write_new);
+				request.putExtra(Constants.msrv_infile, song);
+				request.putExtra(Constants.msrv_outuri, uri.toString());
+				request.putExtra("exportTargetHadContent", hadContent);
+				if (hasMixerSnapshot) {
+					request.putExtra("exportHasMixerSnapshot", true);
+					request.putExtra("exportSoloMask", soloMask);
+					request.putExtra("exportMuteMask", userMuteMask);
+				}
+				if (context instanceof com.xperia64.timidityae.TimidityActivity) {
+					((com.xperia64.timidityae.TimidityActivity) context).sendServiceCommand(request);
+				} else {
+					AppBroadcast.send(context, request);
+				}
+				handler.post(tick);
+			});
+		}, "wav-probe").start();
 	}
 
 	public void finishDocument(String uri, boolean failed) {
@@ -165,7 +210,8 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 		if (!failed && currentCompleted != null) currentCompleted.set(true);
 		target = null;
 		currentCompleted = null;
-		targetHadExistingContent = false;
+		currentCancelled = null;
+		targetHadExistingContent = null;
 		handler.removeCallbacks(tick);
 		if (context == null || context.isDestroyed() || context.isFinishing()) return;
 		if (progress != null) { try { if (progress.isShowing()) progress.dismiss(); } catch (IllegalArgumentException ignored) {} progress = null; }

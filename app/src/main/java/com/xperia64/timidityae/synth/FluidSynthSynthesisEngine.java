@@ -463,6 +463,9 @@ public final class FluidSynthSynthesisEngine implements SynthesisEngine {
 		} finally {
 			releaseHandle();
 		}
+		// nativePlayerOpen() clears native channel mutes; apply any export mixer
+		// snapshot after player initialization and before rendering the first frame.
+		JNIHandler.onEnginePlayerOpenedBeforeRender();
 		try {
 			lastRenderFailed = false;
 			renderLoop(h);

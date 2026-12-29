@@ -755,6 +755,8 @@ public class MusicService extends MediaSessionService {
 						final String input = intent.getStringExtra(Constants.msrv_infile);
 						final String output = intent.getStringExtra(Constants.msrv_outfile);
 						final String outputUri = intent.getStringExtra(Constants.msrv_outuri);
+						final Boolean newTargetHadContent = intent.hasExtra("exportTargetHadContent")
+								? intent.getBooleanExtra("exportTargetHadContent", false) : null;
 						final boolean hasNewExportSnapshot = intent.getBooleanExtra("exportHasMixerSnapshot",
 								intent.hasExtra("exportSoloMask") || intent.hasExtra("exportMuteMask"));
 						final long newExportSoloMask = intent.getLongExtra("exportSoloMask", 0L);
@@ -789,7 +791,7 @@ public class MusicService extends MediaSessionService {
 								}
 							}
 							if (exportGen != playGeneration.get()) return;
-							boolean outputReady = resolvedInput != null && prepareWaveOutput(output, outputUri);
+							boolean outputReady = resolvedInput != null && prepareWaveOutput(output, outputUri, newTargetHadContent);
 							boolean startedExport = false;
 							if (outputReady) {
 								if (exportGen != playGeneration.get()) {
@@ -887,6 +889,8 @@ public class MusicService extends MediaSessionService {
 					case Constants.msrv_cmd_write_curr: // Write current playing song off the UI thread
 						final String output2 = intent.getStringExtra(Constants.msrv_outfile);
 						final String outputUri2 = intent.getStringExtra(Constants.msrv_outuri);
+						final Boolean currTargetHadContent = intent.hasExtra("exportTargetHadContent")
+								? intent.getBooleanExtra("exportTargetHadContent", false) : null;
 						final boolean hasCurrExportSnapshot = intent.getBooleanExtra("exportHasMixerSnapshot",
 								intent.hasExtra("exportSoloMask") || intent.hasExtra("exportMuteMask"));
 						final long currExportSoloMask = intent.getLongExtra("exportSoloMask", JNIHandler.getChannelSoloMask());
@@ -927,7 +931,7 @@ public class MusicService extends MediaSessionService {
 									}
 									if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
 										JNIHandler.flushTrack();
-										if (prepareWaveOutput(output2, outputUri2)) {
+										if (prepareWaveOutput(output2, outputUri2, currTargetHadContent)) {
 											try {
 												if (currentGen != playGeneration.get() || serviceDestroyed || JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED) {
 													JNIHandler.abortOutputFile();
@@ -1577,11 +1581,13 @@ public class MusicService extends MediaSessionService {
 	private void submitSafe(java.util.concurrent.ExecutorService exec, Runnable task) { if (serviceDestroyed || exec.isShutdown()) return; try { exec.execute(task); } catch (java.util.concurrent.RejectedExecutionException ignored) {} }
 	private java.util.concurrent.Future<?> submitFutureSafe(java.util.concurrent.ExecutorService exec, Runnable task) { if (serviceDestroyed || exec.isShutdown()) return null; try { return exec.submit(task); } catch (java.util.concurrent.RejectedExecutionException ignored) { return null; } }
 
-	private boolean prepareWaveOutput(String path, String document) {
+	private boolean prepareWaveOutput(String path, String document, Boolean knownTargetHadContent) {
 		if (document == null) return path != null && JNIHandler.setupOutputFile(path);
 		try {
 			final Uri targetUri = Uri.parse(document);
-			final boolean hadContent = com.xperia64.timidityae.util.WavSaver.hasDocumentContent(getApplicationContext(), targetUri);
+			final boolean hadContent = knownTargetHadContent != null
+					? knownTargetHadContent
+					: com.xperia64.timidityae.util.WavSaver.hasDocumentContent(getApplicationContext(), targetUri);
 			File stagingDir = new File(getCacheDir(), "wav-export");
 			return JNIHandler.setupOutputFile(stagingDir, hadContent, finalizedWav -> {
 				copyFileToSafUri(targetUri, finalizedWav);

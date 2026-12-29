@@ -149,7 +149,8 @@ public class Quality481RegressionTest {
     }
 
     @Test
-    public void wavSaverCancelCleanup_neverDeletesPreexistingSafDocument() {
+    public void wavSaverCancelCleanup_neverDeletesPreexistingOrUnknownSafDocument() {
+        assertFalse(WavSaver.shouldDeleteCancelledSafDocument((Boolean) null, false, false));
         assertFalse(WavSaver.shouldDeleteCancelledSafDocument(true, false, false));
         assertFalse(WavSaver.shouldDeleteCancelledSafDocument(true, true, false));
         assertFalse(WavSaver.shouldDeleteCancelledSafDocument(false, true, false));
@@ -245,6 +246,46 @@ public class Quality481RegressionTest {
 
         JNIHandler.abortOutputFile();
         assertNull("Snapshot must be cleared after abort/teardown", JNIHandler.getPendingExportMixerSnapshot());
+    }
+
+    @Test
+    public void fluidSynthExport_reappliesSnapshotAfterNativePlayerOpenClearsMutes() throws Exception {
+        RecordingEngine fake = new RecordingEngine();
+        setFluidEngine(fake);
+
+        File stagingDir = tmp.newFolder("wav-fluid-open");
+        final byte[][] outWav = new byte[1][];
+        JNIHandler.rate = 44100;
+        setChannelMode(2);
+        assertTrue(JNIHandler.setupOutputFile(stagingDir, false, file -> outWav[0] = Files.readAllBytes(file.toPath())));
+
+        // Solo ch3 with no startup preset (FluidSynth write_new path)
+        JNIHandler.setPendingExportMixerSnapshot(new JNIHandler.ExportMixerSnapshot(true, 1L << 3, 0L));
+        JNIHandler.state = JNIHandler.PlaybackState.STATE_PLAYING;
+        JNIHandler.shouldPlayNow = false;
+        JNIHandler.startupPreset = null;
+        JNIHandler.startupMixPreset = null;
+
+        // Simulate FluidSynthJNI.nativePlayerOpen() clearing all native channel mutes
+        fake.clearChannelMutes();
+        assertFalse(fake.muted[0]);
+        assertFalse(fake.muted[3]);
+
+        // FluidSynthSynthesisEngine.play() calls onEnginePlayerOpenedBeforeRender() before renderLoop()
+        JNIHandler.onEnginePlayerOpenedBeforeRender();
+        assertTrue("Gate must open after post-open snapshot application", JNIHandler.shouldPlayNow);
+        assertTrue("isReadyToRenderSong must report ready", JNIHandler.isReadyToRenderSong());
+        assertTrue("ch0 must be muted after nativePlayerOpen reset", fake.muted[0]);
+        assertFalse("ch3 must stay unmuted under solo ch3", fake.muted[3]);
+
+        byte[] pcm = fake.renderSynthesizedFrame(512);
+        JNIHandler.buffit(pcm, pcm.length);
+        assertTrue(JNIHandler.finishWavOutput(getCurrentWavWriter(), JNIHandler.PlaybackState.STATE_STOPPING, false));
+
+        assertTrue(WavWriter.isValidWavHeader(outWav[0], outWav[0].length));
+        byte[] payload = Arrays.copyOfRange(outWav[0], 44, outWav[0].length);
+        assertArrayEquals(pcm, payload);
+        assertEquals((byte) 0x33, payload[0]);
     }
 
     // -------------------------------------------------------------------------
