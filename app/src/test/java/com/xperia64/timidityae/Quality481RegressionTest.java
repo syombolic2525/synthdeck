@@ -357,10 +357,8 @@ public class Quality481RegressionTest {
         f.set(null, engine);
     }
 
-    private static WavWriter getCurrentWavWriter() throws Exception {
-        Field f = JNIHandler.class.getDeclaredField("currentWavWriter");
-        f.setAccessible(true);
-        return (WavWriter) f.get(null);
+    private static WavWriter getCurrentWavWriter() {
+        return JNIHandler.wavOutput.currentWriter();
     }
 
     private static final class RecordingEngine implements SynthesisEngine {
