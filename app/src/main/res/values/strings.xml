@@ -215,7 +215,6 @@
 	<string name="err_is_directory">This is a folder, not a file</string>
 	<string name="err_not_loaded">TiMidity is not loaded. Check that timidity.cfg is valid.</string>
 	<string name="saver_wrote">Saved %1$s</string>
-	<string name="err_download">Download failed: %1$s</string>
 	<string name="cfg_path_null">The configuration folder is not set</string>
 	<string name="cfg_sf_null">The SoundFont list is empty</string>
 	<string name="helpt">SynthDeck Help</string>

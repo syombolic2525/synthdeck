@@ -15,7 +15,6 @@
 
 	<!-- Playback service keep-alive. -->
 	<uses-permission android:name="android.permission.WAKE_LOCK"/>
-	<uses-permission android:name="android.permission.INTERNET"/>
 	<!-- Media playback foreground service (Android 8+, typed on Android 14+). -->
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>

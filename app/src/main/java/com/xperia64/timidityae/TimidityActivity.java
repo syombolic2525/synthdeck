@@ -64,7 +64,6 @@ import com.xperia64.timidityae.gui.fragments.PlaylistFragment;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.ConfigSaver;
 import com.xperia64.timidityae.util.DocumentFileUtils;
-import com.xperia64.timidityae.util.DownloadTask;
 import com.xperia64.timidityae.util.FileComparator;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
@@ -934,10 +933,14 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	/** Copies a content:// share into the cache on a worker, then plays it. */
 	private void importContentIntent(final Uri uri, final String mime) {
 		String name = null;
+		long declaredSize = -1L;
 		Cursor cursor = null;
 		try {
 			cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null);
-			if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+			if (cursor != null && cursor.moveToFirst()) {
+				name = cursor.getString(0);
+				if (!cursor.isNull(1)) declaredSize = cursor.getLong(1);
+			}
 		} catch (RuntimeException e) {
 			// Providers may refuse metadata and streaming alike; report below.
 		} finally {
@@ -959,23 +962,45 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			return;
 		}
 		if (name == null || name.isEmpty()) name = "shared.mid"; if (!Globals.hasSupportedExtension(name)) { String ext = ".mid"; if (mime != null) { String lm = mime.toLowerCase(java.util.Locale.ROOT); if (lm.contains("mpeg") || lm.contains("mp3")) ext = ".mp3"; else if (lm.contains("ogg")) ext = ".ogg"; else if (lm.contains("flac")) ext = ".flac"; else if (lm.contains("wav")) ext = ".wav"; else if (lm.contains("mp4") || lm.contains("m4a") || lm.contains("aac")) ext = ".m4a"; } name = name + ext; }
-		final String filename = name;
+		final String filename = com.xperia64.timidityae.util.MusicDocument.sanitizeStagedFileName(name);
 		File cacheDirFile = Globals.getExternalCacheDir(this);
 		if (cacheDirFile == null) cacheDirFile = getCacheDir();
 		if (!cacheDirFile.exists()) cacheDirFile.mkdirs(); final String cacheDir = cacheDirFile.getAbsolutePath();
+		long usableSpace = cacheDirFile.getUsableSpace();
+		if (declaredSize > com.xperia64.timidityae.util.MusicDocument.MAX_PREPARED_DOCUMENT_BYTES
+				|| (declaredSize > 0L && usableSpace > 0L && declaredSize > usableSpace - (4L * 1024L * 1024L))) {
+			showShareError(filename);
+			return;
+		}
+		File temp = null;
 		try {
-			try (InputStream input = getContentResolver().openInputStream(uri)) {
-			if (input == null) {
-				throw new IOException("openInputStream returned null");
+			temp = File.createTempFile(".shared-import-", ".tmp", cacheDirFile);
+			try (InputStream input = getContentResolver().openInputStream(uri);
+					OutputStream output = new FileOutputStream(temp)) {
+				if (input == null) {
+					throw new IOException("openInputStream returned null");
+				}
+				long maxAllowed = com.xperia64.timidityae.util.MusicDocument.MAX_PREPARED_DOCUMENT_BYTES;
+				if (usableSpace > 4L * 1024L * 1024L) {
+					maxAllowed = Math.min(maxAllowed, usableSpace - (4L * 1024L * 1024L));
+				}
+				com.xperia64.timidityae.util.MusicDocument.copyBounded(input, output, maxAllowed);
+				output.flush();
 			}
-			File dest = new File(cacheDir + '/' + filename);
-			if (dest.exists()) dest.delete();
-			try (OutputStream output = new FileOutputStream(dest)) {
-			byte[] buffer = new byte[4096];
-			int count;
-			while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+			File dest = new File(cacheDirFile, filename);
+			boolean moved = false;
+			try {
+				android.system.Os.rename(temp.getAbsolutePath(), dest.getAbsolutePath());
+				moved = !temp.exists();
+			} catch (Throwable ignored) {}
+			if (!moved) {
+				if (dest.exists()) dest.delete();
+				moved = temp.renameTo(dest);
 			}
+			if (!moved) {
+				throw new IOException("Could not place imported share");
 			}
+			temp = null;
 		} catch (IOException e) {
 			e.printStackTrace();
 			showShareError(filename);
@@ -984,6 +1009,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			e.printStackTrace();
 			showShareError(filename);
 			return;
+		} finally {
+			if (temp != null) temp.delete();
 		}
 		final ArrayList<String> files = new ArrayList<>();
 		final int position = collectSongs(new File(cacheDir + '/'), cacheDir + '/' + filename, files);
@@ -1015,26 +1042,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				if ("file".equals(scheme) && data != null) {
 					scanFileIntent(data);
 					in.setData(null);
-				} else if (in.getData().getScheme().equals("http") || in.getData().getScheme().equals("https")) {
-					String lastSeg = in.getData().getLastPathSegment();
-					if (data != null && !data.endsWith("/")) {
-						if (lastSeg == null || !Globals.hasSupportedExtension(lastSeg)) {
-							Toast.makeText(this, getResources().getString(R.string.intErr2) + " (" + scheme + " " + data + ")", Toast.LENGTH_SHORT).show();
-							return;
-						}
-						File extCache = Globals.getExternalCacheDir(this);
-						if (extCache != null && !extCache.exists()) {
-							extCache.mkdirs();
-						}
-						final DownloadTask downloadTask = new DownloadTask(this);
-						downloadTask.execute(in.getData().toString(), in.getData().getLastPathSegment());
-						in.setData(null);
-					} else {
-						Toast.makeText(this, getString(R.string.err_is_directory), Toast.LENGTH_SHORT).show();
-					}
-
-					// TODO: Better hereustics on content:// type
-				} else if (in.getData().getScheme().equals("content")) {
+				} else if ("content".equals(scheme)) {
 					// Accept any shared document, not just Downloads/audio paths:
 					// file managers hand out content:// document URIs on 11+.
 					final Uri contentUri = in.getData();
@@ -1047,34 +1055,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						}
 					}, "timidity-intent-import").start();
 				} else {
-
-					Toast.makeText(this, getResources().getString(R.string.intErr2) + " (" + in.getData().getScheme() + " " + data + ")", Toast.LENGTH_SHORT).show();
+					Toast.makeText(this, getResources().getString(R.string.intErr2) + " (" + scheme + " " + data + ")", Toast.LENGTH_SHORT).show();
 				}
-			}
-		}
-	}
-
-	public void downloadFinished(String data, String theFilename) {
-		if (isFinishing() || isDestroyed() || theFilename == null || theFilename.isEmpty()) return;
-		ArrayList<String> files = new ArrayList<>();
-		File cacheDirFile = Globals.getExternalCacheDir(this);
-		if (cacheDirFile == null) cacheDirFile = getCacheDir();
-		String name = cacheDirFile.getAbsolutePath() + '/' + new File(theFilename).getName();
-		if (Globals.hasSupportedExtension(name)) {
-			files.add(name);
-			stop();
-			int lastSlash = name.lastIndexOf('/');
-			String dir = lastSlash >= 0 ? name.substring(0, lastSlash + 1) : "/";
-			if (fileFrag != null) {
-				fileFrag.getDir(dir);
-			} else {
-				fileFragDir = dir;
-			}
-			if (serviceStarted) {
-				selectedSong(files, 0, true, false, true);
-			} else {
-				queuedPlist = files;
-				queuedPosition = 0;
 			}
 		}
 	}
@@ -2016,6 +1998,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					boolean sameActiveSong = exportCurrent && JNIHandler.isActive()
 							&& (exportSong.equals(JNIHandler.currentSongPath) || exportSong.equals(currSongName));
 					WavSaver writer = new WavSaver(this, exportSong, sameActiveSong,
+							exportCurrent,
 							exportCurrent ? exportSoloMask : 0L,
 							exportCurrent ? exportMuteMask : 0L);
 					special = writer;
