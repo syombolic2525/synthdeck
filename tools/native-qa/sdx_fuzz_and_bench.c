@@ -76,8 +76,8 @@ static void fuzz_sdx_cfg_parser(void) {
                 line[pos++] = ' ';
             } else {
                 const char *k = keys[xorshift32(&rng) % 13];
-                int val = (int)(xorshift32(&rng)) - (int)0x40000000;
-                int n = snprintf(line + pos, sizeof(line) - pos, "%s%d ", k, val);
+                int64_t raw = (int64_t)xorshift32(&rng) - 0x80000000LL;
+                int n = snprintf(line + pos, sizeof(line) - pos, "%s%lld ", k, (long long)raw);
                 if (n > 0 && (size_t)n < sizeof(line) - pos) pos += (size_t)n;
             }
         }
@@ -106,7 +106,9 @@ static void fuzz_voice_start_boundaries(void) {
         int note = (int)(xorshift32(&rng) % 140) - 6;
         int prog = (int)(xorshift32(&rng) % 140) - 4;
         int rate = weird_rates[xorshift32(&rng) % 8];
-        int32_t sample_pos = (i % 5 == 0) ? (INT32_MAX - 100 + i) : (i * 1200);
+        int32_t sample_pos = (i % 5 == 0)
+                ? (INT32_MAX - 1000 + (i % 1000))
+                : (i * 1200);
         sdx_on_voice_start(&vs, NULL, (uint32_t)(i + 1), ch, note, prog, i & 1, i & 2,
                            pan, rate, sample_pos, (int)(xorshift32(&rng) % 80),
                            &vel, &freq, &pan, &delay);
