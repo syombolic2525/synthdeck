@@ -755,6 +755,10 @@ public class MusicService extends MediaSessionService {
 						final String input = intent.getStringExtra(Constants.msrv_infile);
 						final String output = intent.getStringExtra(Constants.msrv_outfile);
 						final String outputUri = intent.getStringExtra(Constants.msrv_outuri);
+						final long newExportSoloMask = intent.getLongExtra("exportSoloMask", 0L);
+						final long newExportMuteMask = intent.getLongExtra("exportMuteMask", 0L);
+						Log.i("MusicService", "WAV export write_new: soloMask=" + Long.toHexString(newExportSoloMask)
+								+ " muteMask=" + Long.toHexString(newExportMuteMask));
 						singleExportUri = outputUri;
 						final long exportGen = playGeneration.incrementAndGet();
 						submitSafe(presetWorker, () -> {
@@ -791,6 +795,9 @@ public class MusicService extends MediaSessionService {
 									JNIHandler.abortOutputFile();
 								} else {
 									startedExport = true;
+									if (newExportSoloMask != 0L || newExportMuteMask != 0L) {
+										JNIHandler.restoreChannelMuteSoloMasks(newExportSoloMask, newExportMuteMask);
+									}
 								}
 							}
 							if (!startedExport) {
@@ -820,6 +827,31 @@ public class MusicService extends MediaSessionService {
 									} catch (InterruptedException ignored) {
 										Thread.currentThread().interrupt();
 										break;
+									}
+								}
+								if (!breakLoops && exportGen == playGeneration.get()
+										&& JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
+										&& (newExportSoloMask != 0L || newExportMuteMask != 0L)) {
+									JNIHandler.shouldPlayNow = false;
+									while (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
+											&& !breakLoops && exportGen == playGeneration.get()
+											&& !JNIHandler.startupPresetReady && !JNIHandler.readyForSeek && !JNIHandler.dataWritten) {
+										try {
+											Thread.sleep(10);
+										} catch (InterruptedException e) {
+											Thread.currentThread().interrupt();
+											break;
+										}
+									}
+									if (!breakLoops && exportGen == playGeneration.get() && JNIHandler.isActive()) {
+										JNIHandler.restoreChannelMuteSoloMasks(newExportSoloMask, newExportMuteMask);
+									}
+									boolean hasStartupPreset = exportInput != null
+											&& (new File(exportInput + ".def.tcf").exists()
+													|| new File(exportInput + ".def.tzf").exists()
+													|| JNIHandler.startupMixPreset != null);
+									if (!hasStartupPreset && exportGen == playGeneration.get()) {
+										JNIHandler.shouldPlayNow = true;
 									}
 								}
 								if (!breakLoops && exportGen == playGeneration.get()
@@ -873,7 +905,13 @@ public class MusicService extends MediaSessionService {
 					case Constants.msrv_cmd_write_curr: // Write current playing song off the UI thread
 						final String output2 = intent.getStringExtra(Constants.msrv_outfile);
 						final String outputUri2 = intent.getStringExtra(Constants.msrv_outuri);
+						final long currExportSoloMask = intent.getLongExtra("exportSoloMask", JNIHandler.getChannelSoloMask());
+						final long currExportMuteMask = intent.getLongExtra("exportMuteMask", JNIHandler.getChannelUserMuteMask());
 						if (output2 == null && outputUri2 == null) break;
+						Log.i("MusicService", "WAV export write_curr: fluid=" + JNIHandler.isUsingFluidSynth()
+								+ " state=" + JNIHandler.state
+								+ " soloMask=" + Long.toHexString(currExportSoloMask)
+								+ " muteMask=" + Long.toHexString(currExportMuteMask));
 						if (JNIHandler.isExportingWav() || reloadCoord.reloadRunning || !JNIHandler.isActive()
 								|| JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_TIMIDITY) {
 							Intent failed = new Intent(Constants.ta_rec);
@@ -909,6 +947,11 @@ public class MusicService extends MediaSessionService {
 												if (currentGen != playGeneration.get() || serviceDestroyed || JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED) {
 													JNIHandler.abortOutputFile();
 													return;
+												}
+												if (currExportSoloMask != 0L || currExportMuteMask != 0L) {
+													JNIHandler.restoreChannelMuteSoloMasks(currExportSoloMask, currExportMuteMask);
+												} else {
+													JNIHandler.reapplyEffectiveMutesToEngine();
 												}
 												JNIHandler.pause();
 												JNIHandler.waitForPlaybackEnd();

@@ -1,4 +1,5 @@
-• Moved the audio-sync/Bluetooth latency chip back to the piano-roll header and kept the top tabs readable at larger font scales.
-• Removed the Extra large (130%) in-app font scale option (existing values clamp to 115%).
-• Fixed external SoundFont/.cfg instrument swapping failing to resolve staged file references.
-• Added an optional Natural Polish adjustment (off by default) for TiMidity++ under Effects settings and TiMidity++ controls.
+• Moved the latency chip back to the piano-roll header and improved top-tab wrapping at larger font scales.
+• Removed the Extra large (130%) font scale option (existing values clamp to 115%).
+• Fixed external SoundFont/.cfg swapping failing on staged links.
+• Preserved solo/mute state on WAV export and added dark borders around mini-keyboard black keys.
+• Added optional Natural Polish (off by default) for TiMidity++ in Effects settings and controls.

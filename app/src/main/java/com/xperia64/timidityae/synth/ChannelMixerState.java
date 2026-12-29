@@ -127,6 +127,19 @@ public final class ChannelMixerState {
 		userMuteMask = 0L;
 	}
 
+	public synchronized long getSoloMask() {
+		return soloMask;
+	}
+
+	public synchronized long getUserMuteMask() {
+		return userMuteMask;
+	}
+
+	public synchronized void restoreMasks(long solo, long userMute) {
+		soloMask = solo;
+		userMuteMask = userMute & ~solo;
+	}
+
 	/** Returns a bitmask of channels 0..count-1 that are effectively muted. */
 	public synchronized long effectiveMuteMask(int channelCount) {
 		int limit = Math.max(0, Math.min(MAX_SUPPORTED_CHANNELS, channelCount));

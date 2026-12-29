@@ -27,6 +27,8 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 	private final Activity context;
 	private final String song;
 	private final boolean current;
+	private final long soloMask;
+	private final long userMuteMask;
 	private final Handler handler = new Handler(Looper.getMainLooper());
 	private Uri target;
 	private java.util.concurrent.atomic.AtomicBoolean currentCompleted;
@@ -41,9 +43,15 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 	};
 
 	public WavSaver(Activity context, String song, boolean current) {
+		this(context, song, current, 0L, 0L);
+	}
+
+	public WavSaver(Activity context, String song, boolean current, long soloMask, long userMuteMask) {
 		this.context = context;
 		this.song = song;
 		this.current = current;
+		this.soloMask = soloMask;
+		this.userMuteMask = userMuteMask;
 	}
 
 	public void writeDocument(Uri uri) {
@@ -97,6 +105,10 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 		request.putExtra(Constants.msrv_cmd, current ? Constants.msrv_cmd_write_curr : Constants.msrv_cmd_write_new);
 		request.putExtra(Constants.msrv_infile, song);
 		request.putExtra(Constants.msrv_outuri, uri.toString());
+		if (soloMask != 0L || userMuteMask != 0L) {
+			request.putExtra("exportSoloMask", soloMask);
+			request.putExtra("exportMuteMask", userMuteMask);
+		}
 		if (context instanceof com.xperia64.timidityae.TimidityActivity) {
 			((com.xperia64.timidityae.TimidityActivity) context).sendServiceCommand(request);
 		} else {

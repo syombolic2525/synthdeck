@@ -83,4 +83,26 @@ public class ChannelMixerStateTest {
 		s.reset();
 		assertEquals(0L, s.effectiveMuteMask(64));
 	}
+
+	@Test
+	public void restoreMasksPreservesSoloPrecedenceAndExportsState() {
+		ChannelMixerState s = new ChannelMixerState();
+		s.toggleSolo(0);
+		s.toggleUserMute(3);
+		long solo = s.getSoloMask();
+		long mute = s.getUserMuteMask();
+		assertEquals(1L, solo);
+		assertEquals(1L << 3, mute);
+
+		s.reset();
+		assertFalse(s.hasAnyMuteOrSolo());
+
+		s.restoreMasks(solo, mute | (1L << 0));
+		assertTrue(s.isSoloed(0));
+		assertFalse(s.isUserMuted(0));
+		assertTrue(s.isUserMuted(3));
+		assertFalse(s.isEffectivelyMuted(0));
+		assertTrue(s.isEffectivelyMuted(1));
+		assertTrue(s.isEffectivelyMuted(3));
+	}
 }

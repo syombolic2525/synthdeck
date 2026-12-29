@@ -2361,6 +2361,23 @@ public class JNIHandler {
 		}
 	}
 
+	public static long getChannelSoloMask() {
+		return mixerState.getSoloMask();
+	}
+
+	public static long getChannelUserMuteMask() {
+		return mixerState.getUserMuteMask();
+	}
+
+	public static void restoreChannelMuteSoloMasks(long soloMask, long userMuteMask) {
+		mixerState.restoreMasks(soloMask, userMuteMask);
+		syncEffectiveMutesToEngine();
+	}
+
+	public static void reapplyEffectiveMutesToEngine() {
+		syncEffectiveMutesToEngine();
+	}
+
 	private static void syncEffectiveMutesToEngine() {
 		if (isUsingFluidSynth()) {
 			for (int i = 16; i < com.xperia64.timidityae.synth.ChannelMixerState.MAX_SUPPORTED_CHANNELS; i++) {

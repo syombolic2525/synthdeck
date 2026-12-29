@@ -397,6 +397,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if (savedInstanceState != null) {
 			exportSong = savedInstanceState.getString("exportSong");
 			exportCurrent = savedInstanceState.getBoolean("exportCurrent");
+			exportSoloMask = savedInstanceState.getLong("exportSoloMask", 0L);
+			exportMuteMask = savedInstanceState.getLong("exportMuteMask", 0L);
 		}
 		deadlyDeath = false;
 		if (savedInstanceState == null) {
@@ -1167,6 +1169,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		icicle.putBoolean("fromPlaylist", fromPlaylist);
 		icicle.putString("exportSong", exportSong);
 		icicle.putBoolean("exportCurrent", exportCurrent);
+		icicle.putLong("exportSoloMask", exportSoloMask);
+		icicle.putLong("exportMuteMask", exportMuteMask);
 		if (lastKnownTitle != null) icicle.putString("state_mini_title", lastKnownTitle);
 		icicle.putBoolean("state_mini_playing", lastKnownPlaying);
 		if (playFrag != null && playFrag.isAdded())
@@ -2009,11 +2013,15 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		if (requestCode == CREATE_WAV || requestCode == CREATE_CFG) {
 			if (resultCode == RESULT_OK && data != null && data.getData() != null && exportSong != null) {
 				if (requestCode == CREATE_WAV) {
-					boolean current = exportCurrent && exportSong.equals(JNIHandler.currentSongPath) && JNIHandler.isActive();
-					WavSaver writer = new WavSaver(this, exportSong, current);
+					boolean sameActiveSong = exportCurrent && JNIHandler.isActive()
+							&& (exportSong.equals(JNIHandler.currentSongPath) || exportSong.equals(currSongName));
+					WavSaver writer = new WavSaver(this, exportSong, sameActiveSong,
+							exportCurrent ? exportSoloMask : 0L,
+							exportCurrent ? exportMuteMask : 0L);
 					special = writer;
 					writer.writeDocument(data.getData());
-				} else if (exportSong.equals(JNIHandler.currentSongPath) && JNIHandler.isActive()) {
+				} else if ((exportSong.equals(JNIHandler.currentSongPath) || exportSong.equals(currSongName))
+						&& JNIHandler.isActive()) {
 					Intent save = new Intent(Constants.msrv_rec);
 					save.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_save_cfg);
 					save.putExtra(Constants.msrv_outfile, data.getData().toString());
@@ -2021,6 +2029,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				}
 			}
 			exportSong = null;
+			exportCurrent = false;
+			exportSoloMask = 0L;
+			exportMuteMask = 0L;
 			return;
 		}
 		if (com.xperia64.timidityae.util.SoundfontVault.handleActivityResult(this, requestCode, resultCode, data)) {
@@ -2137,6 +2148,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	private static final int CREATE_WAV = 2281, CREATE_CFG = 2282;
 	private String exportSong;
 	private boolean exportCurrent;
+	private long exportSoloMask;
+	private long exportMuteMask;
 	private void createExportDocument(int request, String song, String ext, String type) {
 		if (song == null || !Globals.isMidi(song)) return;
 		String name = new File(song).getName();
@@ -2145,15 +2158,29 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		picker.putExtra(Intent.EXTRA_TITLE, (dot > 0 ? name.substring(0, dot) : name) + ext);
 		try { startActivityForResult(picker, request); } catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, R.string.fb_no_picker, Toast.LENGTH_LONG).show(); }
 	}
-	public void dynExport(boolean whilePlaying) { dynExport(currSongName, whilePlaying); }
+	public void dynExport(boolean whilePlaying) {
+		String target = (whilePlaying && JNIHandler.isActive()
+				&& JNIHandler.currentSongPath != null && !JNIHandler.currentSongPath.isEmpty())
+				? JNIHandler.currentSongPath
+				: currSongName;
+		dynExport(target, whilePlaying);
+	}
 	public void dynExport(String filename, boolean whilePlaying) {
 		exportSong = filename;
 		exportCurrent = whilePlaying;
+		if (whilePlaying && JNIHandler.isActive()) {
+			exportSoloMask = JNIHandler.getChannelSoloMask();
+			exportMuteMask = JNIHandler.getChannelUserMuteMask();
+		} else {
+			exportSoloMask = 0L;
+			exportMuteMask = 0L;
+		}
 		createExportDocument(CREATE_WAV, filename, ".wav", "audio/wav");
 	}
 	public void saveCfg() {
-		exportSong = currSongName;
-		if (JNIHandler.isActive()) createExportDocument(CREATE_CFG, currSongName,
+		exportSong = (JNIHandler.isActive() && JNIHandler.currentSongPath != null && !JNIHandler.currentSongPath.isEmpty())
+				? JNIHandler.currentSongPath : currSongName;
+		if (JNIHandler.isActive()) createExportDocument(CREATE_CFG, exportSong,
 				SettingsStorage.compressCfg ? ".tzf" : ".tcf", "application/octet-stream");
 	}
 

@@ -1046,16 +1046,7 @@ final class MidiPartLanes {
             if (!KEYBOARD_BLACK[n]) continue;
             int whitesBefore = KEYBOARD_WHITE_BEFORE[n] - KEYBOARD_WHITE_BEFORE[firstKey];
             float cx = kx + whitesBefore * ww;
-            float bw = ww * 0.62f;
-            float bh = kh * 0.62f;
-            p.setColor(0xff0a1018);
-            float blackRadius = Math.min(0.8f * d, ww * 0.16f);
-            bc.drawRoundRect(cx - bw * 0.5f, ky, cx + bw * 0.5f, ky + bh,
-                    blackRadius, blackRadius, p);
-            p.setColor(0x2635485c);
-            bc.drawRoundRect(cx - bw * 0.32f, ky + 0.4f * d,
-                    cx + bw * 0.32f, ky + Math.min(bh, 1.8f * d),
-                    0.5f * d, 0.5f * d, p);
+            drawBlackKey(bc, p, cx, ky, ww, kh, whiteGap, false, 0);
         }
     }
 
@@ -1095,17 +1086,36 @@ final class MidiPartLanes {
             if (!lit && !isActiveNote(activeNotes, ch, n - 1) && !isActiveNote(activeNotes, ch, n + 1)) continue;
             int whitesBefore = KEYBOARD_WHITE_BEFORE[n] - KEYBOARD_WHITE_BEFORE[firstKey];
             float cx = kx + whitesBefore * ww;
-            float bw = ww * 0.62f;
-            float bh = kh * 0.62f;
-            float blackRadius = Math.min(0.8f * d, ww * 0.16f);
-            view.ink.setColor(lit ? tint : 0xff0a1018);
-            c.drawRoundRect(cx - bw * 0.5f, ky, cx + bw * 0.5f, ky + bh,
-                    blackRadius, blackRadius, view.ink);
-            view.ink.setColor(lit ? mixColor(0xffffffff, tint, 0.48f) : 0x2635485c);
-            c.drawRoundRect(cx - bw * 0.32f, ky + 0.4f * d,
-                    cx + bw * 0.32f, ky + Math.min(bh, 1.8f * d),
-                    0.5f * d, 0.5f * d, view.ink);
+            drawBlackKey(c, view.ink, cx, ky, ww, kh, whiteGap, lit, tint);
         }
+    }
+
+    private void drawBlackKey(Canvas c, Paint p, float cx, float ky, float ww, float kh,
+            float whiteGap, boolean lit, int tint) {
+        float bw = ww * 0.62f;
+        float bh = kh * 0.62f;
+        float bl = cx - bw * 0.5f;
+        float br = cx + bw * 0.5f;
+        float bb = ky + bh;
+        float blackRadius = Math.min(0.8f * d, ww * 0.16f);
+        // Dark casing matches the white-key divider so adjacent lit black/white keys stay distinct.
+        float blackGap = Math.min(2f * whiteGap, bw * 0.16f);
+        p.setColor(0xff050a12);
+        c.drawRoundRect(bl, ky, br, bb, blackRadius, blackRadius, p);
+
+        float innerL = bl + blackGap;
+        float innerR = br - blackGap;
+        float innerB = bb - blackGap;
+        float innerW = innerR - innerL;
+        float innerRadius = Math.max(0.4f * d, Math.min(blackRadius, innerW * 0.2f));
+        p.setColor(lit ? tint : 0xff0a1018);
+        c.drawRoundRect(innerL, ky, innerR, innerB, innerRadius, innerRadius, p);
+
+        float hlInset = innerW * 0.18f;
+        p.setColor(lit ? mixColor(0xffffffff, tint, 0.48f) : 0x2635485c);
+        c.drawRoundRect(innerL + hlInset, ky + 0.4f * d,
+                innerR - hlInset, ky + Math.min(innerB - ky, 1.8f * d),
+                0.5f * d, 0.5f * d, p);
     }
 
     private void drawKeyboardChannelMeter(Canvas c, float left, float top, float right, float bottom,
