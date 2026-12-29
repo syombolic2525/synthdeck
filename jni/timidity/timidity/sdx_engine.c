@@ -23,9 +23,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef SDX_HOST_STANDALONE
+#include "sdx_host_stubs.h"
+#else
 #include "timidity.h"
 #include "common.h"
 #include "instrum.h"
+#endif
 #include "sdx_engine.h"
 
 #define SDX_MAX_CH 32

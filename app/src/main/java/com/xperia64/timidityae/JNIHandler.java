@@ -529,23 +529,23 @@ public class JNIHandler {
 		}
 	}
 
-	private static volatile ExportMixerSnapshot pendingExportMixerSnapshot = null;
+	static final WavOutputController wavOutput = new WavOutputController();
 
 	public static void setPendingExportMixerSnapshot(ExportMixerSnapshot snapshot) {
-		pendingExportMixerSnapshot = snapshot;
+		wavOutput.setPendingSnapshot(snapshot);
 	}
 
 	public static void clearPendingExportMixerSnapshot() {
-		pendingExportMixerSnapshot = null;
+		wavOutput.clearPendingSnapshot();
 	}
 
 	static ExportMixerSnapshot getPendingExportMixerSnapshot() {
-		return pendingExportMixerSnapshot;
+		return wavOutput.getPendingSnapshot();
 	}
 
 	/** Applies an explicit export mixer snapshot to mixerState and active synth engine. */
 	static boolean applyPendingExportMixerSnapshotIfPresent() {
-		ExportMixerSnapshot snap = pendingExportMixerSnapshot;
+		ExportMixerSnapshot snap = wavOutput.getPendingSnapshot();
 		if (snap == null || !snap.explicit) return false;
 		restoreChannelMuteSoloMasks(snap.soloMask, snap.userMuteMask);
 		return true;
@@ -624,7 +624,6 @@ public class JNIHandler {
 		return fluidEngine != null;
 	}
 
-	static volatile WavWriter currentWavWriter = null;
 	private static volatile boolean timidityPausedSeekPending = false;
 	private static volatile boolean pauseAfterSeek = false;
 
@@ -743,8 +742,7 @@ public class JNIHandler {
 	}
 
 	private static boolean isWritingWav() {
-		WavWriter w = currentWavWriter;
-		return w != null && !w.finishedWriting;
+		return wavOutput.isWriting();
 	}
 
 	public static boolean isExportingWav() {
@@ -839,7 +837,6 @@ public class JNIHandler {
 	private static final Object seekLock = new Object();
 	private static final Object stateSignal = new Object();
 	private static final Object mediaPlayerLock = new Object();
-	private static final Object wavOutputLock = new Object();
 
 	private static void notifyStateSignal() {
 		synchronized (stateSignal) {
@@ -1059,88 +1056,28 @@ public class JNIHandler {
 	}
 
 	public static boolean setupOutputFile(String filename) {
-		synchronized (wavOutputLock) {
-			abortOutputFile();
-			WavWriter w = new WavWriter();
-			if (!w.setupOutputFile(filename, (channelMode < 2), rate)) {
-				currentWavWriter = null;
-				return false;
-			}
-			currentWavWriter = w;
-			return true;
-		}
+		return wavOutput.setupFile(filename, (channelMode < 2), rate);
 	}
 
 	public static boolean setupOutputFile(android.os.ParcelFileDescriptor pfd) {
-		synchronized (wavOutputLock) {
-			abortOutputFile();
-			outputPfd = pfd;
-			WavWriter w = new WavWriter();
-			if (pfd == null || !w.setupOutputFile(pfd.getFileDescriptor(), (channelMode < 2), rate)) {
-				currentWavWriter = null;
-				closeOutputPfd();
-				return false;
-			}
-			currentWavWriter = w;
-			return true;
-		}
+		return wavOutput.setupPfd(pfd, (channelMode < 2), rate);
 	}
 
 	public static boolean setupOutputFile(File stagingDir, boolean targetHadExistingContent,
 										  WavWriter.StagedCommitter committer) {
-		synchronized (wavOutputLock) {
-			abortOutputFile();
-			WavWriter w = new WavWriter();
-			if (!w.setupStagedOutput(stagingDir, (channelMode < 2), rate, targetHadExistingContent, committer)) {
-				currentWavWriter = null;
-				return false;
-			}
-			currentWavWriter = w;
-			return true;
-		}
+		return wavOutput.setupStaged(stagingDir, (channelMode < 2), rate, targetHadExistingContent, committer);
 	}
 
-	private static volatile android.os.ParcelFileDescriptor outputPfd = null;
-
 	static boolean closeOutputPfd() {
-		android.os.ParcelFileDescriptor p;
-		synchronized (wavOutputLock) {
-			p = outputPfd;
-			outputPfd = null;
-		}
-		if (p != null) {
-			try {
-				p.close();
-			} catch (IOException e) { return false; }
-		}
-		return true;
+		return wavOutput.closePfd();
 	}
 
 	static void abortOutputFile() {
-		synchronized (wavOutputLock) {
-			WavWriter w = currentWavWriter;
-			currentWavWriter = null;
-			pendingExportMixerSnapshot = null;
-			if (w != null && !w.finishedWriting) {
-				try {
-					w.abortOutput();
-				} catch (Exception ignored) {}
-			}
-			closeOutputPfd();
-		}
+		wavOutput.abort();
 	}
 
 	static boolean finishWavOutput(WavWriter w, PlaybackState endState, boolean keepPartial) {
-		if (w == null) return true;
-		if (w.finishedWriting) return !w.hasFailed();
-		if (endState == STATE_ERROR || (endState == STATE_REQSTOP && !(keepPartial && w.canKeepPartial()))) {
-			// A requested discard isn't an I/O failure. Preserve the original engine error, if any.
-			boolean ok = !w.hasFailed();
-			w.abortOutput();
-			return ok;
-		}
-		w.finishOutput();
-		return !w.hasFailed();
+		return WavOutputController.finishWriter(w, endState, keepPartial);
 	}
 
 	private static volatile int lastOutRate = 0;
@@ -1465,8 +1402,7 @@ public class JNIHandler {
 				}
 				if (writingWav) {
 					try {
-						WavWriter w = currentWavWriter;
-						if (w != null) w.write(mono, 0, monoLen);
+						wavOutput.writePcm(mono, 0, monoLen);
 					} catch (IOException e) {
 						Log.e(TAG, "WavWriter mono write failed", e);
 						errorReason = "WAV output failed";
@@ -1480,8 +1416,7 @@ public class JNIHandler {
 			} else {
 				if (writingWav) {
 					try {
-						WavWriter w = currentWavWriter;
-						if (w != null) w.write(data, 0, length);
+						wavOutput.writePcm(data, 0, length);
 					} catch (IOException e) {
 						Log.e(TAG, "WavWriter write failed", e);
 						errorReason = "WAV output failed";
@@ -1558,8 +1493,7 @@ public class JNIHandler {
 			}
 			rngBox[0] = rng;
 			try {
-				WavWriter w = currentWavWriter;
-				if (w != null) w.write(wavBuf, 0, bytes);
+				wavOutput.writePcm(wavBuf, 0, bytes);
 			} catch (IOException e) {
 				Log.e(TAG, "WavWriter float write failed", e);
 				errorReason = "WAV output failed";
@@ -1743,8 +1677,8 @@ public class JNIHandler {
 		startupPresetsPending = false;
 		resetChannelArrays();
 		if (mediaBackendFormat == MediaFormat.FMT_TIMIDITY) {
-			boolean gatedForExportSnapshot = isWritingWav()
-					&& pendingExportMixerSnapshot != null && pendingExportMixerSnapshot.explicit;
+			ExportMixerSnapshot snap = wavOutput.getPendingSnapshot();
+			boolean gatedForExportSnapshot = isWritingWav() && snap != null && snap.explicit;
 			shouldPlayNow = !reloadSeekingInProgress && !gatedForExportSnapshot;
 			clearChannelMutesTimidity();
 			if (gatedForExportSnapshot) {
@@ -1993,8 +1927,8 @@ public class JNIHandler {
 										if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
 										startupMixPreset = mixPreset;
 										startupPresetsPending = (preset != null || mixPreset != null);
-										boolean gatedForExportSnapshot = exportingWav
-												&& pendingExportMixerSnapshot != null && pendingExportMixerSnapshot.explicit;
+										ExportMixerSnapshot snap = wavOutput.getPendingSnapshot();
+										boolean gatedForExportSnapshot = exportingWav && snap != null && snap.explicit;
 										shouldPlayNow = (!startupPresetsPending && !reloadSeekingInProgress && !gatedForExportSnapshot);
 									} else if (reloadSeekingInProgress) {
 										shouldPlayNow = false;
@@ -2049,18 +1983,13 @@ public class JNIHandler {
 									// Finish WAV writer & close SAF descriptor BEFORE setting STATE_IDLE
 									// so batch export and WavSaver never read an unflushed 0-length header.
 									boolean switchedToWav = false;
-									synchronized (wavOutputLock) {
-										if (serial == playbackSerial.get()) {
-											WavWriter w = currentWavWriter;
-											switchedToWav = (w != null);
-											boolean written = finishWavOutput(w, state, SettingsStorage.keepPartialWav);
-											currentWavWriter = null;
-											pendingExportMixerSnapshot = null;
-											boolean closed = closeOutputPfd();
-											if (!closed || !written) {
-												errorReason = "WAV output failed";
-												state = STATE_ERROR;
-											}
+									if (serial == playbackSerial.get()) {
+										WavOutputController.FinishOutcome outcome =
+												wavOutput.finishAndClose(state, SettingsStorage.keepPartialWav);
+										switchedToWav = outcome.hadWriter;
+										if (!outcome.ok) {
+											errorReason = "WAV output failed";
+											state = STATE_ERROR;
 										}
 									}
 

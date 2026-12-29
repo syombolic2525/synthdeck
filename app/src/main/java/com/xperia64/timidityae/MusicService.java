@@ -106,7 +106,41 @@ public class MusicService extends MediaSessionService {
 	public boolean fixedShuffle = true;
 	volatile boolean breakLoops = false;
 	final java.util.concurrent.atomic.AtomicLong playGeneration = new java.util.concurrent.atomic.AtomicLong(0);
-	private volatile String singleExportUri;
+	private final WavExportCoordinator exportCoord = new WavExportCoordinator();
+	private final WavExportCoordinator.Host exportHost = new WavExportCoordinator.Host() {
+		@Override public Context appContext() { return getApplicationContext(); }
+		@Override public File cacheDir() { return getCacheDir(); }
+		@Override public boolean isServiceDestroyed() { return serviceDestroyed; }
+		@Override public boolean isBreakLoops() { return breakLoops; }
+		@Override public void setBreakLoops(boolean value) { breakLoops = value; }
+		@Override public long currentGeneration() { return playGeneration.get(); }
+		@Override public long nextGeneration() { return playGeneration.incrementAndGet(); }
+		@Override public void submitWorker(Runnable task) { submitSafe(presetWorker, task); }
+		@Override public void postUi(Runnable task) { handler.post(task); }
+		@Override public Uri resolveSafFallback(String path) { return MusicService.this.resolveSafFallback(path); }
+		@Override public String baseName(String path) { return MusicService.baseName(path); }
+		@Override public void beginStartupPresetApply(String defPresetPath, com.xperia64.timidityae.util.SongMixPresetStore.SongMixPreset mixPreset, long gen) {
+			startupPresetsApplying = true;
+			submitSafe(presetWorker, () -> applyStartupPresets(defPresetPath, mixPreset, gen, false));
+		}
+		@Override public boolean isReloadRunning() { return reloadCoord.reloadRunning; }
+		@Override public void onCurrentExportBeforeStart() {
+			clearRepeat();
+			shouldAdvance = false;
+		}
+		@Override public void onCurrentExportFinished(long gen) {
+			paused = true;
+			abandonAudioFocus();
+			if (wl != null && wl.isHeld()) {
+				wl.release();
+			}
+			handler.post(() -> {
+				if (gen != playGeneration.get() || serviceDestroyed || !paused) return;
+				updateNotification(currTitle, true);
+				if (media3Player != null) media3Player.refresh();
+			});
+		}
+	};
 	private static int abA = -1, abB = -1;
 	public static int repeatStart() { return abA; }
 	public static int repeatEnd() { return abB; }
@@ -621,7 +655,7 @@ public class MusicService extends MediaSessionService {
 						break;
 					case Constants.msrv_cmd_stop: // Stop
 						String canceledUri = intent.getStringExtra(Constants.msrv_outuri);
-						if (canceledUri != null && !canceledUri.equals(singleExportUri)) break;
+						if (!exportCoord.matchesStopRequest(canceledUri)) break;
 						fullStop = true;
 						Globals.hardStop = true;
 						shouldAdvance = false;
@@ -752,244 +786,10 @@ public class MusicService extends MediaSessionService {
 						shouldAdvance = false;
 						Globals.hardStop = true;
 						stop();
-						final String input = intent.getStringExtra(Constants.msrv_infile);
-						final String output = intent.getStringExtra(Constants.msrv_outfile);
-						final String outputUri = intent.getStringExtra(Constants.msrv_outuri);
-						final Boolean newTargetHadContent = intent.hasExtra("exportTargetHadContent")
-								? intent.getBooleanExtra("exportTargetHadContent", false) : null;
-						final boolean hasNewExportSnapshot = intent.getBooleanExtra("exportHasMixerSnapshot",
-								intent.hasExtra("exportSoloMask") || intent.hasExtra("exportMuteMask"));
-						final long newExportSoloMask = intent.getLongExtra("exportSoloMask", 0L);
-						final long newExportMuteMask = intent.getLongExtra("exportMuteMask", 0L);
-						Log.i("MusicService", "WAV export write_new: snapshot=" + hasNewExportSnapshot
-								+ " soloMask=" + Long.toHexString(newExportSoloMask)
-								+ " muteMask=" + Long.toHexString(newExportMuteMask));
-						singleExportUri = outputUri;
-						final long exportGen = playGeneration.incrementAndGet();
-						submitSafe(presetWorker, () -> {
-							JNIHandler.waitForStop();
-							if (exportGen != playGeneration.get()) return;
-							String resolvedInput = input;
-							if (resolvedInput != null) {
-								android.net.Uri docSrc = com.xperia64.timidityae.util.MusicDocument.source(getApplicationContext(), resolvedInput);
-								if (docSrc == null) {
-									android.net.Uri safUri = resolveSafFallback(resolvedInput);
-									if (safUri != null) {
-										android.content.SharedPreferences.Editor ed = com.xperia64.timidityae.util.MusicDocument.sources(getApplicationContext()).edit();
-										resolvedInput = com.xperia64.timidityae.util.MusicDocument.register(getApplicationContext(), ed, safUri, baseName(resolvedInput));
-										ed.apply();
-										docSrc = safUri;
-									}
-								}
-								if (docSrc != null) {
-									try {
-										com.xperia64.timidityae.util.MusicDocument.prepare(getApplicationContext(), docSrc, resolvedInput);
-									} catch (java.io.IOException | RuntimeException e) {
-										Log.w("MusicService", "Cannot prepare export MIDI document; aborting instead of using stale cache", e);
-										resolvedInput = null;
-									}
-								}
-							}
-							if (exportGen != playGeneration.get()) return;
-							boolean outputReady = resolvedInput != null && prepareWaveOutput(output, outputUri, newTargetHadContent);
-							boolean startedExport = false;
-							if (outputReady) {
-								if (exportGen != playGeneration.get()) {
-									JNIHandler.abortOutputFile();
-									return;
-								}
-								breakLoops = false;
-								JNIHandler.setPendingExportMixerSnapshot(hasNewExportSnapshot
-										? new JNIHandler.ExportMixerSnapshot(true, newExportSoloMask, newExportMuteMask)
-										: null);
-								if (JNIHandler.play(resolvedInput, new File(resolvedInput).exists(), true) != 0) {
-									JNIHandler.abortOutputFile();
-								} else {
-									startedExport = true;
-								}
-							}
-							if (!startedExport) {
-								singleExportUri = null;
-								if (exportGen == playGeneration.get()) {
-									Intent failed = new Intent(Constants.ta_rec);
-									failed.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
-									failed.putExtra(Constants.msrv_outuri, outputUri);
-									failed.putExtra("exportError", true);
-									AppBroadcast.send(getApplicationContext(), failed);
-								}
-								return;
-							}
-							final String exportInput = resolvedInput;
-							new Thread(() -> {
-								while (!breakLoops && exportGen == playGeneration.get()
-										&& JNIHandler.state != JNIHandler.PlaybackState.STATE_PLAYING) {
-									JNIHandler.PlaybackState st = JNIHandler.state;
-									if (st == JNIHandler.PlaybackState.STATE_IDLE
-											|| st == JNIHandler.PlaybackState.STATE_ERROR
-											|| st == JNIHandler.PlaybackState.STATE_UNINIT
-											|| st == JNIHandler.PlaybackState.STATE_STOPPING) {
-										break;
-									}
-									try {
-										Thread.sleep(10);
-									} catch (InterruptedException ignored) {
-										Thread.currentThread().interrupt();
-										break;
-									}
-								}
-								if (!breakLoops && exportGen == playGeneration.get()
-										&& JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
-										&& exportInput != null
-										&& (new File(exportInput + ".def.tcf").exists() || new File(exportInput + ".def.tzf").exists() || JNIHandler.startupMixPreset != null)) {
-									final com.xperia64.timidityae.util.SongMixPresetStore.SongMixPreset exportMixPreset = JNIHandler.startupMixPreset;
-									String suffix = null;
-									if (new File(exportInput + ".def.tcf").exists() && new File(exportInput + ".def.tzf").exists()) {
-										suffix = (SettingsStorage.compressCfg ? ".def.tzf" : ".def.tcf");
-									} else if (new File(exportInput + ".def.tcf").exists()) {
-										suffix = ".def.tcf";
-									} else if (new File(exportInput + ".def.tzf").exists()) {
-										suffix = ".def.tzf";
-									}
-									JNIHandler.shouldPlayNow = false;
-									JNIHandler.currTime = 0;
-
-									while (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
-											&& !breakLoops && exportGen == playGeneration.get() && !JNIHandler.startupPresetReady && !JNIHandler.dataWritten) {
-										try {
-											Thread.sleep(25);
-										} catch (InterruptedException e) {
-											Thread.currentThread().interrupt();
-											break;
-										}
-									}
-									if (!breakLoops && exportGen == playGeneration.get() && JNIHandler.isActive()) {
-										final String exportDefPreset = (suffix != null) ? (exportInput + suffix) : null;
-										startupPresetsApplying = true;
-										submitSafe(presetWorker, () -> applyStartupPresets(exportDefPreset, exportMixPreset, exportGen, false));
-									} else if (exportGen == playGeneration.get()) {
-										JNIHandler.applyPendingExportMixerSnapshotIfPresent();
-										JNIHandler.shouldPlayNow = true;
-									}
-								}
-								if (exportGen != playGeneration.get()) return;
-								JNIHandler.waitForPlaybackEnd();
-								JNIHandler.waitForStop();
-								if (exportGen != playGeneration.get()) return;
-								singleExportUri = null;
-								Intent exportDone = new Intent();
-								exportDone.setAction(Constants.ta_rec);
-								exportDone.putExtra(Constants.msrv_outuri, outputUri);
-								exportDone.putExtra("exportError", JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR);
-								exportDone.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
-								AppBroadcast.send(getApplicationContext(), exportDone);
-							}, "timidity-write-new").start();
-						});
-						// play();
+						exportCoord.startNewExport(intent, exportHost);
 						break;
 					case Constants.msrv_cmd_write_curr: // Write current playing song off the UI thread
-						final String output2 = intent.getStringExtra(Constants.msrv_outfile);
-						final String outputUri2 = intent.getStringExtra(Constants.msrv_outuri);
-						final Boolean currTargetHadContent = intent.hasExtra("exportTargetHadContent")
-								? intent.getBooleanExtra("exportTargetHadContent", false) : null;
-						final boolean hasCurrExportSnapshot = intent.getBooleanExtra("exportHasMixerSnapshot",
-								intent.hasExtra("exportSoloMask") || intent.hasExtra("exportMuteMask"));
-						final long currExportSoloMask = intent.getLongExtra("exportSoloMask", JNIHandler.getChannelSoloMask());
-						final long currExportMuteMask = intent.getLongExtra("exportMuteMask", JNIHandler.getChannelUserMuteMask());
-						if (output2 == null && outputUri2 == null) break;
-						Log.i("MusicService", "WAV export write_curr: fluid=" + JNIHandler.isUsingFluidSynth()
-								+ " state=" + JNIHandler.state
-								+ " snapshot=" + hasCurrExportSnapshot
-								+ " soloMask=" + Long.toHexString(currExportSoloMask)
-								+ " muteMask=" + Long.toHexString(currExportMuteMask));
-						if (JNIHandler.isExportingWav() || reloadCoord.reloadRunning || !JNIHandler.isActive()
-								|| JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_TIMIDITY) {
-							Intent failed = new Intent(Constants.ta_rec);
-							failed.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
-							failed.putExtra(Constants.msrv_outuri, outputUri2);
-							failed.putExtra("exportError", true);
-							AppBroadcast.send(getApplicationContext(), failed);
-							break;
-						}
-						clearRepeat();
-						shouldAdvance = false;
-						singleExportUri = outputUri2;
-						final long currentGen = playGeneration.incrementAndGet();
-						new Thread(new Runnable() {
-							@Override
-							public void run() {
-								boolean recorded = false;
-								try {
-									if (currentGen != playGeneration.get()) return;
-									boolean startedPaused = JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED;
-									JNIHandler.seekTo(0);
-									JNIHandler.waitUntilReady(25);
-									if (currentGen != playGeneration.get()) return;
-									if (!startedPaused || JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED) {
-										JNIHandler.pause();
-										JNIHandler.waitUntilReady(25);
-										if (currentGen != playGeneration.get()) return;
-									}
-									if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
-										JNIHandler.flushTrack();
-										if (prepareWaveOutput(output2, outputUri2, currTargetHadContent)) {
-											try {
-												if (currentGen != playGeneration.get() || serviceDestroyed || JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED) {
-													JNIHandler.abortOutputFile();
-													return;
-												}
-												if (hasCurrExportSnapshot) {
-													JNIHandler.restoreChannelMuteSoloMasks(currExportSoloMask, currExportMuteMask);
-												} else {
-													JNIHandler.reapplyEffectiveMutesToEngine();
-												}
-												JNIHandler.pause();
-												JNIHandler.waitForPlaybackEnd();
-												recorded = !JNIHandler.isExportingWav() && JNIHandler.state != JNIHandler.PlaybackState.STATE_ERROR;
-												if (JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR) JNIHandler.state = JNIHandler.PlaybackState.STATE_IDLE;
-											} finally {
-												if (JNIHandler.isExportingWav()) {
-													JNIHandler.abortOutputFile();
-												}
-											}
-										}
-									}
-									if (currentGen != playGeneration.get()) return;
-									if (!recorded && JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
-										JNIHandler.stop();
-										JNIHandler.waitForStop();
-									}
-									singleExportUri = null;
-									paused = true;
-									abandonAudioFocus();
-									if (wl != null && wl.isHeld()) {
-										wl.release();
-									}
-									handler.post(new Runnable() {
-										@Override
-										public void run() {
-											if (currentGen != playGeneration.get() || serviceDestroyed) return;
-											if (serviceDestroyed || !paused) return; updateNotification(currTitle, true);
-											if (media3Player != null) media3Player.refresh();
-										}
-									});
-									Intent doneIntent = new Intent();
-									doneIntent.setAction(Constants.ta_rec);
-									doneIntent.putExtra(Constants.msrv_outuri, outputUri2);
-									doneIntent.putExtra("exportError", !recorded);
-									doneIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
-									AppBroadcast.send(getApplicationContext(), doneIntent);
-									Intent stopUi = new Intent();
-									stopUi.setAction(Constants.ta_rec);
-									stopUi.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
-									stopUi.putExtra(Constants.ta_pause, false);
-									AppBroadcast.send(getApplicationContext(), stopUi);
-								} finally {
-									if (currentGen == playGeneration.get()) {
-										singleExportUri = null;
-									}
-								}
-							}
-						}, "timidity-write-curr").start();
+						exportCoord.startCurrentExport(intent, exportHost);
 						break;
 					case Constants.msrv_cmd_save_cfg:
 						savePreset(intent.getStringExtra(Constants.msrv_outfile));
@@ -1580,46 +1380,6 @@ public class MusicService extends MediaSessionService {
 	private final java.util.concurrent.ExecutorService presetWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
 	private void submitSafe(java.util.concurrent.ExecutorService exec, Runnable task) { if (serviceDestroyed || exec.isShutdown()) return; try { exec.execute(task); } catch (java.util.concurrent.RejectedExecutionException ignored) {} }
 	private java.util.concurrent.Future<?> submitFutureSafe(java.util.concurrent.ExecutorService exec, Runnable task) { if (serviceDestroyed || exec.isShutdown()) return null; try { return exec.submit(task); } catch (java.util.concurrent.RejectedExecutionException ignored) { return null; } }
-
-	private boolean prepareWaveOutput(String path, String document, Boolean knownTargetHadContent) {
-		if (document == null) return path != null && JNIHandler.setupOutputFile(path);
-		try {
-			final Uri targetUri = Uri.parse(document);
-			final boolean hadContent = knownTargetHadContent != null
-					? knownTargetHadContent
-					: com.xperia64.timidityae.util.WavSaver.hasDocumentContent(getApplicationContext(), targetUri);
-			File stagingDir = new File(getCacheDir(), "wav-export");
-			return JNIHandler.setupOutputFile(stagingDir, hadContent, finalizedWav -> {
-				copyFileToSafUri(targetUri, finalizedWav);
-			});
-		} catch (RuntimeException e) {
-			Log.w("MusicService", "Cannot stage export destination", e);
-			return false;
-		}
-	}
-
-	private void copyFileToSafUri(Uri targetUri, File finalizedWav) throws IOException {
-		java.io.OutputStream out = null;
-		try {
-			out = getContentResolver().openOutputStream(targetUri, "wt");
-		} catch (IOException | RuntimeException e) {
-			out = null;
-		}
-		if (out == null) {
-			out = getContentResolver().openOutputStream(targetUri, "w");
-		}
-		if (out == null) {
-			throw new IOException("Cannot open export destination for commit");
-		}
-		try (java.io.OutputStream dst = out; java.io.InputStream in = new java.io.FileInputStream(finalizedWav)) {
-			byte[] buf = new byte[65536];
-			int read;
-			while ((read = in.read(buf)) != -1) {
-				dst.write(buf, 0, read);
-			}
-			dst.flush();
-		}
-	}
 
 	private void savePreset(String path) {
 		if (path == null) return;
@@ -2594,14 +2354,7 @@ public class MusicService extends MediaSessionService {
 	}
 
 	private void stopInternal(boolean clearReload) {
-		if (singleExportUri != null) {
-			Intent interrupted = new Intent(Constants.ta_rec);
-			interrupted.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
-			interrupted.putExtra(Constants.msrv_outuri, singleExportUri);
-			interrupted.putExtra("exportError", true);
-			AppBroadcast.send(this, interrupted);
-			singleExportUri = null;
-		}
+		exportCoord.notifyInterruptedIfActive(this);
 		clearRepeat();
 		handler.removeCallbacks(sessionTicker);
 		handler.removeCallbacks(detachPausedForeground);

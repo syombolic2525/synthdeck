@@ -48,3 +48,21 @@ jobs:
             app/build/reports/tests/
             app/build/reports/lint-results-release.*
           if-no-files-found: ignore
+
+  native-fuzz-and-audio-qa:
+    name: Native C Fuzz & Natural Polish QA (ASan/UBSan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and run host C fuzz & acoustic QA with ASan/UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          gcc -O2 -g -Wall -Wextra -DSDX_HOST_STANDALONE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
+            -Itools/native-qa -Ijni/timidity/timidity \
+            tools/native-qa/sdx_fuzz_and_bench.c jni/timidity/timidity/sdx_engine.c \
+            -lm -o /tmp/sdx_qa
+          /tmp/sdx_qa
