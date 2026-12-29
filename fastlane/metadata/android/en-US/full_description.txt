@@ -5,7 +5,7 @@ KEY FEATURES
 • Storage Access Framework (SAF) Ready: Pick your SoundFont folder once and read large .sf2 / .sf3 / .cfg files directly in place without copying them into app storage or requesting All Files Access
 • Live Per-Channel Mixer & Swapper: Mute, multi-solo, adjust channel levels, or hot-swap instruments across registered SoundFonts and .cfg files with per-song presets and export to a new .cfg
 • 60fps Audio-Synced Piano Roll: Vertical falling or horizontal scroll mode, 0.2x–2.0x speed control + pinch zoom, and automatic Bluetooth/local latency compensation
-• Visualizers, Effects & Tools: 64-band dual-rate FFT waterfall, per-channel meters and mini keyboards, 7-band equalizer with presets, Freeverb and DSP effects, tempo & transpose, A–B repeat, embedded MIDI text/GS/XG LCD messages & lyrics, WAV export, and USB/Bluetooth MIDI keyboard input
+• Visualizers, Effects & Tools: 64-band dual-rate FFT waterfall, per-channel meters and mini keyboards, 7-band equalizer with presets, Freeverb and DSP effects, optional Natural Polish adjustment for TiMidity++, tempo & transpose, A–B repeat, embedded MIDI text/GS/XG LCD messages & lyrics, WAV export, and USB/Bluetooth MIDI keyboard input
 
 Built-in CFG Studio measures instrument, drum, and overall levels with the same TiMidity++ precision path as the Windows tool, so you can create balanced .cfg files on Android and reduce volume jumps between SoundFonts.
 
