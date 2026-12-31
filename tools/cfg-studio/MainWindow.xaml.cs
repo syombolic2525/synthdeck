@@ -62,7 +62,7 @@ public partial class MainWindow : Window {
 
         Refresh();
         if (inputs.Length > 0) AddFiles(inputs);
-        else Notify("SF2 または CFG をドロップして開始してください。複数 SF2 の重ね合わせ統合にも対応しています。");
+        else Notify("SF2 または CFG をドロップして開始してください。複数 SF2 / CFG の重ね合わせ統合にも対応しています。");
     }
 
     Balance NewBalance() {

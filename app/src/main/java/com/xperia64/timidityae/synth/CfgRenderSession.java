@@ -3,6 +3,7 @@ package com.xperia64.timidityae.synth;
 import com.xperia64.timidityae.synth.CfgStudio.CfgDoc;
 import com.xperia64.timidityae.synth.CfgStudio.Reading;
 import com.xperia64.timidityae.synth.CfgStudio.Row;
+import com.xperia64.timidityae.synth.CfgStudio.SoundFont;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -19,18 +20,31 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Runs the unmodified TiMidity++ 2.15 renderer for individual precision probes. */
 public final class CfgRenderSession implements AutoCloseable {
+    /** Optional lazy staging hook for SAF-backed SoundFonts during external CLI renders. */
+    public interface FontStager {
+        File acquire(SoundFont font) throws IOException;
+        void release(SoundFont font);
+    }
+
     private final String cliPath;
     private final File fontFile;
     private final File dir;
     private final AtomicBoolean cancelled;
+    private final FontStager stager;
     private volatile Process activeProcess;
     private volatile boolean closed;
 
     public CfgRenderSession(String cliPath, File fontFile, File workerDir, AtomicBoolean cancelled) {
+        this(cliPath, fontFile, workerDir, cancelled, null);
+    }
+
+    public CfgRenderSession(String cliPath, File fontFile, File workerDir, AtomicBoolean cancelled,
+                            FontStager stager) {
         this.cliPath = cliPath;
         this.fontFile = fontFile;
         this.dir = workerDir;
         this.cancelled = cancelled;
+        this.stager = stager;
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IllegalStateException("作業フォルダーを作成できません。");
     }
 
@@ -53,20 +67,34 @@ public final class CfgRenderSession implements AutoCloseable {
             throws IOException {
         checkCancelled();
         if (phrase.isEmpty()) throw new IOException("発音鍵域なし");
-        File source = fontFileFor(row);
-        if (source == null) throw new IOException("使用するSF2がありません。");
-        String cfg = (row.drum ? "drumset 0\n" + row.number : "bank 0\n0") + " "
-                + row.mapping(validatedFontPath(source), amp) + "\n";
-        File cfgFile = new File(dir, "probe.cfg");
-        File midiFile = new File(dir, "probe.mid");
-        File wavFile = new File(dir, "probe.wav");
-        writeText(cfgFile, cfg);
-        CfgAcoustics.writeMidi(midiFile, row.drum, phrase);
+        SoundFont acquiredFont = null;
+        File source;
+        if (stager != null && row.font != null) {
+            source = stager.acquire(row.font);
+            acquiredFont = row.font;
+        } else {
+            source = fontFileFor(row);
+        }
+        if (source == null) {
+            if (acquiredFont != null) stager.release(acquiredFont);
+            throw new IOException("使用するSF2がありません。");
+        }
         try {
-            run(cfgFile.getName(), midiFile.getName(), wavFile.getName());
-            return CfgAcoustics.measure(wavFile, phrase, row.drum, requireAllBands);
+            String cfg = (row.drum ? "drumset 0\n" + row.number : "bank 0\n0") + " "
+                    + row.mapping(validatedFontPath(source), amp) + "\n";
+            File cfgFile = new File(dir, "probe.cfg");
+            File midiFile = new File(dir, "probe.mid");
+            File wavFile = new File(dir, "probe.wav");
+            writeText(cfgFile, cfg);
+            CfgAcoustics.writeMidi(midiFile, row.drum, phrase);
+            try {
+                run(cfgFile.getName(), midiFile.getName(), wavFile.getName());
+                return CfgAcoustics.measure(wavFile, phrase, row.drum, requireAllBands);
+            } finally {
+                wavFile.delete();
+            }
         } finally {
-            wavFile.delete();
+            if (acquiredFont != null) stager.release(acquiredFont);
         }
     }
 
@@ -79,28 +107,47 @@ public final class CfgRenderSession implements AutoCloseable {
             if (group == null) { group = new ArrayList<>(); groups.put(key, group); }
             group.add(row);
         }
-        StringBuilder sb = new StringBuilder();
-        for (List<Row> group : groups.values()) {
-            Row first = group.get(0);
-            sb.append(first.drum ? "drumset " : "bank ").append(first.bank).append('\n');
-            for (Row row : group) {
-                File source = fontFileFor(row);
-                if (source == null && doc.font != null) source = doc.font.file;
-                if (source == null) throw new IOException("使用するSF2がありません。");
-                sb.append(row.number).append(' ')
-                        .append(row.mapping(validatedFontPath(source), row.finalAmp())).append('\n');
-            }
-        }
-        File cfgFile = new File(dir, "mix.cfg");
-        File midiFile = new File(dir, "mix.mid");
-        File wavFile = new File(dir, "mix.wav");
-        writeText(cfgFile, sb.toString());
-        copyFile(referenceMidi, midiFile);
+        Map<SoundFont, File> acquired = new LinkedHashMap<>();
         try {
-            run(cfgFile.getName(), midiFile.getName(), wavFile.getName());
-            return CfgAcoustics.mixLoudness(wavFile);
+            StringBuilder sb = new StringBuilder();
+            for (List<Row> group : groups.values()) {
+                Row first = group.get(0);
+                sb.append(first.drum ? "drumset " : "bank ").append(first.bank).append('\n');
+                for (Row row : group) {
+                    SoundFont sf = doc.fontFor(row);
+                    File source;
+                    if (stager != null && sf != null) {
+                        source = acquired.get(sf);
+                        if (source == null) {
+                            source = stager.acquire(sf);
+                            acquired.put(sf, source);
+                        }
+                    } else {
+                        source = fontFileFor(row);
+                        if (source == null && doc.font != null) source = doc.font.file;
+                    }
+                    if (source == null) throw new IOException("使用するSF2がありません。");
+                    sb.append(row.number).append(' ')
+                            .append(row.mapping(validatedFontPath(source), row.finalAmp())).append('\n');
+                }
+            }
+            File cfgFile = new File(dir, "mix.cfg");
+            File midiFile = new File(dir, "mix.mid");
+            File wavFile = new File(dir, "mix.wav");
+            writeText(cfgFile, sb.toString());
+            copyFile(referenceMidi, midiFile);
+            try {
+                run(cfgFile.getName(), midiFile.getName(), wavFile.getName());
+                return CfgAcoustics.mixLoudness(wavFile);
+            } finally {
+                wavFile.delete();
+            }
         } finally {
-            wavFile.delete();
+            if (stager != null) {
+                for (SoundFont sf : acquired.keySet()) {
+                    stager.release(sf);
+                }
+            }
         }
     }
 

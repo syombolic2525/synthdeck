@@ -8,6 +8,11 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -19,6 +24,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -125,16 +132,25 @@ public final class CfgStudio {
         public final File file;
         public final TreeMap<Integer, Preset> presets;
         public final String displayName;
+        public final String sourceKey;
 
         SoundFont(File file, TreeMap<Integer, Preset> presets) {
-            this(file, presets, file == null ? null : file.getName());
+            this(file, presets, file == null ? null : file.getName(),
+                    file == null ? null : file.getAbsolutePath());
         }
 
         SoundFont(File file, TreeMap<Integer, Preset> presets, String displayName) {
+            this(file, presets, displayName, file == null ? displayName : file.getAbsolutePath());
+        }
+
+        public SoundFont(File file, TreeMap<Integer, Preset> presets, String displayName, String sourceKey) {
             this.file = file;
             this.presets = presets;
             this.displayName = displayName == null || displayName.trim().isEmpty()
                     ? (file == null ? null : file.getName()) : displayName;
+            this.sourceKey = sourceKey != null && !sourceKey.isEmpty()
+                    ? sourceKey
+                    : (file != null ? file.getAbsolutePath() : (this.displayName != null ? this.displayName : ""));
         }
 
         public static SoundFont open(File file) throws IOException {
@@ -143,29 +159,37 @@ public final class CfgStudio {
 
         public static SoundFont open(File file, String displayName) throws IOException {
             if (file == null) throw new IOException("SoundFont ファイルが指定されていません。");
-            try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            File abs = file.getAbsoluteFile();
+            try (RandomAccessFile raf = new RandomAccessFile(abs, "r")) {
+                return open(raf.getChannel(), abs, displayName, abs.getAbsolutePath());
+            }
+        }
+
+        public static SoundFont open(FileChannel ch, File backingFile, String displayName, String sourceKey)
+                throws IOException {
+            if (ch == null) throw new IOException("SoundFont ファイルが指定されていません。");
+            try {
+                long fileLen = ch.size();
                 byte[] riff = new byte[12];
-                raf.readFully(riff);
+                readFully(ch, 0L, riff);
                 if (!tag(riff, 0, "RIFF") || !tag(riff, 8, "sfbk")) {
                     throw new IOException("RIFF SoundFont ではありません。");
                 }
                 long end = 8L + u32(riff, 4);
-                if (end < 12 || end > raf.length()) throw new IOException("SoundFont ヘッダーが不正です。");
+                if (end < 12 || end > fileLen) throw new IOException("SoundFont ヘッダーが不正です。");
                 Map<String, byte[]> tables = new HashMap<>();
-                for (Chunk c : chunks(raf, 12, end)) {
+                for (Chunk c : chunks(ch, 12, end)) {
                     if (!"LIST".equals(c.id) || c.length < 4) continue;
-                    raf.seek(c.start);
                     byte[] type = new byte[4];
-                    raf.readFully(type);
+                    readFully(ch, c.start, type);
                     if (!tag(type, 0, "pdta")) continue;
-                    for (Chunk t : chunks(raf, c.start + 4, c.start + c.length)) {
+                    for (Chunk t : chunks(ch, c.start + 4, c.start + c.length)) {
                         if (!(t.id.equals("phdr") || t.id.equals("pbag") || t.id.equals("pmod") || t.id.equals("pgen")
                                 || t.id.equals("inst") || t.id.equals("ibag") || t.id.equals("imod") || t.id.equals("igen")
                                 || t.id.equals("shdr"))) continue;
                         if (t.length > MAX_SF2_TABLE_BYTES) throw new IOException("SoundFont のテーブルが大きすぎます。");
-                        raf.seek(t.start);
                         byte[] data = new byte[(int) t.length];
-                        raf.readFully(data);
+                        readFully(ch, t.start, data);
                         if (tables.containsKey(t.id)) throw new IOException("SoundFont に重複したテーブルがあります: " + t.id);
                         tables.put(t.id, data);
                     }
@@ -226,7 +250,7 @@ public final class CfgStudio {
                     }
                 }
                 if (result.isEmpty()) throw new IOException("プリセットがありません。");
-                return new SoundFont(file.getAbsoluteFile(), result, displayName);
+                return new SoundFont(backingFile, result, displayName, sourceKey);
             } catch (EOFException e) {
                 throw new IOException("SoundFont が途中で終了しています。", e);
             }
@@ -235,29 +259,33 @@ public final class CfgStudio {
         /** Address of the terminal EOP bank/program when it is nonzero. */
         public static long nonzeroEndAddress(File file) throws IOException {
             try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+                return nonzeroEndAddress(raf.getChannel());
+            }
+        }
+
+        /** Address of the terminal EOP bank/program when it is nonzero. */
+        public static long nonzeroEndAddress(FileChannel ch) throws IOException {
+            try {
+                long fileLen = ch.size();
+                if (fileLen < 12) return -1;
                 byte[] head = new byte[12];
-                raf.readFully(head);
+                readFully(ch, 0L, head);
                 if (!tag(head, 0, "RIFF") || !tag(head, 8, "sfbk")) return -1;
                 long end = 8L + u32(head, 4);
-                if (end < 12 || end > raf.length()) return -1;
-                for (Chunk list : chunks(raf, 12, end)) {
+                if (end < 12 || end > fileLen) return -1;
+                for (Chunk list : chunks(ch, 12, end)) {
                     if (!"LIST".equals(list.id) || list.length < 4) continue;
-                    raf.seek(list.start);
                     byte[] type = new byte[4];
-                    raf.readFully(type);
+                    readFully(ch, list.start, type);
                     if (!tag(type, 0, "pdta")) continue;
-                    for (Chunk t : chunks(raf, list.start + 4, list.start + list.length)) {
+                    for (Chunk t : chunks(ch, list.start + 4, list.start + list.length)) {
                         if (!"phdr".equals(t.id) || t.length < 38 || t.length % 38 != 0) continue;
                         long last = t.start + t.length - 38;
-                        raf.seek(last);
                         byte[] eop = new byte[24];
-                        raf.readFully(eop);
+                        readFully(ch, last, eop);
                         if (!tag(eop, 0, "EOP\0")) return -1;
                         long address = last + 20;
-                        raf.seek(address);
-                        byte[] bankProgram = new byte[4];
-                        raf.readFully(bankProgram);
-                        return u32(bankProgram, 0) == 0 ? -1 : address;
+                        return u32(eop, 20) == 0 ? -1 : address;
                     }
                 }
                 return -1;
@@ -346,13 +374,22 @@ public final class CfgStudio {
         Chunk(String id, long start, long length) { this.id = id; this.start = start; this.length = length; }
     }
 
-    private static Iterable<Chunk> chunks(RandomAccessFile raf, long begin, long end) throws IOException {
+    private static void readFully(FileChannel ch, long pos, byte[] dst) throws IOException {
+        ByteBuffer buf = ByteBuffer.wrap(dst);
+        long p = pos;
+        while (buf.hasRemaining()) {
+            int n = ch.read(buf, p);
+            if (n < 0) throw new EOFException();
+            p += n;
+        }
+    }
+
+    private static Iterable<Chunk> chunks(FileChannel ch, long begin, long end) throws IOException {
         List<Chunk> out = new ArrayList<>();
+        byte[] head = new byte[8];
         for (long p = begin; p < end; ) {
             if (end - p < 8) throw new IOException("RIFF チャンクのヘッダーが途中で終了しています。");
-            raf.seek(p);
-            byte[] head = new byte[8];
-            raf.readFully(head);
+            readFully(ch, p, head);
             String id = new String(head, 0, 4, StandardCharsets.ISO_8859_1);
             long n = u32(head, 4);
             if (n > end - p - 8) throw new IOException("RIFF チャンクがファイルの範囲を超えています。");
@@ -400,16 +437,22 @@ public final class CfgStudio {
         public final SoundFont font;
         public Integer manual;
         public Integer proposed;
-        public final Integer original = null;
+        public final Integer original;
+        public final String options;
         public Reading input;
         public Reading at100;
 
         Row(boolean drum, int bank, int number, Preset preset, Integer sourceKey, String label) {
-            this(drum, bank, number, preset, sourceKey, label, null);
+            this(drum, bank, number, preset, sourceKey, label, null, null, "");
         }
 
         Row(boolean drum, int bank, int number, Preset preset, Integer sourceKey, String label,
                 SoundFont font) {
+            this(drum, bank, number, preset, sourceKey, label, font, null, "");
+        }
+
+        Row(boolean drum, int bank, int number, Preset preset, Integer sourceKey, String label,
+                SoundFont font, Integer original, String options) {
             this.drum = drum;
             this.bank = bank;
             this.number = number;
@@ -417,6 +460,8 @@ public final class CfgStudio {
             this.sourceKey = sourceKey;
             this.label = label;
             this.font = font;
+            this.original = original;
+            this.options = options == null ? "" : options.trim();
         }
 
         public Integer finalAmp() {
@@ -442,12 +487,71 @@ public final class CfgStudio {
             StringBuilder sb = new StringBuilder("%font ").append(quoted).append(' ')
                     .append(preset.bank).append(' ').append(preset.program);
             if (sourceKey != null) sb.append(' ').append(sourceKey);
+            if (!options.isEmpty()) sb.append(' ').append(options);
             if (amp != null) sb.append(" amp=").append(Math.max(0, Math.min(800, amp)));
             return sb.toString();
         }
     }
 
+    public static final class CfgTextSource {
+        public final String text;
+        public final String cfgDirHint;
+        public final String canonicalKey;
+
+        public CfgTextSource(String text, String cfgDirHint, String canonicalKey) {
+            this.text = text;
+            this.cfgDirHint = cfgDirHint == null ? "" : cfgDirHint;
+            this.canonicalKey = canonicalKey == null ? "" : canonicalKey;
+        }
+    }
+
+    public interface CfgFontResolver {
+        SoundFont openFont(String ref, List<String> activeDirs, String currentCfgDir) throws IOException;
+        CfgTextSource openSourceCfg(String ref, List<String> activeDirs, String currentCfgDir) throws IOException;
+    }
+
+    public static String decodeCfgBytes(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "";
+        if (bytes.length >= 3 && (bytes[0] & 0xff) == 0xEF
+                && (bytes[1] & 0xff) == 0xBB && (bytes[2] & 0xff) == 0xBF) {
+            return new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8);
+        }
+        if (bytes.length >= 2 && (bytes[0] & 0xff) == 0xFF && (bytes[1] & 0xff) == 0xFE) {
+            return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16LE);
+        }
+        if (bytes.length >= 2 && (bytes[0] & 0xff) == 0xFE && (bytes[1] & 0xff) == 0xFF) {
+            return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16BE);
+        }
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+        } catch (CharacterCodingException fallback) {
+            try {
+                return Charset.forName("MS932").decode(ByteBuffer.wrap(bytes)).toString();
+            } catch (Exception ignored) {
+                return new String(bytes, StandardCharsets.UTF_8);
+            }
+        }
+    }
+
     public static final class CfgDoc {
+        private static final Pattern CFG_HEADER = Pattern.compile(
+                "^\\s*(bank|drumset)\\s+(\\d+)\\s*(?:#.*)?$", Pattern.CASE_INSENSITIVE);
+        private static final Pattern CFG_MAP = Pattern.compile(
+                "^\\s*(\\d+)\\s+%font\\s+(\"[^\"]+\"|[^\\s#]+)\\s+(\\d+)\\s+(\\d+)(?:\\s+(\\d+)(?=\\s|#|$))?([^#]*)(#.*)?$",
+                Pattern.CASE_INSENSITIVE);
+        private static final Pattern CFG_AMP = Pattern.compile(
+                "(?<!\\S)amp=(\\d+)(?=\\s|$)", Pattern.CASE_INSENSITIVE);
+        private static final Pattern CFG_AMP_ANY = Pattern.compile(
+                "(?<!\\S)amp=", Pattern.CASE_INSENSITIVE);
+        private static final Pattern CFG_DIRECTIVE = Pattern.compile(
+                "^\\s*(dir|source|trysource|soundfont)\\s+(\"[^\"]+\"|[^\\s#]+)",
+                Pattern.CASE_INSENSITIVE);
+        private static final int MAX_CFG_DEPTH = 4;
+
         public final SoundFont font;
         public final List<Row> rows = new ArrayList<>();
 
@@ -480,24 +584,212 @@ public final class CfgStudio {
         }
 
         /**
+         * Combines documents in selection order. A later document replaces an earlier
+         * one at the same bank/program or drumset/key, matching TiMidity++'s last-wins rules.
+         */
+        public static CfgDoc combine(List<CfgDoc> docs) {
+            if (docs == null || docs.isEmpty()) throw new IllegalArgumentException("no docs");
+            if (docs.size() == 1) return docs.get(0);
+            Map<Long, Row> effective = new LinkedHashMap<>();
+            SoundFont primary = null;
+            for (CfgDoc candidate : docs) {
+                if (candidate == null) continue;
+                if (primary == null && candidate.font != null) primary = candidate.font;
+                for (Row row : candidate.rows) {
+                    if (primary == null && row.font != null) primary = row.font;
+                    long key = rowAddressKey(row.drum, row.bank, row.number);
+                    effective.put(key, row);
+                }
+            }
+            CfgDoc doc = new CfgDoc(primary);
+            doc.rows.addAll(effective.values());
+            return doc;
+        }
+
+        /**
          * Combines fonts in selection order. A later font replaces an earlier one at
          * the same bank/program or drumset/key, matching TiMidity++'s last-wins rules.
          */
         public static CfgDoc fromFonts(List<SoundFont> fonts) {
             if (fonts == null || fonts.isEmpty()) throw new IllegalArgumentException("no fonts");
             if (fonts.size() == 1) return fromFont(fonts.get(0));
-            Map<Long, Row> effective = new LinkedHashMap<>();
+            List<CfgDoc> docs = new ArrayList<>(fonts.size());
             for (SoundFont candidate : fonts) {
-                for (Row row : fromFont(candidate).rows) {
-                    long key = (row.drum ? 1L : 0L) << 40
-                            | ((long) row.bank & 0xffL) << 16
-                            | (row.number & 0xffffL);
-                    effective.put(key, row);
-                }
+                docs.add(fromFont(candidate));
             }
-            CfgDoc doc = new CfgDoc(fonts.get(0));
-            doc.rows.addAll(effective.values());
+            return combine(docs);
+        }
+
+        /**
+         * Imports an existing TiMidity++ {@code .cfg} file (supporting {@code %font},
+         * {@code soundfont}, {@code dir}, {@code source}/{@code trysource},
+         * {@code bank}/{@code drumset}, {@code amp=}, and extra patch options).
+         */
+        public static CfgDoc importCfg(String text, String cfgDirHint, String canonicalKey,
+                                       CfgFontResolver resolver) throws IOException {
+            if (text == null || resolver == null) throw new IOException("CFG を読み込めません。");
+            Map<Long, Row> effective = new LinkedHashMap<>();
+            Set<String> visited = new HashSet<>();
+            int[] missingFonts = new int[1];
+            String[] firstMissing = new String[1];
+            SoundFont[] firstFont = new SoundFont[1];
+            importCfgNode(text, cfgDirHint == null ? "" : cfgDirHint,
+                    canonicalKey == null ? "" : canonicalKey,
+                    new ArrayList<String>(), 0, visited, resolver, effective,
+                    firstFont, missingFonts, firstMissing);
+            if (effective.isEmpty()) {
+                if (missingFonts[0] > 0) {
+                    throw new IOException("CFG 内の参照 SF2 を開けません（例: " + firstMissing[0]
+                            + "）。サウンドフォントフォルダを登録するか、同じフォルダに SF2 を置いてください。");
+                }
+                throw new IOException("CFG 内に測定できる %font / soundfont 行が見つかりません。");
+            }
+            List<Row> sorted = new ArrayList<>(effective.values());
+            Collections.sort(sorted, (a, b) -> {
+                if (a.drum != b.drum) return a.drum ? 1 : -1;
+                if (a.bank != b.bank) return Integer.compare(a.bank, b.bank);
+                return Integer.compare(a.number, b.number);
+            });
+            CfgDoc doc = new CfgDoc(firstFont[0] != null ? firstFont[0] : sorted.get(0).font);
+            doc.rows.addAll(sorted);
             return doc;
+        }
+
+        private static void importCfgNode(String text, String currentCfgDir, String canonicalKey,
+                                          List<String> inheritedDirs, int depth, Set<String> visited,
+                                          CfgFontResolver resolver, Map<Long, Row> effective,
+                                          SoundFont[] firstFont, int[] missingFonts, String[] firstMissing)
+                throws IOException {
+            if (depth > MAX_CFG_DEPTH) return;
+            if (canonicalKey != null && !canonicalKey.isEmpty() && !visited.add(canonicalKey)) return;
+            List<String> activeDirs = new ArrayList<>(inheritedDirs);
+            int currentBank = -1;
+            boolean currentDrum = false;
+            String[] lines = text.split("\\r\\n|\\n|\\r");
+            for (String raw : lines) {
+                if (raw == null) continue;
+                String trimmed = raw.trim();
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+
+                Matcher hm = CFG_HEADER.matcher(raw);
+                if (hm.matches()) {
+                    try {
+                        int b = Integer.parseInt(hm.group(2));
+                        if (b >= 0 && b <= 127) {
+                            currentBank = b;
+                            currentDrum = "drumset".equalsIgnoreCase(hm.group(1));
+                        } else {
+                            currentBank = -1;
+                        }
+                    } catch (NumberFormatException ignored) {
+                        currentBank = -1;
+                    }
+                    continue;
+                }
+
+                Matcher dm = CFG_DIRECTIVE.matcher(raw);
+                if (dm.find()) {
+                    String kw = dm.group(1).toLowerCase(Locale.ROOT);
+                    String arg = unquoteCfg(dm.group(2));
+                    if (arg.isEmpty()) continue;
+                    if ("dir".equals(kw)) {
+                        activeDirs.add(0, arg);
+                    } else if ("source".equals(kw) || "trysource".equals(kw)) {
+                        CfgTextSource sub = resolver.openSourceCfg(arg, activeDirs, currentCfgDir);
+                        if (sub != null && sub.text != null) {
+                            importCfgNode(sub.text, sub.cfgDirHint, sub.canonicalKey, activeDirs,
+                                    depth + 1, visited, resolver, effective,
+                                    firstFont, missingFonts, firstMissing);
+                        }
+                    } else if ("soundfont".equals(kw)) {
+                        SoundFont sf = openFontSafe(resolver, arg, activeDirs, currentCfgDir,
+                                missingFonts, firstMissing);
+                        if (sf != null) {
+                            if (firstFont[0] == null) firstFont[0] = sf;
+                            for (Row row : fromFont(sf).rows) {
+                                effective.put(rowAddressKey(row.drum, row.bank, row.number), row);
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                Matcher mm = CFG_MAP.matcher(raw);
+                if (!mm.matches() || currentBank < 0) continue;
+                int slot, presetBank, presetProg;
+                Integer sourceKey = null;
+                try {
+                    slot = Integer.parseInt(mm.group(1));
+                    presetBank = Integer.parseInt(mm.group(3));
+                    presetProg = Integer.parseInt(mm.group(4));
+                    if (mm.group(5) != null) sourceKey = Integer.parseInt(mm.group(5));
+                } catch (NumberFormatException ignored) {
+                    continue;
+                }
+                if (slot < 0 || slot > 127 || (sourceKey != null && (sourceKey < 0 || sourceKey > 127))) {
+                    continue;
+                }
+                String fontRef = unquoteCfg(mm.group(2));
+                if (fontRef.isEmpty()) continue;
+                String opts = mm.group(6) == null ? "" : mm.group(6);
+                int ampAnyCount = 0;
+                Matcher anyM = CFG_AMP_ANY.matcher(opts);
+                while (anyM.find()) ampAnyCount++;
+                Integer originalAmp = null;
+                int ampValidCount = 0;
+                Matcher ampM = CFG_AMP.matcher(opts);
+                while (ampM.find()) {
+                    ampValidCount++;
+                    try {
+                        int g = Integer.parseInt(ampM.group(1));
+                        if (g >= 0 && g <= 800) originalAmp = g;
+                        else ampValidCount = -1;
+                    } catch (NumberFormatException ignored) {
+                        ampValidCount = -1;
+                    }
+                }
+                if (ampValidCount < 0 || ampValidCount != ampAnyCount || ampValidCount > 1) continue;
+                String cleanedOpts = CFG_AMP.matcher(opts).replaceAll("").trim().replaceAll("\\s+", " ");
+                String comment = mm.group(7) == null ? "" : mm.group(7).replaceFirst("^#+\\s*", "").trim();
+
+                SoundFont sf = openFontSafe(resolver, fontRef, activeDirs, currentCfgDir,
+                        missingFonts, firstMissing);
+                if (sf == null) continue;
+                Preset preset = sf.presets.get(presetBank * 128 + presetProg);
+                if (preset == null) continue;
+                if (firstFont[0] == null) firstFont[0] = sf;
+                Row row = new Row(currentDrum, currentBank, slot, preset, sourceKey, comment,
+                        sf, originalAmp, cleanedOpts);
+                effective.put(rowAddressKey(currentDrum, currentBank, slot), row);
+            }
+        }
+
+        private static SoundFont openFontSafe(CfgFontResolver resolver, String ref,
+                                              List<String> activeDirs, String currentCfgDir,
+                                              int[] missingFonts, String[] firstMissing) {
+            try {
+                SoundFont sf = resolver.openFont(ref, activeDirs, currentCfgDir);
+                if (sf != null) return sf;
+            } catch (IOException ignored) {
+            }
+            missingFonts[0]++;
+            if (firstMissing[0] == null) firstMissing[0] = ref;
+            return null;
+        }
+
+        private static String unquoteCfg(String token) {
+            if (token == null) return "";
+            String t = token.trim();
+            if (t.length() >= 2 && t.startsWith("\"") && t.endsWith("\"")) {
+                return t.substring(1, t.length() - 1).trim();
+            }
+            return t;
+        }
+
+        private static long rowAddressKey(boolean drum, int bank, int number) {
+            return (drum ? 1L : 0L) << 40
+                    | ((long) bank & 0xffL) << 16
+                    | (number & 0xffffL);
         }
 
         private String fontNameFor(Row row) {
@@ -618,6 +910,7 @@ public final class CfgStudio {
     public static final class Inputs {
         public final SoundFont font;
         public final List<SoundFont> fonts;
+        public final CfgDoc doc;
         public final Table table;
         public final Set<Integer> nativeAddresses;
         public Inputs(SoundFont font, Table table, Set<Integer> nativeAddresses) {
@@ -627,10 +920,35 @@ public final class CfgStudio {
             if (fonts == null || fonts.isEmpty()) throw new IllegalArgumentException("no fonts");
             this.fonts = Collections.unmodifiableList(new ArrayList<>(fonts));
             this.font = this.fonts.get(0);
+            this.doc = null;
             this.table = table;
             this.nativeAddresses = nativeAddresses == null
                     ? Collections.<Integer>emptySet() : nativeAddresses;
         }
+        public Inputs(CfgDoc doc, Table table, Set<Integer> nativeAddresses) {
+            if (doc == null || doc.rows.isEmpty()) throw new IllegalArgumentException("no rows");
+            LinkedHashMap<String, SoundFont> unique = new LinkedHashMap<>();
+            if (doc.font != null) unique.put(doc.font.sourceKey, doc.font);
+            for (Row row : doc.rows) {
+                SoundFont sf = doc.fontFor(row);
+                if (sf != null && !unique.containsKey(sf.sourceKey)) {
+                    unique.put(sf.sourceKey, sf);
+                }
+            }
+            if (unique.isEmpty()) throw new IllegalArgumentException("no fonts");
+            this.fonts = Collections.unmodifiableList(new ArrayList<>(unique.values()));
+            this.font = this.fonts.get(0);
+            this.doc = doc;
+            this.table = table;
+            this.nativeAddresses = nativeAddresses == null
+                    ? Collections.<Integer>emptySet() : nativeAddresses;
+        }
+    }
+
+    public static boolean isSupportedSourceName(String sourceName) {
+        if (sourceName == null || sourceName.length() <= 4) return false;
+        String lower = sourceName.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".sf2") || lower.endsWith(".cfg");
     }
 
     public static String outputName(String sourceName) throws IOException {
@@ -651,6 +969,32 @@ public final class CfgStudio {
         String combined = single.substring(0, single.length() - 4) + "_" + fontCount + "fonts.cfg";
         if (combined.getBytes(StandardCharsets.UTF_8).length > 255) throw new IOException("ファイル名が長すぎます。");
         return combined;
+    }
+
+    public static String outputNameForSource(String sourceName) throws IOException {
+        return outputNameForSource(sourceName, 1);
+    }
+
+    public static String outputNameForSource(String sourceName, int sourceCount) throws IOException {
+        if (sourceName == null || sourceName.length() <= 4 || sourceName.length() > 255
+                || !isSupportedSourceName(sourceName)
+                || sourceName.matches("(?s).*[\\p{Cntrl}/\\\\\"$].*")
+                || sourceName.startsWith("#")) {
+            throw new IOException("ファイル名に使用できない文字が含まれています。");
+        }
+        if (sourceName.toLowerCase(Locale.ROOT).endsWith(".sf2")) {
+            return outputName(sourceName, sourceCount);
+        }
+        String stem = sourceName.substring(0, sourceName.length() - 4);
+        boolean alreadySc88 = stem.toLowerCase(Locale.ROOT).endsWith("_sc88pro");
+        String out;
+        if (sourceCount <= 1) {
+            out = alreadySc88 ? stem + "_tuned.cfg" : stem + "_SC88Pro.cfg";
+        } else {
+            out = (alreadySc88 ? stem : stem + "_SC88Pro") + "_" + sourceCount + "sources.cfg";
+        }
+        if (out.getBytes(StandardCharsets.UTF_8).length > 255) throw new IOException("ファイル名が長すぎます。");
+        return out;
     }
 
     /** Optional SC-88Pro.imd / native address table reader. */

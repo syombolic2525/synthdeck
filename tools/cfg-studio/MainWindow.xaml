@@ -315,7 +315,7 @@
               <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="560">
                 <TextBlock Text="SF2 / CFG をここにドロップ" FontSize="20" FontWeight="Bold"
                            HorizontalAlignment="Center" Foreground="#F8FAFC"/>
-                <TextBlock Text="1つの SF2 でも、複数の SF2 を重ねて 1 つの CFG にまとめることも、既存の CFG の再調整もできます。フォルダーごとのドロップにも対応します。"
+                <TextBlock Text="1つの SF2 でも、複数の SF2 / CFG を重ねて 1 つの CFG にまとめることも、既存の CFG の再調整もできます。フォルダーごとのドロップにも対応します。"
                            Foreground="#94A3B8" HorizontalAlignment="Center" TextAlignment="Center"
                            TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="20"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,18,0,0">

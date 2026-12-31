@@ -202,7 +202,9 @@ public final class CfgPrecisionFit {
     }
 
     private static String fontKey(Row row) {
-        return row.font != null && row.font.file != null ? row.font.file.getAbsolutePath() : "";
+        if (row.font == null) return "";
+        if (row.font.sourceKey != null && !row.font.sourceKey.isEmpty()) return row.font.sourceKey;
+        return row.font.file != null ? row.font.file.getAbsolutePath() : "";
     }
 
     public static Result export(Inputs inputs, String fontName, String cliPath,
@@ -219,13 +221,21 @@ public final class CfgPrecisionFit {
     public static Result export(Inputs inputs, String fontName, String cliPath,
                                 File workBase, Progress progress, AtomicBoolean cancelled,
                                 double levelShiftDb, FitMode fitMode) throws IOException {
+        return export(inputs, fontName, cliPath, workBase, progress, cancelled, levelShiftDb, fitMode, null);
+    }
+
+    public static Result export(Inputs inputs, String fontName, String cliPath,
+                                File workBase, Progress progress, AtomicBoolean cancelled,
+                                double levelShiftDb, FitMode fitMode,
+                                CfgRenderSession.FontStager stager) throws IOException {
         final boolean perceptual = fitMode == FitMode.PERCEPTUAL;
         final double shiftDb = validateLevelShiftDb(levelShiftDb);
         if (inputs == null || inputs.fonts == null || inputs.fonts.isEmpty()
-                || inputs.fonts.get(0) == null || inputs.fonts.get(0).file == null) {
+                || inputs.fonts.get(0) == null
+                || (stager == null && inputs.fonts.get(0).file == null)) {
             throw new IllegalArgumentException("no fonts");
         }
-        final CfgDoc doc = CfgDoc.fromFonts(inputs.fonts);
+        final CfgDoc doc = inputs.doc != null ? inputs.doc : CfgDoc.fromFonts(inputs.fonts);
         final File fallbackFont = inputs.fonts.get(0).file;
         final Table table = inputs.table;
         final Set<Integer> nativeAddresses = inputs.nativeAddresses;
@@ -253,7 +263,7 @@ public final class CfgPrecisionFit {
         final int workerCount = Math.max(1, Math.min(6, Math.min(Runtime.getRuntime().availableProcessors(),
                 Math.max(1, jobs.length))));
 
-        pass(false, 0, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, false);
+        pass(false, 0, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, false, stager);
         int pass1Measured = 0;
         for (Probe p : jobs) {
             if (p.before != null) pass1Measured++;
@@ -282,7 +292,7 @@ public final class CfgPrecisionFit {
         }
         double fitAnchor = Math.min(requestedAnchor, SAFE_FIT_CEILING_DB - maxPeakRef);
 
-        pass(true, fitAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, false);
+        pass(true, fitAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, false, stager);
         for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
             if (entry.getValue().finalAmp != null) entry.getKey().manual = entry.getValue().finalAmp;
         }
@@ -294,7 +304,7 @@ public final class CfgPrecisionFit {
             Row r = entry.getKey();
             Probe p = entry.getValue();
             if (r.drum && p.after != null && p.finalAmp != null && p.finalAmp > 0
-                    && r.preset != null && r.preset.drumSound != null) {
+                    && r.preset != null) {
                 measuredDrums.add(entry);
             }
         }
@@ -306,14 +316,23 @@ public final class CfgPrecisionFit {
         });
         for (Row row : doc.rows) {
             if (selected.containsKey(row) || (row.original != null && row.original == 0)
-                    || !row.drum || row.preset == null || row.preset.drumSound == null) continue;
+                    || !row.drum || row.preset == null) continue;
             int targetKey = row.sourceKey != null ? row.sourceKey : row.number;
             String fKey = fontKey(row);
+            String rowOpts = row.options == null ? "" : row.options.trim();
             for (Map.Entry<Row, Probe> cand : measuredDrums) {
                 Row src = cand.getKey();
                 if (!fKey.equalsIgnoreCase(fontKey(src))) continue;
+                String srcOpts = src.options == null ? "" : src.options.trim();
+                if (!rowOpts.equals(srcOpts)) continue;
                 int srcKey = src.sourceKey != null ? src.sourceKey : src.number;
-                if (targetKey == srcKey && row.preset.drumSound.matches(targetKey, src.preset.drumSound, srcKey)) {
+                if (targetKey != srcKey) continue;
+                boolean samePreset = row.preset.bank == src.preset.bank
+                        && row.preset.program == src.preset.program
+                        && (row.sourceKey == null ? src.sourceKey == null : row.sourceKey.equals(src.sourceKey));
+                boolean sameSample = row.preset.drumSound != null && src.preset.drumSound != null
+                        && row.preset.drumSound.matches(targetKey, src.preset.drumSound, srcKey);
+                if (samePreset || sameSample) {
                     row.manual = cand.getValue().finalAmp;
                     inheritedRows.put(row, src);
                     break;
@@ -370,7 +389,7 @@ public final class CfgPrecisionFit {
         for (Map.Entry<Long, List<Row>> entry : masterByDelta.entrySet()) {
             double delta = entry.getKey() / 10000.0;
             if (Math.abs(delta) > 1e-9 && !entry.getValue().isEmpty()) {
-                scaleRows(fallbackFont, cliPath, workBase, entry.getValue(), delta, cancelled, progress);
+                scaleRows(fallbackFont, cliPath, workBase, entry.getValue(), delta, cancelled, progress, null, stager);
             }
         }
 
@@ -385,7 +404,7 @@ public final class CfgPrecisionFit {
         Double requestedLufs = isFullMix(doc) ? targetLufs(shiftDb) : null;
         if (requestedLufs != null) {
             CfgRenderSession mixSession = new CfgRenderSession(cliPath, fallbackFont,
-                    CfgRenderSession.createWorkerDir(workBase, "mix"), cancelled);
+                    CfgRenderSession.createWorkerDir(workBase, "mix"), cancelled, stager);
             try {
                 CfgAcoustics.MixResult mix = mixSession.renderMix(doc, referenceMidi);
                 if (!Double.isFinite(mix.lufs)) throw new IOException("基準曲のラウドネスを測定できません。");
@@ -436,7 +455,7 @@ public final class CfgPrecisionFit {
 
                     if (!unresolvedImplicit.isEmpty()) {
                         Map<Row, Double> unclampedOut = new LinkedHashMap<>();
-                        scaleRows(fallbackFont, cliPath, workBase, unresolvedImplicit, loudnessDelta, cancelled, progress, unclampedOut);
+                        scaleRows(fallbackFont, cliPath, workBase, unresolvedImplicit, loudnessDelta, cancelled, progress, unclampedOut, stager);
                         double invFactor = Math.pow(10.0, -loudnessDelta / 20.0);
                         for (Row row : unresolvedImplicit) {
                             Double rawBase = unclampedOut.get(row);
@@ -520,14 +539,14 @@ public final class CfgPrecisionFit {
                             shiftRows.add(row);
                         }
                     }
-                    scaleRows(fallbackFont, cliPath, workBase, shiftRows, remainingDelta, cancelled, progress);
+                    scaleRows(fallbackFont, cliPath, workBase, shiftRows, remainingDelta, cancelled, progress, null, stager);
                     totalMasterShift += remainingDelta;
                     finalAnchor += remainingDelta;
                 }
             }
         }
         if (finalAnchor != fitAnchor) {
-            pass(true, finalAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, true);
+            pass(true, finalAnchor, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, true, stager);
             Map<Row, Probe> proposals = new LinkedHashMap<>();
             for (Map.Entry<Row, Probe> entry : selected.entrySet()) {
                 if (entry.getValue().refined != null) proposals.put(entry.getKey(), entry.getValue());
@@ -545,7 +564,7 @@ public final class CfgPrecisionFit {
             }
             if (!proposals.isEmpty() && requestedLufs != null && mixLufs != null) {
                 Double acceptedLufs = measureAcceptedMix(doc, fallbackFont, cliPath, workBase, referenceMidi,
-                        cancelled, requestedLufs, mixLufs, bestMixPeak);
+                        cancelled, requestedLufs, mixLufs, bestMixPeak, stager);
                 if (acceptedLufs == null) {
                     Set<Probe> protectedProbes = new HashSet<>();
                     for (Map.Entry<Row, Probe> entry : proposals.entrySet()) {
@@ -558,7 +577,7 @@ public final class CfgPrecisionFit {
                     }
                     if (!protectedProbes.isEmpty()) {
                         acceptedLufs = measureAcceptedMix(doc, fallbackFont, cliPath, workBase, referenceMidi,
-                                cancelled, requestedLufs, mixLufs, bestMixPeak);
+                                cancelled, requestedLufs, mixLufs, bestMixPeak, stager);
                     }
                     if (acceptedLufs == null) {
                         for (Map.Entry<Row, Integer> entry : saved.entrySet()) {
@@ -597,7 +616,7 @@ public final class CfgPrecisionFit {
         Double medianErr = absErrors.isEmpty() ? null : CfgAcoustics.median(absErrors);
         Double maxErrObj = absErrors.isEmpty() ? null : maxErr;
         if (progress != null) progress.update("verify", 1, 1);
-        byte[] cfg = doc.saveCfg(inputs.fonts.size() > 1 ? null : fontName);
+        byte[] cfg = doc.saveCfg((inputs.doc != null || inputs.fonts.size() > 1) ? null : fontName);
         return new Result(cfg, measured, doc.rows.size(), changed, inheritedRows.size(),
                 clampedCount, medianErr, maxErrObj, peakLimited, levelMode,
                 mixLufs, totalMasterShift, shiftDb, finalAnchor, requestedLufs);
@@ -607,7 +626,7 @@ public final class CfgPrecisionFit {
                              final Probe[] jobs, final File fallbackFont, final String cliPath,
                              final File workBase, final AtomicBoolean cancelled,
                              final Progress progress, int workers, final Map<Row, Probe> selected,
-                             final boolean verify) throws IOException {
+                             final boolean verify, final CfgRenderSession.FontStager stager) throws IOException {
         if (jobs.length == 0) return;
         ExecutorService pool = Executors.newFixedThreadPool(workers);
         final AtomicInteger completed = new AtomicInteger();
@@ -618,7 +637,7 @@ public final class CfgPrecisionFit {
             futures.add(pool.submit(new Callable<Void>() {
                 @Override public Void call() throws Exception {
                     CfgRenderSession session = new CfgRenderSession(cliPath, fallbackFont,
-                            CfgRenderSession.createWorkerDir(workBase, workerIndex), cancelled);
+                            CfgRenderSession.createWorkerDir(workBase, workerIndex), cancelled, stager);
                     try {
                         for (int i = workerIndex; i < jobs.length; i += workers) {
                             if (cancelled.get()) throw new CfgCancelledException();
@@ -804,9 +823,10 @@ public final class CfgPrecisionFit {
 
     private static Double measureAcceptedMix(CfgDoc doc, File fallbackFont, String cliPath, File workBase,
                                              File referenceMidi, AtomicBoolean cancelled,
-                                             double goal, double baselineLufs, double baselinePeak) throws IOException {
+                                             double goal, double baselineLufs, double baselinePeak,
+                                             CfgRenderSession.FontStager stager) throws IOException {
         CfgRenderSession check = new CfgRenderSession(cliPath, fallbackFont,
-                CfgRenderSession.createWorkerDir(workBase, "mixcheck"), cancelled);
+                CfgRenderSession.createWorkerDir(workBase, "mixcheck"), cancelled, stager);
         try {
             CfgAcoustics.MixResult trial = check.renderMix(doc, referenceMidi);
             return acceptTrialMix(trial.lufs, trial.peakDb, goal, baselineLufs, baselinePeak) ? trial.lufs : null;
@@ -840,13 +860,8 @@ public final class CfgPrecisionFit {
 
     private static void scaleRows(final File fallbackFont, final String cliPath, final File workBase,
                                   List<Row> rows, double delta, final AtomicBoolean cancelled,
-                                  final Progress progress) throws IOException {
-        scaleRows(fallbackFont, cliPath, workBase, rows, delta, cancelled, progress, null);
-    }
-
-    private static void scaleRows(final File fallbackFont, final String cliPath, final File workBase,
-                                  List<Row> rows, double delta, final AtomicBoolean cancelled,
-                                  final Progress progress, final Map<Row, Double> unclampedBaseOut) throws IOException {
+                                  final Progress progress, final Map<Row, Double> unclampedBaseOut,
+                                  final CfgRenderSession.FontStager stager) throws IOException {
         if (rows.isEmpty() || !Double.isFinite(delta) || Math.abs(delta) < 1e-9) return;
         double factor = Math.pow(10.0, delta / 20.0);
         int shifted = 0, held = 0;
@@ -891,7 +906,7 @@ public final class CfgPrecisionFit {
             futures.add(pool.submit(new Callable<int[]>() {
                 @Override public int[] call() throws Exception {
                     CfgRenderSession session = new CfgRenderSession(cliPath, fallbackFont,
-                            CfgRenderSession.createWorkerDir(workBase, "s" + wi), cancelled);
+                            CfgRenderSession.createWorkerDir(workBase, "s" + wi), cancelled, stager);
                     int localShifted = 0, localHeld = 0;
                     try {
                         for (int i = wi; i < work.size(); i += workers) {
@@ -991,10 +1006,18 @@ public final class CfgPrecisionFit {
             if (row.bank == 0 || nativeAddresses.contains(row.bank * 128 + row.number)) return row.bank;
             return null;
         }
-        if (row.number < 25 || row.number > 88 || row.sourceKey == null || row.sourceKey != row.number) return null;
-        if (row.preset == null) return null;
-        int program = row.preset.program;
-        if (program == 9 && row.preset.name != null && row.preset.name.toLowerCase(java.util.Locale.ROOT).contains("room")) program = 8;
+        if (row.number < 25 || row.number > 88 || row.preset == null) return null;
+        int program;
+        if (row.preset.bank == 128) {
+            if (row.sourceKey == null || row.sourceKey != row.number) return null;
+            program = row.preset.program;
+            if (program == 9 && row.preset.name != null && row.preset.name.toLowerCase(java.util.Locale.ROOT).contains("room")) program = 8;
+        } else {
+            // Non-bank-128 drum SF2 (e.g. single-kit pack stored at bank 0 prog 0):
+            // TiMidity++ requires omitting the 4th sourceKey argument and plays the zone at row.number.
+            if (row.sourceKey != null) return null;
+            program = row.bank;
+        }
         if (program == 0 || program == 1 || program == 2 || program == 8 || program == 9
                 || program == 10 || program == 11 || program == 16 || program == 24 || program == 25
                 || program == 26 || program == 27 || program == 28 || program == 29 || program == 30

@@ -30,24 +30,30 @@ public partial class App:Application {
             throw new InvalidDataException("SF3（Ogg 圧縮 SoundFont）は TiMidity++ 測定エンジン非対応のため CFG を生成できません。Polyphone 等で SF2 に変換してから読み込んでください。");
         if(!path.EndsWith(".cfg",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("SF2 または CFG を選んでください。");
         if(sf!=null)return Cfg.Import(SoundFont.Open(sf),path);
+        if(Cfg.HasExpandableDirectives(path)) {
+            var expandedFirst=Cfg.TryImportExpandedSources(path);
+            if(expandedFirst!=null)return expandedFirst;
+        }
         var files=Cfg.NearbyFonts(path);
         if(files.Count>0)return Cfg.Import(files.Select(SoundFont.Open).ToList(),path);
         var expanded=Cfg.TryImportExpandedSources(path);
         if(expanded!=null)return expanded;
         throw new FileNotFoundException("参照先の SF2 が見つかりません。CFG と同じフォルダーに SF2 を置くか、SF2 ファイルを直接選んでください。");
     }
-    internal static Cfg OpenCombinedFonts(IReadOnlyList<string> paths) {
-        if(paths.Count==0)throw new InvalidDataException("SF2 ファイルを選んでください。");
-        var fonts=new List<SoundFont>();
+    internal static Cfg OpenCombinedFonts(IReadOnlyList<string> paths) => OpenCombinedSources(paths);
+    internal static Cfg OpenCombinedSources(IReadOnlyList<string> paths, IReadOnlyDictionary<string,string>? sfOverrides=null) {
+        if(paths.Count==0)throw new InvalidDataException("SF2 または CFG ファイルを選んでください。");
+        var docs=new List<Cfg>(paths.Count);
         foreach(string raw in paths){
             string full=Path.GetFullPath(raw);
             if(full.EndsWith(".sf3",StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"SF3 は非対応です（{Path.GetFileName(full)}）。SF2 に変換してから重ねてください。");
-            if(!full.EndsWith(".sf2",StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"重ね合わせ統合は SF2 ファイル同士で行えます（非対応: {Path.GetFileName(full)}）。CFG を含める場合は「ファイルごとに個別出力」を使ってください。");
-            fonts.Add(SoundFont.Open(full));
+            if(!full.EndsWith(".sf2",StringComparison.OrdinalIgnoreCase) && !full.EndsWith(".cfg",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"重ね合わせ統合は SF2 / CFG ファイルで行えます（非対応: {Path.GetFileName(full)}）。");
+            string? sf=sfOverrides!=null && sfOverrides.TryGetValue(full,out var chosen)?chosen:null;
+            docs.Add(OpenDoc(full,sf));
         }
-        return Cfg.FromFonts(fonts);
+        return Cfg.Combine(docs);
     }
     protected override async void OnStartup(StartupEventArgs e) {
         base.OnStartup(e);
@@ -87,7 +93,7 @@ public partial class App:Application {
                 }
                 var inputArgs=AllArgs("--input");
                 if(inputArgs.Count==0)throw new ArgumentException("--input を指定してください。");
-                var doc=inputArgs.Count>1||e.Args.Contains("--combine")?OpenCombinedFonts(inputArgs):OpenDoc(inputArgs[0],Arg("--sf"));
+                var doc=inputArgs.Count>1||e.Args.Contains("--combine")?OpenCombinedSources(inputArgs):OpenDoc(inputArgs[0],Arg("--sf"));
                 var savedPrefs=Preferences.Load();
                 string engine=Arg("--engine")??savedPrefs.Engine;
                 string? tableArg=Arg("--table")??(string.IsNullOrWhiteSpace(savedPrefs.TablePath)?null:savedPrefs.TablePath);

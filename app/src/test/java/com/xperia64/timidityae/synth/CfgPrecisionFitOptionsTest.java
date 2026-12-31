@@ -33,6 +33,16 @@ public class CfgPrecisionFitOptionsTest {
         }
         Preset customKit = new Preset(128, 64, "Custom", Collections.singletonList(Zone.ALL));
         assertNull(CfgPrecisionFit.referenceBank(new Row(true, 64, 36, customKit, 36, ""), Collections.emptySet()));
+
+        // Non-bank-128 single-kit drum SF2 (e.g. SD-90 Pack stored at bank 0 prog 0 without sourceKey)
+        // resolves its SC-88Pro reference kit from the target MIDI drumset (row.bank).
+        Preset singleKit = new Preset(0, 0, "St.Power", Collections.singletonList(Zone.ALL));
+        assertEquals(Integer.valueOf(128), CfgPrecisionFit.referenceBank(new Row(true, 0, 36, singleKit, null, ""), Collections.emptySet()));
+        assertEquals(Integer.valueOf(128 + 8), CfgPrecisionFit.referenceBank(new Row(true, 8, 38, singleKit, null, ""), Collections.emptySet()));
+        assertEquals(Integer.valueOf(128 + 16), CfgPrecisionFit.referenceBank(new Row(true, 16, 42, singleKit, null, ""), Collections.emptySet()));
+        assertNull(CfgPrecisionFit.referenceBank(new Row(true, 31, 36, singleKit, null, ""), Collections.emptySet()));
+        assertNull(CfgPrecisionFit.referenceBank(new Row(true, 0, 36, singleKit, 36, ""), Collections.emptySet()));
+        assertNull(CfgPrecisionFit.referenceBank(new Row(true, 0, 24, singleKit, null, ""), Collections.emptySet()));
     }
     @Test
     public void defaultReferenceMatchesStandardTargets() {

@@ -71,7 +71,7 @@ public partial class MainWindow {
     Cfg? lastExportedDoc;
     PrecisionReport? lastExportedReport;
 
-    bool IsCombineMode => queue.Count >= 2 && ModeCombineRadio.IsChecked == true && queue.All(f => f.IsSf2);
+    bool IsCombineMode => queue.Count >= 2 && ModeCombineRadio.IsChecked == true;
 
     static string NextOutput(string source) {
         string dir = Path.GetDirectoryName(source)!;
@@ -85,18 +85,22 @@ public partial class MainWindow {
         throw new IOException("保存先のファイル名を決められません。");
     }
 
+    static string CombinedSuffix(IReadOnlyList<QueuedFile> items) =>
+        items.All(f => f.IsSf2) ? $"{items.Count}fonts" : $"{items.Count}sources";
+
     static string CombinedOutputName(IReadOnlyList<QueuedFile> items) {
         string stem = Path.GetFileNameWithoutExtension(items[0].Source);
-        return $"{stem}_SC88Pro_{items.Count}fonts.cfg";
+        return $"{stem}_SC88Pro_{CombinedSuffix(items)}.cfg";
     }
 
     static string NextCombinedOutput(IReadOnlyList<QueuedFile> items) {
         string dir = Path.GetDirectoryName(items[0].Source)!;
         string stem = Path.GetFileNameWithoutExtension(items[0].Source);
-        string first = Path.Combine(dir, $"{stem}_SC88Pro_{items.Count}fonts.cfg");
+        string suffix = CombinedSuffix(items);
+        string first = Path.Combine(dir, $"{stem}_SC88Pro_{suffix}.cfg");
         if (!File.Exists(first)) return first;
         for (int n = 2; n < 1000; n++) {
-            string candidate = Path.Combine(dir, $"{stem}_SC88Pro_{items.Count}fonts ({n}).cfg");
+            string candidate = Path.Combine(dir, $"{stem}_SC88Pro_{suffix} ({n}).cfg");
             if (!File.Exists(candidate)) return candidate;
         }
         throw new IOException("保存先のファイル名を決められません。");
@@ -173,11 +177,9 @@ public partial class MainWindow {
         }
         if (added > 0) {
             try { prefs.Save(); } catch (IOException) { }
-            if (queue.Count >= 2 && queue.All(f => f.IsSf2)) {
+            if (queue.Count >= 2) {
                 ModeCombineRadio.IsChecked = prefs.CombineMultiple;
                 ModeBatchRadio.IsChecked = !prefs.CombineMultiple;
-            } else if (queue.Count >= 2) {
-                ModeBatchRadio.IsChecked = true;
             }
             InvalidateQueueOutputs();
             Notify(skippedSf3 > 0
@@ -185,7 +187,7 @@ public partial class MainWindow {
                 : skippedOther > 0
                     ? $"{added} 件を追加しました（SF2 / CFG 以外の {skippedOther} 件を除外）。"
                     : queue.Count >= 2 && IsCombineMode
-                        ? $"{queue.Count} 件の SF2 を重ね合わせ統合モードで準備しました。"
+                        ? $"{queue.Count} 件の音源を重ね合わせ統合モードで準備しました。"
                         : $"{added} 件を追加しました。");
         } else if (skippedSf3 > 0) {
             Notify("SF3 は TiMidity++ 測定エンジン非対応です。Polyphone 等で SF2 に変換してから追加してください。");
@@ -206,7 +208,7 @@ public partial class MainWindow {
 
     void MultiModeChanged(object s, RoutedEventArgs e) {
         if (!ready) return;
-        if (queue.Count >= 2 && queue.All(f => f.IsSf2)) {
+        if (queue.Count >= 2) {
             prefs.CombineMultiple = ModeCombineRadio.IsChecked == true;
             try { prefs.Save(); } catch (IOException) { }
         }
@@ -288,10 +290,9 @@ public partial class MainWindow {
         FilePanel.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
         FilePanel.IsEnabled = idle;
 
-        bool canCombine = queue.Count >= 2 && queue.All(f => f.IsSf2);
-        MultiModeBar.Visibility = queue.Count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+        bool canCombine = queue.Count >= 2;
+        MultiModeBar.Visibility = canCombine ? Visibility.Visible : Visibility.Collapsed;
         ModeCombineRadio.IsEnabled = canCombine;
-        if (!canCombine && ModeCombineRadio.IsChecked == true) ModeBatchRadio.IsChecked = true;
         bool combine = IsCombineMode;
 
         // Update priority / role badges & reorder visibility
@@ -299,7 +300,8 @@ public partial class MainWindow {
             var item = queue[i];
             item.ShowReorder = combine;
             if (combine) {
-                item.BadgeText = i == queue.Count - 1 ? $"#{i + 1} 最優先" : i == 0 ? "#1 ベース" : $"#{i + 1} 上書き";
+                string kind = item.IsSf2 ? "SF2" : "CFG";
+                item.BadgeText = i == queue.Count - 1 ? $"#{i + 1} 最優先 · {kind}" : i == 0 ? $"#1 ベース · {kind}" : $"#{i + 1} 上書き · {kind}";
                 item.HighlightBadge = i == queue.Count - 1;
             } else {
                 item.BadgeText = item.IsSf2 ? "SF2" : "CFG";
@@ -308,7 +310,7 @@ public partial class MainWindow {
         }
 
         if (combine) {
-            QueueTitleText.Text = $"{queue.Count} 件の SF2 を 1 つの CFG に統合";
+            QueueTitleText.Text = $"{queue.Count} 件の音源（SF2 / CFG）を 1 つの CFG に統合";
             QueueSubtitleText.Text = "上から順に重ね、下の音源ほど優先されます（↑↓ で順番変更）";
             CombinePreviewText.Text = $"出力: {CombinedOutputName(queue)}";
         } else if (queue.Count >= 2) {
@@ -317,7 +319,7 @@ public partial class MainWindow {
             CombinePreviewText.Text = "";
         } else if (queue.Count == 1) {
             QueueTitleText.Text = "対象の音源（1 件）";
-            QueueSubtitleText.Text = "さらに SF2 をドロップすると重ね合わせ統合もできます";
+            QueueSubtitleText.Text = "さらに SF2 や CFG をドロップすると重ね合わせ統合もできます";
         }
 
         bool hasLast = File.Exists(prefs.Last);
@@ -360,6 +362,20 @@ public partial class MainWindow {
         try {
             if (combine) {
                 var items = queue.ToList();
+                var sfOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var it in items) {
+                    if (!it.IsSf2 && Cfg.NearbyFonts(it.Source).Count == 0) {
+                        var expanded = await Task.Run(() => Cfg.TryImportExpandedSources(it.Source));
+                        if (expanded == null) {
+                            string? chosen = Pick($"「{it.Name}」が参照する SF2 を選択", "SoundFont|*.sf2", Path.GetDirectoryName(it.Source));
+                            if (chosen == null) {
+                                Notify("SF2 が未選択のため統合を中止しました。");
+                                return;
+                            }
+                            sfOverrides[it.Source] = chosen;
+                        }
+                    }
+                }
                 string output = NextCombinedOutput(items);
                 foreach (var it in items) { it.Failed = false; it.Detail = "重ね合わせて測定中…"; }
                 var prog = new Progress<(int Done, int Total, string Phase)>(p => {
@@ -371,7 +387,7 @@ public partial class MainWindow {
                 });
 
                 var (doc, result) = await Task.Run(async () => {
-                    var combined = App.OpenCombinedFonts(items.Select(x => x.Source).ToList());
+                    var combined = App.OpenCombinedSources(items.Select(x => x.Source).ToList(), sfOverrides);
                     var rep = await PrecisionFit.Export(combined, prefs.Engine, output, prog, cancel.Token,
                         targetAnchor, false, false, targetLufs, tablePath, nativePath, rec, applyToSource: true, fitMode: fitMode);
                     return (combined, rep);

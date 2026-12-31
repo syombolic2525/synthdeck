@@ -1378,17 +1378,13 @@ public class PianoRollView extends View {
 						: Color.rgb(200, 208, 220));
 				canvas.drawRect(lx, h - bevelBottom, rx, h, paint);
 			}
-			// Tasteful inset depression shadow only while pressed / releasing
+			// Tasteful inset depression shadow only while pressed / releasing (sides only, keeping top strike edge luminous)
 			if (depress > 0.02f) {
 				float sideW = Math.min((rx - lx) * 0.22f, 1.4f * density) * depress;
 				glowPaint.setColor(alphaColor(0x000000, Math.round(78 * depress)));
 				canvas.drawRect(lx, rollH, lx + sideW, h, glowPaint);
 				glowPaint.setColor(alphaColor(0x000000, Math.round(52 * depress)));
 				canvas.drawRect(rx - sideW, rollH, rx, h, glowPaint);
-				glowPaint.setColor(alphaColor(0x000000, Math.round(74 * depress)));
-				canvas.drawRect(lx, rollH, rx, Math.min(h, rollH + 3.8f * density * depress), glowPaint);
-				glowPaint.setColor(alphaColor(0x000000, Math.round(24 * depress)));
-				canvas.drawRect(lx, rollH, rx, Math.min(h, rollH + 10f * density * depress), glowPaint);
 			}
 		}
 
@@ -1416,10 +1412,6 @@ public class PianoRollView extends View {
 				paint.setColor(Color.rgb(50, 60, 78));
 				float bkAccentH = 1.8f * density * (1f - depress);
 				canvas.drawRect(x0 + 1f, bkBot - bkAccentH - 1.0f * density, x1 - 1f, bkBot - 1.0f * density, paint);
-			}
-			if (depress > 0.02f) {
-				glowPaint.setColor(alphaColor(0x000000, Math.round(82 * depress)));
-				canvas.drawRect(x0, rollH, x1, Math.min(bkBot, rollH + 3.2f * density * depress), glowPaint);
 			}
 		}
 		// Crisp restrained strike line (+ subtle sustain pedal shimmer on roll side so key depth stays crisp)

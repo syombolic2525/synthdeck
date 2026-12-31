@@ -1098,6 +1098,50 @@ public final class SoundfontVault {
 		}
 	}
 
+	/**
+	 * Resolves a relative or absolute reference inside a {@code .cfg} file to a readable
+	 * POSIX path or SAF {@code content://} URI using the same sibling, studio-binding,
+	 * and lazy-library lookup rules as {@link #stageCfg}.
+	 */
+	public static String resolveCfgReference(Context c, String cfgSourceRef,
+			Map<String, String> studioBindings, List<String> activeDirs, String ref,
+			List<Entry>[] lazyLibCache, Map<String, List<Entry>> safDirCache) {
+		if (c == null || cfgSourceRef == null || cfgSourceRef.isEmpty() || ref == null || ref.isEmpty()) {
+			return null;
+		}
+		if (studioBindings != null) {
+			String boundTarget = studioBindings.get(ref);
+			if (boundTarget != null) {
+				String readable = readableReference(c, boundTarget, java.util.Collections.emptyList());
+				if (readable != null) return readable;
+			}
+		}
+		List<String> dirs = activeDirs != null ? activeDirs : java.util.Collections.emptyList();
+		if (!cfgSourceRef.startsWith("content://")) {
+			File localFile = resolveLocalFile(new File(cfgSourceRef).getParentFile(), dirs, ref);
+			if (localFile != null) return canonicalOrAbsolute(localFile);
+		}
+		String rootSafDir = cfgSourceRef.startsWith("content://")
+				? parentPosixPath(directPathFor(c, Uri.parse(cfgSourceRef)))
+				: parentPosixPath(cfgSourceRef);
+		Map<String, List<Entry>> dirCache = safDirCache != null ? safDirCache : new HashMap<>();
+		StagedTarget safSibling = resolveSafSiblingTarget(
+				c, cfgSourceRef, rootSafDir, dirs, ref, isCfgName(ref), dirCache);
+		if (safSibling != null && safSibling.payload != null) {
+			return safSibling.payload;
+		}
+		List<Entry> lib = getCachedResolveLib(c, lazyLibCache);
+		String cfgRelDir = "";
+		for (Entry e : lib) {
+			if (cfgSourceRef.equals(e.uri)) {
+				cfgRelDir = parentRelDir(e.relativePath);
+				break;
+			}
+		}
+		Entry match = findEntry(lib, cfgRelDir, dirs, ref);
+		return match != null ? match.uri : null;
+	}
+
 	private static String stageCfgWithLazyLibrary(final Context c, String stored, final List<Entry>[] libCache) {
 		if (stored == null || stored.isEmpty()) return null;
 		File rootDir = new File(c.getFilesDir(), "sf-cfg/" + sha1(stored));

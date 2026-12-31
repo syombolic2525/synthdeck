@@ -77,7 +77,26 @@ sealed class Cfg {
     public IReadOnlyList<SoundFont> LoadedFonts {get;init;}=[];
     public string FontFor(Row row)=>row.FontPath??Font.Path;
     public Cfg Reimport(string path)=>Import(LoadedFonts.Count>0?LoadedFonts:[Font],path);
-    public Cfg CloneFresh()=>Template!=null?Reimport(Template):(LoadedFonts.Count>1?FromFonts(LoadedFonts):FromFont(Font));
+    public Cfg CloneFresh() {
+        if (Template != null) return Reimport(Template);
+        var clonedRows = Rows.Select(r => new Row {
+            Addr = r.Addr,
+            FontPath = FontFor(r),
+            Preset = r.Preset,
+            SourceKey = r.SourceKey,
+            Original = r.Original,
+            Options = r.Options,
+            Label = r.Label,
+            Line = r.Line
+        }).ToList();
+        return new Cfg {
+            Font = Font,
+            LoadedFonts = LoadedFonts.Count > 0 ? LoadedFonts : [Font],
+            Rows = clonedRows,
+            Newline = Newline,
+            Encoding = Encoding
+        };
+    }
     public required List<Row> Rows {get;init;}
     public string? Template {get;init;}
     public string? OriginalText {get;init;}
@@ -92,24 +111,63 @@ sealed class Cfg {
     public static Cfg FromFonts(IReadOnlyList<SoundFont> fonts) {
         if (fonts.Count == 0) throw new InvalidDataException("SoundFont が指定されていません。");
         var byAddress = new Dictionary<Address, Row>();
-        foreach (var sf in fonts) {
-            foreach (var p in sf.Presets.Values.OrderBy(x => x.Bank).ThenBy(x => x.Program)) {
-                if (p.Program > 127 || p.Bank > 128) continue;
-                if (p.Bank != 128) {
-                    var addr = new Address(false, p.Bank, p.Program);
-                    byAddress[addr] = new Row { Addr = addr, FontPath = sf.Path, Preset = p };
-                } else {
-                    foreach (int k in Enumerable.Range(0, 128).Where(k => p.Zones.Any(z => z.Low <= k && z.High >= k))) {
-                        var addr = new Address(true, p.Program, k);
-                        byAddress[addr] = new Row { Addr = addr, FontPath = sf.Path, Preset = p, SourceKey = k, Label = $"{p.Name} · {k}" };
-                    }
-                }
-            }
-        }
+        foreach (var sf in fonts) AddFontPresets(sf, byAddress);
         var rows = byAddress.Values.OrderBy(r => r.Addr.Drum ? 1 : 0).ThenBy(r => r.Addr.Bank).ThenBy(r => r.Addr.Number).ToList();
         return new Cfg { Font = fonts[0], LoadedFonts = fonts.ToList(), Rows = rows };
     }
-    static readonly Regex Directive = new(@"^\s*(source|dir)\s+(""[^""]+""|[^\s#]+)", RegexOptions.IgnoreCase);
+    public static Cfg Combine(IReadOnlyList<Cfg> docs) {
+        if (docs.Count == 0) throw new InvalidDataException("音源が指定されていません。");
+        if (docs.Count == 1) return docs[0];
+        var byAddress = new Dictionary<Address, Row>();
+        var fontByPath = new Dictionary<string, SoundFont>(StringComparer.OrdinalIgnoreCase);
+        foreach (var doc in docs) {
+            foreach (var sf in doc.LoadedFonts.Count > 0 ? doc.LoadedFonts : [doc.Font])
+                fontByPath.TryAdd(sf.Path, sf);
+            foreach (var r in doc.Rows) {
+                byAddress[r.Addr] = new Row {
+                    Addr = r.Addr,
+                    FontPath = doc.FontFor(r),
+                    Preset = r.Preset,
+                    SourceKey = r.SourceKey,
+                    Original = r.Original,
+                    Options = r.Options,
+                    Label = r.Label
+                };
+            }
+        }
+        if (byAddress.Count == 0 || fontByPath.Count == 0)
+            throw new InvalidDataException("統合できる音色が見つかりません。");
+        var rows = byAddress.Values.OrderBy(r => r.Addr.Drum ? 1 : 0).ThenBy(r => r.Addr.Bank).ThenBy(r => r.Addr.Number).ToList();
+        var loaded = fontByPath.Values.ToList();
+        return new Cfg { Font = loaded[0], LoadedFonts = loaded, Rows = rows };
+    }
+    static void AddFontPresets(SoundFont sf, Dictionary<Address, Row> byAddress) {
+        foreach (var p in sf.Presets.Values.OrderBy(x => x.Bank).ThenBy(x => x.Program)) {
+            if (p.Program > 127 || p.Bank > 128) continue;
+            if (p.Bank != 128) {
+                var addr = new Address(false, p.Bank, p.Program);
+                byAddress[addr] = new Row { Addr = addr, FontPath = sf.Path, Preset = p };
+            } else {
+                foreach (int k in Enumerable.Range(0, 128).Where(k => p.Zones.Any(z => z.Low <= k && z.High >= k))) {
+                    var addr = new Address(true, p.Program, k);
+                    byAddress[addr] = new Row { Addr = addr, FontPath = sf.Path, Preset = p, SourceKey = k, Label = $"{p.Name} · {k}" };
+                }
+            }
+        }
+    }
+    static string NormalizeOptions(string opts) {
+        string cleaned = Regex.Replace(Amp.Replace(opts, ""), @"\s+", " ").Trim();
+        return cleaned.Length > 0 ? " " + cleaned : "";
+    }
+    static readonly Regex Directive = new(@"^\s*(source|trysource|dir|soundfont)\s+(""[^""]+""|[^\s#]+)", RegexOptions.IgnoreCase);
+    public static bool HasExpandableDirectives(string file) {
+        var (text, _) = ReadText(file);
+        foreach (string raw in Regex.Split(text, "\r\n|\n|\r")) {
+            var d = Directive.Match(raw);
+            if (d.Success && !d.Groups[1].Value.Equals("dir", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
     static void CollectExpandedLines(string cfgPath, HashSet<string> visited, int depth, List<(string[] Dirs, string Line)> output) {
         string full = Path.GetFullPath(cfgPath);
         if (depth > 4 || !visited.Add(full) || !File.Exists(full)) return;
@@ -126,6 +184,10 @@ sealed class Cfg {
                         string resolvedDir = Path.GetFullPath(arg, currentDir);
                         if (Directory.Exists(resolvedDir)) searchDirs.Insert(0, resolvedDir);
                     } catch { }
+                    continue;
+                }
+                if (kind.Equals("soundfont", StringComparison.OrdinalIgnoreCase)) {
+                    output.Add((searchDirs.ToArray(), raw));
                     continue;
                 }
                 foreach (string baseDir in searchDirs) {
@@ -149,6 +211,24 @@ sealed class Cfg {
         var byAddress = new Dictionary<Address, Row>();
         int bank = -1; bool drum = false;
         foreach (var (baseDirs, l) in expanded) {
+            var d = Directive.Match(l);
+            if (d.Success && d.Groups[1].Value.Equals("soundfont", StringComparison.OrdinalIgnoreCase)) {
+                string sfArg = d.Groups[2].Value.Trim('"');
+                if (string.IsNullOrWhiteSpace(sfArg)) continue;
+                string? sfResolved = null;
+                foreach (string baseDir in baseDirs) {
+                    foreach (string candidate in new[] { Path.GetFullPath(sfArg, baseDir), Path.Combine(baseDir, Path.GetFileName(sfArg)) }) {
+                        if (File.Exists(candidate)) { sfResolved = candidate; break; }
+                    }
+                    if (sfResolved != null) break;
+                }
+                if (sfResolved == null) continue;
+                if (!loadedFonts.TryGetValue(sfResolved, out var baseSf)) {
+                    try { baseSf = SoundFont.Open(sfResolved); loadedFonts[sfResolved] = baseSf; } catch { continue; }
+                }
+                AddFontPresets(baseSf, byAddress);
+                continue;
+            }
             var h = Header.Match(l);
             if (h.Success) {
                 if (!int.TryParse(h.Groups[2].Value, out bank)) { bank = -1; continue; }
@@ -181,7 +261,7 @@ sealed class Cfg {
             byAddress[addr] = new Row {
                 FontPath = sf.Path, Addr = addr, Preset = p,
                 Original = amp.Count > 0 ? int.Parse(amp[0].Groups[1].Value) : null,
-                SourceKey = sk, Options = " " + Amp.Replace(opts, "").Trim(),
+                SourceKey = sk, Options = NormalizeOptions(opts),
                 Label = m.Groups["comment"].Value.TrimStart('#', ' ')
             };
         }
@@ -255,7 +335,7 @@ sealed class Cfg {
             if(recover)doc.Relinked++;
             string label=m.Groups["comment"].Value.TrimStart('#',' ');
             var row=new Row(){Line=i,FontPath=sf.Path,Addr=new(drum,bank,slot),Preset=p,Original=amp.Count>0?int.Parse(amp[0].Groups[1].Value):null,
-                SourceKey=m.Groups["k"].Success?int.Parse(m.Groups["k"].Value):null,Options=" "+Amp.Replace(opts,"").Trim(),Label=label};
+                SourceKey=m.Groups["k"].Success?int.Parse(m.Groups["k"].Value):null,Options=NormalizeOptions(opts),Label=label};
             doc.Rows.Add(row);
         }
         int shadowed=doc.Rows.RemoveAll(r=>lastAssignments[r.Addr]!=r.Line);

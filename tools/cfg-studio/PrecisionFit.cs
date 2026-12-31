@@ -57,10 +57,18 @@ static class PrecisionFit {
     internal static int? ReferenceBank(Row r, HashSet<(int, int)> native) {
         var a = r.Addr;
         if (!a.Drum) return a.Bank == 0 || native.Contains((a.Bank, a.Number)) ? a.Bank : null;
-        if (a.Number is < 25 or > 88 || r.SourceKey != a.Number) return null;
-        if (r.Preset == null) return null;
-        int program = r.Preset.Program;
-        if (program == 9 && (r.Preset.Name ?? "").Contains("Room", StringComparison.OrdinalIgnoreCase)) program = 8;
+        if (a.Number is < 25 or > 88 || r.Preset == null) return null;
+        int program;
+        if (r.Preset.Bank == 128) {
+            if (r.SourceKey != a.Number) return null;
+            program = r.Preset.Program;
+            if (program == 9 && (r.Preset.Name ?? "").Contains("Room", StringComparison.OrdinalIgnoreCase)) program = 8;
+        } else {
+            // Non-bank-128 drum SF2 (e.g. single-kit pack stored at bank 0 prog 0):
+            // TiMidity++ requires omitting the 4th sourceKey argument and plays the zone at a.Number.
+            if (r.SourceKey.HasValue) return null;
+            program = a.Bank;
+        }
         return program is 0 or 1 or 2 or 8 or 9 or 10 or 11 or 16 or 24 or 25 or 26 or 27 or 28 or 29 or 30
             or 32 or 40 or 48 or 49 or 50 or 52 or 53 or 56 or 57 or 58 or 127 ? 128 + program : null;
     }
@@ -293,12 +301,12 @@ static class PrecisionFit {
         // Shared-sample drum inheritance (SameDrum): unmeasured drum rows sharing exact SF2 samples
         // with a measured drum row in the same font inherit its exact calibrated amp at fitAnchor.
         var inheritedRows = new Dictionary<Row, Row>();
-        var measuredDrums = selected.Where(kv => kv.Key.Addr.Drum && kv.Value.After.HasValue && kv.Value.Final is > 0 && kv.Key.Preset.DrumSound != null)
+        var measuredDrums = selected.Where(kv => kv.Key.Addr.Drum && kv.Value.After.HasValue && kv.Value.Final is > 0 && kv.Key.Preset != null)
             .OrderBy(kv => kv.Key.Addr.Bank == 0 ? 0 : 1)
             .ThenBy(kv => kv.Key.Addr.Bank)
             .ToList();
         foreach (var r in doc.Rows) {
-            if (selected.ContainsKey(r) || explicitRows.Contains(r) || r.Original == 0 || !r.Addr.Drum || r.Preset.DrumSound == null) continue;
+            if (selected.ContainsKey(r) || explicitRows.Contains(r) || r.Original == 0 || !r.Addr.Drum || r.Preset == null) continue;
             int targetKey = r.SourceKey ?? r.Addr.Number;
             string font = doc.FontFor(r);
             string opts = r.Options.Trim();
@@ -306,7 +314,13 @@ static class PrecisionFit {
                 if (!string.Equals(doc.FontFor(cand.Key), font, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!string.Equals(cand.Key.Options.Trim(), opts, StringComparison.Ordinal)) continue;
                 int srcKey = cand.Key.SourceKey ?? cand.Key.Addr.Number;
-                if (targetKey == srcKey && r.Preset.DrumSound.Matches(cand.Key.Preset.DrumSound!, targetKey)) {
+                if (targetKey != srcKey) continue;
+                bool samePreset = r.Preset.Bank == cand.Key.Preset.Bank
+                    && r.Preset.Program == cand.Key.Preset.Program
+                    && r.SourceKey == cand.Key.SourceKey;
+                bool sameSample = r.Preset.DrumSound != null && cand.Key.Preset.DrumSound != null
+                    && r.Preset.DrumSound.Matches(cand.Key.Preset.DrumSound, targetKey);
+                if (samePreset || sameSample) {
                     r.Manual = cand.Value.Final;
                     inheritedRows[r] = cand.Key;
                     break;
