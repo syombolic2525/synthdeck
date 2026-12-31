@@ -90,14 +90,14 @@ SynthDeck includes TiMidity++ precision CFG Studio on Android as well as a stand
 
 1. Open **SoundFont Manager → CFG Studio** and load `data030403.zip` (*"各種音源データ v2003/4/3"* from [Saito's TiMidity++ storeroom](https://timidity.s11.xrea.com/storeroom.htm)) once without unzipping (`vol8p.csv` also works).
 2. *(Optional, bank > 0 extension tones)* Load `Sc88pro.imd` (from MIDI tone definitions such as TMIDI Player) or a UTF-8 `bank,program` CSV.
-3. Select one or more `.sf2` files (lower entries override upper entries when combined into one `.cfg`), choose the balance mode (**SC-88Pro peak** default or **Perceptual loudness**) and optional overall dB offset, then tap **Adjust and save CFG**.
+3. Select one or more `.sf2` or `.cfg` files (lower entries override upper entries when combined into one `.cfg`), choose the balance mode (**SC-88Pro peak** default or **Perceptual loudness**) and optional overall dB offset, then tap **Adjust and save CFG**.
 4. Keep the `.cfg` and its referenced `.sf2` files in the same relative layout if you move them to another device.
 
 Android 版・Windows 版（[tools/cfg-studio/README.md](tools/cfg-studio/README.md)）のどちらも同じ TiMidity++ 精密測定を使い、元の SF2 を改変せずに音色・ドラム・全体音量を揃えた `.cfg` を作成します。
 
 1. 「サウンドフォント管理」右上の「CFG Studio」を開き、初回のみ [Saito さんの配布ページ](https://timidity.s11.xrea.com/storeroom.htm) の「各種音源データ v2003/4/3」から入手した `data030403.zip` を解凍せず読み込みます（展開済み `vol8p.csv` も可）。
 2. *（任意・バンク 0 以外の拡張音色）* 拡張音色も個別に揃えたい場合のみ、`Sc88pro.imd` または `bank,program` 形式の UTF-8 CSV を読み込めます。
-3. `.sf2` を 1 つ以上選び（複数時は下に置いた音源ほど優先して 1 本の `.cfg` に統合）、音量の合わせ方（標準の「SC-88Pro ピーク基準」または「聴感ラウドネス」）と必要なら「全体音量の基準（dB）」を指定して「精密調整して保存」を押します。
+3. `.sf2` または `.cfg` を 1 つ以上選び（複数時は下に置いた音源・CFG ほど優先して 1 本の `.cfg` に統合）、音量の合わせ方（標準の「SC-88Pro ピーク基準」または「聴感ラウドネス」）と必要なら「全体音量の基準（dB）」を指定して「精密調整して保存」を押します。
 4. 別の端末へ移すときは、`.cfg` と参照先 `.sf2` の相対位置を保ったままコピーしてください。
 
 </details>

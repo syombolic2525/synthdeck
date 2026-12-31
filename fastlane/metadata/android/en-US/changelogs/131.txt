@@ -1,0 +1,4 @@
+• Added existing .cfg import/rebalancing and multi-source SF2/CFG layering in CFG Studio (Android).
+• Fixed pan conversion, amp=0 preservation, source order, and program numbering when saving or reading CFGs.
+• Improved same-tick note and pedal handling in the piano roll, tap response after exiting expanded view, and pressed-key shading.
+• Improved WAV export/overwrite recovery and batch export timeout handling.
