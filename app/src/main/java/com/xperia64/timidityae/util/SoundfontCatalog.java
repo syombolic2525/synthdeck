@@ -553,7 +553,7 @@ public final class SoundfontCatalog {
 		if (stagedCfgPath == null || stagedCfgPath.isEmpty()) return false;
 		File stagedCfgFile = new File(stagedCfgPath);
 		if (!stagedCfgFile.isFile()) return false;
-		CfgSummary staged = parseCfgFile(stagedCfgFile, new HashSet<>(), 0);
+		CfgSummary staged = parseCfgFile(stagedCfgFile);
 		if (staged == null) return false;
 		File stageRoot = SoundfontVault.stagedRoot(context, stagedCfgFile);
 		List<File> searchDirs = buildSearchDirs(stagedCfgFile.getParentFile(), staged.dirs);
@@ -872,11 +872,11 @@ public final class SoundfontCatalog {
 		}
 		CfgSummary parsed = null;
 		if (src.ref.startsWith("content://")) {
-			parsed = parseCfgSaf(context, src.ref, byLowerName, new HashSet<>(), 0);
+			parsed = parseCfgSaf(context, src.ref, byLowerName, new CfgState(), 0);
 		} else {
 			File f = new File(src.ref);
 			if (f.isFile()) {
-				parsed = parseCfgFile(f, new HashSet<>(), 0);
+				parsed = parseCfgFile(f);
 			}
 		}
 		if (parsed == null) return new CfgSummary();
@@ -887,49 +887,36 @@ public final class SoundfontCatalog {
 		return parsed;
 	}
 
+	// TiMidity keeps progbase across source calls, but each file selects its own bank.
+	private static final class CfgState {
+		final Set<String> visited = new HashSet<>();
+		int progBase;
+	}
+
 	private static CfgSummary parseCfgSaf(Context context, String uriStr, Map<String, List<SourceItem>> byLowerName,
-	                                      Set<String> visited, int depth) {
-		if (context == null || uriStr == null || depth > MAX_CFG_DEPTH || !visited.add(uriStr)) return null;
+	                                      CfgState state, int depth) {
+		if (context == null || uriStr == null || depth > MAX_CFG_DEPTH || !state.visited.add(uriStr)) return null;
 		try {
-			String text = null;
+			String text;
 			try (InputStream in = context.getContentResolver().openInputStream(Uri.parse(uriStr))) {
 				if (in == null) return null;
-				if (in != null) {
-					byte[] raw = readBounded(in, MAX_CFG_BYTES);
-					text = TextDecoder.stripBom(TextDecoder.decodeAuto(raw, 0, raw.length));
-				}
+				byte[] raw = readBounded(in, MAX_CFG_BYTES);
+				text = TextDecoder.stripBom(TextDecoder.decodeAuto(raw, 0, raw.length));
 			} catch (Exception e) {
 				Log.w(TAG, "CFG SAF scan failed", e);
 				return null;
 			}
-			if (text == null || text.isEmpty()) return new CfgSummary();
-			CfgSummary out = new CfgSummary();
-			List<String> sourced = new ArrayList<>();
-			parseCfgTextInto(text, out, null, visited, depth, sourced);
-			if (byLowerName != null && !sourced.isEmpty() && depth < MAX_CFG_DEPTH) {
-				for (String rel : sourced) {
-					SourceItem child = resolveUniqueByRef(byLowerName, rel, true);
-					if (child != null) {
-						CfgSummary sub = child.ref.startsWith("content://")
-								? parseCfgSaf(context, child.ref, byLowerName, visited, depth + 1)
-								: parseCfgFile(new File(child.ref), visited, depth + 1);
-						if (sub != null) {
-							String normRel = rel.replace('\\', '/');
-							int lastSlash = normRel.lastIndexOf('/');
-							String subRel = lastSlash > 0 ? normRel.substring(0, lastSlash) : null;
-							mergeCfgSummary(out, sub, subRel);
-						}
-					}
-				}
-			}
-			return out;
+			if (byLowerName == null || depth >= MAX_CFG_DEPTH) return parseCfgText(text, null, state);
+			return parseCfgText(text, rel -> {
+				SourceItem child = resolveUniqueByRef(byLowerName, rel, true);
+				if (child == null) return null;
+				return child.ref.startsWith("content://")
+						? parseCfgSaf(context, child.ref, byLowerName, state, depth + 1)
+						: parseCfgFile(new File(child.ref), state, depth + 1);
+			}, state);
 		} finally {
-			visited.remove(uriStr);
+			state.visited.remove(uriStr);
 		}
-	}
-
-	private static void mergeCfgSummary(CfgSummary dst, CfgSummary sub) {
-		mergeCfgSummary(dst, sub, null);
 	}
 
 	private static void mergeCfgSummary(CfgSummary dst, CfgSummary sub, String subRelDir) {
@@ -965,39 +952,50 @@ public final class SoundfontCatalog {
 
 	/** Pure-Java .cfg text parser for indexing & JVM unit tests. */
 	public static CfgSummary parseCfgText(String text) {
+		return parseCfgText(text, null);
+	}
+
+	interface SourceLoader {
+		CfgSummary load(String ref);
+	}
+
+	static CfgSummary parseCfgText(String text, SourceLoader sourceLoader) {
+		return parseCfgText(text, sourceLoader, new CfgState());
+	}
+
+	private static CfgSummary parseCfgText(String text, SourceLoader sourceLoader, CfgState state) {
 		CfgSummary out = new CfgSummary();
 		if (text == null || text.isEmpty()) return out;
-		parseCfgTextInto(text, out, null, new HashSet<>(), 0, null);
+		parseCfgTextInto(text, out, null, state, 0, sourceLoader);
 		return out;
 	}
 
 	public static CfgSummary parseCfgFile(File cfgFile) {
-		return parseCfgFile(cfgFile, new HashSet<>(), 0);
+		return parseCfgFile(cfgFile, new CfgState(), 0);
 	}
 
-	private static CfgSummary parseCfgFile(File cfgFile, Set<String> visited, int depth) {
+	private static CfgSummary parseCfgFile(File cfgFile, CfgState state, int depth) {
 		if (cfgFile == null || !cfgFile.isFile() || depth > MAX_CFG_DEPTH) return null;
 		String canon;
 		try { canon = cfgFile.getCanonicalPath(); } catch (IOException e) { canon = cfgFile.getAbsolutePath(); }
-		if (!visited.add(canon)) return null;
+		if (!state.visited.add(canon)) return null;
 		try (FileInputStream fis = new FileInputStream(cfgFile)) {
 			CfgSummary out = new CfgSummary();
 			byte[] raw = readBounded(fis, MAX_CFG_BYTES);
 			String text = TextDecoder.stripBom(TextDecoder.decodeAuto(raw, 0, raw.length));
-			parseCfgTextInto(text, out, cfgFile.getParentFile(), visited, depth, null);
+			parseCfgTextInto(text, out, cfgFile.getParentFile(), state, depth, null);
 			return out;
 		} catch (Exception ignored) {
 			return null;
 		} finally {
-			visited.remove(canon);
+			state.visited.remove(canon);
 		}
 	}
 
 	private static void parseCfgTextInto(String text, CfgSummary out, File baseDir,
-	                                     Set<String> visited, int depth, List<String> outSourced) {
+	                                     CfgState state, int depth, SourceLoader sourceLoader) {
 		boolean inDrum = false;
 		int curBank = 0;
-		int progBase = 0;
 		for (String rawLine : text.split("\\r?\\n")) {
 			String line = stripComment(rawLine).trim();
 			if (line.isEmpty() || line.startsWith(";")) continue;
@@ -1010,23 +1008,21 @@ public final class SoundfontCatalog {
 				}
 			} else if ("progbase".equals(head) && toks.size() >= 2) {
 				Integer v = tryInt(toks.get(1));
-				if (v != null) progBase = v;
-			} else if ("bank".equals(head) && toks.size() >= 2) {
-				Integer b = tryInt(toks.get(1));
-				if (b == null && toks.size() >= 3) b = tryInt(toks.get(2));
-				if (b != null && b >= 0 && b < 128) {
-					inDrum = false;
-					curBank = b;
-				}
-			} else if ("drumset".equals(head) && toks.size() >= 2) {
-				Integer d = tryInt(toks.get(1));
-				if (d == null && toks.size() >= 3) d = tryInt(toks.get(2));
-				if (d != null) {
-					int drumIdx = d - progBase;
-					if (drumIdx >= 0 && drumIdx < 128) {
-						inDrum = true;
-						curBank = drumIdx;
-					}
+				if (v != null) state.progBase = v;
+			} else if (("bank".equals(head) || "drumset".equals(head)) && toks.size() >= 2) {
+				boolean drum = "drumset".equals(head);
+				int index = 1;
+				Integer number = tryInt(toks.get(index));
+				if (number == null && toks.size() >= 3) number = tryInt(toks.get(++index)); // map ID
+				if (number == null) continue;
+				int bank = drum ? number - state.progBase : number;
+				if (bank < 0 || bank > 127) continue;
+				if (index + 1 == toks.size()) {
+					inDrum = drum;
+					curBank = bank;
+				} else {
+					// An inline assignment applies to this patch only, not the current section.
+					parseCfgPatch(out, toks.subList(index + 1, toks.size()), drum, bank, state.progBase);
 				}
 			} else if ("soundfont".equals(head) && toks.size() >= 2) {
 				String sf = toks.get(1);
@@ -1049,45 +1045,54 @@ public final class SoundfontCatalog {
 									}
 								} catch (IOException ignored) {}
 							}
-							CfgSummary sub = parseCfgFile(child, visited, depth + 1);
+							CfgSummary sub = parseCfgFile(child, state, depth + 1);
 							if (sub != null) mergeCfgSummary(out, sub, subRel);
 						}
-					} else if (outSourced != null) {
-						outSourced.add(srcTarget);
+					} else if (sourceLoader != null) {
+						// Resolve SAF includes in place so later parent overrides still win.
+						CfgSummary sub = sourceLoader.load(srcTarget);
+						if (sub == null) continue;
+						String rel = srcTarget.replace('\\', '/');
+						int slash = rel.lastIndexOf('/');
+						mergeCfgSummary(out, sub, slash > 0 ? rel.substring(0, slash) : null);
 					}
 				}
 			} else {
-				Integer elemRaw = tryInt(toks.get(0));
-				if (elemRaw == null || toks.size() < 2) continue;
-				int elem = inDrum ? elemRaw : (elemRaw - progBase);
-				if (elem < 0 || elem > 127) continue;
+				parseCfgPatch(out, toks, inDrum, curBank, state.progBase);
+			}
+		}
+	}
 
-				String second = toks.get(1);
-				if ("%font".equalsIgnoreCase(second) && toks.size() >= 5) {
-					String sfFile = toks.get(2);
-					Integer sfBank = tryInt(toks.get(3));
-					Integer sfPreset = tryInt(toks.get(4));
-					if (sfBank == null || sfPreset == null) continue;
-					int optStart = 5;
-					int sfKey = -1;
-					if (toks.size() >= 6 && !toks.get(5).contains("=")) {
-						Integer maybeKey = tryInt(toks.get(5));
-						if (maybeKey != null) {
-							sfKey = maybeKey;
-							optStart = 6;
-						}
-					}
-					int[] opts = parsePatchOptions(toks, optStart);
-					addCfgPatch(out, new CfgSummary.PatchDef(
-							inDrum, curBank, elem, KIND_SF2, sfFile,
-							sfBank, sfPreset, sfKey, opts[0], opts[1], opts[2]));
-				} else if (!second.startsWith("%") && !second.contains("=")) {
-					int[] opts = parsePatchOptions(toks, 2);
-					addCfgPatch(out, new CfgSummary.PatchDef(
-							inDrum, curBank, elem, KIND_GUS_PAT, second,
-							0, elem, -1, opts[0], opts[1], opts[2]));
+	private static void parseCfgPatch(CfgSummary out, List<String> toks, boolean inDrum, int curBank, int progBase) {
+		Integer elemRaw = tryInt(toks.get(0));
+		if (elemRaw == null || toks.size() < 2) return;
+		int elem = inDrum ? elemRaw : (elemRaw - progBase);
+		if (elem < 0 || elem > 127) return;
+
+		String second = toks.get(1);
+		if ("%font".equalsIgnoreCase(second) && toks.size() >= 5) {
+			String sfFile = toks.get(2);
+			Integer sfBank = tryInt(toks.get(3));
+			Integer sfPreset = tryInt(toks.get(4));
+			if (sfBank == null || sfPreset == null) return;
+			int optStart = 5;
+			int sfKey = -1;
+			if (toks.size() >= 6 && !toks.get(5).contains("=")) {
+				Integer maybeKey = tryInt(toks.get(5));
+				if (maybeKey != null) {
+					sfKey = maybeKey;
+					optStart = 6;
 				}
 			}
+			int[] opts = parsePatchOptions(toks, optStart);
+			addCfgPatch(out, new CfgSummary.PatchDef(
+					inDrum, curBank, elem, KIND_SF2, sfFile,
+					sfBank, sfPreset, sfKey, opts[0], opts[1], opts[2]));
+		} else if (!second.startsWith("%") && !second.contains("=")) {
+			int[] opts = parsePatchOptions(toks, 2);
+			addCfgPatch(out, new CfgSummary.PatchDef(
+					inDrum, curBank, elem, KIND_GUS_PAT, second,
+					0, elem, -1, opts[0], opts[1], opts[2]));
 		}
 	}
 
@@ -1130,16 +1135,8 @@ public final class SoundfontCatalog {
 				Integer n = tryInt(v);
 				if (n != null && n >= 0) amp = n;
 			} else if ("pan".equals(k)) {
-				if ("left".equalsIgnoreCase(v)) pan = 0;
-				else if ("right".equalsIgnoreCase(v)) pan = 127;
-				else if ("center".equalsIgnoreCase(v)) pan = 64;
-				else {
-					Integer n = tryInt(v);
-					if (n != null) {
-						int clamped = Math.max(-100, Math.min(100, n));
-						pan = ((clamped + 100) * 127) / 200;
-					}
-				}
+				int parsed = CfgPan.parse(v);
+				if (parsed >= 0) pan = parsed;
 			} else if ("note".equals(k)) {
 				Integer n = tryInt(v);
 				if (n != null && n >= 0 && n <= 127) note = n;

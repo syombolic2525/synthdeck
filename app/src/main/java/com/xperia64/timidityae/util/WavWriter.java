@@ -18,6 +18,7 @@ import java.io.FileDescriptor;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 
@@ -62,22 +63,41 @@ public class WavWriter {
 		return new byte[]{(byte) (data & 0xff), (byte) ((data >>> 8) & 0xff)};
 	}
 
-	/**
-	 * Builds the 44-byte PCM header. Both size fields are left at zero and are
-	 * patched when the data is complete, so a crash leaves a file the player
-	 * can still scan instead of one with a bogus length.
-	 */
 	/** @return true when {@code hdr} begins with a valid RIFF/WAVE header with non-zero PCM payload sizes. */
 	public static boolean isValidWavHeader(byte[] hdr, int len) {
-		if (hdr == null || len < 44) return false;
+		if (hdr == null || len < 44 || len > hdr.length) return false;
 		if (hdr[0] != 'R' || hdr[1] != 'I' || hdr[2] != 'F' || hdr[3] != 'F') return false;
 		if (hdr[8] != 'W' || hdr[9] != 'A' || hdr[10] != 'V' || hdr[11] != 'E') return false;
 		if (hdr[36] != 'd' || hdr[37] != 'a' || hdr[38] != 't' || hdr[39] != 'a') return false;
 		long chunkSize = (hdr[4] & 0xFFL) | ((hdr[5] & 0xFFL) << 8)
 				| ((hdr[6] & 0xFFL) << 16) | ((hdr[7] & 0xFFL) << 24);
-		long dataSize = (hdr[40] & 0xFFL) | ((hdr[41] & 0xFFL) << 8)
+		long dataSize = dataSize(hdr);
+		int align = (hdr[32] & 0xFF) | ((hdr[33] & 0xFF) << 8);
+		return (hdr[22] == 1 || hdr[22] == 2) && hdr[23] == 0
+				&& hdr[34] == 16 && hdr[35] == 0 && align == 2 * hdr[22]
+				&& dataSize > 0 && dataSize % align == 0
+				&& chunkSize == 36L + dataSize;
+	}
+
+	/** Unsigned data length in a validated SynthDeck WAV header. */
+	public static long dataSize(byte[] hdr) {
+		if (hdr == null || hdr.length < 44) return -1;
+		return (hdr[40] & 0xFFL) | ((hdr[41] & 0xFFL) << 8)
 				| ((hdr[42] & 0xFFL) << 16) | ((hdr[43] & 0xFFL) << 24);
-		return chunkSize > 36L && dataSize > 0L;
+	}
+
+	/** Read back the header and at least one PCM frame. Unavailable is distinct from invalid. */
+	public static boolean hasExportedFrame(InputStream in) throws IOException {
+		if (in == null) throw new IOException("Document unavailable");
+		byte[] prefix = new byte[48];
+		int total = 0;
+		while (total < prefix.length) {
+			int n = in.read(prefix, total, prefix.length - total);
+			if (n < 0) break;
+			if (n == 0) throw new IOException("Document read made no progress");
+			total += n;
+		}
+		return isValidWavHeader(prefix, total) && total >= 44 + prefix[32];
 	}
 
 	public static byte[] wavHeader(boolean mono, long mySampleRate, int dataSize) {

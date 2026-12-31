@@ -49,6 +49,36 @@ public class MixToCfgBuilderTest {
 	}
 
 	@Test
+	public void everyMixerPanRoundTripsThroughCfgAndBothReaders() throws Exception {
+		File cfg = tmp.newFile("pan-roundtrip.cfg");
+		for (int pan = 0; pan < 128; pan++) {
+			MixToCfgBuilder.ChannelItem item = new MixToCfgBuilder.ChannelItem(
+					0, false, 0, 0, "Original", "Replacement", true, false, 100, -1,
+					false, "A.sf2", "A.sf2", 0, 0, 100, pan, -1, null);
+			String text = MixToCfgBuilder.build(Collections.emptyList(), "bank 0\n",
+					Collections.singletonList(item), MixToCfgBuilder.ExportMode.STANDALONE_COPY, true).cfgText;
+			int value = Integer.parseInt(text.substring(text.lastIndexOf(" pan=") + 5).trim());
+			assertTrue(value >= -100 && value <= 100);
+			// Native TiMidity++ set_patchconf pan conversion, including the center special case.
+			assertEquals(pan, value == 0 ? 64 : (value + 100) * 100 / 157);
+			assertEquals(pan, com.xperia64.timidityae.util.SoundfontCatalog.parseCfgText(text).melodic.get(0).pan);
+			Files.write(cfg.toPath(), text.getBytes(StandardCharsets.UTF_8));
+			assertEquals(pan, GusToneMap.parse(cfg).melodicEntry(0, 0).pan);
+		}
+	}
+
+	@Test
+	public void overridesStayZeroBasedAndKeepSilentPatches() {
+		MixToCfgBuilder.ChannelItem item = new MixToCfgBuilder.ChannelItem(
+				0, false, 2, 0, "Original", "Replacement", true, false, 100, -1,
+				false, "A.sf2", "A.sf2", 0, 0, 0, -1, -1, null);
+		String text = MixToCfgBuilder.build(Collections.emptyList(), "progbase 1\nbank 0\n",
+				Collections.singletonList(item), MixToCfgBuilder.ExportMode.STANDALONE_COPY, true).cfgText;
+		assertTrue(text.contains("0 %font A.sf2 0 0 amp=0"));
+		assertEquals(0, com.xperia64.timidityae.util.SoundfontCatalog.parseCfgText(text).melodic.get(0).program);
+	}
+
+	@Test
 	public void standaloneCopyPreservesOriginalBaseTextAndAppendsOverrides() {
 		MixToCfgBuilder.BaseSource base = new MixToCfgBuilder.BaseSource(
 				"content://saf/base.cfg", "base.cfg", true);
@@ -66,7 +96,7 @@ public class MixToCfgBuilderTest {
 
 		assertTrue(res.cfgText.startsWith(origCfg));
 		assertFalse(res.cfgText.contains("source base.cfg"));
-		assertTrue(res.cfgText.contains("1 %font Other.sf2 0 1 amp=70 pan=64"));
+		assertTrue(res.cfgText.contains("1 %font Other.sf2 0 1 amp=70 pan=0"));
 	}
 
 	@Test
@@ -90,7 +120,7 @@ public class MixToCfgBuilderTest {
 		assertTrue(res.cfgText.contains("drumset 0\n"));
 		// (110/100)^2 = 121%; 80 * 1.21 = 97, 100 * 1.21 = 121
 		assertTrue(res.cfgText.contains("36 %font Drums.sf2 128 0 36 amp=97"));
-		assertTrue(res.cfgText.contains("38 %font Drums.sf2 128 0 38 amp=121 pan=64"));
+		assertTrue(res.cfgText.contains("38 %font Drums.sf2 128 0 38 amp=121 pan=0"));
 	}
 
 	@Test

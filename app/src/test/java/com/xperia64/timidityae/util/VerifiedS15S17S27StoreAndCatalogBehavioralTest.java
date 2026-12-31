@@ -78,10 +78,11 @@ public class VerifiedS15S17S27StoreAndCatalogBehavioralTest {
 		assertEquals(120, piano.amp);
 		assertEquals(0, piano.pan);
 
-		// From sourced b.cfg (progbase resets per file to 0)
+		// TiMidity shares progbase with b.cfg. Only the destination program is shifted.
 		SoundfontCatalog.CfgSummary.PatchDef lead = summary.melodic.get(1);
 		assertEquals(8, lead.bank);
-		assertEquals(2, lead.program);
+		assertEquals(1, lead.program);
+		assertEquals(2, lead.sfPreset);
 		assertEquals("Synth Lead.sf2", lead.targetFile);
 		assertEquals(110, lead.amp);
 		assertEquals(127, lead.pan);

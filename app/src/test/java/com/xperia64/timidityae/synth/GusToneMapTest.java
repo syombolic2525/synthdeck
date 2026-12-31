@@ -35,6 +35,17 @@ public class GusToneMapTest {
 	}
 
 	@Test
+	public void sourcedDrumsetDoesNotTakeOverParentMelodicSection() throws Exception {
+		File root = cfg("bank 8\nsource kit.cfg\n5 %font Lead.sf2 8 5\n", "root.cfg");
+		Files.write(new File(root.getParentFile(), "kit.cfg").toPath(),
+				"drumset 2\n36 %font Kit.sf2 128 0 36\n".getBytes(StandardCharsets.UTF_8));
+		GusToneMap map = GusToneMap.parse(root);
+		assertArrayEquals(new int[]{128, 0}, map.drum(2, 36));
+		assertArrayEquals(new int[]{8, 5}, map.melodic(8, 5));
+		assertNull(map.drum(2, 5));
+	}
+
+	@Test
 	public void identityElementUsesTheSameProgram() throws Exception {
 		GusToneMap map = GusToneMap.parse(cfg(
 				"bank 0\n    0 %font ESFM.SF2 0 0\n    29 %font ESFM.SF2 0 29\n", "ESFM.cfg"));
@@ -150,7 +161,7 @@ public class GusToneMapTest {
 
 		GusToneMap.Mapping p40 = map.melodicEntry(0, 40);
 		assertEquals(448, p40.amp);
-		assertEquals(32, p40.pan);
+		assertEquals(31, p40.pan); // native pan=-50 maps to 5000 / 157
 
 		GusToneMap.Mapping p41 = map.melodicEntry(0, 41);
 		assertEquals(1000, p41.amp);

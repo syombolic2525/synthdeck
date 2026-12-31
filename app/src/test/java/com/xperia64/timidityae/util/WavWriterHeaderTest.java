@@ -5,12 +5,63 @@ import static org.junit.Assert.assertFalse;
 
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.util.Arrays;
+
 /**
  * The 44-byte header is shared by the path writer and the SAF descriptor
  * writer. A wrong field here produces a WAV that plays for two seconds and
  * then stops, which is exactly the bug fixed in audit C2.
  */
 public class WavWriterHeaderTest {
+	@Test
+	public void onlyReadableEofConfirmsAnEmptyPlaceholder() throws Exception {
+		assertFalse(WavSaver.confirmedEmpty(null));
+		assertFalse(WavSaver.confirmedEmpty(new ByteArrayInputStream(new byte[]{0})));
+		org.junit.Assert.assertTrue(WavSaver.confirmedEmpty(new ByteArrayInputStream(new byte[0])));
+	}
+
+	@Test
+	public void readBackRequiresACompleteFrameAndHandlesShortReads() throws Exception {
+		for (boolean mono : new boolean[]{false, true}) {
+			int frameSize = mono ? 2 : 4;
+			byte[] header = WavWriter.wavHeader(mono, 48000, frameSize);
+			byte[] wav = Arrays.copyOf(header, 44 + frameSize);
+			assertFalse(WavWriter.hasExportedFrame(new ByteArrayInputStream(wav, 0, wav.length - 1)));
+			org.junit.Assert.assertTrue(WavWriter.hasExportedFrame(new ByteArrayInputStream(wav) {
+				@Override public synchronized int read(byte[] b, int off, int len) {
+					return super.read(b, off, Math.min(len, 1));
+				}
+			}));
+		}
+	}
+
+	@Test(expected = IOException.class)
+	public void unreadableBatchResultIsNotAnEmptyFile() throws Exception {
+		WavWriter.hasExportedFrame(null);
+	}
+
+	@Test
+	public void unavailableDestinationIsProtectedOnCancellation() {
+		boolean protect = WavSaver.hasDocumentContent(null, null);
+		assertFalse(WavSaver.shouldDeleteCancelledSafDocument(protect, false, false));
+	}
+
+	@Test
+	public void rejectsTruncatedAndInconsistentExportHeaders() {
+		assertFalse(WavWriter.isValidWavHeader(new byte[8], 44));
+		byte[] hdr = WavWriter.wavHeader(false, 44100, 8);
+		assertFalse(WavWriter.isValidWavHeader(hdr, 48));
+		hdr[32] = 2;
+		assertFalse(WavWriter.isValidWavHeader(hdr, hdr.length));
+		hdr[32] = 4;
+		hdr[40] = 4;
+		assertFalse(WavWriter.isValidWavHeader(hdr, hdr.length));
+		assertFalse(WavWriter.isValidWavHeader(WavWriter.wavHeader(false, 44100, 2), 44));
+		org.junit.Assert.assertTrue(WavWriter.isValidWavHeader(WavWriter.wavHeader(false, 44100, 0xffffffd8), 44));
+	}
+
 	@Test
 	public void failedWriteSurvivesFinalizationAndResetsForNextFile() throws Exception {
 		java.io.File file = java.io.File.createTempFile("wav-test", ".wav");

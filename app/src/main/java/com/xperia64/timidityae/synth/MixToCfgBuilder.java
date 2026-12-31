@@ -8,6 +8,8 @@
  ******************************************************************************/
 package com.xperia64.timidityae.synth;
 
+import com.xperia64.timidityae.util.CfgPan;
+
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -59,7 +61,7 @@ public final class MixToCfgBuilder {
 		public final int sfBank;
 		public final int sfPreset;
 		public final int sfKey;
-		public final int baseAmp; // <=0 means default (100)
+		public final int baseAmp; // negative means default (100)
 		public final int pan;     // -1 means omit
 		public final int note;    // -1 means omit
 
@@ -99,7 +101,7 @@ public final class MixToCfgBuilder {
 		public final String targetRef;
 		public final int sfBank;
 		public final int sfPreset;
-		public final int baseAmp; // <=0 means unspecified (100)
+		public final int baseAmp; // negative means unspecified (100)
 		public final int pan;     // -1 means omit
 		public final int note;    // -1 means omit
 
@@ -208,6 +210,7 @@ public final class MixToCfgBuilder {
 	}
 
 	public static int scaleAmp(int baseAmp, int scalePercent) {
+		if (baseAmp == 0) return 0; // explicit silence in a source CFG
 		int effBase = (baseAmp > 0) ? baseAmp : 100;
 		int scaled = (int) Math.round(effBase * (clampScale(scalePercent) / 100.0));
 		return Math.max(MIN_AMP, Math.min(MAX_AMP, scaled));
@@ -294,6 +297,8 @@ public final class MixToCfgBuilder {
 			}
 		}
 
+		// The copied/sourced base may use one-based program numbers.
+		if (!melodicByBank.isEmpty() || !drumsByKit.isEmpty()) out.append("\nprogbase 0\n");
 		int exported = 0;
 
 		for (Map.Entry<Integer, Map<Integer, ChannelItem>> bankEntry : melodicByBank.entrySet()) {
@@ -324,7 +329,7 @@ public final class MixToCfgBuilder {
 							.append(item.sfBank).append(' ').append(item.sfPreset);
 				}
 				if (writeAmp) out.append(" amp=").append(finalAmp);
-				if (item.pan >= 0) out.append(" pan=").append(item.pan);
+				if (item.pan >= 0) out.append(" pan=").append(CfgPan.fromMidi(item.pan));
 				if (item.note >= 0) out.append(" note=").append(item.note);
 				out.append('\n');
 
@@ -364,7 +369,7 @@ public final class MixToCfgBuilder {
 							.append(' ').append(dk.sfKey);
 				}
 				if (writeAmp) out.append(" amp=").append(finalAmp);
-				if (dk.pan >= 0) out.append(" pan=").append(dk.pan);
+				if (dk.pan >= 0) out.append(" pan=").append(CfgPan.fromMidi(dk.pan));
 				if (dk.note >= 0) out.append(" note=").append(dk.note);
 				out.append('\n');
 

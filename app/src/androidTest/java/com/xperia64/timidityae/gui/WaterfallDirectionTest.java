@@ -20,7 +20,7 @@ public class WaterfallDirectionTest {
         float density = view.dp;
         int band = (int) (StereoSpectrum.BANDS * Math.log(hz / 32.0) / Math.log(18000.0 / 32.0));
         int x = (int) (32 * density
-            + (image.getWidth() - 40 * density) * (band + .5f) / StereoSpectrum.BANDS);
+            + (image.getWidth() - (32 + 6) * density) * (band + .5f) / StereoSpectrum.BANDS);
         float top = image.getHeight() * .60f + 16 * density;
         int y = (int) (top + (image.getHeight() - top) * (row + .5f) / 72);
         return Color.green(image.getPixel(x, y));
@@ -60,7 +60,7 @@ public class WaterfallDirectionTest {
 
     private double stripeCenter(SpectrumView view, Bitmap image) {
         int band = (int) (StereoSpectrum.BANDS * Math.log(750.0 / 32.0) / Math.log(18000.0 / 32.0));
-        int x = (int) (32 * view.dp + (image.getWidth() - 40 * view.dp) * (band + .5f) / StereoSpectrum.BANDS);
+        int x = (int) (32 * view.dp + (image.getWidth() - (32 + 6) * view.dp) * (band + .5f) / StereoSpectrum.BANDS);
         float top = image.getHeight() * .60f + 16 * view.dp;
         float rowHeight = (image.getHeight() - top) / 72;
         double weighted = 0, sum = 0;
@@ -96,7 +96,7 @@ public class WaterfallDirectionTest {
 
     private void assertCrispBandEdges(SpectrumView view, Bitmap image) {
         float left = 32 * view.dp;
-        float bandWidth = (image.getWidth() - 40 * view.dp) / StereoSpectrum.BANDS;
+        float bandWidth = (image.getWidth() - (32 + 6) * view.dp) / StereoSpectrum.BANDS;
         int y = (int) (image.getHeight() * .80f);
         int sharpTransitions = 0;
         for (int b = 1; b < StereoSpectrum.BANDS; b++) {
@@ -144,7 +144,7 @@ public class WaterfallDirectionTest {
             for (int i = 0; i < 80; i++) feed(view, i, 6000);
             feed(view, 80, 750);
             int band750 = (int) (StereoSpectrum.BANDS * Math.log(750.0 / 32.0) / Math.log(18000.0 / 32.0));
-            int x750 = (int) (32 * view.dp + (w - 40 * view.dp) * (band750 + .5f) / StereoSpectrum.BANDS);
+            int x750 = (int) (32 * view.dp + (w - (32 + 6) * view.dp) * (band750 + .5f) / StereoSpectrum.BANDS);
             float top = h * .60f + 16 * view.dp;
             float rowH = (h - top) / 72f;
 

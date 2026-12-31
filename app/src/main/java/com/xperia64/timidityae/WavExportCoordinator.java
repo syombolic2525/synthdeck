@@ -11,12 +11,10 @@ import com.xperia64.timidityae.util.MusicDocument;
 import com.xperia64.timidityae.util.SettingsStorage;
 import com.xperia64.timidityae.util.SongMixPresetStore;
 import com.xperia64.timidityae.util.WavSaver;
+import com.xperia64.timidityae.util.WavWriter;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 
 /**
  * Coordinates single-track and current-track WAV export sessions on behalf of {@link MusicService}.
@@ -98,12 +96,12 @@ final class WavExportCoordinator {
             if (exportGen != host.currentGeneration()) return;
             String resolvedInput = resolveAndPrepareInput(host, input);
             if (exportGen != host.currentGeneration()) return;
-            boolean outputReady = resolvedInput != null
-                    && prepareWaveOutput(host.appContext(), host.cacheDir(), output, outputUri, targetHadContent);
+            WavWriter writer = resolvedInput == null ? null
+                    : prepareWaveOutput(host, exportGen, output, outputUri, targetHadContent);
             boolean startedExport = false;
-            if (outputReady) {
+            if (writer != null) {
                 if (exportGen != host.currentGeneration()) {
-                    JNIHandler.abortOutputFile();
+                    JNIHandler.wavOutput.abortIfCurrent(writer);
                     return;
                 }
                 host.setBreakLoops(false);
@@ -111,16 +109,13 @@ final class WavExportCoordinator {
                         ? new JNIHandler.ExportMixerSnapshot(true, soloMask, muteMask)
                         : null);
                 if (JNIHandler.play(resolvedInput, new File(resolvedInput).exists(), true) != 0) {
-                    JNIHandler.abortOutputFile();
+                    JNIHandler.wavOutput.abortIfCurrent(writer);
                 } else {
                     startedExport = true;
                 }
             }
             if (!startedExport) {
-                clearIfMatches(outputUri);
-                if (exportGen == host.currentGeneration()) {
-                    sendExportFinished(host.appContext(), outputUri, true);
-                }
+                finishNewExport(host, exportGen, outputUri, true);
                 return;
             }
             final String exportInput = resolvedInput;
@@ -206,8 +201,15 @@ final class WavExportCoordinator {
         JNIHandler.waitForPlaybackEnd();
         JNIHandler.waitForStop();
         if (exportGen != host.currentGeneration()) return;
-        clearIfMatches(outputUri);
-        sendExportFinished(host.appContext(), outputUri, JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR);
+        finishNewExport(host, exportGen, outputUri, JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR);
+    }
+
+    private void finishNewExport(Host host, long generation, String uri, boolean error) {
+        host.postUi(() -> {
+            if (generation != host.currentGeneration() || host.isServiceDestroyed()) return;
+            clearIfMatches(uri);
+            sendExportFinished(host.appContext(), uri, error);
+        });
     }
 
     static String choosePresetSuffix(String exportInput) {
@@ -236,7 +238,7 @@ final class WavExportCoordinator {
                 + " snapshot=" + hasSnapshot
                 + " soloMask=" + Long.toHexString(soloMask)
                 + " muteMask=" + Long.toHexString(muteMask));
-        if (JNIHandler.isExportingWav() || host.isReloadRunning() || !JNIHandler.isActive()
+        if (activeExportUri != null || JNIHandler.isExportingWav() || host.isReloadRunning() || !JNIHandler.isActive()
                 || JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_TIMIDITY) {
             sendExportFinished(host.appContext(), outputUri, true);
             return;
@@ -259,12 +261,12 @@ final class WavExportCoordinator {
                 }
                 if (JNIHandler.state == JNIHandler.PlaybackState.STATE_PAUSED) {
                     JNIHandler.flushTrack();
-                    if (prepareWaveOutput(host.appContext(), host.cacheDir(), output, outputUri, targetHadContent)) {
+                    WavWriter writer = prepareWaveOutput(host, currentGen, output, outputUri, targetHadContent);
+                    if (writer != null) {
                         try {
                             if (currentGen != host.currentGeneration()
                                     || host.isServiceDestroyed()
                                     || JNIHandler.state != JNIHandler.PlaybackState.STATE_PAUSED) {
-                                JNIHandler.abortOutputFile();
                                 return;
                             }
                             if (hasSnapshot) {
@@ -274,15 +276,14 @@ final class WavExportCoordinator {
                             }
                             JNIHandler.pause();
                             JNIHandler.waitForPlaybackEnd();
-                            recorded = !JNIHandler.isExportingWav()
+                            if (currentGen != host.currentGeneration()) return;
+                            recorded = writer.finishedWriting && !writer.hasFailed()
                                     && JNIHandler.state != JNIHandler.PlaybackState.STATE_ERROR;
                             if (JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR) {
                                 JNIHandler.state = JNIHandler.PlaybackState.STATE_IDLE;
                             }
                         } finally {
-                            if (JNIHandler.isExportingWav()) {
-                                JNIHandler.abortOutputFile();
-                            }
+                            JNIHandler.wavOutput.abortIfCurrent(writer);
                         }
                     }
                 }
@@ -291,59 +292,45 @@ final class WavExportCoordinator {
                     JNIHandler.stop();
                     JNIHandler.waitForStop();
                 }
-                clearIfMatches(outputUri);
-                host.onCurrentExportFinished(currentGen);
-                sendExportFinished(host.appContext(), outputUri, !recorded);
-                Intent stopUi = new Intent();
-                stopUi.setAction(Constants.ta_rec);
-                stopUi.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
-                stopUi.putExtra(Constants.ta_pause, false);
-                AppBroadcast.send(host.appContext(), stopUi);
             } finally {
-                if (currentGen == host.currentGeneration()) {
+                // Even a pause lost while opening the output must dismiss the progress dialog.
+                final boolean failed = !recorded;
+                host.postUi(() -> {
+                    if (currentGen != host.currentGeneration() || host.isServiceDestroyed()) return;
                     clearIfMatches(outputUri);
-                }
+                    host.onCurrentExportFinished(currentGen);
+                    sendExportFinished(host.appContext(), outputUri, failed);
+                    Intent stopUi = new Intent(Constants.ta_rec);
+                    stopUi.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
+                    stopUi.putExtra(Constants.ta_pause, false);
+                    AppBroadcast.send(host.appContext(), stopUi);
+                });
             }
         }, "timidity-write-curr").start();
     }
 
-    static boolean prepareWaveOutput(Context ctx, File cacheDir, String path, String document, Boolean knownTargetHadContent) {
-        if (document == null) return path != null && JNIHandler.setupOutputFile(path);
+    private synchronized WavWriter prepareWaveOutput(Host host, long generation, String path,
+                                                     String document, Boolean knownTargetHadContent) {
         try {
-            final Uri targetUri = Uri.parse(document);
-            final boolean hadContent = knownTargetHadContent != null
-                    ? knownTargetHadContent
-                    : WavSaver.hasDocumentContent(ctx, targetUri);
-            File stagingDir = new File(cacheDir, "wav-export");
-            return JNIHandler.setupOutputFile(stagingDir, hadContent, finalizedWav -> {
-                copyFileToSafUri(ctx, targetUri, finalizedWav);
-            });
+            Context ctx = host.appContext();
+            Uri uri = document == null ? null : Uri.parse(document);
+            boolean hadContent = uri != null && (knownTargetHadContent != null
+                    ? knownTargetHadContent : WavSaver.hasDocumentContent(ctx, uri));
+            // Probing the provider may outlive the request. Never replace a newer session.
+            if (generation != host.currentGeneration() || host.isServiceDestroyed()) return null;
+            boolean ready = uri == null ? path != null && JNIHandler.setupOutputFile(path)
+                    : JNIHandler.setupOutputFile(new File(host.cacheDir(), "wav-export"), hadContent, file -> {
+                        if (!hadContent && WavSaver.hasDocumentContent(ctx, uri)) {
+                            throw new IOException("Empty WAV destination changed before commit");
+                        }
+                        WavDocumentCommit.write(file, mode -> ctx.getContentResolver().openOutputStream(uri, mode),
+                                hadContent ? () -> ctx.getContentResolver().openInputStream(uri) : null,
+                                ctx.getNoBackupFilesDir());
+                    });
+            return ready ? JNIHandler.wavOutput.currentWriter() : null;
         } catch (RuntimeException e) {
             Log.w(TAG, "Cannot stage export destination", e);
-            return false;
-        }
-    }
-
-    static void copyFileToSafUri(Context ctx, Uri targetUri, File finalizedWav) throws IOException {
-        OutputStream out = null;
-        try {
-            out = ctx.getContentResolver().openOutputStream(targetUri, "wt");
-        } catch (IOException | RuntimeException e) {
-            out = null;
-        }
-        if (out == null) {
-            out = ctx.getContentResolver().openOutputStream(targetUri, "w");
-        }
-        if (out == null) {
-            throw new IOException("Cannot open export destination for commit");
-        }
-        try (OutputStream dst = out; InputStream in = new FileInputStream(finalizedWav)) {
-            byte[] buf = new byte[65536];
-            int read;
-            while ((read = in.read(buf)) != -1) {
-                dst.write(buf, 0, read);
-            }
-            dst.flush();
+            return null;
         }
     }
 

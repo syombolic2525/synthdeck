@@ -1,18 +1,26 @@
 package com.xperia64.timidityae;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
+import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.xperia64.timidityae.synth.EngineManager;
 import com.xperia64.timidityae.gui.AudioTap;
+import com.xperia64.timidityae.util.AppBroadcast;
+import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.SoundfontVault;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -87,9 +95,10 @@ public class ExternalSoundfontRenderTest {
             assertTrue("short render: " + frames, frames >= Integer.parseInt(args.getString("minFrames", "48000")));
             assertTrue("silent render", aboveNoise > 1000);
         } finally {
-            prefs.edit().putString(EngineManager.PREF_KEY, saved).apply();
             cfg.delete();
             wav.delete();
+            // A single-test instrumentation session may exit before an asynchronous apply is durable.
+            assertTrue(prefs.edit().putString(EngineManager.PREF_KEY, saved).commit());
         }
     }
 
@@ -126,6 +135,14 @@ public class ExternalSoundfontRenderTest {
 
     /** Exercise the same content-URI service command as the single-song document picker. */
     @Test public void singleExportProducesPlayableWaveAtContentUri() throws Exception {
+        verifySingleExport(false);
+    }
+
+    @Test public void singleExportReplacesALongerDocumentWithoutLeavingATail() throws Exception {
+        verifySingleExport(true);
+    }
+
+    private void verifySingleExport(boolean replacing) throws Exception {
         Assume.assumeTrue("true".equals(InstrumentationRegistry.getArguments().getString("checkSingleExport")));
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
         android.content.ContentResolver resolver = ctx.getContentResolver();
@@ -134,11 +151,15 @@ public class ExternalSoundfontRenderTest {
         values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "audio/wav");
         android.net.Uri uri = resolver.insert(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values);
         assertNotNull(uri);
-        // MediaStore can expose a row before the provider has created its file.
-        try (OutputStream empty = resolver.openOutputStream(uri, "wt")) { assertNotNull(empty); }
         File song = File.createTempFile("wave-service-", ".mid", ctx.getCacheDir());
         try (androidx.test.core.app.ActivityScenario<TimidityActivity> screen =
                      androidx.test.core.app.ActivityScenario.launch(TimidityActivity.class)) {
+            // Force MediaStore to materialize an empty or deliberately longer destination.
+            try (OutputStream initial = resolver.openOutputStream(uri, "wt")) {
+                assertNotNull(initial);
+                if (replacing) initial.write(new byte[2 * 1024 * 1024]);
+            }
+            assertEquals(replacing, com.xperia64.timidityae.util.WavSaver.hasDocumentContent(ctx, uri));
             try (FileOutputStream out = new FileOutputStream(song)) {
                 out.write(new byte[]{'M','T','h','d',0,0,0,6,0,0,0,1,0,96,
                     'M','T','r','k',0,0,0,13,0,(byte)0x90,60,100,
@@ -148,28 +169,39 @@ public class ExternalSoundfontRenderTest {
             while (JNIHandler.state == JNIHandler.PlaybackState.STATE_UNINIT && SystemClock.elapsedRealtime() < deadline)
                 Thread.sleep(100);
             assertEquals(JNIHandler.PlaybackState.STATE_IDLE, JNIHandler.state);
-            android.content.Intent request = new android.content.Intent(com.xperia64.timidityae.util.Constants.msrv_rec);
-            request.putExtra(com.xperia64.timidityae.util.Constants.msrv_cmd, com.xperia64.timidityae.util.Constants.msrv_cmd_write_new);
-            request.putExtra(com.xperia64.timidityae.util.Constants.msrv_infile, song.getPath());
-            request.putExtra(com.xperia64.timidityae.util.Constants.msrv_outuri, uri.toString());
-            com.xperia64.timidityae.util.AppBroadcast.send(ctx, request);
-            long dataSize = 0;
-            while (SystemClock.elapsedRealtime() < deadline && dataSize <= 0) {
-                try (DataInputStream data = new DataInputStream(resolver.openInputStream(uri))) {
-                    byte[] header = new byte[44];
-                    data.readFully(header);
-                    if ("RIFF".equals(new String(header, 0, 4, StandardCharsets.US_ASCII))
-                            && "WAVE".equals(new String(header, 8, 4, StandardCharsets.US_ASCII))) {
-                        dataSize = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(40);
+            Intent request = new Intent(Constants.msrv_rec);
+            request.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_write_new);
+            request.putExtra(Constants.msrv_infile, song.getPath());
+            request.putExtra(Constants.msrv_outuri, uri.toString());
+            ArrayBlockingQueue<Boolean> results = new ArrayBlockingQueue<>(1);
+            BroadcastReceiver receiver = new BroadcastReceiver() {
+                @Override public void onReceive(Context context, Intent intent) {
+                    if (intent.getIntExtra(Constants.ta_cmd, -1) == Constants.ta_cmd_special_notification_finished
+                            && uri.toString().equals(intent.getStringExtra(Constants.msrv_outuri))) {
+                        results.offer(!intent.getBooleanExtra("exportError", false));
                     }
-                } catch (EOFException ignored) {}
-                if (dataSize <= 0) Thread.sleep(100);
+                }
+            };
+            ContextCompat.registerReceiver(ctx, receiver, new IntentFilter(Constants.ta_rec),
+                    ContextCompat.RECEIVER_NOT_EXPORTED);
+            try {
+                AppBroadcast.send(ctx, request);
+                assertEquals("Missing or failed export completion", Boolean.TRUE, results.poll(90, TimeUnit.SECONDS));
+            } finally {
+                ctx.unregisterReceiver(receiver);
             }
+            byte[] header = new byte[44];
+            try (DataInputStream data = new DataInputStream(resolver.openInputStream(uri))) {
+                data.readFully(header);
+            }
+            assertEquals("RIFF", new String(header, 0, 4, StandardCharsets.US_ASCII));
+            assertEquals("WAVE", new String(header, 8, 4, StandardCharsets.US_ASCII));
+            long dataSize = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(40);
             assertTrue("WAV data chunk was never finalized", dataSize > 48000);
             try (android.os.ParcelFileDescriptor fd = resolver.openFileDescriptor(uri, "r")) {
                 assertEquals(dataSize + 44, fd.getStatSize());
             }
-            Log.i("FixtureRender", "single export verified dataBytes=" + dataSize);
+            Log.i("FixtureRender", "single export verified replacing=" + replacing + " dataBytes=" + dataSize);
         } finally {
             resolver.delete(uri, null, null);
             song.delete();

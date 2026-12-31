@@ -119,44 +119,35 @@ public class MusicServiceSessionTest {
 					'M','T','r','k', 0,0,0,13, 0,(byte)0x90,60,100,
 					(byte)0xdd,0,(byte)0x80,60,0, 0,(byte)0xff,0x2f,0});
 		}
-		File cfg = new File(dir, "test.cfg");
-		try (FileOutputStream out = new FileOutputStream(cfg)) {
-			out.write("bank 0\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-		}
-		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-			if (JNIHandler.state == JNIHandler.PlaybackState.STATE_IDLE) {
-				// A previous ActivityScenario can leave the engine initialized in the same instrumentation process.
-				assertTrue(!JNIHandler.playbackWorkerAlive());
-				JNIHandler.unloadLib();
-				JNIHandler.state = JNIHandler.PlaybackState.STATE_UNINIT;
-				JNIHandler.loadLib(com.xperia64.timidityae.util.Globals.getLibDir(ctx) + "libtimidityplusplus.so");
-			}
-			assertEquals(JNIHandler.PlaybackState.STATE_UNINIT, JNIHandler.state);
-			String priorSong = JNIHandler.currentSongPath;
-			service.playList = new ArrayList<>();
-			service.playList.add(new File(dir, "previous.mid").getPath());
-			service.playList.add(song.getPath());
-			service.currSongNumber = 0;
-			service.play();
-			service.currSongNumber = 1;
-			service.play();
-			assertEquals(JNIHandler.PlaybackState.STATE_UNINIT, JNIHandler.state);
-			assertEquals(priorSong, JNIHandler.currentSongPath);
-			SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(ctx);
-			String previousEngine = prefs.getString(EngineManager.PREF_KEY, null);
-			prefs.edit().putString(EngineManager.PREF_KEY, EngineManager.ID_TIMIDITY).apply();
-			try {
-				assertEquals(0, JNIHandler.init(dir.getPath() + "/", cfg.getName(),
-						2, 0, 4096, 48000, true, false, true, -1, 100));
-			} finally {
-				prefs.edit().putString(EngineManager.PREF_KEY, previousEngine).apply();
-			}
-			service.loopMode = 0;
-			notifyInitFinished();
-		});
-		long deadline = android.os.SystemClock.elapsedRealtime() + 12000;
+		SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(ctx);
+		String previousEngine = prefs.getString(EngineManager.PREF_KEY, null);
+		prefs.edit().putString(EngineManager.PREF_KEY, EngineManager.ID_TIMIDITY).apply();
 		try {
-			while (!JNIHandler.dataWritten && android.os.SystemClock.elapsedRealtime() < deadline) {
+			InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+				// Hold the worker at the real init boundary until both selections are queued.
+				synchronized (JNIHandler.getInitLock()) {
+					if (JNIHandler.state == JNIHandler.PlaybackState.STATE_IDLE) {
+						assertTrue(!JNIHandler.playbackWorkerAlive());
+						JNIHandler.unloadLib();
+						JNIHandler.state = JNIHandler.PlaybackState.STATE_UNINIT;
+					}
+					assertEquals(JNIHandler.PlaybackState.STATE_UNINIT, JNIHandler.state);
+					String priorSong = JNIHandler.currentSongPath;
+					service.playList = new ArrayList<>();
+					service.playList.add(new File(dir, "previous.mid").getPath());
+					service.playList.add(song.getPath());
+					service.currSongNumber = 0;
+					service.play();
+					service.currSongNumber = 1;
+					service.play();
+					assertEquals(JNIHandler.PlaybackState.STATE_UNINIT, JNIHandler.state);
+					assertEquals(priorSong, JNIHandler.currentSongPath);
+					service.loopMode = 0;
+				}
+			});
+			long deadline = android.os.SystemClock.elapsedRealtime() + 12000;
+			while ((!song.getPath().equals(JNIHandler.currentSongPath) || !JNIHandler.dataWritten)
+					&& android.os.SystemClock.elapsedRealtime() < deadline) {
 				Thread.sleep(25);
 			}
 			assertEquals(song.getPath(), JNIHandler.currentSongPath);
@@ -221,8 +212,8 @@ public class MusicServiceSessionTest {
 			InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> service.stop());
 			JNIHandler.waitForStop();
 			song.delete();
-			cfg.delete();
 			dir.delete();
+			assertTrue(prefs.edit().putString(EngineManager.PREF_KEY, previousEngine).commit());
 		}
 	}
 
@@ -245,10 +236,5 @@ public class MusicServiceSessionTest {
 		AppBroadcast.send(ctx, intent);
 	}
 
-	private void notifyInitFinished() {
-		Intent ready = new Intent(Constants.msrv_rec);
-		ready.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_init_finished);
-		AppBroadcast.send(ctx, ready);
-	}
 }
 

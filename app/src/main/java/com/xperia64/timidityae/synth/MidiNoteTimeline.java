@@ -673,21 +673,9 @@ public final class MidiNoteTimeline {
 			events.add(new ChannelEvent(tick, 0, 0, 0, 0));
 		}
 		if (mergeTracks) {
-			Collections.sort(events, (a, b) -> {
-				int c = Long.compare(a.tick, b.tick);
-				if (c != 0) return c;
-				int pa = (a.hi == 0x80 || (a.hi == 0x90 && a.v == 0)) ? 0
-						: (a.hi == 0xB0 && (a.n == 120 || a.n == 121 || a.n == 123)) ? 1
-						: (a.hi == 0xB0 && a.n == 64) ? 2
-						: (a.hi == 0xB0 || a.hi == 0xE0) ? 3
-						: (a.hi == 0x90 && a.v > 0) ? 4 : 5;
-				int pb = (b.hi == 0x80 || (b.hi == 0x90 && b.v == 0)) ? 0
-						: (b.hi == 0xB0 && (b.n == 120 || b.n == 121 || b.n == 123)) ? 1
-						: (b.hi == 0xB0 && b.n == 64) ? 2
-						: (b.hi == 0xB0 || b.hi == 0xE0) ? 3
-						: (b.hi == 0x90 && b.v > 0) ? 4 : 5;
-				return Integer.compare(pa, pb);
-			});
+			// Stable sort matches TiMidity's insertion after existing events at this tick.
+			// Reordering by event type can move a release ahead of its own attack or pedal.
+			Collections.sort(events, (a, b) -> Long.compare(a.tick, b.tick));
 			events.add(new ChannelEvent(maxTick, 0, 0, 0, 0));
 		}
 		int chCount = CHANNEL_COUNT;
