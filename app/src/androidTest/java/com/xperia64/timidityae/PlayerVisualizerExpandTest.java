@@ -21,6 +21,7 @@ import static androidx.test.espresso.action.ViewActions.scrollTo;
 import static androidx.test.espresso.assertion.ViewAssertions.matches;
 import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
 import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
+import static androidx.test.espresso.matcher.ViewMatchers.isSelected;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static org.hamcrest.Matchers.not;
 import static org.junit.Assert.assertEquals;
@@ -39,6 +40,9 @@ public class PlayerVisualizerExpandTest {
         boolean hadLastView = prefs.contains(Constants.sett_last_player_view);
         int previousLastView = prefs.getInt(Constants.sett_last_player_view, 4);
 
+        boolean hadStageMask = prefs.contains(SettingsStorage.PREF_EXPANDED_STAGE_MASK);
+        int previousStageMask = SettingsStorage.getExpandedStageMask(context);
+        SettingsStorage.setExpandedStageMask(context, 0);
         Intent intent = new Intent(context, TimidityActivity.class)
                 .putExtra("fragmentpage", 1)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -91,8 +95,8 @@ public class PlayerVisualizerExpandTest {
             screen.onActivity(activity -> activity.findViewById(R.id.stageRestore).performClick());
             onView(withId(R.id.expandStage)).check(matches(isDisplayed()));
 
-            // Expand Spectrum and verify independent states survive recreation.
-            onView(withId(R.id.modeSpectrum)).perform(scrollTo(), click());
+            // The first tap after restoring the keyboard must switch modes, even on a narrow screen.
+            onView(withId(R.id.modeSpectrum)).perform(scrollTo(), click()).check(matches(isSelected()));
             screen.onActivity(activity -> activity.findViewById(R.id.expandStage).performClick());
             onView(withId(R.id.stageRestore)).check(matches(isDisplayed()));
             onView(withId(R.id.modeLyrics)).perform(scrollTo(), click());
@@ -108,6 +112,8 @@ public class PlayerVisualizerExpandTest {
             onView(withId(R.id.modeKeyboard)).perform(scrollTo(), click());
             onView(withId(R.id.expandStage)).check(matches(isDisplayed()));
         } finally {
+            if (hadStageMask) SettingsStorage.setExpandedStageMask(context, previousStageMask);
+            else prefs.edit().remove(SettingsStorage.PREF_EXPANDED_STAGE_MASK).apply();
             if (hadKeyboardMode) SettingsStorage.setMeterKeyboardMode(context, previousKeyboardMode);
             else prefs.edit().remove(Constants.sett_meter_keyboard_mode).apply();
             if (hadLastView) {

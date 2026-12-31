@@ -78,6 +78,13 @@ final class WavOutputController {
         }
     }
 
+    /** A late cleanup from an earlier export must not close the next writer. */
+    void abortIfCurrent(WavWriter expected) {
+        synchronized (lock) {
+            if (expected != null && expected == writer) abort();
+        }
+    }
+
     void abort() {
         synchronized (lock) {
             WavWriter w = writer;

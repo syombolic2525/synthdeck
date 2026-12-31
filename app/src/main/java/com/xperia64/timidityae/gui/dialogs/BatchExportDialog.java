@@ -33,6 +33,8 @@ import com.xperia64.timidityae.util.AppBroadcast;
 import com.xperia64.timidityae.util.BatchExportPlan;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.DocStage;
+import com.xperia64.timidityae.util.WavSaver;
+import com.xperia64.timidityae.util.WavWriter;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -116,10 +118,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 	protected void onCleared() {
 		cancelled = true;
 		detach();
-		if (running) {
-			sendCancelWrite(null);
-			JNIHandler.stop();
-		}
+		// The queue worker cancels only its own URI, including during activity teardown.
 		super.onCleared();
 	}
 
@@ -388,24 +387,14 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 				continue;
 			}
 			boolean done = renderOne(staged, doc, index);
-			if (done && !hasContent(doc)) {
-				// A render that left an empty document is a failure; do not
-				// report it as an exported file.
-				Log.w(TAG, "Empty output for " + e.name);
-				done = false;
-			}
 			if (done) {
-				ok++;
+				// A provider can lag or deny read-back. Don't delete a successful write
+				// or stop unrelated playback because verification was inconclusive.
+				if (checkOutput(doc)) ok++;
+				else Log.w(TAG, "Could not verify completed export for " + e.name);
 			} else {
-				sendCancelWrite(doc);
-				if (JNIHandler.isActive()
-						|| JNIHandler.state == JNIHandler.PlaybackState.STATE_LOADING
-						|| JNIHandler.state == JNIHandler.PlaybackState.STATE_STOPPING
-						|| JNIHandler.state == JNIHandler.PlaybackState.STATE_REQSTOP) {
-					JNIHandler.stop();
-					JNIHandler.waitForStop();
-				}
-				if (!cancelled || !com.xperia64.timidityae.util.SettingsStorage.keepPartialWav || !hasContent(doc)) {
+				// A late callback or a failed probe must not erase a populated document.
+				if (!WavSaver.hasDocumentContent(app, doc)) {
 					try {
 						DocumentsContract.deleteDocument(app.getContentResolver(), doc);
 					} catch (Exception ignored) {}
@@ -435,53 +424,55 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 		}
 	}
 
-	private void sendWrite(String staged, Uri doc) {
+	private boolean sendWrite(String staged, Uri doc) {
 		Intent intent = new Intent();
 		intent.setAction(Constants.msrv_rec);
 		intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_write_new);
 		intent.putExtra(Constants.msrv_infile, staged);
 		intent.putExtra(Constants.msrv_outuri, doc.toString());
-		final java.util.concurrent.CountDownLatch dispatched = new java.util.concurrent.CountDownLatch(1);
-		final java.util.concurrent.atomic.AtomicBoolean expired = new java.util.concurrent.atomic.AtomicBoolean(false);
-		ui.post(() -> {
+		return dispatchWrite(ui::post, () -> {
+			if (cancelled) return;
+			Activity activity = owner.get();
+			if (activity instanceof com.xperia64.timidityae.TimidityActivity) {
+				((com.xperia64.timidityae.TimidityActivity) activity).sendServiceCommand(intent);
+			} else {
+				AppBroadcast.send(app, intent);
+			}
+		}, 2000L);
+	}
+
+	/** The UI and timeout race to claim the command. Only a dispatched job can finish. */
+	static boolean dispatchWrite(java.util.concurrent.Executor ui, Runnable send, long timeoutMs) {
+		java.util.concurrent.CountDownLatch dispatched = new java.util.concurrent.CountDownLatch(1);
+		java.util.concurrent.atomic.AtomicBoolean pending = new java.util.concurrent.atomic.AtomicBoolean(true);
+		ui.execute(() -> {
+			if (!pending.getAndSet(false)) return;
 			try {
-				if (cancelled || expired.get()) return;
-				Activity activity = owner.get();
-				if (activity instanceof com.xperia64.timidityae.TimidityActivity) {
-					((com.xperia64.timidityae.TimidityActivity) activity).sendServiceCommand(intent);
-				} else {
-					AppBroadcast.send(app, intent);
-				}
+				send.run();
 			} finally {
 				dispatched.countDown();
 			}
 		});
 		try {
-			if (!dispatched.await(2, java.util.concurrent.TimeUnit.SECONDS)) {
-				expired.set(true);
-			}
+			if (dispatched.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)) return true;
 		} catch (InterruptedException e) {
-			expired.set(true);
 			Thread.currentThread().interrupt();
 		}
+		// If the UI has already taken the command, its result still belongs to this job.
+		return !pending.getAndSet(false);
 	}
 
 	private void sendCancelWrite(Uri doc) {
 		Intent intent = new Intent();
 		intent.setAction(Constants.msrv_rec);
 		intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
-		if (doc != null) {
-			intent.putExtra(Constants.msrv_outuri, doc.toString());
-		}
+		intent.putExtra(Constants.msrv_outuri, doc.toString());
 		AppBroadcast.send(app, intent);
 	}
 
 	private boolean renderOne(String staged, Uri doc, int index) {
-		// Ensure any prior playback/export has completely finished before starting.
-		if (JNIHandler.isActive()) {
-			JNIHandler.stop();
-			JNIHandler.waitForStop();
-		}
+		// MusicService stops prior playback when it accepts the write command.
+		if (cancelled) return false;
 		final String expectedOutUri = doc.toString();
 		final java.util.concurrent.CountDownLatch finishedLatch = new java.util.concurrent.CountDownLatch(1);
 		final boolean[] exportHadError = { false };
@@ -500,30 +491,21 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 		ContextCompat.registerReceiver(appCtx, doneReceiver, new IntentFilter(Constants.ta_rec), ContextCompat.RECEIVER_NOT_EXPORTED);
 		try {
 			Log.i(TAG, "render request for " + staged + " (exists=" + new File(staged).exists() + ")");
-			sendWrite(staged, doc);
+			if (!sendWrite(staged, doc)) {
+				Log.w(TAG, "Write command expired before dispatch");
+				return false;
+			}
 			long deadline = android.os.SystemClock.elapsedRealtime() + 600000L;
 			while (true) {
-				if (cancelled) {
-					sendCancelWrite(doc);
-					JNIHandler.stop();
-					JNIHandler.waitForStop();
-					return false;
-				}
 				try {
-					if (finishedLatch.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-						break;
-					}
+					if (finishedLatch.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)) break;
 				} catch (InterruptedException e) {
+					cancelled = true;
 					Thread.currentThread().interrupt();
-					sendCancelWrite(doc);
-					JNIHandler.stop();
-					JNIHandler.waitForStop();
-					return false;
 				}
-				if (android.os.SystemClock.elapsedRealtime() > deadline) {
-					Log.w(TAG, "Render timed out for " + staged);
+				if (cancelled || android.os.SystemClock.elapsedRealtime() > deadline) {
+					if (!cancelled) Log.w(TAG, "Render timed out for " + staged);
 					sendCancelWrite(doc);
-					JNIHandler.stop();
 					JNIHandler.waitForStop();
 					return false;
 				}
@@ -572,18 +554,11 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 	}
 
 	/** @return true when the exported WAV document contains a valid header and payload. */
-	private boolean hasContent(Uri doc) {
+	private boolean checkOutput(Uri doc) {
 		try (java.io.InputStream in = app.getContentResolver().openInputStream(doc)) {
-			if (in == null) return false;
-			byte[] hdr = new byte[48];
-			int total = 0;
-			while (total < hdr.length) {
-				int r = in.read(hdr, total, hdr.length - total);
-				if (r <= 0) break;
-				total += r;
-			}
-			return total > 44 && com.xperia64.timidityae.util.WavWriter.isValidWavHeader(hdr, total);
+			return WavWriter.hasExportedFrame(in);
 		} catch (Exception e) {
+			Log.w(TAG, "Cannot verify exported WAV", e);
 			return false;
 		}
 	}

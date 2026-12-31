@@ -80,25 +80,31 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 		return shouldDeleteCancelledSafDocument(Boolean.valueOf(targetHadExistingContent), keepPartialWav, exportCompleted);
 	}
 
-	/** Non-destructive check whether a SAF document already contains non-zero bytes. */
+	/** Unknown or unreadable destinations must be protected like existing recordings. */
 	public static boolean hasDocumentContent(android.content.Context ctx, Uri uri) {
-		if (ctx == null || uri == null) return false;
+		if (ctx == null || uri == null) return true;
 		try (android.database.Cursor c = ctx.getContentResolver().query(
 				uri, new String[]{android.provider.OpenableColumns.SIZE}, null, null, null)) {
-			if (c != null && c.moveToFirst() && !c.isNull(0)) {
-				long size = c.getLong(0);
-				if (size > 0L) return true;
-				if (size == 0L) return false;
-			}
+			if (c != null && c.moveToFirst() && !c.isNull(0) && c.getLong(0) > 0L) return true;
 		} catch (RuntimeException ignored) {}
-		try (android.content.res.AssetFileDescriptor afd = ctx.getContentResolver().openAssetFileDescriptor(uri, "r")) {
-			if (afd != null && afd.getLength() > 0L) return true;
-			if (afd != null && afd.getLength() == 0L) return false;
-		} catch (Exception ignored) {}
+		// Providers may report a stale zero size. Require a readable stream at EOF.
 		try (java.io.InputStream in = ctx.getContentResolver().openInputStream(uri)) {
-			return in != null && in.read() != -1;
-		} catch (Exception ignored) {}
-		return false;
+			return !confirmedEmpty(in);
+		} catch (Exception unavailable) {
+			return true;
+		}
+	}
+
+	static boolean confirmedEmpty(java.io.InputStream in) throws java.io.IOException {
+		return in != null && in.read() == -1;
+	}
+
+	private static void deleteCancelledPlaceholder(android.content.Context ctx, Uri uri, Boolean hadContent) {
+		if (!shouldDeleteCancelledSafDocument(hadContent, SettingsStorage.keepPartialWav, false)) return;
+		// The renderer may have committed just before the stop request reached the service.
+		if (hasDocumentContent(ctx, uri)) return;
+		try { DocumentsContract.deleteDocument(ctx.getContentResolver(), uri); }
+		catch (Exception ignored) {}
 	}
 
 	public void writeDocument(Uri uri) {
@@ -120,9 +126,7 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 					JNIHandler.waitForStop();
 					if (prevCompleted != null && prevCompleted.get()) return;
 					Boolean had = prevHadContent != null ? prevHadContent.get() : null;
-					if (!shouldDeleteCancelledSafDocument(had, SettingsStorage.keepPartialWav, false)) return;
-					try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), prev); }
-					catch (Exception ignored) {}
+					deleteCancelledPlaceholder(appCtx, prev, had);
 				}, "wav-cancel-prev").start();
 			}
 		}
@@ -156,9 +160,7 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 				new Thread(() -> {
 					JNIHandler.waitForStop();
 					if (exportCompleted.get()) return;
-					if (!shouldDeleteCancelledSafDocument(existedBeforeExport.get(), SettingsStorage.keepPartialWav, false)) return;
-					try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), uri); }
-					catch (Exception ignored) {}
+					deleteCancelledPlaceholder(appCtx, uri, existedBeforeExport.get());
 				}, "wav-cancel").start();
 			}
 		});
@@ -167,20 +169,15 @@ public class WavSaver implements TimidityActivity.SpecialAction {
 			final boolean hadContent = hasDocumentContent(appCtx, uri);
 			existedBeforeExport.set(hadContent);
 			if (exportCancelled.get()) {
-				if (shouldDeleteCancelledSafDocument(hadContent, SettingsStorage.keepPartialWav, false)) {
-					try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), uri); }
-					catch (Exception ignored) {}
-				}
+				deleteCancelledPlaceholder(appCtx, uri, hadContent);
 				return;
 			}
 			handler.post(() -> {
 				if (exportCancelled.get() || target == null || !target.equals(uri)
 						|| context == null || context.isFinishing() || context.isDestroyed()) {
 					if (shouldDeleteCancelledSafDocument(hadContent, SettingsStorage.keepPartialWav, false)) {
-						new Thread(() -> {
-							try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), uri); }
-							catch (Exception ignored) {}
-						}, "wav-cancel-probe").start();
+						new Thread(() -> deleteCancelledPlaceholder(appCtx, uri, hadContent),
+								"wav-cancel-probe").start();
 					}
 					return;
 				}

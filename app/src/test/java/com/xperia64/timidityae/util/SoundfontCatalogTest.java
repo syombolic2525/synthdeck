@@ -79,6 +79,43 @@ public class SoundfontCatalogTest {
 	}
 
 	@Test
+	public void documentIncludesApplyInOrderBeforeMixerOverrides() {
+		SoundfontCatalog.CfgSummary summary = SoundfontCatalog.parseCfgText(
+				"bank 0\n0 first.pat\nsource sub/base.cfg\n1 final.pat\n",
+				ref -> SoundfontCatalog.parseCfgText("bank 0\n0 base.pat\n1 base.pat\n"));
+		assertEquals(2, summary.melodic.size());
+		assertEquals("sub/base.pat", summary.melodic.get(0).targetFile);
+		assertEquals("final.pat", summary.melodic.get(1).targetFile);
+	}
+
+	@Test
+	public void numericPanZeroIsCenterAndOutOfRangeIsNotAPan() {
+		SoundfontCatalog.CfgSummary summary = SoundfontCatalog.parseCfgText(
+				"bank 0\n0 a.pat pan=0\n1 b.pat pan=101\n");
+		assertEquals(64, summary.melodic.get(0).pan);
+		assertEquals(-1, summary.melodic.get(1).pan);
+	}
+
+	@Test
+	public void inlinePatchesUseTheirOwnBankOnlyForThatLine() {
+		SoundfontCatalog.CfgSummary summary = SoundfontCatalog.parseCfgText(
+				"progbase 1\nbank 3\n"
+				+ "bank gs 8 5 %font \"Lead A.sf2\" 8 4 amp=95\n"
+				+ "drumset 2 36 %font Kit.sf2 128 0 37\n"
+				+ "6 %font Strings.sf2 0 5\n");
+		assertEquals(2, summary.melodic.size());
+		SoundfontCatalog.CfgSummary.PatchDef lead = summary.melodic.get(0);
+		assertEquals(8, lead.bank);
+		assertEquals(4, lead.program);
+		assertEquals("Lead A.sf2", lead.targetFile);
+		assertEquals(95, lead.amp);
+		assertEquals(3, summary.melodic.get(1).bank);
+		assertEquals(5, summary.melodic.get(1).program);
+		assertEquals(36, summary.drumsets.get(1).get(0).program);
+		assertEquals(37, summary.drumsets.get(1).get(0).sfKey);
+	}
+
+	@Test
 	public void parseCfgTextExtractsSoundfontPercentFontGusPatAndDrumset() {
 		String cfg = ""
 				+ "dir patches\n"
@@ -178,6 +215,20 @@ public class SoundfontCatalogTest {
 		out.write((v >> 8) & 0xFF);
 		out.write((v >> 16) & 0xFF);
 		out.write((v >> 24) & 0xFF);
+	}
+
+	@Test
+	public void includesShareProgramBaseButKeepSeparateBankSections() throws Exception {
+		File dir = temp.newFolder("cfg-base");
+		File root = new File(dir, "root.cfg");
+		writeUtf8(root, "progbase 1\nbank 3\nsource child.cfg\n0 after.pat\n");
+		writeUtf8(new File(dir, "child.cfg"), "bank 8\n1 inside.pat\nprogbase 0\n");
+		SoundfontCatalog.CfgSummary sum = SoundfontCatalog.parseCfgFile(root);
+		assertEquals(2, sum.melodic.size());
+		assertEquals(8, sum.melodic.get(0).bank);
+		assertEquals(0, sum.melodic.get(0).program);
+		assertEquals(3, sum.melodic.get(1).bank);
+		assertEquals(0, sum.melodic.get(1).program);
 	}
 
 	@Test

@@ -536,10 +536,15 @@ public class PlayerFragment extends Fragment {
 		}
 		if (selectedPill != null && stageSwitcherScroll != null) {
 			final TextView target = selectedPill;
-			stageSwitcherScroll.post(() -> {
-				if (stageSwitcherScroll == null) return;
-				int scrollX = Math.max(0, target.getLeft() - (stageSwitcherScroll.getWidth() - target.getWidth()) / 2);
-				stageSwitcherScroll.smoothScrollTo(scrollX, 0);
+			final android.widget.HorizontalScrollView scroll = stageSwitcherScroll;
+			scroll.post(() -> {
+				if (stageSwitcherScroll != scroll || !target.isSelected()) return;
+				int left = scroll.getScrollX();
+				int width = scroll.getWidth();
+				// A running smooth scroll intercepts the next tap, even on a visible mode.
+				if (target.getLeft() < left || target.getRight() > left + width) {
+					scroll.scrollTo(Math.max(0, target.getLeft() - (width - target.getWidth()) / 2), 0);
+				}
 			});
 		}
 		syncTopBarControls();

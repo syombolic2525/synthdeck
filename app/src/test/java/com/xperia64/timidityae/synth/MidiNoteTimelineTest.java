@@ -21,6 +21,45 @@ public class MidiNoteTimelineTest {
 	}
 
 	@Test
+	public void formatOneKeepsZeroLengthHitsShortLikeFormatZero() {
+		byte[] hits = {
+				0, (byte) 0x99, 36, 110, 0, 36, 0,  // running-status note-off
+				0, (byte) 0x99, 38, 110, 0, (byte) 0x89, 38, 0,
+				(byte) 0x87, 64, (byte) 0xff, 47, 0
+		};
+		MidiNoteTimeline single = MidiNoteTimeline.parse(buildSmf(480, hits));
+		MidiNoteTimeline merged = MidiNoteTimeline.parse(buildSmf(480, new byte[0], hits));
+		assertEquals(2, merged.count);
+		org.junit.Assert.assertArrayEquals(single.endMs, merged.endMs);
+		org.junit.Assert.assertArrayEquals(single.releaseMs, merged.releaseMs);
+	}
+
+	@Test
+	public void formatOneRespectsPedalBeforeReleaseAtSameTick() {
+		byte[] track = {
+				0, (byte) 0x90, 60, 100,
+				(byte) 0x83, 96, (byte) 0xb0, 64, 127,
+				0, (byte) 0x80, 60, 0,
+				(byte) 0x83, 96, (byte) 0xb0, 64, 0
+		};
+		MidiNoteTimeline tl = MidiNoteTimeline.parse(buildSmf(480, new byte[0], track));
+		assertEquals(500, tl.releaseMs[0]);
+		assertEquals(1000, tl.endMs[0]);
+	}
+
+	@Test
+	public void formatOneResetsEarlierControllersAtSameTick() {
+		byte[] track = {
+				0, (byte) 0x90, 60, 100,
+				0, (byte) 0xb0, 1, 80, 0, 64, 127, 0, 121, 0,
+				(byte) 0x83, 96, (byte) 0x80, 60, 0
+		};
+		MidiNoteTimeline tl = MidiNoteTimeline.parse(buildSmf(480, new byte[0], track));
+		assertEquals(0, tl.modulationAt(0, 250));
+		org.junit.Assert.assertFalse(tl.isSustainPedalDownAt(250));
+	}
+
+	@Test
 	public void saturatedStartStillPrecedesEnd() {
 		byte[] note = {(byte) 0xff, (byte) 0xff, (byte) 0xff, 127, (byte) 0x90, 60, 100};
 		MidiNoteTimeline timeline = MidiNoteTimeline.parse(buildSmf(1, note));

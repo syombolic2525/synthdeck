@@ -1,6 +1,8 @@
 package com.xperia64.timidityae;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import androidx.preference.PreferenceManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.SystemClock;
@@ -9,7 +11,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.xperia64.timidityae.gui.AudioTap;
 import com.xperia64.timidityae.gui.PianoRollView;
+import com.xperia64.timidityae.synth.EngineManager;
 import com.xperia64.timidityae.synth.MidiNoteTimeline;
+import com.xperia64.timidityae.util.Globals;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import org.junit.Test;
@@ -42,6 +46,8 @@ public class LiveInstrumentSwapTest {
         File font = File.createTempFile("swap-bank-", ".sf2", ctx.getCacheDir());
         File base = File.createTempFile("base-bank-", ".sf2", ctx.getCacheDir());
         File cfg = File.createTempFile("swap-", ".cfg", ctx.getCacheDir());
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(ctx);
+        String previousEngine = prefs.getString(EngineManager.PREF_KEY, null);
         boolean tap = AudioTap.isEnabled(), started = false;
         AudioTap.acquireConsumer();
         try {
@@ -62,7 +68,17 @@ public class LiveInstrumentSwapTest {
                 kit = new File(fixtures,"Standard_Drums_Plus.sf2");
                 assertTrue(activeCfg.canRead() && melody.canRead() && kit.canRead());
             }
-            assertEquals(0, JNIHandler.init(activeCfg.getParent()+"/",activeCfg.getName(),2,2,384000,48000,true,false,true,0,70));
+            prefs.edit().putString(EngineManager.PREF_KEY, EngineManager.ID_TIMIDITY).apply();
+            synchronized (JNIHandler.getInitLock()) {
+                // Earlier ActivityScenario tests may leave an idle synth with a different cfg.
+                if (JNIHandler.state == JNIHandler.PlaybackState.STATE_IDLE) {
+                    assertFalse(JNIHandler.playbackWorkerAlive());
+                    JNIHandler.unloadLib();
+                    JNIHandler.state = JNIHandler.PlaybackState.STATE_UNINIT;
+                    JNIHandler.loadLib(Globals.getLibDir(ctx) + "libtimidityplusplus.so");
+                }
+                assertEquals(0, JNIHandler.init(activeCfg.getParent()+"/",activeCfg.getName(),2,2,384000,48000,true,false,true,0,70));
+            }
             assertFalse("Requires the TiMidity++ backend", JNIHandler.isUsingFluidSynth());
             AudioTap.setEnabled(true);
             assertEquals(0, JNIHandler.play(song.getPath(),true));
@@ -89,6 +105,7 @@ public class LiveInstrumentSwapTest {
             AudioTap.releaseConsumer();
             AudioTap.setEnabled(tap);
             song.delete(); font.delete(); base.delete(); cfg.delete();
+            assertTrue(prefs.edit().putString(EngineManager.PREF_KEY, previousEngine).commit());
         }
     }
 

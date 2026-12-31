@@ -9,6 +9,8 @@ package com.xperia64.timidityae.synth;
 
 import android.util.Log;
 
+import com.xperia64.timidityae.util.CfgPan;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -79,8 +81,6 @@ public final class GusToneMap {
 	private static final class ParseState {
 		final List<File> searchDirs = new ArrayList<>();
 		int progbase = 0;
-		int bank = 0;
-		boolean drumSection = false;
 	}
 
 	/** Melodic mappings (tone bank, program -> SF2 preset + attributes). */
@@ -236,22 +236,25 @@ public final class GusToneMap {
 		if (!seen.add(canonicalKey(cfg))) return;
 		String text = readCfgText(cfg);
 		if (text == null) return;
+		// Each sourced file has its own current section. Search paths and progbase are shared.
+		int bank = 0;
+		boolean drumSection = false;
 		File base = cfg.getParentFile();
 		File canonicalBase = canonicalParent(cfg);
 		for (String raw : text.split("\r?\n")) {
 			String extBody = stripExtensionPrefix(raw);
 			if (extBody != null) {
 				String[] extTok = tokenize(stripComment(extBody));
-				if (state.bank >= 0 && state.bank <= 127 && extTok.length > 1 && isNumber(extTok[1])) {
+				if (bank >= 0 && bank <= 127 && extTok.length > 1 && isNumber(extTok[1])) {
 					if ("copydrumset".equals(extTok[0])) {
 						int src = Integer.parseInt(extTok[1]) - state.progbase;
 						if (src >= 0 && src <= 127) {
-							copySectionEntries(drums, src, state.drumSection ? drums : melodic, state.bank);
+							copySectionEntries(drums, src, drumSection ? drums : melodic, bank);
 						}
 					} else if ("copybank".equals(extTok[0])) {
 						int src = Integer.parseInt(extTok[1]);
 						if (src >= 0 && src <= 127) {
-							copySectionEntries(melodic, src, state.drumSection ? drums : melodic, state.bank);
+							copySectionEntries(melodic, src, drumSection ? drums : melodic, bank);
 						}
 					}
 				}
@@ -284,15 +287,15 @@ public final class GusToneMap {
 					int parsedBank = Integer.parseInt(tok[argIdx]);
 					if (isDrum) parsedBank -= state.progbase;
 					if (argIdx + 1 == tok.length) {
-						state.bank = (parsedBank >= 0 && parsedBank <= 127) ? parsedBank : -1;
-						state.drumSection = isDrum;
+						bank = (parsedBank >= 0 && parsedBank <= 127) ? parsedBank : -1;
+						drumSection = isDrum;
 					} else if (parsedBank >= 0 && parsedBank <= 127) {
 						addFontMapping(tok, argIdx + 1, parsedBank, isDrum,
 								state.progbase, state.searchDirs, base, canonicalBase);
 					}
 				} else {
-					state.bank = -1;
-					state.drumSection = isDrum;
+					bank = -1;
+					drumSection = isDrum;
 				}
 				continue;
 			}
@@ -303,7 +306,7 @@ public final class GusToneMap {
 				}
 				continue;
 			}
-			addFontMapping(tok, 0, state.bank, state.drumSection,
+			addFontMapping(tok, 0, bank, drumSection,
 					state.progbase, state.searchDirs, base, canonicalBase);
 		}
 	}
@@ -359,7 +362,7 @@ public final class GusToneMap {
 					amp = Math.max(0, Math.min(1000, parsed));
 				}
 			} else if ("pan".equals(optName)) {
-				int parsedPan = parsePan(optVal);
+				int parsedPan = CfgPan.parse(optVal);
 				if (parsedPan >= 0) pan = parsedPan;
 			}
 		}
@@ -410,24 +413,6 @@ public final class GusToneMap {
 			}
 		}
 		return line;
-	}
-
-	/**
-	 * Parses TiMidity++ {@code pan=} values: {@code left} -> 0,
-	 * {@code center} -> 64, {@code right} -> 127, or signed {@code -100..100}
-	 * mapped onto {@code 0..127} (matching {@code timidity.c}).
-	 *
-	 * @return {@code 0..127} when valid, or {@code -1} when invalid.
-	 */
-	private static int parsePan(String val) {
-		if (val == null || val.isEmpty()) return -1;
-		String lower = val.toLowerCase(Locale.US);
-		if ("left".equals(lower)) return 0;
-		if ("center".equals(lower)) return 64;
-		if ("right".equals(lower)) return 127;
-		Integer num = parseSignedInt(val);
-		if (num == null || num < -100 || num > 100) return -1;
-		return (int) Math.round((num + 100) * 127.0 / 200.0);
 	}
 
 	private static Integer parseSignedInt(String s) {
