@@ -29,7 +29,7 @@ $files = @(
     '.gitignore', 'global.json', 'CfgStudio.csproj', 'README.md', 'Package.ps1', 'SmokeTest.ps1',
     'Acoustics.cs', 'App.xaml', 'App.xaml.cs', 'CfgLevel.cs', 'Config.cs',
     'MainWindow.xaml', 'MainWindow.xaml.cs', 'MeasurementSession.cs', 'PrecisionFit.cs',
-    'PublicSamples.cs', 'QuickExport.cs', 'ReferenceMix.cs', 'Render.cs',
+    'QuickExport.cs', 'ReferenceMix.cs', 'Render.cs',
     'Sc88Calibration.cs', 'SoundFont.cs'
 )
 foreach ($file in $files) {

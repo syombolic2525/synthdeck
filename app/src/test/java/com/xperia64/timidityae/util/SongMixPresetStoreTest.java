@@ -342,6 +342,66 @@ public class SongMixPresetStoreTest {
         assertEquals("renamed.cfg", relocated.sourceName);
         assertEquals("renamed", relocated.shortSource);
         assertTrue(relocated.key.contains("content://new/renamed.cfg"));
+        assertEquals("Piano [renamed]",
+                SongMixPresetStore.ExternalInstrumentSpec.fromCandidate(relocated).displayLabel);
+    }
+
+    @Test
+    public void toCandidateReplacesOnlyFirstSourceRefOccurrenceAndRebuildsDisplayLabel() {
+        SongMixPresetStore.ExternalInstrumentSpec ext = new SongMixPresetStore.ExternalInstrumentSpec(
+                "cfg|shared.sf2|m|0|0|shared.sf2|0|0",
+                "shared.sf2", "shared.sf2", "shared",
+                "Piano", "Piano [shared]", true, false,
+                0, 0, -1, 100, 64, -1,
+                SoundfontCatalog.KIND_SF2, "shared.sf2", 0, 0);
+        SoundfontCatalog.SwapCandidate relocated =
+                ext.toCandidate("moved/new_pack.sf2", "new_pack.sf2");
+        assertEquals("cfg|moved/new_pack.sf2|m|0|0|shared.sf2|0|0", relocated.key);
+        assertEquals("new_pack", relocated.shortSource);
+        assertEquals("Piano [new_pack]", relocated.meterDisplayLabel());
+        assertEquals("Piano [new_pack]",
+                SongMixPresetStore.ExternalInstrumentSpec.fromCandidate(relocated).displayLabel);
+    }
+
+    @Test
+    public void relocatedFallbackMatchesSavedPresetAndMigratesCleanly() {
+        SongMixPresetStore.ExternalInstrumentSpec oldExt = new SongMixPresetStore.ExternalInstrumentSpec(
+                "cfg|/sdcard/TimidityAE/soundfont/SGM-V2.01_S23_SC88Pro.cfg|m|0|101|SGM-V2.01.sf2|0|101",
+                "/sdcard/TimidityAE/soundfont/SGM-V2.01_S23_SC88Pro.cfg",
+                "SGM-V2.01_S23_SC88Pro.cfg", "SGM-V2.01_S23_SC88Pro",
+                "Goblin", "Goblin [SGM-V2.01_S23_SC88Pro]", true, false,
+                0, 101, -1, 40, 64, -1,
+                SoundfontCatalog.KIND_SF2, "SGM-V2.01.sf2", 0, 101);
+        SoundfontCatalog.SwapCandidate relocatedCand = oldExt.toCandidate(
+                "/sdcard/TimidityAE/soundfont/SGM-V2.01_SC88Pro.cfg", "SGM-V2.01_SC88Pro.cfg");
+        SongMixPresetStore.ExternalInstrumentSpec newExt =
+                SongMixPresetStore.ExternalInstrumentSpec.fromCandidate(relocatedCand);
+
+        SongMixPresetStore.ChannelOverride savedOv = new SongMixPresetStore.ChannelOverride(
+                2, SongMixPresetStore.InstrumentMode.EXTERNAL_CFG_SINGLE, 101, oldExt, 96);
+        SongMixPresetStore.ChannelOverride runtimeOv = new SongMixPresetStore.ChannelOverride(
+                2, SongMixPresetStore.InstrumentMode.EXTERNAL_CFG_SINGLE, 101, newExt, 96);
+        SongMixPresetStore.ChannelOverride editedVolOv = new SongMixPresetStore.ChannelOverride(
+                2, SongMixPresetStore.InstrumentMode.EXTERNAL_CFG_SINGLE, 101, newExt, 110);
+
+        // Without relocation awareness they differ; with relocation metadata they match
+        assertFalse(runtimeOv.sameOverride(savedOv));
+        assertTrue(SongMixPresetStore.matchesOverrideWithRelocation(runtimeOv, savedOv, newExt));
+        // Actual user edit (volume change) still detects unsaved diff
+        assertFalse(SongMixPresetStore.matchesOverrideWithRelocation(editedVolOv, savedOv, newExt));
+
+        Map<Integer, SongMixPresetStore.ChannelOverride> chs = new LinkedHashMap<>();
+        chs.put(2, savedOv);
+        SongMixPresetStore.SongMixPreset oldPreset = new SongMixPresetStore.SongMixPreset(
+                1, "mid:testreloc:100", "kj_v1-11.mid", 12345L, chs);
+        Map<Integer, SongMixPresetStore.ExternalInstrumentSpec> relMap = new LinkedHashMap<>();
+        relMap.put(2, newExt);
+
+        SongMixPresetStore.SongMixPreset migrated =
+                SongMixPresetStore.migrateRelocatedChannels(oldPreset, relMap);
+        assertNotEquals(oldPreset, migrated);
+        assertEquals(12345L, migrated.updatedAtMs);
+        assertTrue(runtimeOv.sameOverride(migrated.getChannel(2)));
     }
 
     private static void writeBytes(File f, String content) throws Exception {

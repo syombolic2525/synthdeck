@@ -74,10 +74,6 @@ final class MidiPartLanes {
     }
 
     private static final ExecutorService reader = Executors.newSingleThreadExecutor();
-    // Keep one score across tab switches; simultaneous requests are resolved on the single reader.
-    private static String cachedPath;
-    private static boolean cachedTrim;
-    private static MidiPartScore cached;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final PlaybackAnalysisView view;
@@ -156,6 +152,11 @@ final class MidiPartLanes {
     private boolean lastCompact;
     private int gridColumns;
     private static final int HISTORY_SAMPLES = 72;
+    private static final float ATTACK_DECAY_21 = (float) Math.exp(-21.0 / 18.0);
+    private static final float ATTACK_DECAY_22 = (float) Math.exp(-22.0 / 18.0);
+    private static final float RELEASE_DECAY_21 = (float) Math.exp(-21.0 / 145.0);
+    private static final float RELEASE_DECAY_22 = (float) Math.exp(-22.0 / 145.0);
+    private final int[] dynChangeTimes = new int[64];
     private final android.graphics.Path historyFill = new android.graphics.Path();
     private final android.graphics.Path historyLine = new android.graphics.Path();
     private final Paint historyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -257,6 +258,12 @@ final class MidiPartLanes {
         version++;
         if (pending != null)
             pending.cancel(false);
+        if (keyboardBaseBitmap != null) {
+            if (!keyboardBaseBitmap.isRecycled()) keyboardBaseBitmap.recycle();
+            keyboardBaseBitmap = null;
+        }
+        keyboardBaseWidth = -1;
+        keyboardBaseHeight = -1;
         path = null;
         score = null;
     }
@@ -277,11 +284,13 @@ final class MidiPartLanes {
         if (file == null || file.isEmpty())
             return;
         Context app = view.getContext().getApplicationContext();
+        final int trimKey = cut ? 1 : 0;
         pending = reader.submit(() -> {
-            if (!file.equals(cachedPath) || cut != cachedTrim || cached == null) {
+            MidiPartScore result = MidiScoreCache.getCachedPartScore(file, trimKey);
+            if (result == null) {
+                int cacheGen = MidiScoreCache.generation();
                 Uri uri =
                     file.startsWith("content://") ? Uri.parse(file) : DocStage.documentForPath(file);
-                MidiPartScore result = null;
                 try {
                     if (uri == null)
                         result = MidiNoteTimeline.readParts(file, cut);
@@ -293,14 +302,14 @@ final class MidiPartLanes {
                 } catch (java.io.IOException | RuntimeException e) {
                     android.util.Log.w("MidiMeter", "Score unavailable", e);
                 }
-                cachedPath = file;
-                cachedTrim = cut;
-                cached = result;
+                if (result != null) {
+                    MidiScoreCache.putPartScoreIfCurrent(cacheGen, file, trimKey, result);
+                }
             }
-            MidiPartScore result = cached;
+            final MidiPartScore finalResult = result;
             main.post(() -> {
                 if (token == version) {
-                    score = result;
+                    score = finalResult;
                     view.requestLayout();
                     view.invalidate();
                 }
@@ -757,7 +766,7 @@ final class MidiPartLanes {
             if (part != null) {
                 int histCol = effMuted ? 0x44687a87 : tint;
                 float volScale = swappedVol ? (Math.max(0, Math.min(127, JNIHandler.getChannelVolume(ch))) / 127f) : 1f;
-                history(c, part, middle, r - padR, y + histTop, y + histBottom, histCol, volScale);
+                history(c, ch, part, middle, r - padR, y + histTop, y + histBottom, histCol, volScale);
             }
 
             // Bottom level bar + peak hold (subtle ghost bar when muted so musical timing remains visible)
@@ -1006,6 +1015,9 @@ final class MidiPartLanes {
         lastKey = last;
         keyboardBaseWidth = w;
         keyboardBaseHeight = h;
+        if (keyboardBaseBitmap != null && !keyboardBaseBitmap.isRecycled()) {
+            keyboardBaseBitmap.recycle();
+        }
         keyboardBaseBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas bc = new Canvas(keyboardBaseBitmap);
         Paint p = keyboardBasePaint;
@@ -1052,7 +1064,8 @@ final class MidiPartLanes {
 
     void drawMiniKeyboard(Canvas c, float left, float top, float right, float bottom,
             int[] activeNotes, int ch, int tint, boolean effMuted) {
-        if (keyboardBaseBitmap == null || right - left <= 2f * d || bottom - top <= 2f * d) return;
+        if (keyboardBaseBitmap == null || keyboardBaseBitmap.isRecycled()
+                || right - left <= 2f * d || bottom - top <= 2f * d) return;
         keyboardBitmapPaint.setAlpha(effMuted ? 125 : 255);
         keyboardBitmapDst.set(left, top, right, bottom);
         c.drawBitmap(keyboardBaseBitmap, null, keyboardBitmapDst, keyboardBitmapPaint);
@@ -1175,24 +1188,85 @@ final class MidiPartLanes {
         return 0xff000000 | (r << 16) | (g << 8) | b;
     }
 
+    private static float attackDecay(int dt) {
+        if (dt == 21) return ATTACK_DECAY_21;
+        if (dt == 22) return ATTACK_DECAY_22;
+        return (float) Math.exp(-dt / 18.0);
+    }
+
+    private static float releaseDecay(int dt) {
+        if (dt == 21) return RELEASE_DECAY_21;
+        if (dt == 22) return RELEASE_DECAY_22;
+        return (float) Math.exp(-dt / 145.0);
+    }
+
     /** Continuous channel level over time, sampled from the same envelope as the bar meter using a monotonic cursor. */
-    private void history(Canvas c, MidiPartScore.Part part, float x, float r, float y, float b, int tint, float volScale) {
+    private void history(Canvas c, int ch, MidiPartScore.Part part, float x, float r, float y, float b, int tint, float volScale) {
         if (ms < 0 || r <= x || b <= y) return;
         int start = ms - TRAIL_MS;
         float spanX = r - x;
         float spanY = b - y;
         int partLen = part.size();
         int cursor = part.step(start);
+        MidiNoteTimeline tl = MidiScoreCache.getCached(path, trim ? 1 : 0);
+        int dynCount = 0;
+        boolean dynExact = false;
+        if (tl != null) {
+            int upper = ms == Integer.MAX_VALUE ? Integer.MAX_VALUE : ms + 1;
+            dynCount = tl.collectDynamicsTimes(ch, start, upper, dynChangeTimes, 0, dynChangeTimes.length);
+            dynExact = dynCount < dynChangeTimes.length;
+        }
+        int dynCursor = 0;
+        boolean envValid = false;
+        float env = 0f;
+        float target = 0f;
+        int prevEvalTime = start;
         historyFill.rewind();
         historyLine.rewind();
         historyFill.moveTo(x, b);
         for (int i = 0; i < HISTORY_SAMPLES; i++) {
             int time = start + (int) Math.round((double) TRAIL_MS * i / (HISTORY_SAMPLES - 1));
             int evalTime = Math.min(ms, time);
+            boolean stepChanged = false;
             while (cursor + 1 < partLen && part.time(cursor + 1) <= evalTime) {
                 cursor++;
+                stepChanged = true;
             }
-            float raw = part.level(cursor, evalTime) * volScale;
+            boolean dynChanged = false;
+            if (dynExact) {
+                while (dynCursor < dynCount && dynChangeTimes[dynCursor] <= evalTime) {
+                    dynCursor++;
+                    dynChanged = true;
+                }
+            }
+            if (cursor < 0) {
+                env = 0f;
+                target = 0f;
+                envValid = true;
+            } else if (dynExact) {
+                if (!envValid || stepChanged || dynChanged) {
+                    target = part.activeLevel(cursor, evalTime);
+                    env = part.level(cursor, evalTime);
+                    envValid = true;
+                } else if (evalTime > prevEvalTime) {
+                    int dt = evalTime - prevEvalTime;
+                    float decay = target > env ? attackDecay(dt) : releaseDecay(dt);
+                    env = target + (env - target) * decay;
+                }
+            } else {
+                float targetNow = part.activeLevel(cursor, evalTime);
+                if (!envValid || stepChanged || targetNow != target) {
+                    target = targetNow;
+                    env = part.level(cursor, evalTime);
+                    envValid = true;
+                } else if (evalTime > prevEvalTime) {
+                    int dt = evalTime - prevEvalTime;
+                    float decay = target > env ? attackDecay(dt) : releaseDecay(dt);
+                    env = target + (env - target) * decay;
+                }
+            }
+            prevEvalTime = evalTime;
+            float raw = env * volScale;
             float level = Float.isFinite(raw) ? clamp01(raw) : 0f;
             float px = x + spanX * i / (HISTORY_SAMPLES - 1);
             float py = b - spanY * level;

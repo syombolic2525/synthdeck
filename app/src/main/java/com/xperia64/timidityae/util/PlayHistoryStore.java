@@ -3,8 +3,12 @@ package com.xperia64.timidityae.util;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.xperia64.timidityae.gui.PlaylistAdapter;
+
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Persists recently played song paths (newest first, deduplicated, up to 100 entries). */
 public final class PlayHistoryStore {
@@ -33,6 +37,11 @@ public final class PlayHistoryStore {
         return dedicated;
     }
 
+    private static String dedupKey(Context ctx, String path) {
+        String key = PlaylistAdapter.playbackPathKey(ctx, path);
+        return key != null ? key : path;
+    }
+
     public static synchronized void record(Context ctx, String path) {
         if (ctx == null || path == null) return;
         path = path.trim();
@@ -40,7 +49,12 @@ public final class PlayHistoryStore {
         if (!Globals.isStoredPlaylistEntry(path)) return;
         ArrayList<String> items = list(ctx);
         if (!items.isEmpty() && path.equals(items.get(0))) return;
-        items.remove(path);
+        String targetKey = dedupKey(ctx, path);
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (targetKey.equals(dedupKey(ctx, items.get(i)))) {
+                items.remove(i);
+            }
+        }
         items.add(0, path);
         while (items.size() > MAX_ENTRIES) {
             items.remove(items.size() - 1);
@@ -53,9 +67,11 @@ public final class PlayHistoryStore {
         if (ctx == null) return out;
         String raw = historyPrefs(ctx).getString(PREF_KEY, "");
         if (raw == null || raw.isEmpty()) return out;
+        Set<String> seenKeys = new HashSet<>();
         String[] lines = raw.split("\n");
         for (String line : lines) {
-            if (line != null && !line.isEmpty() && Globals.isStoredPlaylistEntry(line) && !out.contains(line)) {
+            if (line != null && !line.isEmpty() && Globals.isStoredPlaylistEntry(line)
+                    && seenKeys.add(dedupKey(ctx, line))) {
                 out.add(line);
                 if (out.size() >= MAX_ENTRIES) break;
             }
@@ -67,8 +83,16 @@ public final class PlayHistoryStore {
         if (ctx == null || path == null) return;
         path = path.trim();
         if (path.isEmpty()) return;
+        String targetKey = dedupKey(ctx, path);
         ArrayList<String> items = list(ctx);
-        if (items.remove(path)) {
+        boolean changed = false;
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (targetKey.equals(dedupKey(ctx, items.get(i)))) {
+                items.remove(i);
+                changed = true;
+            }
+        }
+        if (changed) {
             save(ctx, items);
         }
     }

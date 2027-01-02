@@ -433,6 +433,7 @@ public class PlaylistAdapter extends RecyclerView.Adapter<PlaylistAdapter.VH> {
 				int p = holder.getBindingAdapterPosition();
 				if (p != RecyclerView.NO_POSITION) {
 					v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+					v.performClick();
 					listener.onGripLongPress(holder);
 					return true;
 				}

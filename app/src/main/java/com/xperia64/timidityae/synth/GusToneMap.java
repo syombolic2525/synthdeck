@@ -65,8 +65,13 @@ public final class GusToneMap {
 		public final int pan;
 		public final int sfKey;
 		public final File sfFile;
+		public final String mapId;
 
 		Mapping(int bank, int element, int sfBank, int sfPreset, int amp, int pan, int sfKey, File sfFile) {
+			this(bank, element, sfBank, sfPreset, amp, pan, sfKey, sfFile, "");
+		}
+
+		Mapping(int bank, int element, int sfBank, int sfPreset, int amp, int pan, int sfKey, File sfFile, String mapId) {
 			this.bank = bank;
 			this.element = element;
 			this.sfBank = sfBank;
@@ -75,6 +80,7 @@ public final class GusToneMap {
 			this.pan = pan;
 			this.sfKey = sfKey;
 			this.sfFile = sfFile;
+			this.mapId = mapId == null ? "" : mapId;
 		}
 	}
 
@@ -141,10 +147,42 @@ public final class GusToneMap {
 		return max;
 	}
 
-	private static int[] flattenLegacy(List<Mapping> entries) {
-		int[] out = new int[entries.size() * LEGACY_STRIDE];
+	private static boolean isStandardMapId(String mapId) {
+		return mapId == null || mapId.isEmpty()
+				|| "gs".equals(mapId)
+				|| "sc88pro".equals(mapId)
+				|| "sc88".equals(mapId)
+				|| "sc8850".equals(mapId)
+				|| "sc55".equals(mapId);
+	}
+
+	/** Emit alternate mapid entries (e.g. gm2/xg) before standard entries for native last-wins parity. */
+	private static List<Mapping> orderedForLastWins(List<Mapping> entries) {
+		boolean hasAlt = false;
+		for (int i = 0; i < entries.size(); i++) {
+			if (!isStandardMapId(entries.get(i).mapId)) {
+				hasAlt = true;
+				break;
+			}
+		}
+		if (!hasAlt) return entries;
+		List<Mapping> ordered = new ArrayList<>(entries.size());
 		for (int i = 0; i < entries.size(); i++) {
 			Mapping m = entries.get(i);
+			if (!isStandardMapId(m.mapId)) ordered.add(m);
+		}
+		for (int i = 0; i < entries.size(); i++) {
+			Mapping m = entries.get(i);
+			if (isStandardMapId(m.mapId)) ordered.add(m);
+		}
+		return ordered;
+	}
+
+	private static int[] flattenLegacy(List<Mapping> entries) {
+		List<Mapping> ordered = orderedForLastWins(entries);
+		int[] out = new int[ordered.size() * LEGACY_STRIDE];
+		for (int i = 0; i < ordered.size(); i++) {
+			Mapping m = ordered.get(i);
 			int off = i * LEGACY_STRIDE;
 			out[off] = m.bank;
 			out[off + 1] = m.element;
@@ -155,11 +193,12 @@ public final class GusToneMap {
 	}
 
 	private static int[] flattenWithSfont(List<Mapping> entries, Map<String, Integer> sfontIds) {
+		List<Mapping> ordered = orderedForLastWins(entries);
 		boolean filterUnresolved = (sfontIds != null && !sfontIds.isEmpty());
-		int[] tmp = new int[entries.size() * ENTRY_STRIDE];
+		int[] tmp = new int[ordered.size() * ENTRY_STRIDE];
 		int count = 0;
-		for (int i = 0; i < entries.size(); i++) {
-			Mapping m = entries.get(i);
+		for (int i = 0; i < ordered.size(); i++) {
+			Mapping m = ordered.get(i);
 			int sfId = resolveSfontId(m.sfFile, sfontIds);
 			if (filterUnresolved && sfId < 0) continue;
 			int off = count * ENTRY_STRIDE;
@@ -173,7 +212,7 @@ public final class GusToneMap {
 			tmp[off + 7] = m.sfKey;
 			count++;
 		}
-		if (count == entries.size()) return tmp;
+		if (count == ordered.size()) return tmp;
 		int[] out = new int[count * ENTRY_STRIDE];
 		System.arraycopy(tmp, 0, out, 0, out.length);
 		return out;
@@ -222,13 +261,17 @@ public final class GusToneMap {
 		return hit;
 	}
 
-	/* Last-wins lookup matching TiMidity++ override semantics. */
+	/* Last-wins lookup preferring default/untagged/GS/sc88pro mappings over alternate mapids (gm2/xg). */
 	private static Mapping find(List<Mapping> entries, int bank, int element) {
+		Mapping fallback = null;
 		for (int i = entries.size() - 1; i >= 0; i--) {
 			Mapping e = entries.get(i);
-			if (e.bank == bank && e.element == element) return e;
+			if (e.bank == bank && e.element == element) {
+				if (isStandardMapId(e.mapId)) return e;
+				if (fallback == null) fallback = e;
+			}
 		}
-		return null;
+		return fallback;
 	}
 
 	private void collect(File cfg, int depth, Set<String> seen, ParseState state) {
@@ -239,6 +282,7 @@ public final class GusToneMap {
 		// Each sourced file has its own current section. Search paths and progbase are shared.
 		int bank = 0;
 		boolean drumSection = false;
+		String mapId = "";
 		File base = cfg.getParentFile();
 		File canonicalBase = canonicalParent(cfg);
 		for (String raw : text.split("\r?\n")) {
@@ -247,14 +291,14 @@ public final class GusToneMap {
 				String[] extTok = tokenize(stripComment(extBody));
 				if (bank >= 0 && bank <= 127 && extTok.length > 1 && isNumber(extTok[1])) {
 					if ("copydrumset".equals(extTok[0])) {
-						int src = Integer.parseInt(extTok[1]) - state.progbase;
+						int src = Integer.parseInt(extTok[1]);
 						if (src >= 0 && src <= 127) {
-							copySectionEntries(drums, src, drumSection ? drums : melodic, bank);
+							copySectionEntries(drums, src, drumSection ? drums : melodic, bank, mapId);
 						}
 					} else if ("copybank".equals(extTok[0])) {
 						int src = Integer.parseInt(extTok[1]);
 						if (src >= 0 && src <= 127) {
-							copySectionEntries(melodic, src, drumSection ? drums : melodic, bank);
+							copySectionEntries(melodic, src, drumSection ? drums : melodic, bank, mapId);
 						}
 					}
 				}
@@ -279,8 +323,10 @@ public final class GusToneMap {
 			if ("bank".equals(tok[0]) || "drumset".equals(tok[0])) {
 				boolean isDrum = "drumset".equals(tok[0]);
 				int argIdx = 1;
+				String parsedMapId = "";
 				if (argIdx < tok.length && !isNumber(tok[argIdx])) {
-					// Skip optional mapid (e.g. "sc88pro", "gm2", "gs", "xg")
+					// Preserve optional mapid (e.g. "sc88pro", "gm2", "gs", "xg")
+					parsedMapId = tok[argIdx].toLowerCase(Locale.US);
 					argIdx++;
 				}
 				if (argIdx < tok.length && isNumber(tok[argIdx])) {
@@ -289,13 +335,15 @@ public final class GusToneMap {
 					if (argIdx + 1 == tok.length) {
 						bank = (parsedBank >= 0 && parsedBank <= 127) ? parsedBank : -1;
 						drumSection = isDrum;
+						mapId = parsedMapId;
 					} else if (parsedBank >= 0 && parsedBank <= 127) {
-						addFontMapping(tok, argIdx + 1, parsedBank, isDrum,
+						addFontMapping(tok, argIdx + 1, parsedBank, isDrum, parsedMapId,
 								state.progbase, state.searchDirs, base, canonicalBase);
 					}
 				} else {
 					bank = -1;
 					drumSection = isDrum;
+					mapId = parsedMapId;
 				}
 				continue;
 			}
@@ -306,27 +354,33 @@ public final class GusToneMap {
 				}
 				continue;
 			}
-			addFontMapping(tok, 0, bank, drumSection,
+			addFontMapping(tok, 0, bank, drumSection, mapId,
 					state.progbase, state.searchDirs, base, canonicalBase);
 		}
 	}
 
-	private void copySectionEntries(List<Mapping> srcList, int srcBank, List<Mapping> dstList, int dstBank) {
+	private void copySectionEntries(List<Mapping> srcList, int srcBank, List<Mapping> dstList, int dstBank, String dstMapId) {
 		if (srcList == dstList && srcBank == dstBank) return;
 		Map<Integer, Mapping> effective = new LinkedHashMap<>();
 		for (Mapping m : srcList) {
-			if (m.bank == srcBank) {
+			if (m.bank == srcBank && !isStandardMapId(m.mapId)) {
 				effective.put(m.element, m);
 			}
 		}
+		for (Mapping m : srcList) {
+			if (m.bank == srcBank && isStandardMapId(m.mapId)) {
+				effective.put(m.element, m);
+			}
+		}
+		String targetMap = (dstMapId != null) ? dstMapId : "";
 		for (Mapping m : effective.values()) {
-			dstList.add(new Mapping(dstBank, m.element, m.sfBank, m.sfPreset, m.amp, m.pan, m.sfKey, m.sfFile));
+			dstList.add(new Mapping(dstBank, m.element, m.sfBank, m.sfPreset, m.amp, m.pan, m.sfKey, m.sfFile, targetMap));
 		}
 		if (!effective.isEmpty()) mapped = true;
 	}
 
 	private void addFontMapping(String[] tok, int elemIdx, int targetBank, boolean targetIsDrum,
-								int progbase, List<File> searchDirs, File base, File canonicalBase) {
+								String mapId, int progbase, List<File> searchDirs, File base, File canonicalBase) {
 		if (targetBank < 0 || targetBank > 127) return;
 		if (elemIdx + 4 >= tok.length) return;
 		if (!"%font".equals(tok[elemIdx + 1])) return;
@@ -366,7 +420,7 @@ public final class GusToneMap {
 				if (parsedPan >= 0) pan = parsedPan;
 			}
 		}
-		Mapping entry = new Mapping(targetBank, element, sfBank, sfPreset, amp, pan, sfKey, sfFile);
+		Mapping entry = new Mapping(targetBank, element, sfBank, sfPreset, amp, pan, sfKey, sfFile, mapId);
 		if (targetIsDrum) {
 			drums.add(entry);
 		} else {

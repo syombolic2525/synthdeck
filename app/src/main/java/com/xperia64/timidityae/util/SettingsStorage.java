@@ -11,7 +11,6 @@ package com.xperia64.timidityae.util;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.ProgressDialog;
-import android.app.UiModeManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.SharedPreferences.Editor;
@@ -199,9 +198,9 @@ public class SettingsStorage {
 	public static boolean compressCfg = true;
 	public static boolean nukedWidgets;
 	public static boolean reShuffle;
+	public static boolean confirmUnsavedMix = true;
 	public static boolean preserveSilence = true;
 	public static boolean freeInsts = true;
-	public static boolean isTV;
 	public static boolean enableDragNDrop = true;
 
 	/**
@@ -241,6 +240,16 @@ public class SettingsStorage {
 	public static void saveLastPlayerView(Context ctx, int mode) {
 		if (ctx == null || !PlayerViewPolicy.isValidMode(mode)) return;
 		prefs(ctx).edit().putInt(Constants.sett_last_player_view, mode).apply();
+	}
+
+	public static boolean isConfirmUnsavedMixEnabled(Context c) {
+		if (c == null) return confirmUnsavedMix;
+		try {
+			confirmUnsavedMix = prefs(c).getBoolean(Constants.sett_confirm_unsaved_mix, true);
+			return confirmUnsavedMix;
+		} catch (ClassCastException ignored) {
+			return confirmUnsavedMix;
+		}
 	}
 
 	public static boolean getMeterKeyboardMode(Context c) {
@@ -418,6 +427,8 @@ public class SettingsStorage {
 	public static int polyphony = 0;
 
 	public static boolean nativeMedia = true;
+	/** When true, estimate output latency automatically instead of using {@link #btLatencyMs}. */
+	public static boolean btLatencyAuto = true;
 	/** Milliseconds subtracted from the visible position while a Bluetooth sink is active. */
 	public static int btLatencyMs = com.xperia64.timidityae.synth.OutputLatency.DEFAULT_BLUETOOTH_MS;
 	/** Manual override: compensate even when no Bluetooth route is detected. */
@@ -468,6 +479,7 @@ public class SettingsStorage {
 		useDefaultBack = getBoolPref(Constants.sett_default_back_btn, false);
 		compressCfg = getBoolPref(Constants.sett_compress_midi_cfg, true);
 		reShuffle = getBoolPref(Constants.sett_reshuffle_plist, false);
+		confirmUnsavedMix = getBoolPref(Constants.sett_confirm_unsaved_mix, true);
 		freeInsts = getBoolPref(Constants.sett_free_insts, true);
 		preserveSilence = getBoolPref(Constants.sett_preserve_silence, true);
 		enableDragNDrop = getBoolPref(Constants.sett_fancy_plist, true);
@@ -476,7 +488,9 @@ public class SettingsStorage {
 		nativeMedia = getBoolPref(Constants.sett_native_media, true);
 		btLatencyMs = parseAnyIntPref("btLatencyMs", com.xperia64.timidityae.synth.OutputLatency.DEFAULT_BLUETOOTH_MS);
 		btLatencyForce = getBoolPref("btLatencyForce", false);
-		com.xperia64.timidityae.synth.OutputLatency.configure(btLatencyMs, btLatencyForce);
+		boolean defaultAuto = !btLatencyForce && btLatencyMs == com.xperia64.timidityae.synth.OutputLatency.DEFAULT_BLUETOOTH_MS;
+		btLatencyAuto = prefs != null && prefs.contains("btLatencyAuto") ? getBoolPref("btLatencyAuto", true) : defaultAuto;
+		com.xperia64.timidityae.synth.OutputLatency.configure(btLatencyMs, btLatencyForce, !btLatencyAuto);
 
 		soxEnableSpeed = getBoolPref(Constants.sett_sox_speed, false);
 		soxSpeedVal = getFloatPref(Constants.sett_sox_speed_val, -1);
@@ -492,9 +506,6 @@ public class SettingsStorage {
 		soxEffStr = getStringPref(Constants.sett_sox_fullcmd, "");
 
 		unsafeSoxSwitch = getBoolPref(Constants.sett_sox_unsafe, false);
-
-		UiModeManager uiModeManager = (UiModeManager) c.getSystemService(Context.UI_MODE_SERVICE);
-		isTV = (uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION);
 
 	}
 	// -----------------------------------
@@ -1130,12 +1141,5 @@ public class SettingsStorage {
 		}
 		return buffers;
 	}
-	/*
-	 * public static boolean canWrite(String path) { if(!path.endsWith("/")) { return false; } if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.LOLLIPOP) { Random r = new Random(); // Generate a random unique temporary file. File f = new File(path+r.nextInt(1000000)); while(f.exists()) { f = new File(path+r.nextInt(1000000)); try { Thread.sleep(10); } catch (InterruptedException e) { e.printStackTrace(); } } try { f.createNewFile(); } catch (IOException e) { return false; } if(f.exists())
-	 * f.delete(); return true; }else{ return new File(path).canWrite(); } }
-	 */
-	/*
-	 * public static boolean canWrite(DocumentFile path) { return false; }
-	 */
 
 }

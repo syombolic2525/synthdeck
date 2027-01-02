@@ -11,6 +11,8 @@ package com.xperia64.timidityae.util;
 import android.content.Context;
 import android.net.Uri;
 
+import com.xperia64.timidityae.synth.SmfBytes;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -24,7 +26,6 @@ import java.io.InputStream;
 public final class MidiTitleReader {
 
 	private static final int MAX_PREFIX_BYTES = 64 * 1024;
-	private static final int MAX_HEADER_SCAN = 4096;
 	private static final int MAX_TITLE_CHARS = 200;
 
 	private MidiTitleReader() {
@@ -92,21 +93,21 @@ public final class MidiTitleReader {
 
 	private static String parse(byte[] data, int length) {
 		if (data == null || length < 14 || length > data.length) return null;
-		int header = findMThd(data, length);
+		int header = SmfBytes.findMThd(data, length);
 		if (header < 0 || header + 14 > length) return null;
-		long headerLengthLong = readU32(data, header + 4);
+		long headerLengthLong = SmfBytes.readU32(data, header + 4);
 		if (headerLengthLong < 6 || headerLengthLong > 65535) return null;
 		int headerLength = (int) headerLengthLong;
 		long headerEndLong = (long) header + 8L + headerLength;
 		if (headerEndLong > length) return null;
-		int format = readU16(data, header + 8);
+		int format = SmfBytes.readU16(data, header + 8);
 		if (format != 0 && format != 1) return null;
 		int pos = (int) headerEndLong;
 		while (pos + 8 <= length) {
-			long chunkLength = readU32(data, pos + 4);
+			long chunkLength = SmfBytes.readU32(data, pos + 4);
 			int chunkStart = pos + 8;
 			if (chunkLength < 0) return null;
-			if (isTag(data, pos, 'M', 'T', 'r', 'k')) {
+			if (SmfBytes.isTag(data, pos, 'M', 'T', 'r', 'k')) {
 				long trackEndLong = (long) chunkStart + chunkLength;
 				int trackEnd = (int) Math.min((long) length, trackEndLong);
 				return parseFirstTrack(data, chunkStart, trackEnd);
@@ -122,7 +123,7 @@ public final class MidiTitleReader {
 		int[] pos = {start};
 		int runningStatus = 0;
 		while (pos[0] < end) {
-			int delta = readVarLen(data, pos, end);
+			int delta = SmfBytes.readVarLen(data, pos, end);
 			if (delta < 0) return null;
 			if (pos[0] >= end) break;
 			int status = data[pos[0]] & 0xFF;
@@ -136,7 +137,7 @@ public final class MidiTitleReader {
 			if (status == 0xFF) {
 				if (pos[0] >= end) break;
 				int type = data[pos[0]++] & 0xFF;
-				int metaLength = readVarLen(data, pos, end);
+				int metaLength = SmfBytes.readVarLen(data, pos, end);
 				if (metaLength < 0 || metaLength > end - pos[0]) return null;
 				if (type == 0x03) {
 					String title = cleanTitle(TextDecoder.decodeAuto(data, pos[0], metaLength));
@@ -146,7 +147,7 @@ public final class MidiTitleReader {
 				}
 				pos[0] += metaLength;
 			} else if (status == 0xF0 || status == 0xF7) {
-				int sysexLength = readVarLen(data, pos, end);
+				int sysexLength = SmfBytes.readVarLen(data, pos, end);
 				if (sysexLength < 0 || sysexLength > end - pos[0]) return null;
 				pos[0] += sysexLength;
 				runningStatus = 0;
@@ -159,39 +160,6 @@ public final class MidiTitleReader {
 			}
 		}
 		return null;
-	}
-
-	private static int readVarLen(byte[] data, int[] pos, int end) {
-		int value = 0;
-		for (int i = 0; i < 4; i++) {
-			if (pos[0] >= end) return -1;
-			int b = data[pos[0]++] & 0xFF;
-			value = (value << 7) | (b & 0x7F);
-			if ((b & 0x80) == 0) return value;
-		}
-		return -1;
-	}
-
-	private static int findMThd(byte[] data, int length) {
-		int limit = Math.min(length - 4, MAX_HEADER_SCAN);
-		for (int i = 0; i <= limit; i++) {
-			if (isTag(data, i, 'M', 'T', 'h', 'd')) return i;
-		}
-		return -1;
-	}
-
-	private static boolean isTag(byte[] data, int pos, char a, char b, char c, char d) {
-		return pos >= 0 && pos + 3 < data.length && data[pos] == a && data[pos + 1] == b
-				&& data[pos + 2] == c && data[pos + 3] == d;
-		}
-
-	private static int readU16(byte[] data, int pos) {
-		return ((data[pos] & 0xFF) << 8) | (data[pos + 1] & 0xFF);
-	}
-
-	private static long readU32(byte[] data, int pos) {
-		return ((long) (data[pos] & 0xFF) << 24) | ((data[pos + 1] & 0xFF) << 16)
-				| ((data[pos + 2] & 0xFF) << 8) | (data[pos + 3] & 0xFF);
 	}
 
 	/** Collapses whitespace/control characters and returns null for an empty title. */

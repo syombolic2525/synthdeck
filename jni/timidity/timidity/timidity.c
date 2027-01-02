@@ -1408,7 +1408,9 @@ static int read_config_file_inner(char *name, int self, int allow_missing_file)
 	    memmove(linebuf, linebuf + 3, strlen(linebuf + 3) + 1);
 	}
 	if(strncmp(linebuf, "#sdx", 4) == 0 && (linebuf[4] == ' ' || linebuf[4] == '\t')) {
+#if !defined(SYNTHDECK_CFG_CLI)
 	    sdx_parse_cfg_line(linebuf + 4, bank, dr);
+#endif
 	    continue;
 	}
 	if(strncmp(linebuf, "#extension", 10) == 0) {
@@ -5686,7 +5688,9 @@ MAIN_INTERFACE void timidity_start_initialize(void)
 
 MAIN_INTERFACE int timidity_pre_load_configuration(void)
 {
+#if !defined(SYNTHDECK_CFG_CLI)
     sdx_reset_config();
+#endif
 #if defined(__W32__)
     /* Windows */
     char *strp;

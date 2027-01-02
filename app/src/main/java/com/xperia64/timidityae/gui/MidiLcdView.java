@@ -86,7 +86,7 @@ public class MidiLcdView extends View {
 		super.onDraw(canvas);
 		int w = getWidth();
 		int h = getHeight();
-		if (w <= 0 || h <= 0) return;
+		if (w <= 0 || h <= 0 || system == MidiTextExtractor.LcdSystem.NONE) return;
 
 		boolean isXg = (system == MidiTextExtractor.LcdSystem.XG);
 		int bgColor = isXg ? 0xFF1A2812 : 0xFF2B1A08;

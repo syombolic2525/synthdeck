@@ -82,6 +82,7 @@ public final class SongMixPresetStore {
     private static String lastAppliedSongKey = null;
     private static final java.util.Set<Integer> lastSkippedChannels = new java.util.HashSet<>();
     private static final java.util.Set<Integer> lastSkippedInstChannels = new java.util.HashSet<>();
+    private static final Map<Integer, ExternalInstrumentSpec> lastRelocatedExtSpecs = new HashMap<>();
 
     private static final Object CACHE_LOCK = new Object();
     private static final Map<String, SongMixPreset> cachedByPath = new HashMap<>();
@@ -128,6 +129,23 @@ public final class SongMixPresetStore {
                 cachedByPath.put(rawPathOrUri, preset);
             }
             cacheVersion.incrementAndGet();
+        }
+    }
+
+    private static void updateCachedStateForSongKey(String songKey, SongMixPreset updated) {
+        if (songKey == null || songKey.isEmpty() || updated == null || updated.isEmpty()) return;
+        synchronized (CACHE_LOCK) {
+            boolean changed = false;
+            for (Map.Entry<String, SongMixPreset> entry : cachedByPath.entrySet()) {
+                SongMixPreset cur = entry.getValue();
+                if (cur != null && songKey.equals(cur.songKey)) {
+                    entry.setValue(updated);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                cacheVersion.incrementAndGet();
+            }
         }
     }
 
@@ -218,8 +236,11 @@ public final class SongMixPresetStore {
                 shortSrc = dot > 0 ? name.substring(0, dot) : name;
             }
             String candKey = key;
-            if (overridden && !sourceRef.isEmpty() && key.contains(sourceRef)) {
-                candKey = key.replace(sourceRef, ref);
+            if (overridden && !sourceRef.isEmpty()) {
+                int idx = key.indexOf(sourceRef);
+                if (idx >= 0) {
+                    candKey = key.substring(0, idx) + ref + key.substring(idx + sourceRef.length());
+                }
             }
             return new SoundfontCatalog.SwapCandidate(
                     candKey, ref, name, shortSrc,
@@ -551,9 +572,14 @@ public final class SongMixPresetStore {
 
     public static SongMixPreset load(Context context, String rawPathOrUri) {
         flushPendingIo();
+        long genAtStart = deleteAllGeneration.get();
         String key = resolveSongKey(context, rawPathOrUri);
         if (key == null) return null;
-        return loadFromDir(getStoreDir(context), key);
+        SongMixPreset loaded = loadFromDir(getStoreDir(context), key);
+        if (genAtStart == deleteAllGeneration.get()) {
+            updateCachedState(rawPathOrUri, loaded);
+        }
+        return loaded;
     }
 
     public static List<PresetSummary> listAll(Context context) {
@@ -583,6 +609,7 @@ public final class SongMixPresetStore {
                     lastAppliedSongKey = null;
                     lastSkippedChannels.clear();
                     lastSkippedInstChannels.clear();
+                    lastRelocatedExtSpecs.clear();
                 }
             }
         }
@@ -599,6 +626,7 @@ public final class SongMixPresetStore {
                 lastAppliedSongKey = null;
                 lastSkippedChannels.clear();
                 lastSkippedInstChannels.clear();
+                lastRelocatedExtSpecs.clear();
             }
             return deleteAllInDir(dir);
         };
@@ -655,6 +683,7 @@ public final class SongMixPresetStore {
         synchronized (SKIPPED_LOCK) {
             lastSkippedInstChannels.remove(ch);
             lastSkippedChannels.remove(ch);
+            lastRelocatedExtSpecs.remove(ch);
         }
     }
 
@@ -662,6 +691,7 @@ public final class SongMixPresetStore {
         synchronized (SKIPPED_LOCK) {
             lastSkippedChannels.remove(ch);
             lastSkippedInstChannels.remove(ch);
+            lastRelocatedExtSpecs.remove(ch);
         }
     }
 
@@ -669,7 +699,65 @@ public final class SongMixPresetStore {
         synchronized (SKIPPED_LOCK) {
             lastSkippedChannels.clear();
             lastSkippedInstChannels.clear();
+            lastRelocatedExtSpecs.clear();
         }
+    }
+
+    /** Counts active runtime channel instrument/volume overrides (excluding Mute/Solo). */
+    public static int countCurrentRuntimeOverrides() {
+        return snapshotCurrentRuntime().size();
+    }
+
+    /**
+     * Returns true when the current MIDI playback has unsaved channel instrument/volume
+     * overrides that differ from the cached saved preset for {@code songPath}.
+     */
+    public static boolean hasUnsavedRuntimeChanges(String songPath) {
+        if (songPath == null || songPath.isEmpty()) return false;
+        boolean isMidi = JNIHandler.mediaBackendFormat == JNIHandler.MediaFormat.FMT_TIMIDITY;
+        int overrideCount = countCurrentRuntimeOverrides();
+        SongMixPreset saved = peekCachedPreset(songPath);
+        boolean matchesSaved = saved != null && !saved.isEmpty() && matchesRuntime(saved);
+        return UnsavedMixPromptPolicy.hasUnsavedOverrides(
+                isMidi,
+                JNIHandler.isStartupPresetsPending(),
+                JNIHandler.isExportingWav(),
+                overrideCount,
+                matchesSaved);
+    }
+
+    static boolean matchesOverrideWithRelocation(ChannelOverride rt, ChannelOverride sv,
+                                                 ExternalInstrumentSpec relocatedExt) {
+        if (rt == null || sv == null) return false;
+        if (rt.sameOverride(sv)) return true;
+        if (relocatedExt == null || rt.external == null || sv.external == null) return false;
+        return rt.channel == sv.channel
+                && rt.instMode == sv.instMode
+                && rt.program == sv.program
+                && rt.volume == sv.volume
+                && rt.external.sameSpec(relocatedExt);
+    }
+
+    static SongMixPreset migrateRelocatedChannels(SongMixPreset preset,
+                                                  Map<Integer, ExternalInstrumentSpec> relocatedSpecs) {
+        if (preset == null || relocatedSpecs == null || relocatedSpecs.isEmpty()) return preset;
+        Map<Integer, ChannelOverride> updated = new LinkedHashMap<>();
+        boolean changed = false;
+        for (Map.Entry<Integer, ChannelOverride> entry : preset.channels.entrySet()) {
+            ChannelOverride ov = entry.getValue();
+            if (ov == null) continue;
+            ExternalInstrumentSpec rel = relocatedSpecs.get(ov.channel);
+            if (rel != null && ov.external != null && !rel.sameSpec(ov.external)) {
+                updated.put(ov.channel, new ChannelOverride(
+                        ov.channel, ov.instMode, ov.program, rel, ov.volume));
+                changed = true;
+            } else {
+                updated.put(ov.channel, ov);
+            }
+        }
+        if (!changed) return preset;
+        return new SongMixPreset(preset.schemaVersion, preset.songKey, preset.displayName,
+                preset.updatedAtMs, updated);
     }
 
     /** Returns true if active runtime channels (0..limit-1) exactly match {@code saved}. */
@@ -680,13 +768,16 @@ public final class SongMixPresetStore {
         int limit = JNIHandler.isUsingFluidSynth() ? 16 : Math.min(MAX_CHANNELS, JNIHandler.MAX_CHANNELS);
         java.util.Set<Integer> skipped;
         java.util.Set<Integer> skippedInst;
+        Map<Integer, ExternalInstrumentSpec> relocated;
         synchronized (SKIPPED_LOCK) {
             if (saved.songKey.equals(lastAppliedSongKey)) {
                 skipped = new java.util.HashSet<>(lastSkippedChannels);
                 skippedInst = new java.util.HashSet<>(lastSkippedInstChannels);
+                relocated = new HashMap<>(lastRelocatedExtSpecs);
             } else {
                 skipped = Collections.emptySet();
                 skippedInst = Collections.emptySet();
+                relocated = Collections.emptyMap();
             }
         }
         for (int ch = 0; ch < limit; ch++) {
@@ -699,7 +790,7 @@ public final class SongMixPresetStore {
                 if (rt.volume == sv.volume) continue;
                 return false;
             }
-            if (rt == null || sv == null || !rt.sameOverride(sv)) return false;
+            if (!matchesOverrideWithRelocation(rt, sv, relocated.get(ch))) return false;
         }
         return true;
     }
@@ -822,6 +913,7 @@ public final class SongMixPresetStore {
                                 lastAppliedSongKey = null;
                                 lastSkippedChannels.clear();
                                 lastSkippedInstChannels.clear();
+                                lastRelocatedExtSpecs.clear();
                             }
                         }
                     }
@@ -890,6 +982,8 @@ public final class SongMixPresetStore {
 
         java.util.Set<Integer> skippedSet = new java.util.HashSet<>();
         java.util.Set<Integer> skippedInstSet = new java.util.HashSet<>();
+        Map<Integer, ExternalInstrumentSpec> relocatedSpecs = new HashMap<>();
+        long genAtStart = deleteAllGeneration.get();
         boolean cancelled = false;
         for (ChannelOverride ov : preset.channels.values()) {
             if (isCancelled != null && isCancelled.getAsBoolean()) {
@@ -927,8 +1021,15 @@ public final class SongMixPresetStore {
                             SoundfontCatalog.SourceItem fallback =
                                     findFallbackSource(context, fallbackSources, ext);
                             if (fallback != null) {
-                                ok = SoundfontCatalog.applyCandidate(context, ov.channel,
-                                        ext.toCandidate(fallback.ref, fallback.displayName));
+                                SoundfontCatalog.SwapCandidate relocated =
+                                        ext.toCandidate(fallback.ref, fallback.displayName);
+                                ok = SoundfontCatalog.applyCandidate(context, ov.channel, relocated);
+                                if (ok) {
+                                    ExternalInstrumentSpec relSpec = ExternalInstrumentSpec.fromCandidate(relocated);
+                                    if (relSpec != null && !relSpec.sameSpec(ext)) {
+                                        relocatedSpecs.put(ov.channel, relSpec);
+                                    }
+                                }
                             }
                         }
                     }
@@ -968,6 +1069,30 @@ public final class SongMixPresetStore {
                 lastSkippedChannels.addAll(skippedSet);
                 lastSkippedInstChannels.clear();
                 lastSkippedInstChannels.addAll(skippedInstSet);
+                lastRelocatedExtSpecs.clear();
+                lastRelocatedExtSpecs.putAll(relocatedSpecs);
+            }
+            if (!relocatedSpecs.isEmpty()) {
+                final SongMixPreset migrated = migrateRelocatedChannels(preset, relocatedSpecs);
+                if (migrated != preset) {
+                    final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+                    IO_EXECUTOR.execute(() -> {
+                        if (genAtStart != deleteAllGeneration.get()) return;
+                        try {
+                            File dir = getStoreDir(appCtx);
+                            SongMixPreset currentOnDisk = loadFromDir(dir, preset.songKey);
+                            if (genAtStart == deleteAllGeneration.get()
+                                    && currentOnDisk != null
+                                    && currentOnDisk.updatedAtMs == preset.updatedAtMs) {
+                                if (saveToDir(dir, migrated) && genAtStart == deleteAllGeneration.get()) {
+                                    updateCachedStateForSongKey(preset.songKey, migrated);
+                                }
+                            }
+                        } catch (Exception e) {
+                            Log.w(TAG, "Relocated preset migration save failed", e);
+                        }
+                    });
+                }
             }
         }
         return new ApplyReport(applied, skippedExt, skippedLabels);

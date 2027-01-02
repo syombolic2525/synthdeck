@@ -6,10 +6,16 @@ import static org.junit.Assert.assertTrue;
 
 import android.media.AudioDeviceInfo;
 
+import org.junit.After;
 import org.junit.Test;
 
 /** JVM tests for the Bluetooth latency arithmetic (no device required). */
 public class OutputLatencyTest {
+
+	@After
+	public void tearDown() {
+		OutputLatency.configure(OutputLatency.DEFAULT_BLUETOOTH_MS, false, false);
+	}
 
 	@Test
 	public void clampsToSaneRange() {
@@ -49,5 +55,23 @@ public class OutputLatencyTest {
 		assertFalse(OutputLatency.isBluetoothType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER));
 		assertFalse(OutputLatency.isBluetoothType(AudioDeviceInfo.TYPE_WIRED_HEADPHONES));
 		assertFalse(OutputLatency.isBluetoothType(AudioDeviceInfo.TYPE_USB_DEVICE));
+	}
+
+	@Test
+	public void manualOverrideFlagTracksExplicitAndLegacyConfigure() {
+		OutputLatency.configure(OutputLatency.DEFAULT_BLUETOOTH_MS, false, true);
+		assertEquals(OutputLatency.DEFAULT_BLUETOOTH_MS, OutputLatency.getConfiguredMs());
+		assertFalse(OutputLatency.isForced());
+		assertTrue(OutputLatency.isManualOverride());
+
+		OutputLatency.configure(OutputLatency.DEFAULT_BLUETOOTH_MS, false, false);
+		assertFalse(OutputLatency.isManualOverride());
+
+		OutputLatency.configure(OutputLatency.DEFAULT_BLUETOOTH_MS, false);
+		assertFalse(OutputLatency.isManualOverride());
+
+		OutputLatency.configure(220, false);
+		assertEquals(220, OutputLatency.getConfiguredMs());
+		assertTrue(OutputLatency.isManualOverride());
 	}
 }

@@ -37,7 +37,7 @@
             android:focusable="true"
             android:paddingHorizontal="7dp"
             android:paddingVertical="3dp"
-            android:text="A−"
+            android:text="@string/lyric_font_smaller"
             android:textAppearance="?attr/textAppearanceLabelSmall"
             android:textColor="?attr/colorOnSurface" />
 
@@ -52,7 +52,7 @@
             android:focusable="true"
             android:paddingHorizontal="7dp"
             android:paddingVertical="3dp"
-            android:text="A+"
+            android:text="@string/lyric_font_larger"
             android:textAppearance="?attr/textAppearanceLabelSmall"
             android:textColor="?attr/colorOnSurface" />
 

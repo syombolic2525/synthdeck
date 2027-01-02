@@ -33,6 +33,7 @@ public final class OutputLatency {
 
 	private static volatile int configuredMs = DEFAULT_BLUETOOTH_MS;
 	private static volatile boolean forceAllOutputs = false;
+	private static volatile boolean manualBluetoothOverride = false;
 	private static volatile boolean bluetoothRouted = false;
 	private static volatile boolean routeChecked = false;
 	private static volatile long lastRouteCheckMs = 0L;
@@ -71,8 +72,14 @@ public final class OutputLatency {
 
 	/** Called from SettingsStorage whenever preferences are (re)loaded. */
 	public static void configure(int ms, boolean force) {
+		configure(ms, force, clampMs(ms) != DEFAULT_BLUETOOTH_MS);
+	}
+
+	/** Configures latency compensation with an explicit manual Bluetooth override flag. */
+	public static void configure(int ms, boolean force, boolean manualOverride) {
 		configuredMs = clampMs(ms);
 		forceAllOutputs = force;
+		manualBluetoothOverride = manualOverride;
 	}
 
 	public static int getConfiguredMs() {
@@ -81,6 +88,10 @@ public final class OutputLatency {
 
 	public static boolean isForced() {
 		return forceAllOutputs;
+	}
+
+	public static boolean isManualOverride() {
+		return manualBluetoothOverride;
 	}
 
 	/** Current effective delay in milliseconds (route check cached ~2 s). */

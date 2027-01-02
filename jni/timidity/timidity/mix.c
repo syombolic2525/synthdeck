@@ -37,7 +37,9 @@
 #include "resample.h"
 #include "filter.h"
 #include "mix.h"
+#if !defined(SYNTHDECK_CFG_CLI)
 #include "sdx_engine.h"
+#endif
 
 extern int sample_bounds_max;
 
@@ -144,7 +146,9 @@ static inline void compute_mix_smoothing(Voice *);
 int min_sustain_time = 5000;
 
 static mix_t filter_buffer[AUDIO_BUFFER_SIZE];
+#if !defined(SYNTHDECK_CFG_CLI)
 static mix_t sdx_buffer[AUDIO_BUFFER_SIZE];
+#endif
 
 /**************** interface function ****************/
 void mix_voice(int32 *buf, int v, int32 c)
@@ -157,7 +161,9 @@ void mix_voice(int32 *buf, int v, int32 c)
 			c = MAX_DIE_TIME;
 		sp = resample_voice(v, &c);
 		if (do_voice_filter(v, sp, filter_buffer, c)) {sp = filter_buffer;}
+#if !defined(SYNTHDECK_CFG_CLI)
 		if (sdx_process_voice_samples(&vp->sdx, sp, sdx_buffer, c, play_mode->rate, sample_bounds_max)) {sp = sdx_buffer;}
+#endif
 		if (c > 0)
 			ramp_out(sp, buf, v, c);
 		free_voice(v);
@@ -181,7 +187,9 @@ void mix_voice(int32 *buf, int v, int32 c)
 		}
 		sp = resample_voice(v, &c);
 		if (do_voice_filter(v, sp, filter_buffer, c)) {sp = filter_buffer;}
+#if !defined(SYNTHDECK_CFG_CLI)
 		if (sdx_process_voice_samples(&vp->sdx, sp, sdx_buffer, c, play_mode->rate, sample_bounds_max)) {sp = sdx_buffer;}
+#endif
 
 		{
 			int need_signal = vp->envelope_increment || vp->tremolo_phase_increment

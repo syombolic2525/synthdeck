@@ -298,4 +298,39 @@ public class MidiNoteTimelineTest {
 		assertEquals(500, tl2.releaseMs[0]);
 		assertEquals(500 + MidiNoteTimeline.MAX_SUSTAIN_TAIL_MS, tl2.endMs[0]);
 	}
+
+	@Test
+	public void skipsChannelEventsOnPortTwoOrHigher() {
+		byte[] port0Track = {
+				0, (byte) 0xFF, 0x21, 1, 0,
+				0, (byte) 0x90, 60, 100,
+				(byte) 0x83, 96, (byte) 0x80, 60, 0,
+				0, (byte) 0xFF, 0x2F, 0
+		};
+		byte[] port1Track = {
+				0, (byte) 0xFF, 0x21, 1, 1,
+				0, (byte) 0x90, 64, 100,
+				(byte) 0x83, 96, (byte) 0x80, 64, 0,
+				0, (byte) 0xFF, 0x2F, 0
+		};
+		byte[] port2Track = {
+				0, (byte) 0xFF, 0x21, 1, 2,
+				0, (byte) 0x90, 67, 100,
+				(byte) 0x83, 96, (byte) 0x80, 67, 0,
+				0, (byte) 0xFF, 0x2F, 0
+		};
+		byte[] port3Track = {
+				0, (byte) 0xFF, 0x21, 1, 3,
+				0, (byte) 0x90, 72, 100,
+				(byte) 0x83, 96, (byte) 0x80, 72, 0,
+				0, (byte) 0xFF, 0x2F, 0
+		};
+		MidiNoteTimeline tl = MidiNoteTimeline.parse(buildSmf(480, port0Track, port1Track, port2Track, port3Track));
+		assertNotNull(tl);
+		assertEquals(2, tl.count);
+		assertEquals(60, tl.note[0]);
+		assertEquals(0, tl.channel[0]);
+		assertEquals(64, tl.note[1]);
+		assertEquals(16, tl.channel[1]);
+	}
 }

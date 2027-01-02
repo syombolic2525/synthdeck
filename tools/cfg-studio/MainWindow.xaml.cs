@@ -26,9 +26,10 @@ public partial class MainWindow : Window {
     bool ready, dirty, closePending, previewing, syncingLevelShift;
     CancellationTokenSource? work;
     SoundPlayer? player;
-    readonly Dictionary<(Cfg Font, Row? Row, int? Amp, string? Song, long Ticks, int Start, bool Corrected), byte[]> clips = [];
+    readonly Dictionary<(Cfg Font, Row? Row, int? Amp, string? Song, long Ticks, int Start, bool Corrected, bool Perceptual), byte[]> clips = [];
     string? song;
     MemoryStream? sound;
+    FontStageCache? previewFontCache;
 
     const string Filter = "SoundFont / CFG (*.sf2;*.cfg)|*.sf2;*.cfg|SoundFont (*.sf2)|*.sf2|TiMidity CFG (*.cfg)|*.cfg";
 
@@ -273,12 +274,16 @@ public partial class MainWindow : Window {
             LoadInspectedDoc(doc, null, path);
             prefs.Last = path;
             try { prefs.Save(); } catch (IOException) { }
-            Notify($"{doc.Rows.Count} 音色を読み込みました。「SC-88Pro 精密測定を実行」でバランスを計算できます。");
+            Notify(doc.MissingSources.Count > 0
+                ? $"{doc.Rows.Count} 音色を読み込みました（未検出 source: {string.Join(", ", doc.MissingSources)}）。"
+                : $"{doc.Rows.Count} 音色を読み込みました。「SC-88Pro 精密測定を実行」でバランスを計算できます。");
         } catch (Exception ex) { Error(ex); }
     }
 
     void LoadInspectedDoc(Cfg doc, PrecisionReport? report, string? displayPath) {
         StopPlayer(); clips.Clear();
+        previewFontCache?.Dispose();
+        previewFontCache = new FontStageCache();
         document = doc;
         inspectReport = report;
         dirty = false;
@@ -354,9 +359,9 @@ public partial class MainWindow : Window {
 
     void SaveCfg(object s, RoutedEventArgs e) {
         if (document == null || work != null) return;
-        string basePath = document.Template ?? document.Font.Path;
+        string basePath = document.Template ?? document.SourcePath ?? document.Font.Path;
         string defaultName = document.LoadedFonts.Count > 1
-            ? $"{Path.GetFileNameWithoutExtension(document.Font.Path)}_SC88Pro_{document.LoadedFonts.Count}fonts.cfg"
+            ? $"{Path.GetFileNameWithoutExtension(basePath)}_SC88Pro_{document.LoadedFonts.Count}fonts.cfg"
             : $"{Path.GetFileNameWithoutExtension(basePath)}_SC88Pro.cfg";
         var dlg = new SaveFileDialog {
             Title = "調整した CFG を保存",
@@ -382,6 +387,8 @@ public partial class MainWindow : Window {
         }
         r.KeepOriginal = false;
         r.Manual = n;
+        r.AfterPeakDb = null;
+        r.TargetDb = null;
         r.Detail = "手動変更";
         dirty = true;
         clips.Clear();
@@ -392,6 +399,8 @@ public partial class MainWindow : Window {
         if (GridRows.SelectedItem is not Row r) return;
         r.Manual = null;
         r.KeepOriginal = true;
+        r.AfterPeakDb = null;
+        r.TargetDb = null;
         r.Detail = "元の設定を固定";
         dirty = true;
         clips.Clear();
@@ -447,13 +456,15 @@ public partial class MainWindow : Window {
         Notify("試聴用の音声を生成中…");
         try {
             var amp = corrected ? r?.Final : r?.Original;
+            bool perceptual = FitModePerceptualRadio.IsChecked == true;
             var key = (document, song == null ? r : null, song == null ? amp : null, song,
-                song == null ? 0L : File.GetLastWriteTimeUtc(song).Ticks, seconds, corrected);
+                song == null ? 0L : File.GetLastWriteTimeUtc(song).Ticks, seconds, corrected, song == null && perceptual);
             if (!clips.TryGetValue(key, out var bytes)) {
+                var stageCache = previewFontCache ??= new FontStageCache();
                 bytes = await Task.Run(async () => {
-                    using var session = new RenderSession(prefs.Engine);
+                    using var session = new RenderSession(prefs.Engine, stageCache);
                     if (song != null) return await session.SongClip(document, corrected, song, seconds, cancel.Token);
-                    return (await session.Render(document.FontFor(r!), r!, amp, Acoustics.Phrase(r!), true, cancel.Token)).Wave!;
+                    return (await session.Render(document.FontFor(r!), r!, amp, Acoustics.Phrase(r!, perceptual), true, cancel.Token)).Wave!;
                 });
                 cancel.Token.ThrowIfCancellationRequested();
                 if (clips.Count >= 4) clips.Remove(clips.Keys.First());
@@ -562,6 +573,8 @@ public partial class MainWindow : Window {
         if (work != null) { closePending = true; work.Cancel(); e.Cancel = true; return; }
         if (!Discard()) { e.Cancel = true; return; }
         StopPlayer();
+        previewFontCache?.Dispose();
+        previewFontCache = null;
         try { prefs.Save(); } catch (IOException) { }
     }
 }

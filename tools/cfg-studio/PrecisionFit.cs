@@ -12,7 +12,21 @@ enum FitMode { Peak, Perceptual }
 
 static class PrecisionFit {
     const double SafeFitCeilingDb = -3.5;
+    const double PeakHeadroomDb = -3.0;
     const double SilentTableInverseLimit = 100.0; // -40 dB floor in vol8p.csv
+
+    static int ClampNextAmpForHeadroom(int currentAmp, int candidateNext, double currentPeakDb) {
+        if (candidateNext <= currentAmp || !double.IsFinite(currentPeakDb))
+            return Math.Clamp(candidateNext, 1, 800);
+        double maxDeltaDb = PeakHeadroomDb - currentPeakDb;
+        if (maxDeltaDb <= 0.0) return currentAmp;
+        double projectedDeltaDb = 20.0 * Math.Log10((double)candidateNext / currentAmp);
+        if (projectedDeltaDb > maxDeltaDb) {
+            int safeMax = (int)Math.Clamp(Math.Floor(currentAmp * Math.Pow(10.0, maxDeltaDb / 20.0)), 1, 800);
+            return Math.Min(Math.Clamp(candidateNext, 1, 800), Math.Max(currentAmp, safeMax));
+        }
+        return Math.Clamp(candidateNext, 1, 800);
+    }
 
     internal static double ExpectedCrestDb(bool drum, int number) {
         if (drum) {
@@ -114,7 +128,7 @@ static class PrecisionFit {
         double bestError = Math.Abs(p.Before.Value - target);
         if (p.Row.Original is int original) {
             measured[original] = p.Before.Value;
-            if (p.UseKWeighted) p.RecordedPeaks[original] = p.BeforeReading!.PeakDb;
+            if (p.UseKWeighted && p.BeforeReading != null) p.RecordedPeaks[original] = p.BeforeReading.PeakDb;
         }
         int amp = p.Row.Original ?? 100;
         for (int step = 0; step < 8; step++) {
@@ -125,7 +139,9 @@ static class PrecisionFit {
             if (!double.IsFinite(val)) break;
             double scaled = amp * Math.Pow(10, (target - val) / 20);
             if (!double.IsFinite(scaled)) break;
-            int next = (int)Math.Clamp(Math.Round(scaled), 1, 800);
+            int rawNext = (int)Math.Clamp(Math.Round(scaled), 1, 800);
+            double currentPeak = p.UseKWeighted && p.RecordedPeaks.TryGetValue(amp, out double rp) ? rp : val;
+            int next = ClampNextAmpForHeadroom(amp, rawNext, currentPeak);
             if (measured.ContainsKey(next)) break;
             amp = next;
         }
@@ -141,6 +157,8 @@ static class PrecisionFit {
                 try { neighbour = await Read(a); }
                 catch (InvalidDataException) { break; }
                 catch (IOException ex) when (ex.Message.StartsWith("TiMidity++:", StringComparison.Ordinal)) { break; }
+                double measPeak = p.UseKWeighted && p.RecordedPeaks.TryGetValue(a, out double rp) ? rp : neighbour;
+                if (direction > 0 && double.IsFinite(measPeak) && measPeak > PeakHeadroomDb) break;
                 double err = Math.Abs(neighbour - target);
                 bool flat = Math.Abs(neighbour - centerVal) <= 0.001;
                 bool improving = err + 1e-6 < prevErr;
@@ -380,7 +398,7 @@ static class PrecisionFit {
             if (CfgLevel.IsFullMix(doc)) {
                 effectiveTargetLufs = targetLufs ?? CfgLevel.SharedLufs;
                 progress?.Report((0, 0, "基準曲で全体音量を測定"));
-                var mix = await CfgLevel.MeasureMixLoudness(doc, engine, ct);
+                var mix = await CfgLevel.MeasureMixLoudness(doc, engine, ct, fontCache);
                 if (!double.IsFinite(mix.Lufs)) throw new InvalidDataException("基準曲のラウドネスを測定できません。");
 
                 // Snapshot base amps (preserving unclamped ideal amp for boundary-clamped measured rows)
@@ -448,7 +466,7 @@ static class PrecisionFit {
                     if (changedCount == 0) break;
                     loudnessTotal = nextTotal;
                     progress?.Report((0, 0, "基準曲で全体音量を確認"));
-                    mix = await CfgLevel.MeasureMixLoudness(doc, engine, ct);
+                    mix = await CfgLevel.MeasureMixLoudness(doc, engine, ct, fontCache);
                     if (!double.IsFinite(mix.Lufs)) throw new InvalidDataException("補正後の全体音量を確認できません。");
                     double dist = Math.Abs(effectiveTargetLufs.Value - mix.Lufs);
                     if (dist < bestDist - 1e-6) {
@@ -502,7 +520,7 @@ static class PrecisionFit {
             foreach (var (row, p) in proposals) row.Manual = p.Refined;
             if (proposals.Count > 0 && effectiveTargetLufs is double goal && mixLufs is double baselineLufs) {
                 async Task<bool> AcceptMix() {
-                    var trial = await CfgLevel.MeasureMixLoudness(doc, engine, ct);
+                    var trial = await CfgLevel.MeasureMixLoudness(doc, engine, ct, fontCache);
                     if (!AcceptTrialMix(trial.Lufs, trial.PeakDb, goal, baselineLufs, bestMixPeak)) return false;
                     mixLufs = trial.Lufs;
                     return true;

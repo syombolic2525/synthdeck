@@ -10,10 +10,12 @@ package com.xperia64.timidityae;
 import android.app.Application;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.os.Build;
 import android.os.StrictMode;
 
+import com.xperia64.timidityae.util.CacheSweeper;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.SettingsStorage;
 import com.xperia64.timidityae.util.SoundfontVault;
@@ -54,11 +56,20 @@ public class TimidityApplication extends Application {
 		// prewarm(). StrictMode is installed afterwards on purpose: a miss
 		// only means the old behaviour returns for that one launch.
 		prewarm();
+		CacheSweeper.sweepAsync(this);
 		// Resolve Light / Dark / Follow system before any activity inflates.
 		ThemeController.apply(this);
 		installDynamicColor();
 		installStrictMode();
 		createPlaybackChannel(this);
+	}
+
+	@Override
+	public void onTrimMemory(int level) {
+		super.onTrimMemory(level);
+		if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+			com.xperia64.timidityae.gui.MidiScoreCache.clear();
+		}
 	}
 
 	/**

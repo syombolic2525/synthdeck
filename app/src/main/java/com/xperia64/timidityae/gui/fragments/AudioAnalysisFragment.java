@@ -17,10 +17,13 @@ public abstract class AudioAnalysisFragment extends Fragment {
     public void onViewCreated(View view, Bundle state) {
         analyzer = view.findViewById(viewId);
     }
+    protected boolean shouldRunBaseAnalyzer() {
+        return true;
+    }
     @Override
     public void onResume() {
         super.onResume();
-        if (analyzer != null) analyzer.setRunning(true);
+        if (analyzer != null && shouldRunBaseAnalyzer()) analyzer.setRunning(true);
     }
     @Override
     public void onPause() {

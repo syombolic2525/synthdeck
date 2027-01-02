@@ -257,4 +257,43 @@ public class MidiTextExtractorTest {
 		assertTrue(MidiTextExtractor.parse(new byte[0]).isEmpty());
 		assertTrue(MidiTextExtractor.parse("not a midi file".getBytes(StandardCharsets.UTF_8)).isEmpty());
 	}
+
+	@Test
+	public void capsHeaderItemsAtMaxHeaders() {
+		ByteArrayOutputStream t0 = new ByteArrayOutputStream();
+		for (int i = 0; i < 1200; i++) {
+			writeMeta(t0, 0, 0x01, ("Header " + i).getBytes(StandardCharsets.US_ASCII));
+		}
+		writeEndOfTrack(t0);
+
+		MidiTextExtractor.SongTextData data = MidiTextExtractor.parse(buildSmf(480, t0.toByteArray()));
+		assertEquals(1024, data.headers.size());
+	}
+
+	@Test
+	public void scopesKaraokeDetectionStrictlyPerTrack() {
+		ByteArrayOutputStream t0 = new ByteArrayOutputStream();
+		writeMeta(t0, 0, 0x01, "@KMIDI KARAOKE FILE".getBytes(StandardCharsets.US_ASCII));
+		writeMeta(t0, 0, 0x01, "@TSample".getBytes(StandardCharsets.US_ASCII));
+		writeMeta(t0, 480, 0x01, "/Kar line".getBytes(StandardCharsets.US_ASCII));
+		writeEndOfTrack(t0);
+
+		ByteArrayOutputStream t1 = new ByteArrayOutputStream();
+		writeMeta(t1, 0, 0x03, "Strings".getBytes(StandardCharsets.US_ASCII));
+		writeMeta(t1, 240, 0x01, "Unrelated track memo".getBytes(StandardCharsets.US_ASCII));
+		writeEndOfTrack(t1);
+
+		MidiTextExtractor.SongTextData data = MidiTextExtractor.parse(buildSmf(480, t0.toByteArray(), t1.toByteArray()));
+		int karCount = 0;
+		int textCount = 0;
+		for (MidiTextExtractor.TimedEvent ev : data.events) {
+			if (ev.kind == MidiTextExtractor.EventKind.KARAOKE) karCount++;
+			if (ev.kind == MidiTextExtractor.EventKind.TEXT) textCount++;
+		}
+		assertEquals(1, karCount);
+		assertEquals(1, textCount);
+		List<MidiTextExtractor.LyricLine> lines = data.buildLyricLines();
+		assertEquals(1, lines.size());
+		assertEquals("Kar line", lines.get(0).text);
+	}
 }

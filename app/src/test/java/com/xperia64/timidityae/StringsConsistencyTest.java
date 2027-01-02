@@ -60,7 +60,7 @@ public class StringsConsistencyTest {
 		if (!resDir.isDirectory()) resDir = new File("app/src/main/res");
 		assertTrue(resDir.isDirectory());
 
-		String[] files = { "strings.xml", "studio.xml", "library.xml" };
+		String[] files = { "strings.xml", "studio.xml", "library.xml", "studio_neon.xml", "soundfont_status.xml" };
 		for (String fileName : files) {
 			File enFile = new File(resDir, "values/" + fileName);
 			File jaFile = new File(resDir, "values-ja/" + fileName);

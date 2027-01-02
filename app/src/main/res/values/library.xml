@@ -20,7 +20,6 @@
     <string name="lib_saved">%1$s · Added %2$d</string>
     <string name="lib_songs">%1$d tracks</string>
     <string name="lib_selected">%1$d selected</string>
-    <string name="lib_edit">Edit</string>
     <string name="lib_back">‹ Lists</string>
     <string name="lib_more">Bulk actions…</string>
     <string name="lib_empty">No tracks yet</string>
@@ -36,7 +35,6 @@
     <string name="lib_original">Original order</string>
     <string name="lib_play">Play selection</string>
     <string name="lib_review">Review selection</string>
-    <string name="lib_folder">Folder</string>
     <string name="lib_library">Saved playlists</string>
     <string name="lib_browse">Choose from Files</string>
     <string name="lib_add">＋ Add</string>

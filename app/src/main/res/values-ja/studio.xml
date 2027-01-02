@@ -10,25 +10,20 @@
     <string name="settings_files">書き出し・その他</string>
     <string name="settings_engine">再生エンジン</string>
     <string name="settings_output">音質と出力</string>
-    <string name="settings_effect">空間エフェクト</string>
-    <string name="settings_voices">同時発音とMIDI</string>
     <string name="settings_library">ファイルブラウザ</string>
     <string name="settings_visual">ビジュアライザ</string>
     <string name="settings_design">テーマと文字</string>
     <string name="settings_shortcuts">カスタマイズ</string>
-    <string name="settings_go">項目へ移動</string>
     <string name="settings_hint_audio">サウンドフォント・再生エンジン・音質・同時発音</string>
     <string name="settings_hint_effects">リバーブ・コーラス・GS/XG拡張DSP・TVA・SoX</string>
     <string name="settings_hint_appearance">ピアノロールの動き・配色・FFT・テーマ・文字</string>
     <string name="settings_hint_playback">Bluetooth同期・再生動作・フォルダ・書き出し</string>
     <string name="viz_color">ピアノロールの配色</string>
-    <string name="viz_color_hint">16チャンネルの色の組み合わせ</string>
     <string name="viz_default">スタジオ</string>
     <string name="viz_ocean">ラグーン</string>
     <string name="viz_sunset">夕映え</string>
     <string name="viz_classic">クラシック</string>
     <string name="viz_roll_range">鍵盤の音域</string>
-    <string name="viz_roll_range_hint">標準88鍵からはみ出る曲だけ自動で広げるか、固定幅を選べます</string>
     <string name="viz_roll_range_auto">自動 (88鍵+)</string>
     <string name="viz_roll_range_88">88鍵固定</string>
     <string name="viz_roll_range_128">全128鍵</string>
@@ -57,13 +52,15 @@
     <string name="cfg_studio_choose">SF2 / CFG を選ぶ（複数可）…</string>
     <string name="cfg_studio_browse">ファイルから追加…</string>
     <string name="cfg_studio_source">音源 / CFG</string>
-    <string name="cfg_studio_choose_many">%1$d件を選択中（変更…）</string>
     <string name="cfg_studio_source_hint">上から順に重ね、下の音源・CFGほど優先されます（同じ音色は後ろで上書き）。1つのCFGにまとめて保存します。</string>
     <string name="cfg_studio_move_up">上へ移動</string>
     <string name="cfg_studio_move_down">下へ移動</string>
     <string name="cfg_studio_remove_font">外す</string>
     <string name="cfg_studio_bad_selection">SF2またはCFGファイルを選んでください。</string>
+    <string name="cfg_studio_bad_filename">ファイル名に使用できない文字（$・引用符・スラッシュ・先頭の # など）が含まれています。名前を変更してから追加してください。</string>
     <string name="cfg_studio_no_source">SF2またはCFGを選んでください。</string>
+    <string name="cfg_studio_source_item">%1$d. %2$s</string>
+    <string name="cfg_studio_progress_generic">%1$s  %2$d / %3$d</string>
     <string name="cfg_studio_duplicate_font">同じファイル名は同時に使えません。ファイル名を変えてから追加してください。</string>
     <string name="cfg_studio_table_title">SC-88Pro音量データ（必須・初回のみ）</string>
     <string name="cfg_studio_table_desc">SC-88Proの音色ごとの音量を基準にするデータです。下の「配布ページを開く」から「各種音源データ v2003/4/3」の data030403.zip を入手し、解凍せずそのまま読み込んでください（展開済みの vol8p.csv も使えます）。一度読み込めば次回からも使われます。</string>
@@ -109,7 +106,9 @@
     <string name="cfg_studio_report">%1$s\n精密調整: %2$d / %3$d 行を測定・補正%5$s\n全体音量: %4$s\n\nこのCFGに切り替えるか、今の音源のままクイック切り替えに追加できます。</string>
     <string name="cfg_studio_report_accuracy">\n精度: 中央誤差 %1$.2f dB・最大 %2$.2f dB</string>
     <string name="cfg_studio_report_inherited">（ドラム継承 %1$d 行）</string>
-    <string name="cfg_studio_report_multi">%1$d件のSF2をまとめたCFGです。\n\n%2$s</string>
+    <string name="cfg_studio_report_multi">%1$d件の音源（SF2 / CFG）をまとめたCFGです。\n\n%2$s</string>
+    <string name="cfg_studio_report_clamped">%1$d 音色が音量補正の上下限（1〜800）に到達</string>
+    <string name="cfg_studio_report_peak_limited">%1$d 音色にピーク保護（-3 dBFS）を適用</string>
     <string name="cfg_studio_use">切り替える</string>
     <string name="cfg_studio_add">追加のみ</string>
     <string name="cfg_studio_confirm">「完了」を押すと音源一覧に反映されます。</string>
@@ -182,6 +181,8 @@
     <string name="mix_cfg_prepare_failed">変更内容から CFG を準備できませんでした。</string>
     <string name="mix_cfg_coord_melodic">Ch %1$d（Bank %2$d / Prog %3$d）</string>
     <string name="mix_cfg_coord_drum">Ch %1$d（Drumset %2$d）</string>
+    <string name="mix_cfg_item_title">%1$s  %2$s</string>
+    <string name="mix_cfg_item_arrow">→ %1$s</string>
     <string name="mix_cfg_unresolved_item">CFG 用の参照元ファイルを特定できませんでした</string>
     <string name="mix_cfg_amp_value">amp=%1$d（%2$d%%）</string>
     <string name="mix_cfg_amp_drum_scale">ドラム amp 倍率: %1$d%%</string>
@@ -204,7 +205,7 @@
     <string name="natural_polish_nuance">演奏ニュアンス</string>
     <string name="natural_polish_nuance_hint">連打・左右感・強弱の表情・低中域の整理</string>
     <string name="natural_polish_stage">ステージ配置</string>
-    <string name="natural_polish_stage_hint">ドラム定位・鍵盤ステレオ・伴奏の広がり（0%で原曲パン維持）</string>
+    <string name="natural_polish_stage_hint" formatted="false">ドラム定位・鍵盤ステレオ・伴奏の広がり（0%で原曲パン維持）</string>
     <string name="natural_polish_reset">標準に戻す</string>
     <string name="natural_polish_summary_off">オフ</string>
     <string name="natural_polish_summary_on">オン · ニュアンス %1$d%% / ステージ %2$d%%</string>

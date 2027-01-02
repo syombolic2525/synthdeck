@@ -35,12 +35,25 @@ public class PlaybackPrefsFragment extends StudioPreferences {
 		s = (SettingsActivity) getActivity();
 		addPreferencesFromResource(R.xml.settings_playback);
 
+		TwoStatePreference btAutoPref = findPreference("btLatencyAuto");
 		Preference btLatencyPref = findPreference("btLatencyMs");
+		if (btAutoPref != null) {
+			btAutoPref.setChecked(SettingsStorage.btLatencyAuto);
+			btAutoPref.setOnPreferenceChangeListener((preference, newValue) -> {
+				SettingsStorage.btLatencyAuto = Boolean.TRUE.equals(newValue);
+				OutputLatency.configure(SettingsStorage.btLatencyMs, SettingsStorage.btLatencyForce, !SettingsStorage.btLatencyAuto);
+				if (btLatencyPref != null) {
+					btLatencyPref.setEnabled(!SettingsStorage.btLatencyAuto || SettingsStorage.btLatencyForce);
+				}
+				return true;
+			});
+		}
 		if (btLatencyPref != null) {
+			btLatencyPref.setEnabled(!SettingsStorage.btLatencyAuto || SettingsStorage.btLatencyForce);
 			btLatencyPref.setOnPreferenceChangeListener((preference, newValue) -> {
 				if (newValue instanceof Number) {
 					SettingsStorage.btLatencyMs = ((Number) newValue).intValue();
-					OutputLatency.configure(SettingsStorage.btLatencyMs, SettingsStorage.btLatencyForce);
+					OutputLatency.configure(SettingsStorage.btLatencyMs, SettingsStorage.btLatencyForce, !SettingsStorage.btLatencyAuto);
 				}
 				return true;
 			});
@@ -49,7 +62,18 @@ public class PlaybackPrefsFragment extends StudioPreferences {
 		if (btForcePref != null) {
 			btForcePref.setOnPreferenceChangeListener((preference, newValue) -> {
 				SettingsStorage.btLatencyForce = Boolean.TRUE.equals(newValue);
-				OutputLatency.configure(SettingsStorage.btLatencyMs, SettingsStorage.btLatencyForce);
+				OutputLatency.configure(SettingsStorage.btLatencyMs, SettingsStorage.btLatencyForce, !SettingsStorage.btLatencyAuto);
+				if (btLatencyPref != null) {
+					btLatencyPref.setEnabled(!SettingsStorage.btLatencyAuto || SettingsStorage.btLatencyForce);
+				}
+				return true;
+			});
+		}
+
+		Preference confirmUnsavedMixPref = findPreference(Constants.sett_confirm_unsaved_mix);
+		if (confirmUnsavedMixPref != null) {
+			confirmUnsavedMixPref.setOnPreferenceChangeListener((preference, newValue) -> {
+				SettingsStorage.confirmUnsavedMix = Boolean.TRUE.equals(newValue);
 				return true;
 			});
 		}

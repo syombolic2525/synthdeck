@@ -22,20 +22,24 @@ sealed class DrumSound(object font, List<DrumLayer> layers) {
         if(matches.TryGetValue((other,key),out bool known))return known;
         var left=voices.Where(v=>v.Range.Low<=key && key<=v.Range.High).ToArray();
         var right=other.voices.Where(v=>v.Range.Low<=key && key<=v.Range.High).ToArray();
-        // Layer membership can only change at these velocity boundaries.
+        // Layer membership can only change at these velocity boundaries (MIDI note-on is 1..127).
         var velocities=left.Concat(right).SelectMany(v=>new[]{v.Range.Soft,v.Range.Loud+1})
-            .Append(1).Where(v=>v is >=1 and <=127).Distinct();
+            .Append(1).Where(v=>v is >=1 and <=127).Distinct().Order();
         bool any=false;
         foreach(int vel in velocities) {
             var a=Active(left,vel);var b=Active(right,vel);
             if(!a.SequenceEqual(b))return matches[(other,key)]=false;
-            if(a.Any())any=true;
+            if(a.Length>0)any=true;
         }
         return matches[(other,key)]=any;
     }
-    static IEnumerable<(int,string,string)> Active(DrumLayer[] zones,int vel) =>
+    static (int,string,string)[] Active(DrumLayer[] zones,int vel) =>
         zones.Where(v=>v.Range.Soft<=vel && vel<=v.Range.Loud)
-            .Select(v=>(v.Sample,v.PresetSettings,v.InstrumentSettings));
+            .Select(v=>(v.Sample,v.PresetSettings,v.InstrumentSettings))
+            .OrderBy(t=>t.Sample)
+            .ThenBy(t=>t.PresetSettings,StringComparer.Ordinal)
+            .ThenBy(t=>t.InstrumentSettings,StringComparer.Ordinal)
+            .ToArray();
 }
 
 record Preset(int Bank, int Program, string Name, List<Zone> Zones) {

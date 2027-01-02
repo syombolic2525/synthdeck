@@ -24,13 +24,12 @@ import android.widget.ListView;
 import android.widget.Toast;
 
 import com.xperia64.timidityae.R;
-import com.xperia64.timidityae.util.FileComparator;
+import com.xperia64.timidityae.util.FileListingHelper;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Arrays;
 
 public class FileBrowserDialog implements OnItemClickListener {
 
@@ -162,53 +161,27 @@ public class FileBrowserDialog implements OnItemClickListener {
 		if (currPath != null) {
 			File f = new File(currPath);
 			if (f.exists()) {
-				File[] files = f.listFiles();
+				File[] files = FileListingHelper.listSorted(f);
+				if (FileListingHelper.shouldShowParent(currPath)) {
+					fname.add(Globals.parentString);
+					path.add(FileListingHelper.resolveParentPath(f));
+				}
 				if (files != null && files.length > 0) {
-					Arrays.sort(files, new FileComparator());
-					if (!currPath.matches(Globals.repeatedSeparatorString) && !(currPath.equals(File.separator + "storage" + File.separator) && !(new File(File.separator).canRead()))) {
-						fname.add(Globals.parentString);
-						// Thank you Marshmallow.
-						// Disallowing access to /storage/emulated has now prevent billions of hacking attempts daily.
-						if (f.getParent() != null && new File(f.getParent()).canRead()) {
-							path.add(f.getParent() + File.separator);
-						} else if (new File(File.separator).canRead()) { // N seems to block reading /
-							path.add(File.separator);
-						} else {
-							path.add(File.separator + "storage" + File.separator);
-						}
-					}
+					boolean showHidden = SettingsStorage.showHiddenFiles;
 					for (File file : files) {
-						if ((!file.getName().startsWith(".") && !SettingsStorage.showHiddenFiles) || SettingsStorage.showHiddenFiles) {
-							if (file.isFile() && type == 0) {
-								String extension = Globals.getFileExtension(file);
-								if (extension != null) {
-									if (extensions != null && extensions.contains("*" + extension + "*")) {
-										path.add(file.getAbsolutePath());
-										fname.add(file.getName());
-									}
-								} else if (file.getName().endsWith(File.separator)) {
-									path.add(file.getAbsolutePath() + File.separator);
-									fname.add(file.getName() + File.separator);
-								}
-							} else if (file.isDirectory()) {
+						if (!FileListingHelper.isVisible(file, showHidden)) continue;
+						if (file.isFile() && type == 0) {
+							if (FileListingHelper.matchesExtension(file, extensions)) {
+								path.add(file.getAbsolutePath());
+								fname.add(file.getName());
+							} else if (Globals.getFileExtension(file) == null && file.getName().endsWith(File.separator)) {
 								path.add(file.getAbsolutePath() + File.separator);
 								fname.add(file.getName() + File.separator);
 							}
+						} else if (file.isDirectory()) {
+							path.add(file.getAbsolutePath() + File.separator);
+							fname.add(file.getName() + File.separator);
 						}
-					}
-				} else {
-					if (!currPath.matches(Globals.repeatedSeparatorString) && !(currPath.equals(File.separator + "storage" + File.separator) && !(new File(File.separator).canRead()))) {
-						fname.add(Globals.parentString);
-						// Thank you Marshmallow.
-						// Disallowing access to /storage/emulated has now prevent billions of hacking attempts daily.
-						if (f.getParent() != null && new File(f.getParent()).canRead()) {
-							path.add(f.getParent() + File.separator);
-						} else if (new File(File.separator).canRead()) { // N seems to block reading /
-							path.add(File.separator);
-						} else {
-							path.add(File.separator + "storage" + File.separator);
-						}
-
 					}
 				}
 

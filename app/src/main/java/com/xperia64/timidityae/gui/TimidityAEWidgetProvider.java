@@ -22,8 +22,10 @@ import android.view.Display;
 import android.view.WindowManager;
 import android.widget.RemoteViews;
 
+import com.xperia64.timidityae.MusicService;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.TimidityActivity;
+import com.xperia64.timidityae.util.AppBroadcast;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
@@ -58,8 +60,43 @@ public class TimidityAEWidgetProvider extends AppWidgetProvider {
 
 	private boolean hasStateExtra = false;
 
+	public static final String ACTION_WIDGET_STOP = "com.xperia64.timidityae.ACTION_WIDGET_STOP";
+
+	public static boolean shouldBroadcastStop(boolean serviceRunning) {
+		return serviceRunning;
+	}
+
+	private static PendingIntent createStopPendingIntent(Context context) {
+		Intent stopIntent = new Intent(context, TimidityAEWidgetProvider.class)
+				.setAction(ACTION_WIDGET_STOP);
+		return PendingIntent.getBroadcast(context, 9, stopIntent,
+				PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+	}
+
 	@Override
 	public void onReceive(Context context, Intent intent) {
+		if (intent != null && ACTION_WIDGET_STOP.equals(intent.getAction())) {
+			if (shouldBroadcastStop(MusicService.isRunning())) {
+				Intent stopCmd = new Intent(Constants.msrv_rec);
+				stopCmd.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
+				stopCmd.putExtra(Constants.msrv_hard_stop, true);
+				AppBroadcast.send(context, stopCmd);
+			} else {
+				hasStateExtra = true;
+				paused = true;
+				currTitle = "";
+				art = false;
+				setdeath = true;
+				AppWidgetManager mgr = AppWidgetManager.getInstance(context);
+				int[] ids = mgr.getAppWidgetIds(new ComponentName(context, TimidityAEWidgetProvider.class));
+				if (ids != null && ids.length > 0) {
+					onUpdate(context, mgr, ids);
+				} else {
+					SettingsStorage.nukedWidgets = true;
+				}
+			}
+			return;
+		}
 		if (intent != null && intent.getExtras() != null
 				&& intent.hasExtra("com.xperia64.timidityae.timidityaewidgetprovider.title")) {
 			hasStateExtra = true;
@@ -147,8 +184,7 @@ public class TimidityAEWidgetProvider extends AppWidgetProvider {
 					com.xperia64.timidityae.MusicService.createServiceCommandPendingIntent(context, 7, Constants.msrv_cmd_play_or_pause, true));
 			views.setOnClickPendingIntent(R.id.notNext_widget,
 					com.xperia64.timidityae.MusicService.createServiceCommandPendingIntent(context, 8, Constants.msrv_cmd_next, true));
-			views.setOnClickPendingIntent(R.id.notStop_widget,
-					com.xperia64.timidityae.MusicService.createServiceCommandPendingIntent(context, 9, Constants.msrv_cmd_stop, false));
+			views.setOnClickPendingIntent(R.id.notStop_widget, createStopPendingIntent(context));
 			// Tell the AppWidgetManager to perform an upd_widgetate on the current app widget
 			appWidgetManager.updateAppWidget(appWidgetId, views);
 		}

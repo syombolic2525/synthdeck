@@ -11,11 +11,7 @@ package com.xperia64.timidityae;
 import com.xperia64.timidityae.util.AppBroadcast;
 import android.Manifest;
 import android.annotation.SuppressLint;
-import android.app.ActivityManager;
-import android.app.ActivityManager.RunningServiceInfo;
-import android.app.AlarmManager;
 import android.app.AlertDialog;
-import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -94,7 +90,6 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	boolean needService = true;
 	public String currSongName;
 	boolean needInit = false;
-	boolean deadlyDeath = false;
 
 	boolean serviceStarted = false;
 
@@ -117,7 +112,43 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	boolean fixResume = false;
 	ArrayList<String> queuedPlist = null;
 	int queuedPosition = -1;
+	static final int MAX_PENDING_SERVICE_COMMANDS = 32;
 	private final ArrayList<Intent> pendingServiceCommands = new ArrayList<>();
+
+	static boolean isCoalescableCommand(int cmd) {
+		return cmd == Constants.msrv_cmd_play
+				|| cmd == Constants.msrv_cmd_pause
+				|| cmd == Constants.msrv_cmd_play_or_pause
+				|| cmd == Constants.msrv_cmd_seek
+				|| cmd == Constants.msrv_cmd_loop_mode
+				|| cmd == Constants.msrv_cmd_shuf_mode;
+	}
+
+	static <T> void enqueueCapped(java.util.List<T> queue, int maxEntries, T item,
+			java.util.function.Predicate<T> shouldCoalesce) {
+		if (queue == null || item == null) return;
+		if (shouldCoalesce != null) {
+			for (int i = queue.size() - 1; i >= 0; i--) {
+				if (shouldCoalesce.test(queue.get(i))) {
+					queue.remove(i);
+				}
+			}
+		}
+		while (queue.size() >= maxEntries) {
+			queue.remove(0);
+		}
+		queue.add(item);
+	}
+
+	static void enqueuePendingCommand(ArrayList<Intent> queue, Intent incoming) {
+		if (queue == null || incoming == null) return;
+		Intent copy = new Intent(incoming);
+		int cmd = copy.getIntExtra(Constants.msrv_cmd, Constants.msrv_cmd_error);
+		enqueueCapped(queue, MAX_PENDING_SERVICE_COMMANDS, copy,
+				isCoalescableCommand(cmd)
+						? existing -> existing != null && existing.getIntExtra(Constants.msrv_cmd, Constants.msrv_cmd_error) == cmd
+						: null);
+	}
 	/** VIEW intents that arrive before the engine has finished init. */
 	private Intent pendingIntentData;
 	private boolean engineReady = false;
@@ -141,7 +172,16 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	private String lastKnownTitle;
 	private boolean lastKnownPlaying;
 	private androidx.appcompat.app.AlertDialog soxDialog;
+	private androidx.appcompat.app.AlertDialog unsavedMixDialog;
+	private final android.os.Handler unsavedMixCountdownHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+	private Runnable unsavedMixCountdownTick;
+	private long activeEofPromptGeneration = -1L;
+	private static volatile boolean activityForeground = false;
 	private boolean syncingBottomNav;
+
+	public static boolean isActivityForeground() {
+		return activityForeground;
+	}
 
 	public interface SpecialAction {
 		AlertDialog getAlertDialog();
@@ -157,6 +197,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			int cmd = intent.getIntExtra(Constants.ta_cmd, Constants.ta_cmd_error); // -V
 			switch (cmd) {
 				case Constants.ta_cmd_gui_play:
+					dismissUnsavedMixDialog();
 					currSongName = intent.getStringExtra(Constants.ta_filename);
 					Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
 					refreshPlayerMenuButtons();
@@ -180,6 +221,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					} catch (IllegalStateException ignored) {}
 					break;
 				case Constants.ta_cmd_gui_play_full:
+					dismissUnsavedMixDialog();
 					currSongName = intent.getStringExtra(Constants.ta_filename);
 					Globals.highlightMe = intent.getIntExtra(Constants.ta_highlight, -1);
 					if (plistFrag != null) plistFrag.refreshPlayback();
@@ -202,7 +244,8 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				case Constants.ta_cmd_pause_stop:
 					if (plistFrag != null) plistFrag.showPlayback(intent.getBooleanExtra(Constants.ta_pause, false),
 							intent.getBooleanExtra(Constants.ta_pausea, false));
-					if (!intent.getBooleanExtra(Constants.ta_pause, false) && Globals.hardStop) {
+					boolean isHardStop = intent.getBooleanExtra(Constants.ta_hard_stop, false) || Globals.hardStop;
+					if (!intent.getBooleanExtra(Constants.ta_pause, false) && isHardStop) {
 						Globals.hardStop = false;
 						refreshPlayerMenuButtons();
 						if (playFrag != null) playFrag.onPlaybackStopped();
@@ -241,6 +284,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				case Constants.ta_cmd_special_notification_finished:
 					if (special instanceof WavSaver) {
 						((WavSaver) special).finishDocument(intent.getStringExtra(Constants.msrv_outuri), intent.getBooleanExtra("exportError", false));
+					} else if (special instanceof ConfigSaver) {
+						((ConfigSaver) special).setSaveError(intent.getBooleanExtra(Constants.ta_save_error, false));
+						special.setLocalFinished(true);
 					} else if (special != null) {
 						special.setLocalFinished(true);
 					}
@@ -285,22 +331,45 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 						soxDialog = new SoxEffectsDialog().create(TimidityActivity.this, getLayoutInflater(), () -> soxDialog = null);
 					}
 					break;
+				case Constants.ta_cmd_confirm_unsaved_eof: {
+					long gen = intent.getLongExtra("songGeneration", -1L);
+					String songPath = intent.getStringExtra(Constants.ta_filename);
+					String songTitle = intent.getStringExtra(Constants.ta_songttl);
+					com.xperia64.timidityae.util.UnsavedMixPromptPolicy.EofAction eofAction =
+							com.xperia64.timidityae.util.UnsavedMixPromptPolicy.EofAction.fromOrdinal(
+									intent.getIntExtra(Constants.ta_eof_action, -1));
+					int overrideCount = intent.getIntExtra(Constants.ta_override_count,
+							com.xperia64.timidityae.util.SongMixPresetStore.countCurrentRuntimeOverrides());
+					if (!activityForeground || isFinishing() || isDestroyed()) {
+						sendEofConfirmResult(gen, true);
+					} else {
+						showUnsavedMixEofDialog(gen, songPath, songTitle, eofAction, Math.max(1, overrideCount));
+					}
+					break;
+				}
 			}
 		}
 	};
 
-	/*
-	 * @Override protected void onPause() {
-	 * 
-	 * }
-	 */
+	@Override
+	protected void onPause() {
+		activityForeground = false;
+		if (activeEofPromptGeneration >= 0L) {
+			long pendingGen = activeEofPromptGeneration;
+			boolean changingConfig = isChangingConfigurations();
+			dismissUnsavedMixDialog();
+			sendEofConfirmResult(pendingGen, !changingConfig);
+		}
+		super.onPause();
+	}
+
 	@Override
 	protected void onResume() {
-		deadlyDeath = false;
+		activityForeground = true;
 		if(!fromOnCreate) {
 			// TODO Does this die too?
 			registerActivityReceiver();
-			if (!MusicService.isRunning() || !isMyServiceRunning(MusicService.class)) {
+			if (!MusicService.isRunning()) {
 				ensureMusicServiceRunning();
 			}
 		}
@@ -399,7 +468,6 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			exportSoloMask = savedInstanceState.getLong("exportSoloMask", 0L);
 			exportMuteMask = savedInstanceState.getLong("exportMuteMask", 0L);
 		}
-		deadlyDeath = false;
 		if (savedInstanceState == null) {
 			SettingsStorage.reloadSettings(this, getAssets());
 		} else {
@@ -460,7 +528,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			Log.i("Timidity", "Resuming...");
 			currSongName = savedInstanceState.getString("currSongName");
 			fromPlaylist = savedInstanceState.getBoolean("fromPlaylist", false);
-			needService = !isMyServiceRunning(MusicService.class);
+			needService = !MusicService.isRunning();
 			Fragment tmp = getSupportFragmentManager().getFragment(savedInstanceState, "playfrag");
 			if (tmp != null)
 				playFrag = (PlayerFragment) tmp;
@@ -825,7 +893,37 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
+				final Context appCtx = getApplicationContext();
+				if (!Globals.hasSupportedExtension(data)) {
+					runOnUiThread(() -> {
+						if (!isFinishing() && !isDestroyed()) {
+							Toast.makeText(appCtx, R.string.intErr1, Toast.LENGTH_SHORT).show();
+						}
+					});
+					return;
+				}
 				final File song = new File(data);
+				try {
+					String canonical = song.getCanonicalPath();
+					String filesRoot = getFilesDir().getCanonicalPath();
+					String cacheRoot = getCacheDir().getCanonicalPath();
+					if (canonical.equals(filesRoot) || canonical.startsWith(filesRoot + File.separator)
+							|| canonical.equals(cacheRoot) || canonical.startsWith(cacheRoot + File.separator)) {
+						runOnUiThread(() -> {
+							if (!isFinishing() && !isDestroyed()) {
+								Toast.makeText(appCtx, R.string.intErr1, Toast.LENGTH_SHORT).show();
+							}
+						});
+						return;
+					}
+				} catch (IOException | SecurityException e) {
+					runOnUiThread(() -> {
+						if (!isFinishing() && !isDestroyed()) {
+							Toast.makeText(appCtx, R.string.intErr1, Toast.LENGTH_SHORT).show();
+						}
+					});
+					return;
+				}
 				if (!song.exists()) {
 					// Scoped storage hides other apps' shared-storage files from
 					// plain File scans, so exists() is false for a file that is
@@ -834,11 +932,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					runOnUiThread(new Runnable() {
 						@Override
 						public void run() {
+							if (isFinishing() || isDestroyed()) return;
 							if (shared) {
-								Toast.makeText(TimidityActivity.this,
-										getString(R.string.err_file_scope, data), Toast.LENGTH_LONG).show();
+								Toast.makeText(appCtx,
+										appCtx.getString(R.string.err_file_scope, data), Toast.LENGTH_LONG).show();
 							} else {
-								Toast.makeText(TimidityActivity.this, getResources().getString(R.string.srv_fnf), Toast.LENGTH_SHORT).show();
+								Toast.makeText(appCtx, appCtx.getString(R.string.srv_fnf), Toast.LENGTH_SHORT).show();
 							}
 						}
 					});
@@ -851,8 +950,9 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 					runOnUiThread(new Runnable() {
 						@Override
 						public void run() {
-							Toast.makeText(TimidityActivity.this,
-									getString(R.string.err_file_scope, blocked), Toast.LENGTH_LONG).show();
+							if (isFinishing() || isDestroyed()) return;
+							Toast.makeText(appCtx,
+									appCtx.getString(R.string.err_file_scope, blocked), Toast.LENGTH_LONG).show();
 						}
 					});
 					return;
@@ -953,10 +1053,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			// A content:// share with neither a playable name nor an audio
 			// type is not something the engine can render; say so instead of
 			// importing an arbitrary blob into the cache.
+			final Context appCtx = getApplicationContext();
 			runOnUiThread(new Runnable() {
 				@Override
 				public void run() {
-					Toast.makeText(TimidityActivity.this, R.string.intErr1, Toast.LENGTH_SHORT).show();
+					if (isFinishing() || isDestroyed()) return;
+					Toast.makeText(appCtx, R.string.intErr1, Toast.LENGTH_SHORT).show();
 				}
 			});
 			return;
@@ -1023,10 +1125,12 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	private void showShareError(final String displayName) {
+		final Context appCtx = getApplicationContext();
 		runOnUiThread(new Runnable() {
 			@Override
 			public void run() {
-				Toast.makeText(TimidityActivity.this, getString(R.string.err_share_unreadable, displayName), Toast.LENGTH_LONG).show();
+				if (isFinishing() || isDestroyed()) return;
+				Toast.makeText(appCtx, appCtx.getString(R.string.err_share_unreadable, displayName), Toast.LENGTH_LONG).show();
 			}
 		});
 	}
@@ -1038,7 +1142,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			data = in.getData().getPath();
 			if (scheme != null && (data != null || "content".equals(scheme))) {
 				System.out.println("We have data! "+data);
-				serviceStarted = isMyServiceRunning(MusicService.class);
+				serviceStarted = MusicService.isRunning();
 				if ("file".equals(scheme) && data != null) {
 					scanFileIntent(data);
 					in.setData(null);
@@ -1107,6 +1211,13 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			try { soxDialog.dismiss(); } catch (Exception ignored) {}
 		}
 		soxDialog = null;
+		if (activeEofPromptGeneration >= 0L) {
+			long pendingGen = activeEofPromptGeneration;
+			dismissUnsavedMixDialog();
+			sendEofConfirmResult(pendingGen, false);
+		} else {
+			dismissUnsavedMixDialog();
+		}
 		if (extStorageDialog != null && extStorageDialog.isShowing()) { try { extStorageDialog.dismiss(); } catch (Exception ignored) {} } extStorageDialog = null;
 		if (isFinishing()) {
 			com.xperia64.timidityae.util.SynthDeckFolderSetup.clearPendingCallback();
@@ -1115,19 +1226,6 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		pendingServiceCommands.clear();
 		unregisterActivityReceiver();
 		super.onDestroy();
-	}
-
-	private boolean isMyServiceRunning(Class<?> serviceClass) {
-		ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-		if (manager == null) return false;
-		List<RunningServiceInfo> services = manager.getRunningServices(Integer.MAX_VALUE);
-		if (services == null) return false;
-		for (RunningServiceInfo service : services) {
-			if (serviceClass.getName().equals(service.service.getClassName())) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	private boolean pendingResetPlayerPage = false;
@@ -1313,12 +1411,11 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		} else if (item.getItemId() == android.R.id.home) {
 			getOnBackPressedDispatcher().onBackPressed();
 		} else if (item.getItemId() == R.id.quit) {
-			deadlyDeath = true;
 			Intent stopServiceIntent = new Intent();
 			stopServiceIntent.setAction(Constants.msrv_rec);
 			stopServiceIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
+			stopServiceIntent.putExtra(Constants.msrv_quit_service, true);
 			AppBroadcast.send(TimidityActivity.this, stopServiceIntent);
-			stopService(new Intent(this, MusicService.class));
 			unregisterActivityReceiver();
 			// Quit used to kill the process outright, which could take the
 			// foreground service down mid-write (audit C12). Finish the task
@@ -1504,6 +1601,18 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 				next();
 			});
 		}
+		miniPlayer.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+			@Override
+			public void onViewAttachedToWindow(View v) {}
+
+			@Override
+			public void onViewDetachedFromWindow(View v) {
+				if (trackerRef[0] != null) {
+					trackerRef[0].recycle();
+					trackerRef[0] = null;
+				}
+			}
+		});
 		if (lastKnownTitle != null && !lastKnownTitle.isEmpty()) {
 			updateMiniPlayer(lastKnownTitle, lastKnownPlaying);
 		}
@@ -1526,6 +1635,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		runOnUiThread(new Runnable() {
 			@Override
 			public void run() {
+				if (isFinishing() || isDestroyed()) return;
 				if (miniTitle != null && lastKnownTitle != null) miniTitle.setText(lastKnownTitle);
 				if (miniSubtitle != null) {
 					String eng = com.xperia64.timidityae.synth.EngineManager.active(TimidityActivity.this).displayName();
@@ -1546,6 +1656,7 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 		runOnUiThread(new Runnable() {
 			@Override
 			public void run() {
+				if (isFinishing() || isDestroyed()) return;
 				if (miniPlayPause != null) {
 					miniPlayPause.setImageResource(lastKnownPlaying ? R.drawable.ic_studio_pause : R.drawable.ic_studio_play);
 				}
@@ -1839,6 +1950,17 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			Toast.makeText(this, getString(R.string.err_not_loaded), Toast.LENGTH_LONG).show();
 			return;
 		}
+		final ArrayList<String> finalFiles = files;
+		final int finalSongNumber = songNumber;
+		if (shouldPromptManualSongSwitch()) {
+			showUnsavedMixManualDialog(false, () -> selectedSongInternal(finalFiles, finalSongNumber, begin, fromPlaylist, copyPlist));
+			return;
+		}
+		selectedSongInternal(finalFiles, finalSongNumber, begin, fromPlaylist, copyPlist);
+	}
+
+	private void selectedSongInternal(ArrayList<String> files, int songNumber, boolean begin, boolean fromPlaylist, boolean copyPlist) {
+		dismissUnsavedMixDialog();
 		this.fromPlaylist = fromPlaylist;
 		if (viewPager != null) {
 			showPage(1);
@@ -1914,11 +2036,205 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 			AppBroadcast.send(TimidityActivity.this, intent);
 			return;
 		}
-		pendingServiceCommands.add(new Intent(intent));
+		enqueuePendingCommand(pendingServiceCommands, intent);
 		ensureMusicServiceRunning();
 	}
 
+	private String currentEditableSongPath() {
+		if (JNIHandler.currentSongPath != null && !JNIHandler.currentSongPath.isEmpty()) {
+			return JNIHandler.currentSongPath;
+		}
+		return currSongName;
+	}
+
+	private boolean shouldPromptManualSongSwitch() {
+		if (isFinishing() || isDestroyed()) return false;
+		String songPath = currentEditableSongPath();
+		return com.xperia64.timidityae.util.UnsavedMixPromptPolicy.shouldPromptOnManualSwitch(
+				SettingsStorage.isConfirmUnsavedMixEnabled(this),
+				com.xperia64.timidityae.util.SongMixPresetStore.hasUnsavedRuntimeChanges(songPath));
+	}
+
+	private void dismissUnsavedMixDialog() {
+		if (unsavedMixCountdownTick != null) {
+			unsavedMixCountdownHandler.removeCallbacks(unsavedMixCountdownTick);
+			unsavedMixCountdownTick = null;
+		}
+		activeEofPromptGeneration = -1L;
+		if (unsavedMixDialog != null) {
+			if (unsavedMixDialog.isShowing()) {
+				try { unsavedMixDialog.dismiss(); } catch (Exception ignored) {}
+			}
+			unsavedMixDialog = null;
+		}
+	}
+
+	private void sendEofConfirmResult(long songGeneration, boolean proceed) {
+		if (songGeneration < 0L) return;
+		Intent resIntent = new Intent(Constants.msrv_rec);
+		resIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_eof_confirm_result);
+		resIntent.putExtra("songGeneration", songGeneration);
+		resIntent.putExtra(Constants.msrv_eof_proceed, proceed);
+		AppBroadcast.send(getApplicationContext(), resIntent);
+	}
+
+	private void showUnsavedMixEofDialog(long songGeneration, String songPath, String songTitle,
+			com.xperia64.timidityae.util.UnsavedMixPromptPolicy.EofAction eofAction, int overrideCount) {
+		if (isFinishing() || isDestroyed()) {
+			sendEofConfirmResult(songGeneration, true);
+			return;
+		}
+		dismissUnsavedMixDialog();
+		activeEofPromptGeneration = songGeneration;
+		final boolean isRepeat = eofAction == com.xperia64.timidityae.util.UnsavedMixPromptPolicy.EofAction.REPEAT_ONE;
+		final int msgRes = isRepeat ? R.string.unsaved_mix_eof_repeat_message : R.string.unsaved_mix_eof_next_message;
+		final int saveBtnRes = isRepeat ? R.string.unsaved_mix_save_repeat : R.string.unsaved_mix_save_next;
+		final int discardBtnRes = isRepeat ? R.string.unsaved_mix_discard_repeat_countdown : R.string.unsaved_mix_discard_next_countdown;
+		final int initSec = com.xperia64.timidityae.util.UnsavedMixPromptPolicy.EOF_COUNTDOWN_SECONDS;
+		final boolean[] handled = { false };
+		final Context appCtx = getApplicationContext();
+		final String targetPath = (songPath != null && !songPath.isEmpty()) ? songPath : currentEditableSongPath();
+		final String targetTitle = (songTitle != null && !songTitle.isEmpty()) ? songTitle : lastKnownTitle;
+
+		androidx.appcompat.app.AlertDialog dlg = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+				.setTitle(R.string.unsaved_mix_title)
+				.setMessage(getString(msgRes, overrideCount, initSec))
+				.setCancelable(true)
+				.setPositiveButton(saveBtnRes, (d, which) -> {
+					if (handled[0]) return;
+					handled[0] = true;
+					dismissUnsavedMixDialog();
+					Intent pendingIntent = new Intent(Constants.msrv_rec);
+					pendingIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_eof_save_pending);
+					pendingIntent.putExtra("songGeneration", songGeneration);
+					AppBroadcast.send(appCtx, pendingIntent);
+					com.xperia64.timidityae.util.SongMixPresetStore.saveCurrentRuntimeAsync(
+							appCtx, targetPath, targetTitle, (ok, preset) -> unsavedMixCountdownHandler.post(() -> {
+								Toast.makeText(appCtx, ok ? R.string.mixer_save_done : R.string.mixer_save_failed, Toast.LENGTH_SHORT).show();
+								if (ok) {
+									Intent mixerIntent = new Intent(Constants.ta_rec);
+									mixerIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_mixer_state_changed);
+									AppBroadcast.send(appCtx, mixerIntent);
+								}
+								sendEofConfirmResult(songGeneration, ok);
+							}));
+				})
+				.setNegativeButton(getString(discardBtnRes, initSec), (d, which) -> {
+					if (handled[0]) return;
+					handled[0] = true;
+					dismissUnsavedMixDialog();
+					sendEofConfirmResult(songGeneration, true);
+				})
+				.setNeutralButton(android.R.string.cancel, (d, which) -> {
+					if (handled[0]) return;
+					handled[0] = true;
+					dismissUnsavedMixDialog();
+					sendEofConfirmResult(songGeneration, false);
+				})
+				.setOnCancelListener(d -> {
+					if (handled[0]) return;
+					handled[0] = true;
+					dismissUnsavedMixDialog();
+					sendEofConfirmResult(songGeneration, false);
+				})
+				.create();
+		unsavedMixDialog = dlg;
+		dlg.show();
+
+		final int[] remaining = { initSec };
+		unsavedMixCountdownTick = new Runnable() {
+			@Override
+			public void run() {
+				if (handled[0] || unsavedMixDialog != dlg || isFinishing() || isDestroyed()) return;
+				remaining[0]--;
+				if (remaining[0] <= 0) {
+					handled[0] = true;
+					dismissUnsavedMixDialog();
+					sendEofConfirmResult(songGeneration, true);
+					return;
+				}
+				dlg.setMessage(getString(msgRes, overrideCount, remaining[0]));
+				android.widget.Button negBtn = dlg.getButton(DialogInterface.BUTTON_NEGATIVE);
+				if (negBtn != null) {
+					negBtn.setText(getString(discardBtnRes, remaining[0]));
+				}
+				unsavedMixCountdownHandler.postDelayed(this, 1000L);
+			}
+		};
+		unsavedMixCountdownHandler.postDelayed(unsavedMixCountdownTick, 1000L);
+	}
+
+	private void showUnsavedMixManualDialog(boolean isReplay, Runnable proceedAction) {
+		if (isFinishing() || isDestroyed()) {
+			proceedAction.run();
+			return;
+		}
+		if (activeEofPromptGeneration >= 0L) {
+			long pendingGen = activeEofPromptGeneration;
+			dismissUnsavedMixDialog();
+			sendEofConfirmResult(pendingGen, false);
+		} else {
+			dismissUnsavedMixDialog();
+		}
+		final String targetPath = currentEditableSongPath();
+		final String targetTitle = lastKnownTitle;
+		final int overrideCount = Math.max(1, com.xperia64.timidityae.util.SongMixPresetStore.countCurrentRuntimeOverrides());
+		final int msgRes = isReplay ? R.string.unsaved_mix_replay_message : R.string.unsaved_mix_manual_message;
+		final int saveBtnRes = isReplay ? R.string.unsaved_mix_save_play : R.string.unsaved_mix_save_switch;
+		final int discardBtnRes = isReplay ? R.string.unsaved_mix_discard_play : R.string.unsaved_mix_discard_switch;
+		final Context appCtx = getApplicationContext();
+		final boolean[] handled = { false };
+
+		androidx.appcompat.app.AlertDialog dlg = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+				.setTitle(R.string.unsaved_mix_title)
+				.setMessage(getString(msgRes, overrideCount))
+				.setCancelable(true)
+				.setPositiveButton(saveBtnRes, (d, which) -> {
+					if (handled[0]) return;
+					handled[0] = true;
+					dismissUnsavedMixDialog();
+					com.xperia64.timidityae.util.SongMixPresetStore.saveCurrentRuntimeAsync(
+							appCtx, targetPath, targetTitle, (ok, preset) -> unsavedMixCountdownHandler.post(() -> {
+								Toast.makeText(appCtx, ok ? R.string.mixer_save_done : R.string.mixer_save_failed, Toast.LENGTH_SHORT).show();
+								if (ok) {
+									Intent mixerIntent = new Intent(Constants.ta_rec);
+									mixerIntent.putExtra(Constants.ta_cmd, Constants.ta_cmd_mixer_state_changed);
+									AppBroadcast.send(appCtx, mixerIntent);
+									if (!isFinishing() && !isDestroyed()) {
+										proceedAction.run();
+									}
+								}
+							}));
+				})
+				.setNegativeButton(discardBtnRes, (d, which) -> {
+					if (handled[0]) return;
+					handled[0] = true;
+					dismissUnsavedMixDialog();
+					proceedAction.run();
+				})
+				.setNeutralButton(android.R.string.cancel, (d, which) -> {
+					handled[0] = true;
+					dismissUnsavedMixDialog();
+				})
+				.setOnCancelListener(d -> {
+					handled[0] = true;
+					dismissUnsavedMixDialog();
+				})
+				.create();
+		unsavedMixDialog = dlg;
+		dlg.show();
+	}
+
 	public void play() {
+		if (!JNIHandler.isActive() && shouldPromptManualSongSwitch()) {
+			showUnsavedMixManualDialog(true, this::sendPlayCommand);
+			return;
+		}
+		sendPlayCommand();
+	}
+
+	private void sendPlayCommand() {
+		dismissUnsavedMixDialog();
 		Intent playIntent = new Intent();
 		playIntent.setAction(Constants.msrv_rec);
 		playIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_play);
@@ -1933,6 +2249,15 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public void next() {
+		if (shouldPromptManualSongSwitch()) {
+			showUnsavedMixManualDialog(false, this::sendNextCommand);
+			return;
+		}
+		sendNextCommand();
+	}
+
+	private void sendNextCommand() {
+		dismissUnsavedMixDialog();
 		Intent nextIntent = new Intent();
 		nextIntent.setAction(Constants.msrv_rec);
 		nextIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_next);
@@ -1940,18 +2265,32 @@ public class TimidityActivity extends AppCompatActivity implements FileBrowserFr
 	}
 
 	public void prev() {
+		if (MusicService.willPreviousSwitchTrack() && shouldPromptManualSongSwitch()) {
+			showUnsavedMixManualDialog(false, () -> sendPrevCommand(true));
+			return;
+		}
+		sendPrevCommand(false);
+	}
+
+	private void sendPrevCommand(boolean forceSwitchTrack) {
+		dismissUnsavedMixDialog();
 		Intent new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
 		new_intent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_prev);
+		if (forceSwitchTrack) {
+			new_intent.putExtra(Constants.msrv_force_prev_track, true);
+		}
 		sendServiceCommand(new_intent);
 	}
 
 	public void stop() {
+		dismissUnsavedMixDialog();
 		pendingServiceCommands.clear();
 		if (!MusicService.isRunning()) return;
 		Intent stopIntent = new Intent();
 		stopIntent.setAction(Constants.msrv_rec);
 		stopIntent.putExtra(Constants.msrv_cmd, Constants.msrv_cmd_stop);
+		stopIntent.putExtra(Constants.msrv_hard_stop, true);
 		AppBroadcast.send(TimidityActivity.this, stopIntent);
 	}
 

@@ -73,10 +73,8 @@ final class AudioClockSmoother {
         if (!playing) {
             lastNs = nowNs;
             filteredError = 0.0;
-            if (rawAudibleFrame > 0L && Math.abs(rawAudibleFrame - smoothFrame) > hardSnapFrames) {
+            if (rawAudibleFrame > 0L) {
                 smoothFrame = rawAudibleFrame;
-                lastRawFrame = rawAudibleFrame;
-            } else if (rawAudibleFrame > lastRawFrame) {
                 lastRawFrame = rawAudibleFrame;
             }
             return smoothFrame;

@@ -124,6 +124,10 @@ public final class StereoSpectrum {
         Arrays.fill(lowBandPower, 0.0);
     }
 
+    public double maxHz() {
+        return maxHz;
+    }
+
     float position(double hz) {
         if (hz <= MIN_HZ) return 0f;
         return (float) (Math.log(hz / MIN_HZ) / logRatio);

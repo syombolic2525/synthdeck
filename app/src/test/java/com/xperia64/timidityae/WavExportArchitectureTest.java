@@ -283,4 +283,15 @@ public class WavExportArchitectureTest {
             SettingsStorage.compressCfg = prevCompress;
         }
     }
+
+    @Test
+    public void wavExportCoordinator_clearIfMatchesDoesNotClobberDifferentOrActiveUri() {
+        WavExportCoordinator coord = new WavExportCoordinator();
+        assertNull(coord.getActiveExportUri());
+        coord.clearIfMatches(null);
+        coord.clearIfMatches("content://example/other.wav");
+        assertNull(coord.getActiveExportUri());
+        coord.notifyInterruptedIfActive(null);
+        assertNull(coord.getActiveExportUri());
+    }
 }

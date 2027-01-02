@@ -30,6 +30,7 @@ import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.TimidityActivity;
 import com.xperia64.timidityae.util.Constants;
 import com.xperia64.timidityae.util.FileComparator;
+import com.xperia64.timidityae.util.FileListingHelper;
 import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.FolderQueue;
 import com.xperia64.timidityae.util.MidiFolderVault;
@@ -80,7 +81,7 @@ public class FileBrowserFragment extends ListFragment {
 			if (safMode && pressed != null && pressed.startsWith("content://")) {
 				String dispName = (safDisplayNames != null && position < safDisplayNames.size())
 						? safDisplayNames.get(position) : pressed;
-				if (!Globals.isMidi(dispName)) return false;
+				if (!Globals.isTimidityRenderable(dispName)) return false;
 				Context appCtx = mActivity.getApplicationContext();
 				android.content.SharedPreferences.Editor ed = com.xperia64.timidityae.util.MusicDocument.sources(appCtx).edit();
 				String virtualPath = com.xperia64.timidityae.util.MusicDocument.register(
@@ -89,7 +90,7 @@ public class FileBrowserFragment extends ListFragment {
 				((TimidityActivity) mActivity).dynExport(virtualPath, false);
 				return true;
 			}
-			if (Globals.isMidi(pressed)) {
+			if (Globals.isTimidityRenderable(pressed)) {
 				((TimidityActivity) mActivity).dynExport(pressed, false);
 				return true;
 			}
@@ -674,19 +675,18 @@ public class FileBrowserFragment extends ListFragment {
 		} catch (Exception e) {
 			if (!visited.add(dir.getAbsolutePath())) return;
 		}
-		File[] files = dir.listFiles();
+		File[] files = FileListingHelper.listSorted(dir);
 		if (files == null || files.length == 0) return;
-		Arrays.sort(files, new FileComparator());
+		boolean showHidden = SettingsStorage.showHiddenFiles;
 		for (File file : files) {
 			if (out.names.size() >= 500) return;
+			if (!FileListingHelper.isVisible(file, showHidden)) continue;
 			String name = file.getName();
-			if (!SettingsStorage.showHiddenFiles && name.startsWith(".")) continue;
 			if (file.isDirectory()) {
 				searchRecursive(file, relPrefix.isEmpty() ? name : (relPrefix + "/" + name),
 						needle, supported, visited, out, depth + 1);
 			} else if (file.isFile()) {
-				String ext = Globals.getFileExtension(file);
-				if (ext != null && supported.contains("*" + ext + "*")
+				if (FileListingHelper.matchesExtension(file, supported)
 						&& name.toLowerCase(Locale.ROOT).contains(needle)) {
 					out.paths.add(file.getAbsolutePath());
 					out.names.add(relPrefix.isEmpty() ? name : (relPrefix + "/" + name));
@@ -1080,8 +1080,8 @@ public class FileBrowserFragment extends ListFragment {
             emptyView.setText(searchQuery.isEmpty() ? R.string.fb_empty : R.string.fb_search_no_match);
         }
         getListView().setFastScrollEnabled(true);
-		getListView().setOnItemLongClickListener(longClick);
-		setListAdapter(fileList);
+        getListView().setOnItemLongClickListener(longClick);
+        setListAdapter(fileList);
         updateTools();
 		if (listing.updateBack && mCallback != null) {
 			mCallback.needFileBackCallback(listing.back);
@@ -1130,63 +1130,31 @@ public class FileBrowserFragment extends ListFragment {
 		}
 		Listing out = new Listing();
 		out.resolvedPath = currPath;
-		File[] files = f.listFiles();
-		if (files != null && files.length > 0) {
-			Arrays.sort(files, new FileComparator());
-			if (!currPath.matches(Globals.repeatedSeparatorString) && !((currPath.equals(File.separator + "storage" + File.separator) || currPath.equals(File.separator + "storage")) && !(new File(File.separator).canRead()))) {
-				out.names.add(Globals.parentString);
-				out.dirs.add(true);
-				// Thank you Marshmallow.
-				// Disallowing access to /storage/emulated has now
-				// prevent billions of hacking attempts daily.
-				if (f.getParent() != null && new File(f.getParent()).canRead()) {
-					out.paths.add(f.getParent() + File.separator);
-				} else if (new File(File.separator).canRead()) {
-					out.paths.add(File.separator);
-				} else {
-					out.paths.add(File.separator + "storage" + File.separator);
-				}
-				out.updateBack = true;
-				out.back = true;
-			} else {
-				out.updateBack = true;
-				out.back = false;
-			}
-			for (File file : files) {
-				if ((!file.getName().startsWith(".") && !SettingsStorage.showHiddenFiles) || SettingsStorage.showHiddenFiles) {
-					if (file.isFile()) {
-						String extension = Globals.getFileExtension(file);
-						if (extension != null) {
-							if (Globals.getSupportedExtensions().contains("*" + extension + "*")) {
-								out.paths.add(file.getAbsolutePath());
-								out.names.add(file.getName());
-								out.dirs.add(false);
-							}
-						} else if (file.getName().endsWith(File.separator)) {
-							out.paths.add(file.getAbsolutePath() + File.separator);
-							out.names.add(file.getName() + File.separator);
-							out.dirs.add(false);
-						}
-					} else if (file.isDirectory()) {
-						out.paths.add(file.getAbsolutePath() + File.separator);
-						out.names.add(file.getName() + File.separator);
-						out.dirs.add(true);
-					}
-				}
-			}
-		} else if (!currPath.matches(Globals.repeatedSeparatorString) && !(currPath.equals(File.separator + "storage" + File.separator) && !(new File(File.separator).canRead()))) {
-			out.updateBack = true;
-			out.back = true;
+		File[] files = FileListingHelper.listSorted(f);
+		boolean showParent = FileListingHelper.shouldShowParent(currPath);
+		out.updateBack = true;
+		out.back = showParent;
+		if (showParent) {
 			out.names.add(Globals.parentString);
 			out.dirs.add(true);
-			// Thank you Marshmallow.
-			// Disallowing access to /storage/emulated has now prevent billions of hacking attempts daily.
-			if (f.getParent() != null && new File(f.getParent()).canRead()) {
-				out.paths.add(f.getParent() + File.separator);
-			} else if (new File(File.separator).canRead()) { // N seems to block reading /
-				out.paths.add(File.separator);
-			} else {
-				out.paths.add(File.separator + "storage" + File.separator);
+			out.paths.add(FileListingHelper.resolveParentPath(f));
+		}
+		if (files != null && files.length > 0) {
+			boolean showHidden = SettingsStorage.showHiddenFiles;
+			String supported = Globals.getSupportedExtensions();
+			for (File file : files) {
+				if (!FileListingHelper.isVisible(file, showHidden)) continue;
+				if (file.isFile()) {
+					if (FileListingHelper.matchesExtension(file, supported)) {
+						out.paths.add(file.getAbsolutePath());
+						out.names.add(file.getName());
+						out.dirs.add(false);
+					}
+				} else if (file.isDirectory()) {
+					out.paths.add(file.getAbsolutePath() + File.separator);
+					out.names.add(file.getName() + File.separator);
+					out.dirs.add(true);
+				}
 			}
 		}
 		return out;
@@ -1274,7 +1242,7 @@ public class FileBrowserFragment extends ListFragment {
 	public void onDestroyView() {
 		safRetry.nextGeneration();
 		cancelSafRetry();
-        cancelTree();
+		cancelTree();
 		if (reviewDialog != null) {
 			reviewDialog.dismiss();
 			reviewDialog = null;

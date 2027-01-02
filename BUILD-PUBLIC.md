@@ -30,7 +30,7 @@
   - `libtimidityplusplus.so`: TiMidity++ 本体と補助モジュール（`arc`, `unimod`, `utils`, `interface`, `timidityhelperstatic`）を静的リンク。
   - `libfluidsynth_jni.so`: FluidSynth 2.6.3（LGPL-2.1）、libsndfile 1.2.2（LGPL-2.1）、Ogg/Vorbis 系ライブラリを静的ライブラリとしてビルドし、JNI ラッパーに静的リンク。
   - `libsoxhelper.so`: SoX および各コーデック（`flac`, `opus`, `vorbis`, `ogg`, `lame`, `mad`, `faad2`, `mp4ff`, `wavpack`, `gsm`, `lpc10` 等）を静的リンク。
-  - `libtimiditycli.so`（`app/src/main/jniLibs/<abi>/`）: CFG Studio の精密測定用に、未改造の TiMidity++ 2.15.0 コマンドライン実行ファイルを Android 向けにビルドしたもの（48 kHz オフライン描画用）。上流ソースアーカイブ（SHA-256 付き）、生成済み `config.h` / `interface.h`、`Android.cli.mk`、再現用 `build-cli.ps1` を `jni/timidity-cli/` に同梱。`app/src/main/assets/licenses/native/timidity-cli/` に対応ライセンスを収録している。
+  - `libtimiditycli.so`（`app/src/main/jniLibs/<abi>/`）: CFG Studio の精密測定用に、TiMidity++ 2.15.0 由来の改変済み `jni/timidity` ソースツリーから Android 向けにビルドしたもの（48 kHz オフライン描画、float ミキシング・リミッティング・Gaussian リサンプラー・`-ffp-contract=off` 適用。未改変の上流ビルドではない）。上流ソースアーカイブ（SHA-256 付き）、生成済み `config.h` / `interface.h`、`Android.cli.mk`、再現用 `build-cli.ps1` を `jni/timidity-cli/` に同梱。`app/src/main/assets/licenses/native/timidity-cli/` に対応ライセンスを収録している。
   - これらすべてのネイティブソースおよびビルド定義（`jni/**/Android.mk`、`jni/Application.mk`、`app/build.gradle`）は本リポジトリに含まれており、リポジトリ単体から完全な再ビルド・再リンクが可能。
 
 CFG Studio 用の TiMidity++ CLI だけを作り直す場合:

@@ -41,11 +41,15 @@ public partial class App:Application {
         throw new FileNotFoundException("参照先の SF2 が見つかりません。CFG と同じフォルダーに SF2 を置くか、SF2 ファイルを直接選んでください。");
     }
     internal static Cfg OpenCombinedFonts(IReadOnlyList<string> paths) => OpenCombinedSources(paths);
-    internal static Cfg OpenCombinedSources(IReadOnlyList<string> paths, IReadOnlyDictionary<string,string>? sfOverrides=null) {
+    internal static Cfg OpenCombinedSources(IReadOnlyList<string> paths, IReadOnlyDictionary<string,string>? sfOverrides=null, IReadOnlyDictionary<string,Cfg>? preloadedDocs=null) {
         if(paths.Count==0)throw new InvalidDataException("SF2 または CFG ファイルを選んでください。");
         var docs=new List<Cfg>(paths.Count);
         foreach(string raw in paths){
             string full=Path.GetFullPath(raw);
+            if(preloadedDocs!=null && preloadedDocs.TryGetValue(full,out var preloaded)){
+                docs.Add(preloaded);
+                continue;
+            }
             if(full.EndsWith(".sf3",StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"SF3 は非対応です（{Path.GetFileName(full)}）。SF2 に変換してから重ねてください。");
             if(!full.EndsWith(".sf2",StringComparison.OrdinalIgnoreCase) && !full.EndsWith(".cfg",StringComparison.OrdinalIgnoreCase))
@@ -171,7 +175,7 @@ public partial class App:Application {
                 List<object> results=[];
                 for(int i=0;i<doc.Rows.Count;i++){
                     Row r=doc.Rows[i],actual=exported.Rows[i];
-                    if(r.Addr!=actual.Addr||r.Preset!=actual.Preset||doc.FontFor(r)!=exported.FontFor(actual)||r.Final!=actual.Original)throw new InvalidDataException("CFG round-trip mismatch");
+                    if(r.Addr!=actual.Addr||r.Preset!=actual.Preset||!string.Equals(doc.FontFor(r),exported.FontFor(actual),StringComparison.OrdinalIgnoreCase)||r.Final!=actual.Original)throw new InvalidDataException("CFG round-trip mismatch");
                     Reading? after=null;
                     if(e.Args.Contains("--verify")&&r.Input!=null)
                         after=(await session.Render(doc.FontFor(actual),actual,actual.Original,Acoustics.Phrase(actual),false,CancellationToken.None)).Reading;

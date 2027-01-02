@@ -91,6 +91,8 @@ typedef struct
     int bank_msb[16];
     int bank_lsb[16];
     int is_drum[16];
+    int prev_is_drum[16];
+    int has_prev_is_drum[16];
     int drum_program[16];
     int drum_remapped[16];
     int cur_program[16];
@@ -99,8 +101,9 @@ typedef struct
     float cur_mel_pan[16];
 
     /* Base soundfont IDs (loaded during init) so override SF2s never hijack other channels */
-    int base_sf_ids[64];
+    int *base_sf_ids;
     int base_sf_count;
+    int base_sf_cap;
 
     /* Mixer overrides & live telemetry */
     int muted[16];
@@ -557,7 +560,9 @@ static int select_base_preset(fs_handle_t *h, int chan, int bank, int prog)
 static void clear_channel_ext_override(fs_handle_t *h, int chan)
 {
     if (chan < 0 || chan > 15) return;
+    int restore_drum = h->has_prev_is_drum[chan] ? h->prev_is_drum[chan] : ((chan == 9) ? 1 : 0);
     int had_ext_drum_change = (h->override_drum_map[chan] != NULL)
+        || h->has_prev_is_drum[chan]
         || (h->forced_sfont[chan] > 0 && ((h->forced_sf_bank[chan] >= 128) != (chan == 9)));
     h->forced_sfont[chan] = -1;
     h->forced_sf_bank[chan] = 0;
@@ -570,9 +575,11 @@ static void clear_channel_ext_override(fs_handle_t *h, int chan)
         h->override_drum_map[chan] = NULL;
     }
     h->override_drum_count[chan] = 0;
+    h->has_prev_is_drum[chan] = 0;
+    h->prev_is_drum[chan] = (chan == 9) ? 1 : 0;
     if (had_ext_drum_change)
     {
-        h->is_drum[chan] = (chan == 9) ? 1 : 0;
+        h->is_drum[chan] = restore_drum;
         if (h->synth != NULL)
         {
             fluid_synth_set_channel_type(h->synth, chan, h->is_drum[chan] ? CHANNEL_TYPE_DRUM : CHANNEL_TYPE_MELODIC);
@@ -909,6 +916,15 @@ static void free_tempo_map(fs_handle_t *h)
     h->smf_division = 480;
 }
 
+static void close_tempo_file(FILE *f, int fd_dup, off_t orig_off)
+{
+    if (fd_dup >= 0 && orig_off >= 0)
+    {
+        lseek(fd_dup, orig_off, SEEK_SET);
+    }
+    if (f != NULL) fclose(f);
+}
+
 static void build_midi_tempo_map(fs_handle_t *h, const char *path)
 {
     free_tempo_map(h);
@@ -917,17 +933,35 @@ static void build_midi_tempo_map(fs_handle_t *h, const char *path)
     h->chorus_macro = -1;
     if (path == NULL) return;
     FILE *f = NULL;
+    int fd_dup = -1;
+    off_t orig_fd_off = -1;
     if (strncmp(path, "fd://", 5) == 0)
     {
-        long src = strtol(path + 5, NULL, 10);
-        if (src >= 0 && src < 65536)
+        char *endptr = NULL;
+        long src = strtol(path + 5, &endptr, 10);
+        if (endptr != path + 5
+                && (*endptr == '\0' || *endptr == '\n' || *endptr == '\r' || *endptr == ' ')
+                && src >= 0 && src < 65536)
         {
+            orig_fd_off = lseek((int) src, 0, SEEK_CUR);
             int d = dup((int) src);
             if (d >= 0)
             {
-                lseek(d, 0, SEEK_SET);
-                f = fdopen(d, "rb");
-                if (f == NULL) close(d);
+                if (lseek(d, 0, SEEK_SET) == 0)
+                {
+                    f = fdopen(d, "rb");
+                    if (f != NULL) fd_dup = d;
+                    else close(d);
+                }
+                else
+                {
+                    close(d);
+                }
+            }
+            if (f == NULL && orig_fd_off >= 0)
+            {
+                lseek((int) src, orig_fd_off, SEEK_SET);
+                orig_fd_off = -1;
             }
         }
     }
@@ -950,26 +984,26 @@ static void build_midi_tempo_map(fs_handle_t *h, const char *path)
     }
     if (mthdOff < 0 || fseek(f, (long) (mthdOff + 14), SEEK_SET) != 0)
     {
-        fclose(f);
+        close_tempo_file(f, fd_dup, orig_fd_off);
         return;
     }
     uint8_t *hdr = probe + mthdOff;
     uint32_t hdrLen = read_be32(hdr + 4);
     if (hdrLen < 6 || hdrLen > (uint32_t) INT_MAX)
     {
-        fclose(f);
+        close_tempo_file(f, fd_dup, orig_fd_off);
         return;
     }
     if (hdrLen > 6 && fseek(f, (long) (hdrLen - 6), SEEK_CUR) != 0)
     {
-        fclose(f);
+        close_tempo_file(f, fd_dup, orig_fd_off);
         return;
     }
     int ntracks = read_be16(hdr + 10);
     int divRaw = read_be16(hdr + 12);
     if (divRaw <= 0 || (divRaw & 0x8000) != 0)
     {
-        fclose(f);
+        close_tempo_file(f, fd_dup, orig_fd_off);
         return;
     }
     h->smf_division = divRaw;
@@ -979,7 +1013,7 @@ static void build_midi_tempo_map(fs_handle_t *h, const char *path)
     tempo_point_t *pts = (tempo_point_t *) malloc((size_t) cap * sizeof(tempo_point_t));
     if (pts == NULL)
     {
-        fclose(f);
+        close_tempo_file(f, fd_dup, orig_fd_off);
         return;
     }
     pts[0].tick = 0;
@@ -1143,7 +1177,7 @@ static void build_midi_tempo_map(fs_handle_t *h, const char *path)
         }
         free(trk);
     }
-    fclose(f);
+    close_tempo_file(f, fd_dup, orig_fd_off);
 
     /* Stable merge of duplicate ticks (keep last tempo at same tick) after qsort.
      * Tag order isn't critical except at tick 0 where parsed event beats default. */
@@ -1788,19 +1822,6 @@ static inline uint32_t xorshift32(uint32_t *state)
     return x;
 }
 
-static inline int16_t float_to_s16_tpdf(float x, uint32_t *rng)
-{
-    if (!isfinite(x)) x = 0.0f;
-    else if (x > 1.0f) x = 1.0f;
-    else if (x < -1.0f) x = -1.0f;
-    float r1 = (float) (xorshift32(rng) >> 8) * (1.0f / 16777216.0f);
-    float r2 = (float) (xorshift32(rng) >> 8) * (1.0f / 16777216.0f);
-    int v = (int) lrintf(x * 32767.0f + (r1 - r2));
-    if (v > 32767) v = 32767;
-    else if (v < -32768) v = -32768;
-    return (int16_t) v;
-}
-
 static int ensure_render_buffers(fs_handle_t *h, int frames)
 {
     if (frames <= 0 || (size_t) frames > SIZE_MAX / (2 * sizeof(float))) return 0;
@@ -1842,11 +1863,9 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeCreate(JNIEnv *env, jclas
     pthread_mutex_init(&h->lock, NULL);
     for (int c = 0; c < 16; c++)
     {
-        h->is_drum[c] = (c == 9 || h->override_drum_map[c] != NULL) ? 1 : 0;
-        if (h->synth != NULL && h->is_drum[c] && c != 9)
-        {
-            fluid_synth_set_channel_type(h->synth, c, CHANNEL_TYPE_DRUM);
-        }
+        h->is_drum[c] = (c == 9) ? 1 : 0;
+        h->prev_is_drum[c] = h->is_drum[c];
+        h->has_prev_is_drum[c] = 0;
         h->cur_volume[c] = 100;
         h->forced_prog[c] = -1;
         h->forced_vol[c] = -1;
@@ -2008,6 +2027,10 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeDelete(JNIEnv *env, jclas
     if (h->synth != NULL) { delete_fluid_synth(h->synth); h->synth = NULL; }
     if (h->settings != NULL) { delete_fluid_settings(h->settings); h->settings = NULL; }
     for (int c = 0; c < 16; c++) clear_channel_ext_override(h, c);
+    free(h->base_sf_ids);
+    h->base_sf_ids = NULL;
+    h->base_sf_count = 0;
+    h->base_sf_cap = 0;
     free(h->gus_mel);
     free(h->gus_drum);
     free_tempo_map(h);
@@ -2106,11 +2129,31 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeLoadSoundfont(JNIEnv *env
         LOGE("soundfont path is not readable");
         return -1;
     }
+    /* Path validation (dup_utf/resolve_fd_ref) is already done outside h->lock;
+     * h->lock must remain held around fluid_synth_sfload and base_sf_ids because
+     * fluid_synth_t* is not safe for concurrent access with fluid_synth_write_float. */
     pthread_mutex_lock(&h->lock);
     int id = (h->synth != NULL) ? fluid_synth_sfload(h->synth, path, resetPresets != 0) : -1;
-    if (id > 0 && h->base_sf_count < 64)
+    if (id > 0)
     {
-        h->base_sf_ids[h->base_sf_count++] = id;
+        if (h->base_sf_count >= h->base_sf_cap)
+        {
+            int new_cap = (h->base_sf_cap > 0) ? h->base_sf_cap * 2 : 16;
+            int *grown = (int *) realloc(h->base_sf_ids, sizeof(int) * (size_t) new_cap);
+            if (grown != NULL)
+            {
+                h->base_sf_ids = grown;
+                h->base_sf_cap = new_cap;
+            }
+            else
+            {
+                LOGE("out of memory growing base_sf_ids");
+            }
+        }
+        if (h->base_sf_count < h->base_sf_cap)
+        {
+            h->base_sf_ids[h->base_sf_count++] = id;
+        }
     }
     pthread_mutex_unlock(&h->lock);
     LOGI("sfload(%s) -> %d", path, id);
@@ -2146,34 +2189,32 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeLoadOverrideSoundfont(JNI
 }
 
 JNIEXPORT jint JNICALL
-Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeProgramSelect(JNIEnv *env, jclass clazz,
-                                                                     jlong handle, jint chan,
-                                                                     jint sfont, jint bank, jint preset)
+Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeUnloadSoundfont(JNIEnv *env, jclass clazz,
+                                                                       jlong handle, jint sfId)
 {
     (void) env;
     (void) clazz;
     fs_handle_t *h = as_handle(handle);
-    if (h == NULL || chan < 0 || chan > 15) return -1;
+    if (h == NULL || sfId <= 0) return -1;
     pthread_mutex_lock(&h->lock);
-    int r = (h->synth != NULL) ? fluid_synth_program_select(h->synth, chan, sfont, bank, preset) : -1;
+    if (h->synth == NULL)
+    {
+        pthread_mutex_unlock(&h->lock);
+        return -1;
+    }
+    for (int i = 0; i < h->base_sf_count; i++)
+    {
+        if (h->base_sf_ids[i] == (int) sfId)
+        {
+            pthread_mutex_unlock(&h->lock);
+            LOGE("refusing to unload base soundfont id=%d", (int) sfId);
+            return -1;
+        }
+    }
+    int rc = fluid_synth_sfunload(h->synth, (int) sfId, 0);
     pthread_mutex_unlock(&h->lock);
-    return r;
-}
-
-JNIEXPORT void JNICALL
-Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetGain(JNIEnv *env, jclass clazz,
-                                                               jlong handle, jint permille)
-{
-    (void) env;
-    (void) clazz;
-    fs_handle_t *h = as_handle(handle);
-    if (h == NULL) return;
-    if (permille < 0) permille = 0;
-    if (permille > 2000) permille = 2000;
-    pthread_mutex_lock(&h->lock);
-    h->base_gain_permille = permille;
-    apply_effective_gain(h);
-    pthread_mutex_unlock(&h->lock);
+    LOGI("sfunload(%d) -> %d", (int) sfId, rc);
+    return rc;
 }
 
 JNIEXPORT void JNICALL
@@ -2246,14 +2287,59 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeControlChange(JNIEnv *env
         if (c == 0)
         {
             h->bank_msb[chan] = v;
+            if (h->forced_prog[chan] >= 0 || h->forced_sfont[chan] > 0 || h->override_drum_map[chan] != NULL)
+            {
+                pthread_mutex_unlock(&h->lock);
+                return;
+            }
+            if (!h->block_bank_select)
+            {
+                int sf = 0, prev_b = 0, p = 0;
+                fluid_synth_get_program(h->synth, chan, &sf, &prev_b, &p);
+                fluid_synth_cc(h->synth, chan, c, v);
+                int new_b = 0;
+                if (fluid_synth_get_program(h->synth, chan, &sf, &new_b, &p) == FLUID_OK)
+                {
+                    if (prev_b < 128 && new_b >= 128)
+                    {
+                        h->is_drum[chan] = 1;
+                        h->drum_remapped[chan] = 0;
+                        clear_single_channel_telemetry(h, chan);
+                        fluid_synth_set_gen(h->synth, chan, GEN_ATTENUATION, 0.0f);
+                        fluid_synth_set_gen(h->synth, chan, GEN_PAN, 0.0f);
+                        fluid_synth_set_gen(h->synth, chan, GEN_COARSETUNE, 0.0f);
+                    }
+                    else if (prev_b >= 128 && new_b < 128)
+                    {
+                        h->is_drum[chan] = 0;
+                        h->drum_remapped[chan] = 0;
+                        clear_single_channel_telemetry(h, chan);
+                        h->cur_mel_att[chan] = gus_amp_to_att_cb(100, h->ref_amp);
+                        h->cur_mel_pan[chan] = 0.0f;
+                        restore_melodic_channel_gens(h, chan);
+                    }
+                }
+                pthread_mutex_unlock(&h->lock);
+                return;
+            }
         }
         else if (c == 32)
         {
             h->bank_lsb[chan] = v;
+            if (h->forced_prog[chan] >= 0 || h->forced_sfont[chan] > 0 || h->override_drum_map[chan] != NULL)
+            {
+                pthread_mutex_unlock(&h->lock);
+                return;
+            }
         }
         else if (c == 7)
         {
             h->cur_volume[chan] = v;
+            if (h->forced_vol[chan] >= 0)
+            {
+                pthread_mutex_unlock(&h->lock);
+                return;
+            }
         }
         if (c == 91 && (h->reverb_mode == 0 || is_global_reverb_mode(h)))
         {
@@ -2440,7 +2526,12 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetChannelSoundfontOverri
     fs_handle_t *h = as_handle(handle);
     if (h == NULL || chan < 0 || chan > 15 || sfontId <= 0) return;
     pthread_mutex_lock(&h->lock);
+    int was_is_drum = h->is_drum[chan];
+    int had_prev = h->has_prev_is_drum[chan];
+    int saved_prev = h->prev_is_drum[chan];
     clear_channel_ext_override(h, chan);
+    h->prev_is_drum[chan] = had_prev ? saved_prev : was_is_drum;
+    h->has_prev_is_drum[chan] = 1;
     h->forced_sfont[chan] = (int) sfontId;
     h->forced_sf_bank[chan] = (int) bank;
     h->forced_sf_preset[chan] = (int) preset;
@@ -2454,6 +2545,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetChannelSoundfontOverri
     if (h->synth != NULL)
     {
         fluid_synth_all_notes_off(h->synth, chan);
+        fluid_synth_all_sounds_off(h->synth, chan);
         fluid_synth_set_channel_type(h->synth, chan, want_drum ? CHANNEL_TYPE_DRUM : CHANNEL_TYPE_MELODIC);
         if (want_drum) fluid_synth_set_gen(h->synth, chan, GEN_COARSETUNE, 0.0f);
         clear_single_channel_telemetry(h, chan);
@@ -2476,7 +2568,12 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetChannelDrumOverrideMap
     if (buf == NULL) return;
     (*env)->GetIntArrayRegion(env, map, 0, n, (jint *) buf);
     pthread_mutex_lock(&h->lock);
+    int was_is_drum = h->is_drum[chan];
+    int had_prev = h->has_prev_is_drum[chan];
+    int saved_prev = h->prev_is_drum[chan];
     clear_channel_ext_override(h, chan);
+    h->prev_is_drum[chan] = had_prev ? saved_prev : was_is_drum;
+    h->has_prev_is_drum[chan] = 1;
     h->is_drum[chan] = 1;
     h->drum_remapped[chan] = 0;
     h->override_drum_map[chan] = buf;
@@ -2486,6 +2583,7 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeSetChannelDrumOverrideMap
     if (h->synth != NULL)
     {
         fluid_synth_all_notes_off(h->synth, chan);
+        fluid_synth_all_sounds_off(h->synth, chan);
         fluid_synth_set_channel_type(h->synth, chan, CHANNEL_TYPE_DRUM);
         fluid_synth_set_gen(h->synth, chan, GEN_COARSETUNE, 0.0f);
     }
@@ -2520,50 +2618,6 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeGetChannelState(JNIEnv *e
         (*env)->SetIntArrayRegion(env, vols, 0, 16, v);
     if (drums != NULL && (*env)->GetArrayLength(env, drums) >= 16)
         (*env)->SetIntArrayRegion(env, drums, 0, 16, d);
-}
-
-JNIEXPORT jint JNICALL
-Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeRender(JNIEnv *env, jclass clazz, jlong handle,
-                                                              jshortArray out, jint frames)
-{
-    (void) clazz;
-    fs_handle_t *h = as_handle(handle);
-    if (h == NULL || out == NULL) return -1;
-    if (frames <= 0) return 0;
-    if (frames > INT_MAX / 2) return -1;
-    jsize outLen = (*env)->GetArrayLength(env, out);
-    if (outLen < frames * 2) return -1;
-
-    pthread_mutex_lock(&h->lock);
-    if (h->synth == NULL || !ensure_render_buffers(h, frames))
-    {
-        pthread_mutex_unlock(&h->lock);
-        return -1;
-    }
-    int rc = fluid_synth_write_float(h->synth, frames, h->fleft, 0, 1, h->fright, 0, 1);
-    if (rc != FLUID_OK)
-    {
-        pthread_mutex_unlock(&h->lock);
-        return -1;
-    }
-    sd_limit(&h->limiter, h->fleft, h->fright, 1, frames, h->sample_rate, 0.891f);
-    for (int i = 0; i < frames; i++)
-    {
-        float l = h->fleft[i];
-        float r = h->fright[i];
-        if (h->fade_in_rem > 0)
-        {
-            float g = (float) (h->fade_in_total - h->fade_in_rem + 1) / (float) (h->fade_in_total > 0 ? h->fade_in_total : 1);
-            l *= g;
-            r *= g;
-            h->fade_in_rem--;
-        }
-        h->block[i * 2]     = float_to_s16_tpdf(l, &h->dither_rng);
-        h->block[i * 2 + 1] = float_to_s16_tpdf(r, &h->dither_rng);
-    }
-    (*env)->SetShortArrayRegion(env, out, 0, frames * 2, (const jshort *) h->block);
-    pthread_mutex_unlock(&h->lock);
-    return frames;
 }
 
 JNIEXPORT jint JNICALL
@@ -2696,6 +2750,11 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerOpen(JNIEnv *env, j
      * bank selects, and mixer overrides never leak from the prior song. */
     fluid_synth_system_reset(h->synth);
     fluid_synth_set_interp_method(h->synth, -1, h->interp_method);
+    for (int c = 0; c < 16; c++)
+    {
+        h->prev_is_drum[c] = (c == 9) ? 1 : 0;
+        h->has_prev_is_drum[c] = 0;
+    }
     reset_gus_channel_state(h);
     reset_reverb_chorus_params(h);
     h->limiter = (PeakLimiter){0};
@@ -2965,22 +3024,6 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerStop(JNIEnv *env, j
     pthread_mutex_unlock(&h->lock);
 }
 
-JNIEXPORT void JNICALL
-Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerSetTempo(JNIEnv *env, jclass clazz,
-                                                                     jlong handle, jint bpm)
-{
-    (void) env;
-    (void) clazz;
-    fs_handle_t *h = as_handle(handle);
-    if (h == NULL) return;
-    if (bpm < 1) bpm = 1;
-    if (bpm > 1000) bpm = 1000;
-    pthread_mutex_lock(&h->lock);
-    if (h->player != NULL)
-        fluid_player_set_tempo(h->player, FLUID_PLAYER_TEMPO_EXTERNAL_BPM, (double) bpm);
-    pthread_mutex_unlock(&h->lock);
-}
-
 /* Proportional tempo scaling preserving all in-song MIDI Set Tempo events. */
 JNIEXPORT void JNICALL
 Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativePlayerSetTempoFactor(JNIEnv *env, jclass clazz,
@@ -3035,7 +3078,10 @@ Java_com_xperia64_timidityae_synth_FluidSynthJNI_nativeProgramChange(JNIEnv *env
     pthread_mutex_lock(&h->lock);
     if (h->is_drum[chan]) h->drum_program[chan] = prog;
     h->cur_program[chan] = prog;
-    if (h->synth != NULL)
+    if (h->synth != NULL
+            && h->forced_prog[chan] < 0
+            && h->forced_sfont[chan] <= 0
+            && h->override_drum_map[chan] == NULL)
     {
         if (!h->block_bank_select && !h->is_drum[chan])
         {

@@ -21,6 +21,7 @@ public final class PlaybackQueueSnapshot {
 	private static final String KEY_BLOB = "queueBlob";
 	private static final String HEADER_VERSION = "v1";
 	private static final String SEP_LINE = "---";
+	static final int MAX_PERSISTED_ENTRIES = 2000;
 
 	public static final class State {
 		public final ArrayList<String> playList;
@@ -112,16 +113,30 @@ public final class PlaybackQueueSnapshot {
 
 	static String serialize(State state) {
 		if (state == null || !state.isValid()) return "";
-		StringBuilder sb = new StringBuilder(256 + state.playList.size() * 48);
+		int total = state.playList.size();
+		int start = 0;
+		int end = total;
+		int curr = state.currSongNumber;
+		int real = state.realSongNumber;
+		if (total > MAX_PERSISTED_ENTRIES) {
+			start = Math.max(0, curr - MAX_PERSISTED_ENTRIES / 2);
+			if (start + MAX_PERSISTED_ENTRIES > total) {
+				start = total - MAX_PERSISTED_ENTRIES;
+			}
+			end = start + MAX_PERSISTED_ENTRIES;
+			curr = clamp(curr - start, 0, MAX_PERSISTED_ENTRIES - 1);
+			real = clamp(real - start, 0, MAX_PERSISTED_ENTRIES - 1);
+		}
+		StringBuilder sb = new StringBuilder(256 + (end - start) * 48);
 		sb.append(HEADER_VERSION).append('\n');
-		sb.append("curr=").append(state.currSongNumber).append('\n');
-		sb.append("real=").append(state.realSongNumber).append('\n');
+		sb.append("curr=").append(curr).append('\n');
+		sb.append("real=").append(real).append('\n');
 		sb.append("shuf=").append(state.shuffleMode).append('\n');
 		sb.append("loop=").append(state.loopMode).append('\n');
 		sb.append("fold=").append(escape(state.currFold)).append('\n');
 		sb.append("title=").append(escape(state.currTitle)).append('\n');
 		sb.append(SEP_LINE).append('\n');
-		for (int i = 0; i < state.playList.size(); i++) {
+		for (int i = start; i < end; i++) {
 			String item = state.playList.get(i);
 			if (Globals.isStoredPlaylistEntry(item)) {
 				sb.append(escape(item)).append('\n');

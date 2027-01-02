@@ -62,6 +62,12 @@ int main(void)
 	assert(p_plo < 60 && p_phi > 68);
 	assert(p_bass == 64);
 
+	/* Low-note piano stays imaged left of center instead of snapping to center at note < 45 */
+	int p_p44 = 64, p_p45 = 64;
+	sdx_on_voice_start(&td, NULL, 2604, 0, 44, 0, 0, 0, 64, 48000, 67000, 5, &vd, &fd, &p_p44, &dd);
+	sdx_on_voice_start(&td, NULL, 2605, 0, 45, 0, 0, 0, 64, 48000, 68000, 5, &vd, &fd, &p_p45, &dd);
+	assert(p_p44 < 60 && p_p45 < 60 && abs(p_p44 - p_p45) <= 2);
+
 	/* 5. Balance & treble preservation under dense quorum (0% velocity duck, 10kHz open!) */
 	SdxVoiceState v_pad;
 	uint8_t vp = 90; int32_t fp = 440000; int pp = 64; int dp = 0;

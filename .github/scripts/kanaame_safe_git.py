@@ -5,6 +5,7 @@ from pathlib import Path
 DEFAULT_FORBIDDEN = [
     ".env", ".env.*", "**/.env", "**/.env.*",
     "**/*.pem", "**/*.key", "**/id_rsa", "**/id_ed25519",
+    "**/*.jks", "**/*.keystore", "**/*.p12",
     "**/*PRIVATE*", "**/*private_key*",
     "**/*.safetensors", "**/*.ckpt", "**/*.pt", "**/*.pth", "**/*.onnx",
     "**/*.sqlite", "**/*.sqlite3", "**/*.duckdb",

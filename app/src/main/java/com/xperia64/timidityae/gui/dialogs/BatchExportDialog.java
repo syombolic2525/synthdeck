@@ -64,6 +64,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 	private static final String TAG = "BatchExport";
 	private static final int MAX_FILES = 2000;
 	private static final int MAX_DEPTH = 8;
+	private static final int MAX_FAILURE_DETAILS = 5;
 
 	private static final class Entry {
 		final Uri uri;
@@ -92,6 +93,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 	private volatile boolean cancelled;
 	/** Guards against two queues writing to the same staging area at once. */
 	private volatile boolean running;
+	private volatile String lastRenderError;
 
 	public boolean isRunning() {
 		return running;
@@ -333,8 +335,19 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 		progress.setProgress(lastProgress);
 	}
 
+	private static void recordFailure(List<String> failures, String name, String reason) {
+		if (failures.size() < MAX_FAILURE_DETAILS) {
+			String safeName = (name == null || name.isEmpty()) ? "?" : name;
+			String safeReason = (reason == null || reason.isEmpty()) ? "failed" : reason;
+			failures.add(safeName + ": " + safeReason);
+		} else if (failures.size() == MAX_FAILURE_DETAILS) {
+			failures.add("...");
+		}
+	}
+
 	private void runQueue(final List<Entry> queue) {
 		int ok = 0;
+		final List<String> failures = new ArrayList<>();
 		try {
 		final List<String> names = new ArrayList<>(queue.size());
 		for (Entry e : queue) names.add(e.name);
@@ -356,6 +369,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 			String staged = DocStage.stage(app, e.uri);
 			if (staged == null) {
 				Log.w(TAG, "Could not stage " + e.uri);
+				recordFailure(failures, e.name, "staging failed");
 				continue;
 			}
 			if (!new File(staged).exists()) {
@@ -365,6 +379,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 				staged = DocStage.stage(app, e.uri);
 				if (staged == null || !new File(staged).exists()) {
 					Log.w(TAG, "Staged token missing for " + e.name);
+					recordFailure(failures, e.name, "staged file missing");
 					if (staged != null) DocStage.release(e.uri);
 					continue;
 				}
@@ -376,23 +391,35 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 			Log.i(TAG, "staged " + e.name + " -> " + staged
 					+ " (exists=" + new File(staged).exists() + ")");
 			Uri doc = null;
+			String createError = null;
 			try {
 				doc = DocumentsContract.createDocument(app.getContentResolver(),
 						outputParent, "audio/wav", wavNames.get(index));
 			} catch (Exception ex) {
 				Log.w(TAG, "Could not create " + wavNames.get(index), ex);
+				createError = ex.getMessage();
 			}
 			if (doc == null) {
+				recordFailure(failures, e.name,
+						createError != null && !createError.isEmpty() ? createError : "could not create output file");
 				DocStage.release(e.uri);
 				continue;
 			}
+			lastRenderError = null;
 			boolean done = renderOne(staged, doc, index);
 			if (done) {
 				// A provider can lag or deny read-back. Don't delete a successful write
 				// or stop unrelated playback because verification was inconclusive.
 				if (checkOutput(doc)) ok++;
-				else Log.w(TAG, "Could not verify completed export for " + e.name);
+				else {
+					Log.w(TAG, "Could not verify completed export for " + e.name);
+					recordFailure(failures, e.name, "output verification failed");
+				}
 			} else {
+				if (!cancelled) {
+					recordFailure(failures, e.name,
+							lastRenderError != null ? lastRenderError : "render failed");
+				}
 				// A late callback or a failed probe must not erase a populated document.
 				if (!WavSaver.hasDocumentContent(app, doc)) {
 					try {
@@ -407,6 +434,9 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 
 		final int exported = ok;
 		final boolean wasCancelled = cancelled;
+		final String failureDetails = failures.isEmpty()
+				? null
+				: android.text.TextUtils.join("\n", failures);
 		ui.post(new Runnable() {
 			@Override
 			public void run() {
@@ -418,6 +448,9 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 							? app.getString(R.string.batch_export_cancelled_partial, exported, queue.size())
 							: app.getString(R.string.batch_export_cancelled))
 						: app.getString(R.string.batch_export_done, exported, queue.size());
+				if (failureDetails != null) {
+					msg = msg + "\n" + app.getString(R.string.batch_export_failed_details, failureDetails);
+				}
 				toast(msg);
 			}
 		});
@@ -493,6 +526,7 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 			Log.i(TAG, "render request for " + staged + " (exists=" + new File(staged).exists() + ")");
 			if (!sendWrite(staged, doc)) {
 				Log.w(TAG, "Write command expired before dispatch");
+				lastRenderError = "write dispatch timed out";
 				return false;
 			}
 			long deadline = android.os.SystemClock.elapsedRealtime() + 600000L;
@@ -504,7 +538,10 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 					Thread.currentThread().interrupt();
 				}
 				if (cancelled || android.os.SystemClock.elapsedRealtime() > deadline) {
-					if (!cancelled) Log.w(TAG, "Render timed out for " + staged);
+					if (!cancelled) {
+						Log.w(TAG, "Render timed out for " + staged);
+						lastRenderError = "render timed out";
+					}
 					sendCancelWrite(doc);
 					JNIHandler.waitForStop();
 					return false;
@@ -522,7 +559,11 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 			}
 			JNIHandler.waitForStop();
 			Log.i(TAG, "render finished for " + staged + " err=" + exportHadError[0]);
-			return !exportHadError[0] && JNIHandler.state != JNIHandler.PlaybackState.STATE_ERROR;
+			boolean okRender = !exportHadError[0] && JNIHandler.state != JNIHandler.PlaybackState.STATE_ERROR;
+			if (!okRender) {
+				lastRenderError = exportHadError[0] ? "export error" : "engine error";
+			}
+			return okRender;
 		} finally {
 			try {
 				appCtx.unregisterReceiver(doneReceiver);
@@ -577,14 +618,6 @@ public class BatchExportDialog extends androidx.lifecycle.ViewModel {
 		try {
 			d.dismiss();
 		} catch (Exception ignored) {
-		}
-	}
-
-	private static void sleep(long ms) {
-		try {
-			Thread.sleep(ms);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
 		}
 	}
 }

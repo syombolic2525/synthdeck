@@ -11,9 +11,7 @@ package com.xperia64.timidityae.gui;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.util.AttributeSet;
-import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
-import android.view.ViewConfiguration;
 
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
@@ -27,23 +25,20 @@ public class MidiKeyboardView extends PlaybackAnalysisView {
     private final int[] shiftedMasks = new int[4];
     private final MasterStereoMeter master = new MasterStereoMeter();
     private final MidiPartLanes lanes;
-    private final int touchSlop;
+    private final ChannelTouchHelper touchHelper;
     private final String titleText;
-    private MixerInteractionListener mixerListener;
-    private float downX, downY;
-    private boolean tapCandidate;
     private long lastPollUptime;
 
     public MidiKeyboardView(Context context, AttributeSet attrs) {
         super(context, attrs);
         lanes = new MidiPartLanes(this);
-        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        touchHelper = new ChannelTouchHelper(this, lanes, master);
         titleText = context.getString(R.string.meter_keyboard_title);
         clearAnalysis();
     }
 
     public void setOnMixerInteractionListener(MixerInteractionListener listener) {
-        mixerListener = listener;
+        touchHelper.setOnMixerInteractionListener(listener);
     }
 
     public void setViewportHeight(int heightPx) {
@@ -184,94 +179,9 @@ public class MidiKeyboardView extends PlaybackAnalysisView {
         master.draw(c, ink, dp, w, top);
     }
 
-    private final Runnable exclusiveSoloRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!tapCandidate) return;
-            int hit = lanes.hitTest(downX, downY);
-            if ((hit & 3) == MidiPartLanes.HIT_SOLO) {
-                int ch = hit >>> 2;
-                tapCandidate = false;
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                JNIHandler.clearChannelSolos();
-                JNIHandler.toggleChannelSolo(ch);
-                invalidate();
-                if (mixerListener != null) mixerListener.onMixerStateChanged();
-                android.widget.Toast.makeText(getContext(),
-                        getContext().getString(com.xperia64.timidityae.R.string.mixer_exclusive_solo, ch + 1),
-                        android.widget.Toast.LENGTH_SHORT).show();
-            }
-        }
-    };
-
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                downX = event.getX();
-                downY = event.getY();
-                tapCandidate = true;
-                removeCallbacks(exclusiveSoloRunnable);
-                if ((lanes.hitTest(downX, downY) & 3) == MidiPartLanes.HIT_SOLO) {
-                    postDelayed(exclusiveSoloRunnable, android.view.ViewConfiguration.getLongPressTimeout());
-                }
-                return true;
-            case MotionEvent.ACTION_MOVE:
-                if (tapCandidate) {
-                    float dx = event.getX() - downX;
-                    float dy = event.getY() - downY;
-                    if (dx * dx + dy * dy > (float) touchSlop * touchSlop) {
-                        tapCandidate = false;
-                        removeCallbacks(exclusiveSoloRunnable);
-                    }
-                }
-                return true;
-            case MotionEvent.ACTION_UP:
-                removeCallbacks(exclusiveSoloRunnable);
-                if (tapCandidate) {
-                    tapCandidate = false;
-                    float stickyBottom = parentScrollY()
-                            + (MasterStereoMeter.CARD_HEIGHT_DP + MasterStereoMeter.CARD_GAP_DP) * dp;
-                    if (event.getY() < stickyBottom) {
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                        master.resetPeakHold();
-                        invalidate();
-                        return true;
-                    }
-                    performClick();
-                    int hit = lanes.hitTest(event.getX(), event.getY());
-                    int kind = hit & 3;
-                    int ch = hit >>> 2;
-                    if (kind == MidiPartLanes.HIT_MUTE) {
-                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                        JNIHandler.toggleChannelMute(ch);
-                        invalidate();
-                        if (mixerListener != null) mixerListener.onMixerStateChanged();
-                        return true;
-                    }
-                    if (kind == MidiPartLanes.HIT_SOLO) {
-                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                        JNIHandler.toggleChannelSolo(ch);
-                        invalidate();
-                        if (mixerListener != null) mixerListener.onMixerStateChanged();
-                        return true;
-                    }
-                    if (kind == MidiPartLanes.HIT_CARD) {
-                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                        if (mixerListener != null) {
-                            mixerListener.onChannelSelected(ch, lanes.scoreProgramForChannel(ch));
-                        }
-                        return true;
-                    }
-                }
-                return true;
-            case MotionEvent.ACTION_CANCEL:
-                removeCallbacks(exclusiveSoloRunnable);
-                tapCandidate = false;
-                return true;
-            default:
-                return super.onTouchEvent(event);
-        }
+        return touchHelper.onTouchEvent(event) || super.onTouchEvent(event);
     }
 
     @Override
@@ -281,8 +191,7 @@ public class MidiKeyboardView extends PlaybackAnalysisView {
 
     @Override
     protected void onDetachedFromWindow() {
-        removeCallbacks(exclusiveSoloRunnable);
-        tapCandidate = false;
+        touchHelper.cancel();
         lanes.detach();
         super.onDetachedFromWindow();
     }

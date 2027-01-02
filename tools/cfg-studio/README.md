@@ -9,7 +9,7 @@ Windows 版の単体ツールです。SF2 サウンドフォントから TiMidit
 1. Windows で配布 ZIP をフォルダーに展開します。起動時にランタイムを求められた場合は、[.NET 8 デスクトップ ランタイム](https://dotnet.microsoft.com/ja-jp/download/dotnet/8.0) の Windows x64 版をインストールします。ソースから作る場合は下のビルド手順を使います。
 2. Windows 用の測定エンジンを用意します。SynthDeck の Android 再生処理と同じ音質処理と浮動小数条件で測るには、このリポジトリの `jni\timidity` を `jni\timidity-win\build.ps1` でビルドした `timidity.exe` を使います（MinGW-w64 の `gcc.exe` が必要です）。配布元の他の Windows 用 [TiMidity++](https://sourceforge.net/projects/timidity/files/) も `-Ow` と `--preserve-silence` に対応していれば選べますが、リサンプラや出力段が違うため測定値は SynthDeck の最新エンジンと完全には一致しません。実行ファイルだけを一時フォルダーにコピーして測定するため、隣に専用 DLL が必要な版では動作しないことがあります。
 3. [Saito さんの配布ページ](https://timidity.s11.xrea.com/storeroom.htm) の「各種音源データ v2003/4/3」から `data030403.zip` を入手し、**解凍せずに timidity.exe と同じフォルダーに置きます**。展開済みの `vol8p.csv` でも使えます。両方ある場合は CSV が優先です。
-4. `SynthDeck CFG Studio.exe` を起動し、右上の「初期設定」を開いてその `timidity.exe` を選びます。エンジンと音量表の準備は初回だけです。あとから表を置き換えた場合はエンジンを選び直してください。
+4. `SynthDeck CFG Studio.exe` を起動し、右上の「初期設定」を開いてその `timidity.exe` を選びます。エンジンと音量表の準備は初回だけです。音量表だけを別の場所から指定・差し替える場合は「初期設定」の音量表欄にある「選択…」ボタンを使います（`timidity.exe` と同じフォルダーに置いた表を置き換えた場合はエンジンを選び直すだけでも反映されます）。
 
 配布用 ZIP には音量表、測定エンジン、音源、録音、音色一覧を同梱していません。ツールが自動でダウンロードすることもありません。手元で最新の SynthDeck 測定エンジンを使う場合は、ビルドした `timidity.exe` と `vol8p.csv`（または `data030403.zip`）を同じフォルダーに置き、「初期設定」からその `timidity.exe` を選びます。
 

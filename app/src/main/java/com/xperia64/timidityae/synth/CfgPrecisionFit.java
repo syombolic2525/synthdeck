@@ -33,7 +33,43 @@ public final class CfgPrecisionFit {
     public static final double MIN_LEVEL_SHIFT_DB = -60.0;
     public static final double MAX_LEVEL_SHIFT_DB = 24.0;
     private static final double SAFE_FIT_CEILING_DB = -3.5;
+    private static final double PEAK_HEADROOM_DB = -3.0;
     private static final double SILENT_TABLE_INVERSE_LIMIT = 100.0;
+    private static final long LARGE_PACK_BYTES = 512L * 1024L * 1024L;
+    private static final long HUGE_PACK_BYTES = 2L * 1024L * 1024L * 1024L;
+
+    static int effectiveWorkerCount(Inputs inputs, int jobCount, int availableProcessors) {
+        long totalBytes = 0L;
+        if (inputs != null && inputs.fonts != null) {
+            Set<String> seen = new HashSet<>();
+            for (CfgStudio.SoundFont sf : inputs.fonts) {
+                if (sf == null) continue;
+                String key = sf.sourceKey != null ? sf.sourceKey : "";
+                if (!seen.add(key)) continue;
+                long bytes = sf.fileBytes > 0L ? sf.fileBytes
+                        : (sf.file != null && sf.file.isFile() ? sf.file.length() : 0L);
+                totalBytes += bytes;
+            }
+        }
+        int cap = totalBytes > HUGE_PACK_BYTES ? 1 : (totalBytes > LARGE_PACK_BYTES ? 2 : 6);
+        return Math.max(1, Math.min(cap, Math.min(Math.max(1, availableProcessors), Math.max(1, jobCount))));
+    }
+
+    static int clampNextAmpForHeadroom(int currentAmp, int candidateNext, double currentPeakDb) {
+        if (candidateNext <= currentAmp || !Double.isFinite(currentPeakDb)) {
+            return clamp(candidateNext, 1, 800);
+        }
+        double maxDeltaDb = PEAK_HEADROOM_DB - currentPeakDb;
+        if (maxDeltaDb <= 0.0) {
+            return currentAmp;
+        }
+        double projectedDeltaDb = 20.0 * Math.log10((double) candidateNext / currentAmp);
+        if (projectedDeltaDb > maxDeltaDb) {
+            int safeMax = clamp((int) Math.floor(currentAmp * Math.pow(10.0, maxDeltaDb / 20.0)), 1, 800);
+            return Math.min(clamp(candidateNext, 1, 800), Math.max(currentAmp, safeMax));
+        }
+        return clamp(candidateNext, 1, 800);
+    }
 
     /** Balance measurement mode: classic vol8p peak or crest-calibrated K-weighted perceptual loudness. */
     public enum FitMode {
@@ -260,8 +296,7 @@ public final class CfgPrecisionFit {
         }
         final Probe[] jobs = unique.values().toArray(new Probe[0]);
         if (jobs.length == 0) throw new IOException("測定できる基準音色がありません。");
-        final int workerCount = Math.max(1, Math.min(6, Math.min(Runtime.getRuntime().availableProcessors(),
-                Math.max(1, jobs.length))));
+        final int workerCount = effectiveWorkerCount(inputs, jobs.length, Runtime.getRuntime().availableProcessors());
 
         pass(false, 0, doc, jobs, fallbackFont, cliPath, workBase, cancelled, progress, workerCount, selected, false, stager);
         int pass1Measured = 0;
@@ -389,7 +424,7 @@ public final class CfgPrecisionFit {
         for (Map.Entry<Long, List<Row>> entry : masterByDelta.entrySet()) {
             double delta = entry.getKey() / 10000.0;
             if (Math.abs(delta) > 1e-9 && !entry.getValue().isEmpty()) {
-                scaleRows(fallbackFont, cliPath, workBase, entry.getValue(), delta, cancelled, progress, null, stager);
+                scaleRows(fallbackFont, cliPath, workBase, entry.getValue(), delta, cancelled, progress, null, stager, workerCount);
             }
         }
 
@@ -455,7 +490,7 @@ public final class CfgPrecisionFit {
 
                     if (!unresolvedImplicit.isEmpty()) {
                         Map<Row, Double> unclampedOut = new LinkedHashMap<>();
-                        scaleRows(fallbackFont, cliPath, workBase, unresolvedImplicit, loudnessDelta, cancelled, progress, unclampedOut, stager);
+                        scaleRows(fallbackFont, cliPath, workBase, unresolvedImplicit, loudnessDelta, cancelled, progress, unclampedOut, stager, workerCount);
                         double invFactor = Math.pow(10.0, -loudnessDelta / 20.0);
                         for (Row row : unresolvedImplicit) {
                             Double rawBase = unclampedOut.get(row);
@@ -539,7 +574,7 @@ public final class CfgPrecisionFit {
                             shiftRows.add(row);
                         }
                     }
-                    scaleRows(fallbackFont, cliPath, workBase, shiftRows, remainingDelta, cancelled, progress, null, stager);
+                    scaleRows(fallbackFont, cliPath, workBase, shiftRows, remainingDelta, cancelled, progress, null, stager, workerCount);
                     totalMasterShift += remainingDelta;
                     finalAnchor += remainingDelta;
                 }
@@ -718,7 +753,12 @@ public final class CfgPrecisionFit {
         if (p.before == null || !Double.isFinite(p.before) || !Double.isFinite(target)) return;
         final Map<Integer, Double> peaks = p.samples;
         double bestError = Math.abs(p.before - target);
-        if (p.row.original != null) peaks.put(p.row.original, p.before);
+        if (p.row.original != null) {
+            peaks.put(p.row.original, p.before);
+            if (p.useKWeighted && p.beforePeakDb != null && Double.isFinite(p.beforePeakDb)) {
+                p.recordedPeaks.put(p.row.original, p.beforePeakDb);
+            }
+        }
         int amp = p.row.original != null ? p.row.original : 100;
         for (int step = 0; step < 8; step++) {
             double pk;
@@ -731,7 +771,9 @@ public final class CfgPrecisionFit {
                 throw e;
             }
             if (!Double.isFinite(pk)) break;
-            int next = clamp((int) Math.rint(amp * Math.pow(10.0, (target - pk) / 20.0)), 1, 800);
+            int rawNext = clamp((int) Math.rint(amp * Math.pow(10.0, (target - pk) / 20.0)), 1, 800);
+            double currentPeak = p.useKWeighted ? p.recordedPeaks.getOrDefault(amp, pk) : pk;
+            int next = clampNextAmpForHeadroom(amp, rawNext, currentPeak);
             if (peaks.containsKey(next)) break;
             amp = next;
         }
@@ -752,6 +794,8 @@ public final class CfgPrecisionFit {
                     if (isMeasurementError(e)) break;
                     throw e;
                 }
+                double measPeak = p.useKWeighted ? p.recordedPeaks.getOrDefault(a, pk) : pk;
+                if (direction > 0 && Double.isFinite(measPeak) && measPeak > PEAK_HEADROOM_DB) break;
                 double err = Math.abs(pk - target);
                 boolean flat = Math.abs(pk - centerVal) <= 0.001;
                 boolean improving = err + 1e-6 < prevErr;
@@ -862,6 +906,13 @@ public final class CfgPrecisionFit {
                                   List<Row> rows, double delta, final AtomicBoolean cancelled,
                                   final Progress progress, final Map<Row, Double> unclampedBaseOut,
                                   final CfgRenderSession.FontStager stager) throws IOException {
+        scaleRows(fallbackFont, cliPath, workBase, rows, delta, cancelled, progress, unclampedBaseOut, stager, 6);
+    }
+
+    private static void scaleRows(final File fallbackFont, final String cliPath, final File workBase,
+                                  List<Row> rows, double delta, final AtomicBoolean cancelled,
+                                  final Progress progress, final Map<Row, Double> unclampedBaseOut,
+                                  final CfgRenderSession.FontStager stager, int maxWorkers) throws IOException {
         if (rows.isEmpty() || !Double.isFinite(delta) || Math.abs(delta) < 1e-9) return;
         double factor = Math.pow(10.0, delta / 20.0);
         int shifted = 0, held = 0;
@@ -897,7 +948,7 @@ public final class CfgPrecisionFit {
         }
         if (pending.isEmpty()) return;
         final List<Map.Entry<ImplicitKey, List<Row>>> work = new ArrayList<>(pending.entrySet());
-        final int workers = Math.max(1, Math.min(6, Math.min(Runtime.getRuntime().availableProcessors(), work.size())));
+        final int workers = Math.max(1, Math.min(Math.max(1, maxWorkers), Math.min(Runtime.getRuntime().availableProcessors(), work.size())));
         ExecutorService pool = Executors.newFixedThreadPool(workers);
         final AtomicInteger done = new AtomicInteger();
         List<Future<int[]>> futures = new ArrayList<>();

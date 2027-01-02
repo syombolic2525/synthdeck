@@ -212,7 +212,8 @@ static float sdx_drum_kit_pan_offset(int note)
 
 static int sdx_classify_inst(int program, int note)
 {
-	if ((program >= 32 && program <= 39) || note < 45)
+	(void)note;
+	if ((program >= 32 && program <= 39) || program == 43 || program == 58)
 		return SDX_INST_BASS;
 	if ((program >= 24 && program <= 31) || program == 45 || program == 46
 	    || (program >= 104 && program <= 107))
@@ -1159,7 +1160,9 @@ void sdx_on_voice_start(SdxVoiceState *vs,
 
 	if (attack_ms >= 0.35f) {
 		int32_t samples = (int32_t)(attack_ms * (float)output_rate * 0.001f + 0.5f);
-		if (samples > 360) samples = 360;
+		int32_t max_attack = (output_rate * 8) / 1000;
+		if (max_attack < 64) max_attack = 64;
+		if (samples > max_attack) samples = max_attack;
 		vs->attack_total = samples;
 		vs->attack_pos = 0;
 	}

@@ -11,11 +11,8 @@ package com.xperia64.timidityae.util;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.Drawable;
 import android.text.InputFilter;
 import android.text.Spanned;
-import android.widget.TextView;
 
 import com.xperia64.timidityae.JNIHandler;
 
@@ -207,16 +204,6 @@ public class Globals {
 	public static String playlistFiles = "*.tpl*";
 	public static String configFiles = "*.tcf*.tzf*";
 	public static String fontFiles = "*.sf2*.sf3*.cfg*";
-	public static int defaultListColor = -1;
-
-
-	public static int getBackgroundColor(TextView textView) {
-		Drawable drawable = textView.getBackground();
-		if (drawable instanceof ColorDrawable) {
-			return ((ColorDrawable) drawable).getColor();
-		}
-		return 0;
-	}
 
 	@SuppressLint("SdCardPath")
 	public static File getExternalCacheDir(Context c) { if (c == null) return null;

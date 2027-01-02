@@ -10,15 +10,18 @@ package com.xperia64.timidityae.util;
 
 import android.content.Context;
 import android.net.Uri;
-import androidx.documentfile.provider.DocumentFile;
+import android.os.Environment;
+import android.provider.DocumentsContract;
 import android.util.Log;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
+import androidx.documentfile.provider.DocumentFile;
+
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Locale;
 
 public class DocumentFileUtils {
 
@@ -28,41 +31,156 @@ public class DocumentFileUtils {
 
 	public static Uri docFileDevice = null;
 
+	private static final String TAG = "TimidityAE Globals";
 
 	private static String fixRepeatedSeparator(String filename) {
 		return filename == null ? "" : filename.replaceAll(Globals.repeatedSeparatorString, File.separator);
 	}
 
-	public static boolean tryToDeleteFile(Context c, String filename) { if (c == null || filename == null) return false;
+	private static String ensureTrailingSeparator(String path) {
+		if (path == null || path.isEmpty()) return File.separator;
+		return path.endsWith("/") ? path : (path + "/");
+	}
+
+	private static String normalizeSlashes(String path) {
+		if (path == null) return "";
+		String fixed = fixRepeatedSeparator(path).replace('\\', '/');
+		while (fixed.contains("//")) {
+			fixed = fixed.replace("//", "/");
+		}
+		return fixed;
+	}
+
+	private static ArrayList<String> splitSafeRelative(String rel) {
+		ArrayList<String> parts = new ArrayList<>();
+		if (rel == null || rel.isEmpty()) return parts;
+		for (String seg : normalizeSlashes(rel).split("/")) {
+			if (seg == null || seg.isEmpty() || ".".equals(seg)) continue;
+			if ("..".equals(seg)) return null;
+			parts.add(seg);
+		}
+		return parts;
+	}
+
+	/**
+	 * Matches {@code filePath} against the full {@code rootPrefix} and returns
+	 * the remaining relative path segments, or {@code null} if {@code filePath}
+	 * does not reside strictly under {@code rootPrefix} or contains {@code ..}.
+	 */
+	static String[] relativeSegmentsFromPrefix(String filePath, String rootPrefix) {
+		if (filePath == null || rootPrefix == null || rootPrefix.isEmpty()) return null;
+		String normFile = normalizeSlashes(filePath);
+		String normRoot = ensureTrailingSeparator(normalizeSlashes(rootPrefix));
+		if (normFile.length() < normRoot.length()) {
+			// Check exact match with root (ignoring trailing slash on filePath)
+			String trimmedRoot = normRoot.length() > 1
+					? normRoot.substring(0, normRoot.length() - 1)
+					: normRoot;
+			if (normFile.equalsIgnoreCase(trimmedRoot)) {
+				return new String[0];
+			}
+			return null;
+		}
+		String fileHead = normFile.substring(0, normRoot.length());
+		if (!fileHead.equals(normRoot) && !fileHead.equalsIgnoreCase(normRoot)) {
+			return null;
+		}
+		String remainder = normFile.substring(normRoot.length());
+		ArrayList<String> parts = splitSafeRelative(remainder);
+		if (parts == null) return null;
+		return parts.toArray(new String[0]);
+	}
+
+	private static String[] parseTreeDocId(Uri treeUri) {
+		if (treeUri == null) return null;
+		String treeDocId;
+		try {
+			treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+		} catch (IllegalArgumentException e) {
+			return null;
+		}
+		if (treeDocId == null) return null;
+		int colon = treeDocId.indexOf(':');
+		if (colon < 0) return new String[]{"", treeDocId};
+		return new String[]{treeDocId.substring(0, colon), treeDocId.substring(colon + 1)};
+	}
+
+	private static String resolveTreeRootPrefix(Context c, Uri treeUri, String filename) {
+		String[] parsed = parseTreeDocId(treeUri);
+		if (parsed == null) return null;
+		String volume = parsed[0];
+		String treeRel = parsed[1];
+		ArrayList<String> treeRelParts = splitSafeRelative(treeRel);
+		if (treeRelParts == null) return null;
+
+		String matchedRoot = null;
+		String[] ext = getExternalFilePaths(c, filename);
+		String volumeRoot = (ext != null && ext.length >= 2) ? normalizeSlashes(ext[1]) : "";
+		if (!volumeRoot.isEmpty()) volumeRoot = ensureTrailingSeparator(volumeRoot);
+
+		if ("primary".equalsIgnoreCase(volume)) {
+			String primaryRoot = ensureTrailingSeparator(
+					normalizeSlashes(Environment.getExternalStorageDirectory().getAbsolutePath()));
+			if (relativeSegmentsFromPrefix(filename, primaryRoot) != null) {
+				matchedRoot = primaryRoot;
+			} else if (!volumeRoot.isEmpty()) {
+				matchedRoot = volumeRoot;
+			}
+		} else if ("home".equalsIgnoreCase(volume)) {
+			String homeRoot = ensureTrailingSeparator(
+					normalizeSlashes(Environment.getExternalStoragePublicDirectory(
+							Environment.DIRECTORY_DOCUMENTS).getAbsolutePath()));
+			if (relativeSegmentsFromPrefix(filename, homeRoot) != null) {
+				matchedRoot = homeRoot;
+			}
+		} else if (!volume.isEmpty()) {
+			if (!volumeRoot.isEmpty()
+					&& volumeRoot.toLowerCase(Locale.ROOT).endsWith("/" + volume.toLowerCase(Locale.ROOT) + "/")) {
+				matchedRoot = volumeRoot;
+			} else {
+				return null;
+			}
+		} else {
+			if (!volumeRoot.isEmpty()) {
+				matchedRoot = volumeRoot;
+			}
+		}
+		if (matchedRoot == null || matchedRoot.isEmpty()) return null;
+		StringBuilder fullPrefix = new StringBuilder(matchedRoot);
+		for (String seg : treeRelParts) {
+			fullPrefix.append(seg).append('/');
+		}
+		return fullPrefix.toString();
+	}
+
+	private static String[] resolveRelativeSegments(Context c, Uri treeUri, String filename) {
+		String fullPrefix = resolveTreeRootPrefix(c, treeUri, filename);
+		if (fullPrefix == null) return null;
+		return relativeSegmentsFromPrefix(filename, fullPrefix);
+	}
+
+	public static boolean tryToDeleteFile(Context c, String filename) {
+		if (c == null || filename == null) return false;
 		filename = fixRepeatedSeparator(filename);
 		if (docFileDevice != null) {
-				try {
-				DocumentFile df = DocumentFile.fromTreeUri(c, docFileDevice);
-				String[] split = df != null ? filename.split("/") : new String[0];
-					int i;
-					boolean matched = false;
-					for (i = 0; i < split.length; i++) {
-						// Did we find the document file?
-						if (split[i].equals(df.getName())) {
-							i++;
-							matched = true;
-							break;
-						}
-					}
-				if (matched) {
-					while (i < split.length && df != null) {
-						df = df.findFile(split[i++]);
+			try {
+				String[] rel = resolveRelativeSegments(c, docFileDevice, filename);
+				if (rel != null && rel.length > 0) {
+					DocumentFile df = DocumentFile.fromTreeUri(c, docFileDevice);
+					for (String seg : rel) {
+						if (df == null) break;
+						df = df.findFile(seg);
 					}
 					// Why on earth is DocumentFile's delete method recursive by default?
 					// Seriously. I wiped my sd card twice because of this.
 					if (df != null && df.isFile() && !df.isDirectory() && df.delete()) {
 						return true;
 					} else {
-						Log.e("TimidityAE Globals", "Delete file error (file not found)");
+						Log.e(TAG, "Delete file error (file not found)");
 					}
 				}
 			} catch (SecurityException | IllegalArgumentException e) {
-				Log.w("TimidityAE Globals", "Delete file error (SAF permission/URI)", e);
+				Log.w(TAG, "Delete file error (SAF permission/URI)", e);
 			}
 		}
 		File direct = new File(filename);
@@ -72,45 +190,36 @@ public class DocumentFileUtils {
 		return false;
 	}
 
-	public static boolean tryToCreateFile(Context context, String filename, String mimetype) { if (context == null || filename == null) return false;
+	public static boolean tryToCreateFile(Context context, String filename, String mimetype) {
+		if (context == null || filename == null) return false;
 		filename = fixRepeatedSeparator(filename);
 		if (!(new File(filename).exists())) {
 			if (docFileDevice != null) {
 				try {
-					DocumentFile df = DocumentFile.fromTreeUri(context, docFileDevice); if (df == null) return false;
-					String[] split = filename.split("/");
-					if (split.length == 0) return false;
-					int i;
-					boolean matched = false;
-					for (i = 0; i < split.length; i++) {
-						if (split[i].equals(df.getName())) {
-							i++;
-							matched = true;
-							break;
-						}
-					}
-					if (!matched || i >= split.length) return false;
-					while (i < split.length - 1) {
-						df = df.findFile(split[i++]);
+					String[] rel = resolveRelativeSegments(context, docFileDevice, filename);
+					if (rel == null || rel.length == 0) return false;
+					DocumentFile df = DocumentFile.fromTreeUri(context, docFileDevice);
+					if (df == null) return false;
+					for (int i = 0; i < rel.length - 1; i++) {
+						df = df.findFile(rel[i]);
 						if (df == null) {
-							Log.e("TimidityAE Globals", "Create file error.");
+							Log.e(TAG, "Create file error.");
 							return false;
 						}
 					}
-					if (df != null && !split[split.length - 1].isEmpty()) {
-						return df.createFile(mimetype, split[split.length - 1]) != null;
-					} else {
-						return false;
-					}
+					String leaf = rel[rel.length - 1];
+					if (leaf.isEmpty()) return false;
+					if (df.findFile(leaf) != null) return true;
+					return df.createFile(mimetype, leaf) != null;
 				} catch (SecurityException | IllegalArgumentException e) {
-					Log.w("TimidityAE Globals", "Create file error (SAF permission/URI)", e);
+					Log.w(TAG, "Create file error (SAF permission/URI)", e);
 					return false;
 				}
 			} else {
 				try {
 					return new File(filename).createNewFile();
 				} catch (IOException e) {
-					e.printStackTrace();
+					Log.w(TAG, "Create file error", e);
 					return false;
 				}
 			}
@@ -118,8 +227,8 @@ public class DocumentFileUtils {
 		return true; // I guess if it exists already it's technically created
 	}
 
-
-	private static boolean renameDocumentFile23(Context context, String from, String subTo) { if (context == null || from == null || subTo == null) return false;
+	private static boolean renameDocumentFile23(Context context, String from, String subTo) {
+		if (context == null || from == null || subTo == null) return false;
 		if (docFileDevice == null)
 			return false;
 		from = fixRepeatedSeparator(from);
@@ -127,55 +236,68 @@ public class DocumentFileUtils {
 		DocumentFile in;
 		DocumentFile out;
 		try {
-			in = DocumentFile.fromTreeUri(context, docFileDevice); if (in == null) return false;
-			String[] insplit = from.split(File.separator);
-			if (insplit.length == 0) return false;
-			int i;
-			boolean matched = false;
-			for (i = 0; i < insplit.length; i++) {
-				if (insplit[i].equals(in.getName())) {
-					i++;
-					matched = true;
-					break;
-				}
-			}
-			if (!matched) return false;
-			while (i < insplit.length) {
-				in = in.findFile(insplit[i++]);
-
+			String[] inRel = resolveRelativeSegments(context, docFileDevice, from);
+			if (inRel == null || inRel.length == 0) return false;
+			in = DocumentFile.fromTreeUri(context, docFileDevice);
+			if (in == null) return false;
+			for (String seg : inRel) {
+				in = in.findFile(seg);
 				if (in == null) {
-					Log.e("TimidityAE Globals", "Rename file error.");
+					Log.e(TAG, "Rename file error.");
 					return false;
 				}
 			}
 			if (!in.isFile() || in.isDirectory()) return false;
-			String[] rawOutSplit = subTo.split(File.separator);
-			java.util.ArrayList<String> outParts = new java.util.ArrayList<>();
-			for (String seg : rawOutSplit) {
-				if ("..".equals(seg)) return false;
-				if (seg != null && !seg.isEmpty() && !seg.equals(".")) {
-					outParts.add(seg);
+
+			ArrayList<String> outParts = splitSafeRelative(subTo);
+			if (outParts == null || outParts.isEmpty()) return false;
+
+			// Callers pass paths relative to either the volume root or the tree root.
+			// Strip the tree root relative prefix when present to avoid duplicating folders.
+			String[] parsedTree = parseTreeDocId(docFileDevice);
+			if (parsedTree != null) {
+				ArrayList<String> treeParts = splitSafeRelative(parsedTree[1]);
+				if (treeParts != null && !treeParts.isEmpty() && outParts.size() > treeParts.size()) {
+					boolean matchesPrefix = true;
+					for (int i = 0; i < treeParts.size(); i++) {
+						if (!treeParts.get(i).equals(outParts.get(i))) {
+							matchesPrefix = false;
+							break;
+						}
+					}
+					if (matchesPrefix) {
+						outParts = new ArrayList<>(outParts.subList(treeParts.size(), outParts.size()));
+					}
 				}
 			}
 			if (outParts.isEmpty()) return false;
-			out = DocumentFile.fromTreeUri(context, docFileDevice); if (out == null) return false;
-			for (i = 0; i < outParts.size() - 1; i++) {
+
+			out = DocumentFile.fromTreeUri(context, docFileDevice);
+			if (out == null) return false;
+			for (int i = 0; i < outParts.size() - 1; i++) {
 				DocumentFile child = out.findFile(outParts.get(i));
 				if (child != null) {
 					out = child;
 				} else {
-					out = out.createDirectory(outParts.get(i)); if (out == null) return false;
+					out = out.createDirectory(outParts.get(i));
+					if (out == null) return false;
 				}
 			}
-			out = out.createFile("application/octet-stream", outParts.get(outParts.size() - 1)); if (out == null) return false;
+			String targetName = outParts.get(outParts.size() - 1);
+			if (out.findFile(targetName) != null) {
+				Log.w(TAG, "Rename destination already exists: " + targetName);
+				return false;
+			}
+			out = out.createFile("application/octet-stream", targetName);
+			if (out == null) return false;
 		} catch (SecurityException | IllegalArgumentException e) {
-			Log.w("TimidityAE Globals", "Rename file error (SAF permission/URI)", e);
+			Log.w(TAG, "Rename file error (SAF permission/URI)", e);
 			return false;
 		}
 
 		boolean copied = false;
-		try (java.io.InputStream rawIn = context.getContentResolver().openInputStream(in.getUri());
-		     java.io.OutputStream rawOut = context.getContentResolver().openOutputStream(out.getUri())) {
+		try (InputStream rawIn = context.getContentResolver().openInputStream(in.getUri());
+		     OutputStream rawOut = context.getContentResolver().openOutputStream(out.getUri())) {
 			if (rawIn == null || rawOut == null) return false;
 			byte[] buf = new byte[65536];
 			int read;
@@ -185,7 +307,7 @@ public class DocumentFileUtils {
 			rawOut.flush();
 			copied = true;
 		} catch (IOException | SecurityException | IllegalArgumentException e) {
-			e.printStackTrace();
+			Log.w(TAG, "Rename copy error", e);
 			copied = false;
 		} finally {
 			if (!copied) {
@@ -196,7 +318,7 @@ public class DocumentFileUtils {
 		try {
 			in.delete();
 		} catch (SecurityException | IllegalArgumentException e) {
-			Log.w("TimidityAE Globals", "Delete source error after rename", e);
+			Log.w(TAG, "Delete source error after rename", e);
 		}
 		return true;
 	}
@@ -212,7 +334,8 @@ public class DocumentFileUtils {
 	 * @param parent  the file/folder we want to find the storage device of
 	 * @return String array in the form {Package-writable 'files' folder, Best guess at the path to the root of the storage device}
 	 */
-	public static String[] getExternalFilePaths(Context context, String parent) { if (context == null || parent == null) return null;
+	public static String[] getExternalFilePaths(Context context, String parent) {
+		if (context == null || parent == null) return null;
 
 		parent = fixRepeatedSeparator(parent);
 		String probablyTheDirectory = "";
@@ -225,14 +348,17 @@ public class DocumentFileUtils {
 		if (!absoluteParent.endsWith(File.separator)) {
 			absoluteParent = absoluteParent + File.separator;
 		}
-		File[] exf = context.getExternalFilesDirs(null); if (exf == null) return new String[]{probablyTheDirectory, probablyTheRoot};
+		File[] exf = context.getExternalFilesDirs(null);
+		if (exf == null) return new String[]{probablyTheDirectory, probablyTheRoot};
 		for (File f : exf) {
 			if (f != null) {
 				String ex = f.getAbsolutePath();
 				if (!ex.contains("Android")) {
 					continue;
 				}
-				int androidIdx = ex.indexOf("/Android/"); if (androidIdx < 0) continue; ex = ex.substring(0, androidIdx + 1);
+				int androidIdx = ex.indexOf("/Android/");
+				if (androidIdx < 0) continue;
+				ex = ex.substring(0, androidIdx + 1);
 				String ss1;
 				String ss2;
 				int lastmatch = 1;
@@ -258,7 +384,6 @@ public class DocumentFileUtils {
 				}
 			}
 		}
-		System.out.println(String.format("A %s B %s C %s", parent, probablyTheDirectory, probablyTheRoot));
 		String[] rets = new String[2];
 		rets[0] = probablyTheDirectory;
 		rets[1] = probablyTheRoot;

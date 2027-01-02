@@ -15,7 +15,6 @@ import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileDescriptor;
-import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -57,10 +56,6 @@ public class WavWriter {
 		b[2] = (byte) ((i >> 16) & 0xFF);
 		b[3] = (byte) ((i >> 24) & 0xFF);
 		return b;
-	}
-
-	private byte[] shortToByteArray(short data) {
-		return new byte[]{(byte) (data & 0xff), (byte) ((data >>> 8) & 0xff)};
 	}
 
 	/** @return true when {@code hdr} begins with a valid RIFF/WAVE header with non-zero PCM payload sizes. */

@@ -38,6 +38,7 @@
 	<application
 		android:name="com.xperia64.timidityae.TimidityApplication"
 		android:allowBackup="false"
+		android:dataExtractionRules="@xml/data_extraction_rules"
 		android:extractNativeLibs="true"
 		android:banner="@drawable/banner"
 		android:icon="@mipmap/ic_launcher"
@@ -100,20 +101,6 @@
 			android:exported="false"
 			android:theme="@style/AppTheme.SettingsTheme"
 			android:windowSoftInputMode="adjustPan|stateAlwaysHidden"/>
-
-		<!-- Historical restart helper; no longer exported. -->
-		<activity
-			android:name="com.xperia64.timidityae.DummyActivity"
-			android:allowTaskReparenting="true"
-			android:alwaysRetainTaskState="false"
-			android:clearTaskOnLaunch="true"
-			android:enabled="true"
-			android:excludeFromRecents="true"
-			android:exported="false"
-			android:finishOnTaskLaunch="true"
-			android:noHistory="true"
-			android:stateNotNeeded="true"
-			android:theme="@android:style/Theme.NoDisplay"/>
 
 		<service
 			android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
