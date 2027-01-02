@@ -25,6 +25,7 @@ import androidx.preference.PreferenceManager;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
+import com.xperia64.timidityae.gui.UiUtils;
 import com.xperia64.timidityae.synth.AudioLatencyMonitor;
 
 import java.util.Locale;
@@ -75,14 +76,14 @@ public final class AudioLatencyCalibrationDialog {
 		final SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(ctx);
 		final int[] curOffset = { readUserOffsetMs(ctx, editingBt) };
 
-		final int padH = dp(ctx, 22);
-		final int padV = dp(ctx, 12);
-		final int colorOnSurface = resolveThemeColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0xFFECEFF4);
-		final int colorMuted = resolveThemeColor(ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB0B8C4);
+		final int padH = UiUtils.dp(ctx, 22);
+		final int padV = UiUtils.dp(ctx, 12);
+		final int colorOnSurface = UiUtils.resolveThemeColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0xFFECEFF4);
+		final int colorMuted = UiUtils.resolveThemeColor(ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB0B8C4);
 
 		LinearLayout root = new LinearLayout(ctx);
 		root.setOrientation(LinearLayout.VERTICAL);
-		root.setPadding(padH, padV, padH, dp(ctx, 4));
+		root.setPadding(padH, padV, padH, UiUtils.dp(ctx, 4));
 
 		TextView routeView = new TextView(ctx);
 		routeView.setText(formatRouteLabel(ctx, openSnap));
@@ -95,8 +96,8 @@ public final class AudioLatencyCalibrationDialog {
 		statsView.setTextColor(colorMuted);
 		LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		statsLp.topMargin = dp(ctx, 6);
-		statsLp.bottomMargin = dp(ctx, 12);
+		statsLp.topMargin = UiUtils.dp(ctx, 6);
+		statsLp.bottomMargin = UiUtils.dp(ctx, 12);
 		root.addView(statsView, statsLp);
 
 		final SeekBar seekBar = new SeekBar(ctx);
@@ -107,31 +108,41 @@ public final class AudioLatencyCalibrationDialog {
 		rangeRow.setOrientation(LinearLayout.HORIZONTAL);
 		LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		rangeLp.topMargin = dp(ctx, 2);
-		rangeRow.addView(makeRangeLabel(ctx, ctx.getString(R.string.piano_latency_range_min), Gravity.START, colorMuted));
-		rangeRow.addView(makeRangeLabel(ctx, ctx.getString(R.string.piano_latency_range_zero), Gravity.CENTER_HORIZONTAL, colorMuted));
-		rangeRow.addView(makeRangeLabel(ctx, ctx.getString(R.string.piano_latency_range_max), Gravity.END, colorMuted));
+		rangeLp.topMargin = UiUtils.dp(ctx, 2);
+		rangeRow.addView(UiUtils.makeRangeLabel(ctx, ctx.getString(R.string.piano_latency_range_min), Gravity.START, colorMuted));
+		rangeRow.addView(UiUtils.makeRangeLabel(ctx, ctx.getString(R.string.piano_latency_range_zero), Gravity.CENTER_HORIZONTAL, colorMuted));
+		rangeRow.addView(UiUtils.makeRangeLabel(ctx, ctx.getString(R.string.piano_latency_range_max), Gravity.END, colorMuted));
 		root.addView(rangeRow, rangeLp);
+
+		TextView directionHint = new TextView(ctx);
+		directionHint.setText(R.string.piano_latency_direction_hint);
+		directionHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+		directionHint.setTextColor(colorMuted);
+		directionHint.setGravity(Gravity.CENTER_HORIZONTAL);
+		LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		hintLp.topMargin = UiUtils.dp(ctx, 6);
+		root.addView(directionHint, hintLp);
 
 		LinearLayout btnRow = new LinearLayout(ctx);
 		btnRow.setOrientation(LinearLayout.HORIZONTAL);
 		btnRow.setGravity(Gravity.CENTER);
 		LinearLayout.LayoutParams btnRowLp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		btnRowLp.topMargin = dp(ctx, 14);
+		btnRowLp.topMargin = UiUtils.dp(ctx, 14);
 
-		TextView minusBtn = makeChipButton(ctx, ctx.getString(R.string.piano_latency_minus_25), colorOnSurface);
-		TextView resetBtn = makeChipButton(ctx, ctx.getString(R.string.piano_latency_auto_reset), colorOnSurface);
-		TextView plusBtn = makeChipButton(ctx, ctx.getString(R.string.piano_latency_plus_25), colorOnSurface);
+		TextView minusBtn = UiUtils.makeChipButton(ctx, ctx.getString(R.string.piano_latency_minus_25), colorOnSurface);
+		TextView resetBtn = UiUtils.makeChipButton(ctx, ctx.getString(R.string.piano_latency_auto_reset), colorOnSurface);
+		TextView plusBtn = UiUtils.makeChipButton(ctx, ctx.getString(R.string.piano_latency_plus_25), colorOnSurface);
 
 		LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		chipLp.setMarginEnd(dp(ctx, 8));
+		chipLp.setMarginEnd(UiUtils.dp(ctx, 8));
 		btnRow.addView(minusBtn, chipLp);
 
 		LinearLayout.LayoutParams midChipLp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		midChipLp.setMarginEnd(dp(ctx, 8));
+		midChipLp.setMarginEnd(UiUtils.dp(ctx, 8));
 		btnRow.addView(resetBtn, midChipLp);
 
 		btnRow.addView(plusBtn, new LinearLayout.LayoutParams(
@@ -226,37 +237,5 @@ public final class AudioLatencyCalibrationDialog {
 			return ctx.getString(R.string.piano_latency_route_with_device, routeName, snap.deviceName);
 		}
 		return routeName;
-	}
-
-	private static TextView makeRangeLabel(Context ctx, String text, int gravity, int color) {
-		TextView tv = new TextView(ctx);
-		tv.setText(text);
-		tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-		tv.setTextColor(color);
-		tv.setGravity(gravity);
-		tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		return tv;
-	}
-
-	private static TextView makeChipButton(Context ctx, String text, int textColor) {
-		TextView tv = new TextView(ctx);
-		tv.setText(text);
-		tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-		tv.setTextColor(textColor);
-		tv.setGravity(Gravity.CENTER);
-		tv.setClickable(true);
-		tv.setFocusable(true);
-		tv.setBackgroundResource(R.drawable.bg_studio_chip);
-		tv.setPadding(dp(ctx, 12), dp(ctx, 7), dp(ctx, 12), dp(ctx, 7));
-		return tv;
-	}
-
-	private static int dp(Context ctx, int value) {
-		return Math.round(value * ctx.getResources().getDisplayMetrics().density);
-	}
-
-	private static int resolveThemeColor(Context ctx, int attr, int fallback) {
-		TypedValue tv = new TypedValue();
-		return ctx.getTheme().resolveAttribute(attr, tv, true) ? tv.data : fallback;
 	}
 }

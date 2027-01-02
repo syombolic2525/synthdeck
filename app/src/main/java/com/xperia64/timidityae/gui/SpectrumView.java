@@ -13,7 +13,12 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.util.AttributeSet;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
 import java.util.Arrays;
@@ -29,7 +34,7 @@ public class SpectrumView extends PlaybackAnalysisView {
     static final int ROWS_PER_SECOND = 25;
     // Fallback coast cap when driven directly without AudioClockSmoother (e.g. unit/instrumentation tests).
     private static final double MAX_PHASE_ERROR = 2.5;
-    private static final int MAX_BACKFILL_ROWS = 12;
+    private static final int MAX_BACKFILL_ROWS = 3;
     private static final int[] HZ = {60, 250, 1000, 4000, 12000};
     private static final String[] LABEL = {"60", "250", "1k", "4k", "12k"};
     private static final String[] DB_LABELS = {"0", "-24", "-48", "-72"};
@@ -57,6 +62,7 @@ public class SpectrumView extends PlaybackAnalysisView {
     }
 
     @Override protected void onDetachedFromWindow() {
+        cancelInspect(false);
         super.onDetachedFromWindow();
         if (history != null) {
             if (!history.isRecycled()) history.recycle();
@@ -74,6 +80,9 @@ public class SpectrumView extends PlaybackAnalysisView {
     private final Rect src = new Rect();
     private final RectF dest = new RectF();
     private final String heading;
+    private final TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private int cachedTitleMaxW = -1;
+    private String cachedHeading;
     private int head;
     private long historyTick = -1;
     private double audioRow, displayRow;
@@ -82,8 +91,19 @@ public class SpectrumView extends PlaybackAnalysisView {
     private String panel="both";
     private final Paint bars=new Paint(Paint.ANTI_ALIAS_FLAG);
     private float lastTop=-1,lastBottom=-1;
+    private static final long INSPECT_HOLD_MS = 140L;
     private float inspectX = Float.NaN;
     private float inspectLeft = 0f, inspectRight = 0f;
+    private final float touchSlop;
+    private boolean inspectPending = false;
+    private float inspectDownX = Float.NaN, inspectDownY = Float.NaN;
+    private final Runnable showInspectRunnable = () -> {
+        if (!inspectPending || Float.isNaN(inspectDownX) || inspectRight <= inspectLeft) return;
+        inspectPending = false;
+        inspectX = Math.max(inspectLeft, Math.min(inspectRight, inspectDownX));
+        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+        invalidate();
+    };
     private static final String[] NOTE_NAMES = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -100,32 +120,69 @@ public class SpectrumView extends PlaybackAnalysisView {
     }
 
     @Override
+    public boolean performClick() {
+        return super.performClick();
+    }
+
+    private void cancelInspect(boolean redraw) {
+        removeCallbacks(showInspectRunnable);
+        inspectPending = false;
+        inspectDownX = Float.NaN;
+        inspectDownY = Float.NaN;
+        if (!Float.isNaN(inspectX)) {
+            inspectX = Float.NaN;
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+            if (redraw) invalidate();
+        }
+    }
+
+    @Override
     public boolean onTouchEvent(android.view.MotionEvent event) {
         if (event == null) return super.onTouchEvent(event);
         switch (event.getActionMasked()) {
             case android.view.MotionEvent.ACTION_DOWN:
+                cancelInspect(!Float.isNaN(inspectX));
                 if (event.getPointerCount() == 1 && inspectRight > inspectLeft) {
                     float ex = event.getX();
                     if (ex >= inspectLeft && ex <= inspectRight) {
-                        inspectX = ex;
-                        invalidate();
+                        inspectPending = true;
+                        inspectDownX = ex;
+                        inspectDownY = event.getY();
+                        postDelayed(showInspectRunnable, INSPECT_HOLD_MS);
                         return true;
                     }
                 }
                 return super.onTouchEvent(event);
             case android.view.MotionEvent.ACTION_MOVE:
-                if (!Float.isNaN(inspectX) && event.getPointerCount() == 1 && inspectRight > inspectLeft) {
+                if (event.getPointerCount() != 1) {
+                    cancelInspect(true);
+                    return super.onTouchEvent(event);
+                }
+                if (inspectPending) {
+                    float dx = Math.abs(event.getX() - inspectDownX);
+                    float dy = Math.abs(event.getY() - inspectDownY);
+                    if (dx > touchSlop || dy > touchSlop) {
+                        cancelInspect(false);
+                        return super.onTouchEvent(event);
+                    }
+                    return true;
+                }
+                if (!Float.isNaN(inspectX) && inspectRight > inspectLeft) {
                     inspectX = Math.max(inspectLeft, Math.min(inspectRight, event.getX()));
                     invalidate();
                     return true;
                 }
                 return super.onTouchEvent(event);
-            case android.view.MotionEvent.ACTION_UP:
-            case android.view.MotionEvent.ACTION_CANCEL:
-                if (!Float.isNaN(inspectX)) {
-                    inspectX = Float.NaN;
-                    invalidate();
+            case android.view.MotionEvent.ACTION_UP: {
+                boolean wasInspecting = !Float.isNaN(inspectX);
+                cancelInspect(true);
+                if (wasInspecting) {
+                    performClick();
                 }
+                return super.onTouchEvent(event);
+            }
+            case android.view.MotionEvent.ACTION_CANCEL:
+                cancelInspect(true);
                 return super.onTouchEvent(event);
             default:
                 return super.onTouchEvent(event);
@@ -141,9 +198,13 @@ public class SpectrumView extends PlaybackAnalysisView {
 
     public SpectrumView(Context c, AttributeSet attrs) {
         super(c, attrs);
+        touchSlop = ViewConfiguration.get(c).getScaledTouchSlop();
         // Hardware bilinear filtering smooths vertical sub-pixel motion while BAND_TEXELS preserves sharp band columns.
         historyPaint.setFilterBitmap(true);
         heading = c.getString(R.string.analyzer_fft);
+        titlePaint.setColor(0xffe5eff5);
+        titlePaint.setTextSize(12 * dp);
+        titlePaint.setTextAlign(Paint.Align.LEFT);
         readPanel();
         applyPaletteIfNeeded();
         clearAnalysis();
@@ -202,6 +263,10 @@ public class SpectrumView extends PlaybackAnalysisView {
         return heading;
     }
     @Override
+    protected boolean showsHeader() {
+        return false;
+    }
+    @Override
     protected boolean followDisplayRefresh() {
         return true;
     }
@@ -229,6 +294,8 @@ public class SpectrumView extends PlaybackAnalysisView {
             readPanel();
             clearAnalysis();
             lastDisplayMs = 0L;
+        } else {
+            cancelInspect(true);
         }
     }
     @Override
@@ -350,10 +417,8 @@ public class SpectrumView extends PlaybackAnalysisView {
                     long age = rows - 1L - i;
                     long sampleFrame = Math.round((tick - age) * (double) rate / ROWS_PER_SECOND);
                     if (age <= MAX_BACKFILL_ROWS && AudioTap.read(sampleFrame, priorLeft, priorRight)) {
-                        boolean priorLow = refreshLowBandAt(sampleFrame, true);
-                        fft.measure(priorLeft, priorRight, rate, priorLow);
+                        fft.measure(priorLeft, priorRight, rate, fft.hasLowBand());
                         commitRow(fft.db);
-                        lastLowUpdateFrame = Long.MIN_VALUE;
                     } else {
                         commitDecayRow();
                     }
@@ -395,6 +460,33 @@ public class SpectrumView extends PlaybackAnalysisView {
     }
     @Override
     protected void plot(Canvas c, float w, float top, float bottom) {
+        float titleLeft = 10 * dp;
+        float titleRight = w - 6 * dp;
+        float headerBottom = top + 27 * dp;
+        View chipBar = getParent() instanceof ViewGroup
+                ? ((ViewGroup) getParent()).findViewById(R.id.fftChipBar)
+                : null;
+        if (chipBar != null && chipBar.getVisibility() == VISIBLE && chipBar.getWidth() > 0) {
+            titleRight = Math.min(titleRight, chipBar.getLeft() - 8 * dp);
+            float chipBottom = chipBar.getBottom() - getTop() + 2 * dp;
+            if (chipBottom > headerBottom && chipBottom <= bottom - 40 * dp) {
+                headerBottom = chipBottom;
+            }
+        } else {
+            titleRight = Math.min(titleRight, w - 140 * dp);
+        }
+        float maxTitleW = titleRight - titleLeft;
+        if (maxTitleW >= 18 * dp) {
+            int maxTitlePx = Math.round(maxTitleW);
+            if (maxTitlePx != cachedTitleMaxW) {
+                cachedTitleMaxW = maxTitlePx;
+                cachedHeading = TextUtils.ellipsize(heading, titlePaint, maxTitleW, TextUtils.TruncateAt.END).toString();
+            }
+            if (cachedHeading != null && !cachedHeading.isEmpty()) {
+                c.drawText(cachedHeading, titleLeft, top + 17 * dp, titlePaint);
+            }
+        }
+        top = headerBottom;
         float x = 32 * dp, right = w - 6 * dp, axis = 16 * dp;
         inspectLeft = x;
         inspectRight = right;
@@ -435,9 +527,10 @@ public class SpectrumView extends PlaybackAnalysisView {
             }
         }
         }
+        double maxHz = rate > 0 ? fft.maxHz() : 18000.0;
         for (int i = 0; i < HZ.length; i++) {
             float f = rate > 0 ? fft.position(HZ[i])
-                               : (float) (Math.log(HZ[i] / 32.0) / Math.log(18000.0 / 32.0));
+                               : (float) (Math.log(HZ[i] / 32.0) / Math.log(maxHz / 32.0));
             if (f >= 0 && f <= 1 && Float.isFinite(f))
                 text(c, LABEL[i], x + (right - x) * f, graphBottom + 11 * dp, 9, 0xffb1bec8,
                     Paint.Align.CENTER);
@@ -464,7 +557,7 @@ public class SpectrumView extends PlaybackAnalysisView {
         if (!Float.isNaN(inspectX) && inspectX >= x && inspectX <= right) {
             float frac = Math.max(0f, Math.min(1f, (inspectX - x) / (right - x)));
             int band = Math.max(0, Math.min(levels.length - 1, (int) (frac * levels.length)));
-            double hz = 32.0 * Math.pow(18000.0 / 32.0, frac);
+            double hz = 32.0 * Math.pow(maxHz / 32.0, frac);
             String hzStr = hz >= 1000.0
                     ? String.format(java.util.Locale.US, "%.2fkHz", hz / 1000.0)
                     : String.format(java.util.Locale.US, "%.0fHz", hz);

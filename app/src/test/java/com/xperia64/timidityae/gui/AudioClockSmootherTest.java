@@ -140,4 +140,23 @@ public class AudioClockSmootherTest {
         double afterZero = smoother.update(0L, tapWritten, RATE, true, tNs);
         assertTrue("Transient zero rawAudible mid-playback must not snap backward", afterZero >= prev);
     }
+
+    @Test
+    public void snapsOnSmallSeekWhilePaused() {
+        AudioClockSmoother smoother = new AudioClockSmoother();
+        long tNs = 4_000_000_000L;
+        assertEquals(96000.0, smoother.update(96000L, 140000L, RATE, true, tNs), 0.01);
+
+        // Small forward seek (+100 ms = 4800 frames, well below 500 ms hard-snap threshold) while paused.
+        tNs += 100_000_000L;
+        assertEquals(100800.0, smoother.update(100800L, 140000L, RATE, false, tNs), 0.01);
+
+        // Small backward seek (-200 ms = 9600 frames) while paused.
+        tNs += 100_000_000L;
+        assertEquals(91200.0, smoother.update(91200L, 140000L, RATE, false, tNs), 0.01);
+
+        // Transient zero while paused keeps the current frame.
+        tNs += 100_000_000L;
+        assertEquals(91200.0, smoother.update(0L, 140000L, RATE, false, tNs), 0.01);
+    }
 }

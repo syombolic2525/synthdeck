@@ -17,6 +17,8 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -54,17 +56,19 @@ import com.xperia64.timidityae.util.Globals;
 import com.xperia64.timidityae.util.SettingsStorage;
 
 import java.io.BufferedReader;
-import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 public class PlaylistFragment extends Fragment implements FileBrowserDialogListener {
 
@@ -94,7 +98,30 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	private RecyclerView recycler;
 	private ItemTouchHelper dragHelper;
 	private boolean dragMoved = false;
+	private ArrayList<String> dragSnapshot;
 	private int playlistLoadGeneration;
+	private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "timidity-playlist-io");
+		t.setDaemon(true);
+		return t;
+	});
+
+	private void runIo(Runnable task) {
+		if (ioExecutor.isShutdown()) return;
+		try {
+			ioExecutor.execute(task);
+		} catch (RejectedExecutionException ignored) {
+		}
+	}
+
+	private void postUi(Runnable task) {
+		final androidx.fragment.app.FragmentActivity act = getActivity();
+		if (act == null || !isAdded()) return;
+		act.runOnUiThread(() -> {
+			if (!isAdded() || getActivity() == null) return;
+			task.run();
+		});
+	}
 
 	private final ActivityResultLauncher<String[]> importLauncher = registerForActivityResult(
 			new ActivityResultContracts.OpenMultipleDocuments(),
@@ -299,7 +326,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 			paths.add("CURRENT");
 			names.add("[ " + getResources().getString(R.string.plist_history) + " ]");
 			paths.add("HISTORY");
-			new Thread(new Runnable() {
+			runIo(new Runnable() {
 				@Override
 				public void run() {
 					File f = new File(dir);
@@ -318,56 +345,76 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 							}
 						}
 					}
-					final androidx.fragment.app.FragmentActivity act = getActivity();
-					if (act == null) return;
-					act.runOnUiThread(new Runnable() {
+					postUi(new Runnable() {
 						@Override
 						public void run() {
-							if (generation != playlistLoadGeneration || !isAdded() || getActivity() == null || recycler == null) return; isPlaylist = false; plistName = null;
+							if (generation != playlistLoadGeneration || recycler == null) return;
+							isPlaylist = false;
+							plistName = null;
 							fname = names;
 							path = paths;
 							installAdapter(names, false, false);
 						}
 					});
 				}
-			}, "timidity-playlist-scan").start();
+			});
 			return;
 		} else { // An actual playlist
 			boolean isVirtual = which.equals("CURRENT") || which.equals("HISTORY");
 			if (mCallback != null) mCallback.needPlaylistBackCallback(true, isVirtual);
 			isPlaylist = true;
-			path = new ArrayList<>();
-			fname = new ArrayList<>();
 			if (which.equals("CURRENT")) // current playlist
 			{
-				if (currPlist != null) {
-					if (currPlist.size() > 0) {
-						copyPlist = false;
-						for (String xx : currPlist) {
-							path.add(xx);
-							fname.add(xx.substring(xx.lastIndexOf('/') + 1, xx.length()));
-						}
+				path = new ArrayList<>();
+				fname = new ArrayList<>();
+				if (currPlist != null && currPlist.size() > 0) {
+					copyPlist = false;
+					for (String xx : currPlist) {
+						path.add(xx);
+						fname.add(xx.substring(xx.lastIndexOf('/') + 1, xx.length()));
 					}
 				}
+				if (shouldUseDragNDrop())
+					path = Globals.normalToUuid(path);
 			} else if (which.equals("HISTORY")) {
 				copyPlist = true;
-				ArrayList<String> recent = com.xperia64.timidityae.util.PlayHistoryStore.list(getContext());
-				for (String xx : recent) {
-					path.add(xx);
-					fname.add(xx.substring(xx.lastIndexOf('/') + 1));
-				}
+				final Context appCtx = requireContext().getApplicationContext();
+				final boolean useDnd = shouldUseDragNDrop();
+				runIo(() -> {
+					final ArrayList<String> recent = com.xperia64.timidityae.util.PlayHistoryStore.list(appCtx);
+					final ArrayList<String> loadedNames = new ArrayList<>(recent.size());
+					for (String xx : recent) {
+						loadedNames.add(xx.substring(xx.lastIndexOf('/') + 1));
+					}
+					final ArrayList<String> adapterPaths = useDnd ? Globals.normalToUuid(recent) : recent;
+					postUi(() -> {
+						if (generation != playlistLoadGeneration || recycler == null) return;
+						path = adapterPaths;
+						fname = loadedNames;
+						installAdapter(adapterPaths, false, false);
+					});
+				});
+				return;
 			} else { // Another playlist
 				copyPlist = true;
-				vola = path = parsePlist(which);
-				for (String name : path) {
-					fname.add(name.substring(name.lastIndexOf('/') + 1));
-				}
+				final boolean useDnd = shouldUseDragNDrop();
+				runIo(() -> {
+					final ArrayList<String> parsed = parsePlist(which);
+					final ArrayList<String> loadedNames = new ArrayList<>(parsed.size());
+					for (String name : parsed) {
+						loadedNames.add(name.substring(name.lastIndexOf('/') + 1));
+					}
+					final ArrayList<String> adapterPaths = useDnd ? Globals.normalToUuid(parsed) : parsed;
+					postUi(() -> {
+						if (generation != playlistLoadGeneration || recycler == null) return;
+						vola = new ArrayList<>(parsed);
+						path = adapterPaths;
+						fname = loadedNames;
+						installAdapter(adapterPaths, false, useDnd);
+					});
+				});
+				return;
 			}
-			// The "*%08x" marker only exists to give the drag adapter a stable
-			// id. Without drag support the rows keep plain paths, exactly as
-			// the pre-ICS code path did.
-			if (shouldUseDragNDrop())
-				path = Globals.normalToUuid(path);
 		}
 
 		final boolean highlight = !root && which.equals("CURRENT");
@@ -420,6 +467,12 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
         actionBar=null;
         super.onDestroyView();
     }
+
+	@Override
+	public void onDestroy() {
+		ioExecutor.shutdownNow();
+		super.onDestroy();
+	}
 
     private boolean savedList() {
         return isPlaylist && plistName!=null && !"CURRENT".equals(plistName) && !"HISTORY".equals(plistName);
@@ -625,6 +678,9 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		public void onSelectedChanged(RecyclerView.ViewHolder viewHolder, int actionState) {
 			super.onSelectedChanged(viewHolder, actionState);
 			if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null) {
+				if (dragSnapshot == null && path != null) {
+					dragSnapshot = new ArrayList<>(path);
+				}
 				viewHolder.itemView.setAlpha(0.94f);
 				viewHolder.itemView.setElevation(8f * viewHolder.itemView.getResources().getDisplayMetrics().density);
 			}
@@ -635,6 +691,8 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 			super.clearView(rv, viewHolder);
 			viewHolder.itemView.setAlpha(1f);
 			viewHolder.itemView.setElevation(0f);
+			final ArrayList<String> rollbackOrder = dragSnapshot;
+			dragSnapshot = null;
 			if (!dragMoved)
 				return;
 			dragMoved = false;
@@ -643,7 +701,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 				@Override
 				public void run() {
 					if (!isAdded() || getView() == null || ada != targetAda || !savedList() || targetPlist == null || !targetPlist.equals(plistName)) return;
-					saveReordering();
+					saveReordering(rollbackOrder);
 				}
 			});
 		}
@@ -736,21 +794,36 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 	private void importPlaylists(java.util.List<Uri> uris) {
 		if (getActivity() == null || uris == null || uris.isEmpty()) return;
-		int imported = 0;
-		for (Uri uri : uris) {
-			if (uri != null && importPlaylistFromUri(uri, false)) {
-				imported++;
+		final Context appCtx = getActivity().getApplicationContext();
+		final String destDir = playlistDir;
+		final List<Uri> uriSnapshot = new ArrayList<>(uris);
+		runIo(() -> {
+			int imported = 0;
+			int skipped = 0;
+			for (Uri uri : uriSnapshot) {
+				if (uri != null && importPlaylistFromUri(appCtx, destDir, uri)) {
+					imported++;
+				} else {
+					skipped++;
+				}
 			}
-		}
-		if (imported > 0) {
-			getPlaylists(isPlaylist ? plistName : null);
-		}
+			final int importedCount = imported;
+			final int skippedCount = skipped;
+			postUi(() -> {
+				Toast.makeText(getActivity(),
+						getString(R.string.plist_import_summary, importedCount, skippedCount),
+						Toast.LENGTH_LONG).show();
+				if (importedCount > 0) {
+					getPlaylists(isPlaylist ? plistName : null);
+				}
+			});
+		});
 	}
 
-	private boolean importPlaylistFromUri(Uri uri, boolean refreshNow) {
-		if (getActivity() == null || uri == null) return false;
+	private boolean importPlaylistFromUri(Context appCtx, String destDir, Uri uri) {
+		if (appCtx == null || uri == null) return false;
 		String displayName = "imported";
-		try (Cursor cursor = getActivity().getContentResolver().query(
+		try (Cursor cursor = appCtx.getContentResolver().query(
 				uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
 			if (cursor != null && cursor.moveToFirst()) {
 				String n = cursor.getString(0);
@@ -763,7 +836,7 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		if (safe == null) safe = "imported";
 		ArrayList<String> lines = new ArrayList<>();
 		try (BufferedReader br = new BufferedReader(new InputStreamReader(
-				getActivity().getContentResolver().openInputStream(uri), StandardCharsets.UTF_8))) {
+				appCtx.getContentResolver().openInputStream(uri), StandardCharsets.UTF_8))) {
 			String line;
 			while ((line = br.readLine()) != null) {
 				String trimmed = com.xperia64.timidityae.util.TextDecoder.stripBom(line).trim();
@@ -771,30 +844,22 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 				lines.add(trimmed);
 			}
 		} catch (Exception e) {
-			Toast.makeText(getActivity(), R.string.plist_import_failed, Toast.LENGTH_SHORT).show();
 			return false;
 		}
 		if (lines.isEmpty()) {
-			Toast.makeText(getActivity(), R.string.plist_import_empty, Toast.LENGTH_SHORT).show();
 			return false;
 		}
-		File dir = new File(playlistDir);
-		if (!dir.exists()) dir.mkdirs();
+		File dir = new File(destDir);
+		if (!dir.exists() && !dir.mkdirs()) return false;
 		File target = new File(dir, safe + ".tpl");
 		int suffix = 2;
 		while (target.exists() && suffix < 100) {
 			target = new File(dir, safe + "_" + suffix++ + ".tpl");
 		}
 		if (target.exists()) {
-			Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
 			return false;
 		}
-		boolean ok = writeListTo(target.getAbsolutePath(), lines, refreshNow);
-		if (!ok) return false;
-		if (isAdded() && getActivity() != null) {
-			Toast.makeText(getActivity(), getString(R.string.plist_import_done, target.getName(), lines.size()), Toast.LENGTH_SHORT).show();
-		}
-		return true;
+		return writeLinesAtomically(target.getAbsolutePath(), lines);
 	}
 
 	@Override
@@ -841,54 +906,68 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		if (isPlaylist) {
 			if ("CURRENT".equals(plistName) || "HISTORY".equals(plistName) || plistName == null) return;
 			scrollPosition = (ada == null ? 0 : ada.getItemCount());
-			vola = parsePlist(tmpName = plistName);
-			MaterialAlertDialogBuilder builderSingle = new MaterialAlertDialogBuilder(getActivity());
-			loki = vola.size();
+			final String targetPlist = plistName;
+			runIo(() -> {
+				final ArrayList<String> loaded = parsePlist(targetPlist);
+				postUi(() -> {
+					if (!targetPlist.equals(plistName)) return;
+					vola = loaded;
+					tmpName = targetPlist;
+					loki = vola.size();
+					MaterialAlertDialogBuilder builderSingle = new MaterialAlertDialogBuilder(getActivity());
+					builderSingle.setIcon(R.mipmap.ic_launcher);
+					builderSingle.setTitle(getResources().getString(R.string.plist_addto));
+					final ArrayAdapter<String> arrayAdapter = new ArrayAdapter<>(getActivity(), R.layout.dialog_menu_item);
+					arrayAdapter.add(getResources().getString(R.string.plist_addcs));
+					arrayAdapter.add(getResources().getString(R.string.plist_adds));
+					arrayAdapter.add(getResources().getString(R.string.plist_addf));
+					arrayAdapter.add(getResources().getString(R.string.plist_addft));
+					arrayAdapter.add(getResources().getString(R.string.plist_add_from_existing));
+					builderSingle.setNegativeButton(android.R.string.cancel, new DialogInterface.OnClickListener() {
 
-			builderSingle.setIcon(R.mipmap.ic_launcher);
-			builderSingle.setTitle(getResources().getString(R.string.plist_addto));
-			final ArrayAdapter<String> arrayAdapter = new ArrayAdapter<>(getActivity(), R.layout.dialog_menu_item);
-			arrayAdapter.add(getResources().getString(R.string.plist_addcs));
-			arrayAdapter.add(getResources().getString(R.string.plist_adds));
-			arrayAdapter.add(getResources().getString(R.string.plist_addf));
-			arrayAdapter.add(getResources().getString(R.string.plist_addft));
-			arrayAdapter.add(getResources().getString(R.string.plist_add_from_existing));
-			builderSingle.setNegativeButton(android.R.string.cancel, new DialogInterface.OnClickListener() {
+						@Override
+						public void onClick(DialogInterface dialog, int which) {
+							dialog.dismiss();
+						}
+					});
 
-				@Override
-				public void onClick(DialogInterface dialog, int which) {
-					dialog.dismiss();
-				}
+					builderSingle.setAdapter(arrayAdapter, new DialogInterface.OnClickListener() {
+
+						@Override
+						public void onClick(DialogInterface dialog, int which) {
+							if (!isAdded() || getActivity() == null) return;
+							runIo(() -> {
+								final ArrayList<String> fresh = parsePlist(targetPlist);
+								postUi(() -> {
+									vola = fresh;
+									tmpName = targetPlist;
+									switch (which) {
+										case 0:
+											if (getActivity() instanceof TimidityActivity && ((TimidityActivity) getActivity()).currSongName != null) {
+												setItem(((TimidityActivity) getActivity()).currSongName, 0);
+												write();
+											}
+											break;
+										case 1:
+											new FileBrowserDialog().create(0, Globals.getSupportedExtensions(), PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
+											break;
+										case 2:
+											new FileBrowserDialog().create(1, null, PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
+											break;
+										case 3:
+											new FileBrowserDialog().create(2, null, PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
+											break;
+										case 4:
+											showAddFromExistingPlaylist();
+											break;
+									}
+								});
+							});
+						}
+					});
+					builderSingle.show();
+				});
 			});
-
-			builderSingle.setAdapter(arrayAdapter, new DialogInterface.OnClickListener() {
-
-				@Override
-				public void onClick(DialogInterface dialog, int which) {
-					if (!isAdded() || getActivity() == null) return; vola = parsePlist(plistName);
-					switch (which) {
-						case 0:
-							if (getActivity() instanceof TimidityActivity && ((TimidityActivity) getActivity()).currSongName != null) {
-								setItem(((TimidityActivity) getActivity()).currSongName, 0);
-								write();
-							}
-							break;
-						case 1:
-							new FileBrowserDialog().create(0, Globals.getSupportedExtensions(), PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
-							break;
-						case 2:
-							new FileBrowserDialog().create(1, null, PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
-							break;
-						case 3:
-							new FileBrowserDialog().create(2, null, PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
-							break;
-						case 4:
-							showAddFromExistingPlaylist();
-							break;
-					}
-				}
-			});
-			builderSingle.show();
 		} else {
 			MaterialAlertDialogBuilder alert = new MaterialAlertDialogBuilder(getActivity());
 			alert.setTitle(getResources().getString(R.string.plist_crea));
@@ -937,122 +1016,110 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	}
 
 	public void ignore() {
-		vola = parsePlist(plistName);
-		loki = vola.size();
+		final String targetPlist = plistName;
+		if (targetPlist == null) {
+			vola = new ArrayList<>();
+			loki = 0;
+			return;
+		}
+		runIo(() -> {
+			final ArrayList<String> loaded = parsePlist(targetPlist);
+			postUi(() -> {
+				vola = loaded;
+				loki = vola.size();
+			});
+		});
 	}
 
-	private boolean writeListTo(String destPath, ArrayList<String> list, boolean refresh) {
-		String prevTmpName = tmpName;
-		ArrayList<String> prevVola = vola;
-		boolean prevRefresh = refreshAfterWrite;
-		try {
-			tmpName = destPath;
-			vola = list;
-			refreshAfterWrite = refresh;
-			return writeInternal();
-		} finally {
-			tmpName = prevTmpName;
-			vola = prevVola;
-			refreshAfterWrite = prevRefresh;
-		}
+	private void writeListTo(final String destPath, final ArrayList<String> list, final boolean refresh) {
+		if (destPath == null || list == null) return;
+		final ArrayList<String> snapshot = new ArrayList<>(list);
+		runIo(() -> {
+			final boolean ok = writeLinesAtomically(destPath, snapshot);
+			postUi(() -> {
+				if (!ok) {
+					Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
+				}
+				if (refresh) {
+					getPlaylists(isPlaylist ? plistName : null);
+				}
+			});
+		});
 	}
 
 	public void write() {
 		writeInternal();
 	}
 
-	private boolean writeInternal() {
-		if (vola == null || tmpName == null) return false;
-		StringBuilder body = new StringBuilder();
-		for (String str : vola) {
-			if (str == null || str.indexOf('\n') >= 0 || str.indexOf('\r') >= 0) {
-				if (getActivity() != null) {
+	private void writeInternal() {
+		if (vola == null || tmpName == null) return;
+		final String destPath = tmpName;
+		final ArrayList<String> snapshot = new ArrayList<>(vola);
+		final boolean refresh = refreshAfterWrite;
+		refreshAfterWrite = true;
+		runIo(() -> {
+			final boolean ok = writeLinesAtomically(destPath, snapshot);
+			postUi(() -> {
+				if (!ok) {
 					Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
 				}
+				if (refresh) {
+					getPlaylists(isPlaylist ? plistName : null);
+				}
+			});
+		});
+	}
+
+	private static boolean writeLinesAtomically(String destPath, List<String> lines) {
+		if (lines == null || destPath == null) return false;
+		StringBuilder body = new StringBuilder();
+		for (String str : lines) {
+			if (str == null || str.indexOf('\n') >= 0 || str.indexOf('\r') >= 0) {
 				return false;
 			}
 			body.append(str).append('\n');
 		}
-		String content = body.toString();
+		byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+		File dst = new File(destPath);
+		File parentDir = dst.getParentFile();
+		if (parentDir != null && !parentDir.exists() && !parentDir.mkdirs() && !parentDir.isDirectory()) {
+			return false;
+		}
+		File part = null;
 		boolean written = false;
-
-		// Always replace the playlist through a sibling .part + rename. 3.0.5
-		// first probed writability by appending to the live file; when that
-		// failed for any reason it deleted the playlist and rebuilt it through
-		// the legacy secondary-storage helper, which on modern Android writes
-		// into the wrong directory and silently loses the playlist. A write
-		// failure must leave the previous playlist intact.
-		{
-			// Write a sibling .part file, fsync it and rename it over the old
-			// playlist. rename() is atomic on one filesystem, so the target is
-			// always either the previous playlist or the complete new one.
-			File parentDir = new File(tmpName).getParentFile(); if (parentDir != null && !parentDir.exists()) parentDir.mkdirs(); String partName = tmpName + ".part";
-			FileOutputStream fos = null;
-			OutputStreamWriter out = null;
-			IOException failure = null;
-			try {
-				fos = new FileOutputStream(partName, false);
-				out = new OutputStreamWriter(fos, StandardCharsets.UTF_8);
-				out.write(content);
-				out.flush();
+		try {
+			part = (parentDir != null)
+					? File.createTempFile(".plist-", ".part", parentDir)
+					: new File(destPath + ".part");
+			try (FileOutputStream fos = new FileOutputStream(part, false)) {
+				fos.write(bytes);
+				fos.flush();
 				fos.getFD().sync();
-				out.close();
-				out = null;
-				fos = null;
-			} catch (IOException e) {
-				failure = e;
-				e.printStackTrace();
-			} finally {
-				try {
-					if (out != null)
-						out.close();
-				} catch (IOException ignored) {
-				}
-				try {
-					if (fos != null)
-						fos.close();
-				} catch (IOException ignored) {
-				}
 			}
-			if (failure == null) {
-				File part = new File(partName);
-				if (part.renameTo(new File(tmpName))) {
+			try {
+				Os.rename(part.getAbsolutePath(), dst.getAbsolutePath());
+				written = true;
+			} catch (ErrnoException | RuntimeException e) {
+				if (part.renameTo(dst)) {
 					written = true;
 				} else {
 					// Same-directory rename should always work; keep a fallback for
 					// FAT/SDCardFS setups that refuse it.
-					try {
-						FileOutputStream direct = new FileOutputStream(tmpName, false);
-						try {
-							direct.write(content.getBytes(StandardCharsets.UTF_8));
-							direct.getFD().sync();
-							written = true;
-						} finally {
-							direct.close();
-						}
-					} catch (IOException e) {
-						e.printStackTrace();
-						if (getActivity() != null) {
-							Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
-						}
+					try (FileOutputStream direct = new FileOutputStream(dst, false)) {
+						direct.write(bytes);
+						direct.flush();
+						direct.getFD().sync();
+						written = true;
 					}
-					if (!part.delete())
-						part.deleteOnExit();
-				}
-			} else {
-				File part = new File(partName);
-				if (part.exists() && !part.delete())
-					part.deleteOnExit();
-				if (getActivity() != null) {
-					Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
 				}
 			}
-		}
-
-		if (refreshAfterWrite) {
-			getPlaylists(isPlaylist ? plistName : null);
-		} else {
-			refreshAfterWrite = true;
+		} catch (IOException | SecurityException e) {
+			android.util.Log.w("PlaylistFragment", "Failed saving playlist " + destPath, e);
+			written = false;
+		} finally {
+			if (part != null && part.exists() && !part.delete()) {
+				part.deleteOnExit();
+			}
 		}
 		return written;
 	}
@@ -1099,10 +1166,33 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	}
 
 	public void saveReordering() {
-		if (!savedList()) return; vola = Globals.uuidToNormal(path);
-		tmpName = plistName;
-		refreshAfterWrite = false;
-		write();
+		saveReordering(null);
+	}
+
+	private void saveReordering(final ArrayList<String> rollbackOrder) {
+		if (!savedList()) return;
+		final String targetPlist = plistName;
+		final PlaylistAdapter targetAda = ada;
+		final ArrayList<String> normalized = Globals.uuidToNormal(path);
+		vola = normalized;
+		final ArrayList<String> snapshot = new ArrayList<>(normalized);
+		runIo(() -> {
+			final boolean ok = writeLinesAtomically(targetPlist, snapshot);
+			if (!ok) {
+				postUi(() -> {
+					Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
+					if (targetPlist != null && targetPlist.equals(plistName) && ada == targetAda) {
+						if (rollbackOrder != null) {
+							path = new ArrayList<>(rollbackOrder);
+							vola = Globals.uuidToNormal(path);
+							installAdapter(path, false, shouldUseDragNDrop());
+						} else {
+							getPlaylists(targetPlist);
+						}
+					}
+				});
+			}
+		});
 	}
 
 	private interface SongSelectionHandler {
@@ -1148,12 +1238,17 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 				.setItems(options, (dialog, which) -> {
 					if (!isAdded() || getActivity() == null) return;
 					if (which == 0) {
-						if (!ensurePlaylistFile(target)) {
-							Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
-							return;
-						}
-						plistName = target.getAbsolutePath();
-						getPlaylists(plistName);
+						runIo(() -> {
+							final boolean created = ensurePlaylistFile(target);
+							postUi(() -> {
+								if (!created) {
+									Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
+									return;
+								}
+								plistName = target.getAbsolutePath();
+								getPlaylists(plistName);
+							});
+						});
 					} else {
 						createNewPlaylistFromExisting(name);
 					}
@@ -1202,28 +1297,24 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 		if (!savedList() || getActivity() == null) return;
 		final File target = new File(plistName);
 		final Context appCtx = requireContext().getApplicationContext();
-		final android.app.Activity activity = getActivity();
 		final ArrayList<String> toInsert = new ArrayList<>(songs);
-		new Thread(() -> {
+		runIo(() -> {
 			try {
 				ArrayList<String> before = LibraryActions.read(target);
 				int at = Math.max(0, Math.min(position, before.size()));
 				ArrayList<String> after = new ArrayList<>(before);
 				after.addAll(at, toInsert);
-				activity.runOnUiThread(() -> {
-					if (!isAdded() || getView() == null) return;
+				postUi(() -> {
+					if (getView() == null) return;
 					LibraryActions.save(appCtx, target, before, after, () -> {
 						if (isAdded() && getView() != null && target.getAbsolutePath().equals(plistName))
 							getPlaylists(plistName);
 					});
 				});
 			} catch (IOException e) {
-				activity.runOnUiThread(() -> {
-					if (isAdded() && getActivity() != null)
-						Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show();
-				});
+				postUi(() -> Toast.makeText(getActivity(), R.string.plist_save_failed, Toast.LENGTH_SHORT).show());
 			}
-		}, "timidity-plist-insert").start();
+		});
 	}
 
 	private ArrayList<String> readPlaylistSongs(String ref) {
@@ -1247,30 +1338,41 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 	private void pickSongsFromPlaylist(final boolean excludeCurrent, final int dialogTitleRes,
 			final SongSelectionHandler handler) {
 		if (!isAdded() || getActivity() == null) return;
-		final ArrayList<String> labels = new ArrayList<>();
-		final ArrayList<String> refs = new ArrayList<>();
-		labels.add("[ " + getString(R.string.plist_curr) + " ]");
-		refs.add("CURRENT");
-		labels.add("[ " + getString(R.string.plist_history) + " ]");
-		refs.add("HISTORY");
-		File[] files = new File(playlistDir).listFiles(f -> f.isFile()
-				&& f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".tpl"));
-		if (files != null) {
-			Arrays.sort(files, new FileComparator());
-			for (File file : files) {
-				if (excludeCurrent && plistName != null && file.getAbsolutePath().equals(plistName)) continue;
-				labels.add(LibraryActions.title(file));
-				refs.add(file.getAbsolutePath());
+		final String dirPath = playlistDir;
+		final String currentPlist = plistName;
+		final String currLabel = "[ " + getString(R.string.plist_curr) + " ]";
+		final String histLabel = "[ " + getString(R.string.plist_history) + " ]";
+		runIo(() -> {
+			final ArrayList<String> labels = new ArrayList<>();
+			final ArrayList<String> refs = new ArrayList<>();
+			labels.add(currLabel);
+			refs.add("CURRENT");
+			labels.add(histLabel);
+			refs.add("HISTORY");
+			File[] files = new File(dirPath).listFiles(f -> f.isFile()
+					&& f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".tpl"));
+			if (files != null) {
+				Arrays.sort(files, new FileComparator());
+				for (File file : files) {
+					if (excludeCurrent && currentPlist != null && file.getAbsolutePath().equals(currentPlist)) continue;
+					labels.add(LibraryActions.title(file));
+					refs.add(file.getAbsolutePath());
+				}
 			}
-		}
-		new MaterialAlertDialogBuilder(requireActivity())
-				.setTitle(dialogTitleRes)
-				.setItems(labels.toArray(new String[0]), (dialog, which) -> {
-					if (!isAdded() || getActivity() == null) return;
-					showPickSongsDialog(labels.get(which), readPlaylistSongs(refs.get(which)), handler);
-				})
-				.setNegativeButton(android.R.string.cancel, null)
-				.show();
+			postUi(() -> new MaterialAlertDialogBuilder(requireActivity())
+					.setTitle(dialogTitleRes)
+					.setItems(labels.toArray(new String[0]), (dialog, which) -> {
+						if (!isAdded() || getActivity() == null) return;
+						final String chosenLabel = labels.get(which);
+						final String chosenRef = refs.get(which);
+						runIo(() -> {
+							final ArrayList<String> songs = readPlaylistSongs(chosenRef);
+							postUi(() -> showPickSongsDialog(chosenLabel, songs, handler));
+						});
+					})
+					.setNegativeButton(android.R.string.cancel, null)
+					.show());
+		});
 	}
 
 	private void showPickSongsDialog(final String sourceName, final ArrayList<String> songs,
@@ -1383,48 +1485,56 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 	private void showAddToSavedPlaylistDialog(final String songPath) {
 		if (getActivity() == null || songPath == null || songPath.isEmpty()) return;
-		File dir = new File(playlistDir);
-		final ArrayList<String> names = new ArrayList<>();
-		final ArrayList<String> paths = new ArrayList<>();
-		if (dir.exists()) {
-			File[] files = dir.listFiles();
-			if (files != null && files.length > 0) {
-				Arrays.sort(files, new FileComparator());
-				for (File file : files) {
-					if (file.isFile()) {
-						String ext = Globals.getFileExtension(file);
-						if (ext != null && Globals.playlistFiles.contains("*" + ext + "*")) {
-							int dot = file.getName().lastIndexOf('.');
-							names.add(dot > 0 ? file.getName().substring(0, dot) : file.getName());
-							paths.add(file.getAbsolutePath());
+		final String dirPath = playlistDir;
+		runIo(() -> {
+			File dir = new File(dirPath);
+			final ArrayList<String> names = new ArrayList<>();
+			final ArrayList<String> paths = new ArrayList<>();
+			if (dir.exists()) {
+				File[] files = dir.listFiles();
+				if (files != null && files.length > 0) {
+					Arrays.sort(files, new FileComparator());
+					for (File file : files) {
+						if (file.isFile()) {
+							String ext = Globals.getFileExtension(file);
+							if (ext != null && Globals.playlistFiles.contains("*" + ext + "*")) {
+								int dot = file.getName().lastIndexOf('.');
+								names.add(dot > 0 ? file.getName().substring(0, dot) : file.getName());
+								paths.add(file.getAbsolutePath());
+							}
 						}
 					}
 				}
 			}
-		}
-		if (names.isEmpty()) {
-			Toast.makeText(getActivity(), R.string.plist_no_saved, Toast.LENGTH_SHORT).show();
-			return;
-		}
-		final ArrayAdapter<String> picker = new ArrayAdapter<>(getActivity(), R.layout.dialog_menu_item, names);
-		new MaterialAlertDialogBuilder(getActivity())
-				.setTitle(R.string.plist_add_to_saved)
-				.setAdapter(picker, new DialogInterface.OnClickListener() {
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-						if (!isAdded() || getActivity() == null) return; if (which < 0 || which >= paths.size()) return;
-						String destPath = paths.get(which);
-						String destName = names.get(which);
-						ArrayList<String> updated = parsePlist(destPath);
-						updated.add(songPath);
-						boolean saved = writeListTo(destPath, updated, false);
-						if (saved && getActivity() != null) {
-							Toast.makeText(getActivity(), getString(R.string.plist_added_to, destName), Toast.LENGTH_SHORT).show();
-						}
-					}
-				})
-				.setNegativeButton(android.R.string.cancel, null)
-				.show();
+			postUi(() -> {
+				if (names.isEmpty()) {
+					Toast.makeText(getActivity(), R.string.plist_no_saved, Toast.LENGTH_SHORT).show();
+					return;
+				}
+				final ArrayAdapter<String> picker = new ArrayAdapter<>(getActivity(), R.layout.dialog_menu_item, names);
+				new MaterialAlertDialogBuilder(getActivity())
+						.setTitle(R.string.plist_add_to_saved)
+						.setAdapter(picker, new DialogInterface.OnClickListener() {
+							@Override
+							public void onClick(DialogInterface dialog, int which) {
+								if (!isAdded() || getActivity() == null) return;
+								if (which < 0 || which >= paths.size()) return;
+								final String destPath = paths.get(which);
+								final String destName = names.get(which);
+								runIo(() -> {
+									ArrayList<String> updated = parsePlist(destPath);
+									updated.add(songPath);
+									final boolean saved = writeLinesAtomically(destPath, updated);
+									postUi(() -> Toast.makeText(getActivity(),
+											saved ? getString(R.string.plist_added_to, destName) : getString(R.string.plist_save_failed),
+											Toast.LENGTH_SHORT).show());
+								});
+							}
+						})
+						.setNegativeButton(android.R.string.cancel, null)
+						.show();
+			});
+		});
 	}
 
 	private void showSaveCurrentPlaylistDialog() {
@@ -1500,24 +1610,28 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 							@Override
 							public void onClick(DialogInterface dialog, int which) {
-								if (!isAdded() || getActivity() == null) return; File f = new File(targetPath);
-								if (f.exists()) {
-									String[] x = null;
-									try {
-										new FileOutputStream(targetPath, true).close();
-									} catch (FileNotFoundException e) {
-										x = DocumentFileUtils.getExternalFilePaths(getActivity(), f.getAbsolutePath());
-									} catch (IOException e) {
-										e.printStackTrace();
-									}
+								if (!isAdded() || getActivity() == null) return;
+								final Context appCtx = getActivity().getApplicationContext();
+								runIo(() -> {
+									File f = new File(targetPath);
+									if (f.exists()) {
+										String[] x = null;
+										try {
+											new FileOutputStream(targetPath, true).close();
+										} catch (FileNotFoundException e) {
+											x = DocumentFileUtils.getExternalFilePaths(appCtx, f.getAbsolutePath());
+										} catch (IOException e) {
+											android.util.Log.w("PlaylistFragment", "Probe failed before delete", e);
+										}
 
-									if (x != null) {
-										DocumentFileUtils.tryToDeleteFile(getActivity(), targetPath);
-									} else {
-										f.delete();
+										if (x != null) {
+											DocumentFileUtils.tryToDeleteFile(appCtx, targetPath);
+										} else {
+											f.delete();
+										}
 									}
-								}
-								getPlaylists(null);
+									postUi(() -> getPlaylists(null));
+								});
 								dialog.dismiss();
 							}
 						});
@@ -1551,36 +1665,46 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 						alert.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
 							public void onClick(DialogInterface dialog, int whichButton) {
 								if (!isAdded() || getActivity() == null) return;
-								if (!isAdded() || getActivity() == null) return; String value = sanitizePlaylistName(input.getText().toString());
+								final String value = sanitizePlaylistName(input.getText().toString());
 								if (value == null) {
 									Toast.makeText(getActivity(), R.string.plist_bad_name, Toast.LENGTH_SHORT).show();
 									return;
 								}
-								File f = new File(targetPath);
-								File f2 = new File(targetPath.substring(0, targetPath.lastIndexOf(File.separator) + 1) + value + ".tpl");
-								if (f.exists()) {
-									if (f2.exists()) {
-										Toast.makeText(getActivity(), getResources().getString(R.string.plist_ex), Toast.LENGTH_SHORT).show();
-									} else {
-										String[] x = null;
-										try {
-											new FileOutputStream(f.getAbsolutePath(), true).close();
-										} catch (FileNotFoundException e) {
-											x = DocumentFileUtils.getExternalFilePaths(getActivity(), f.getAbsolutePath());
-										} catch (IOException e) {
-											e.printStackTrace();
-										}
-
-										if (x != null) {
-											DocumentFileUtils.renameDocumentFile(getActivity(), f.getAbsolutePath(), f2.getAbsolutePath().substring(f2.getAbsolutePath().indexOf(x[1]) + x[1].length()));
+								final Context appCtx = getActivity().getApplicationContext();
+								runIo(() -> {
+									File f = new File(targetPath);
+									File f2 = new File(targetPath.substring(0, targetPath.lastIndexOf(File.separator) + 1) + value + ".tpl");
+									int errorRes = 0;
+									if (f.exists()) {
+										if (f2.exists()) {
+											errorRes = R.string.plist_ex;
 										} else {
-											f.renameTo(f2);
-										}
+											String[] x = null;
+											try {
+												new FileOutputStream(f.getAbsolutePath(), true).close();
+											} catch (FileNotFoundException e) {
+												x = DocumentFileUtils.getExternalFilePaths(appCtx, f.getAbsolutePath());
+											} catch (IOException e) {
+												android.util.Log.w("PlaylistFragment", "Probe failed before rename", e);
+											}
 
+											if (x != null) {
+												DocumentFileUtils.renameDocumentFile(appCtx, f.getAbsolutePath(), f2.getAbsolutePath().substring(f2.getAbsolutePath().indexOf(x[1]) + x[1].length()));
+											} else {
+												f.renameTo(f2);
+											}
+										}
+									} else {
+										errorRes = R.string.plist_pnf;
 									}
-								} else
-									Toast.makeText(getActivity(), getResources().getString(R.string.plist_pnf), Toast.LENGTH_SHORT).show();
-								getPlaylists(null);
+									final int finalErrorRes = errorRes;
+									postUi(() -> {
+										if (finalErrorRes != 0) {
+											Toast.makeText(getActivity(), finalErrorRes, Toast.LENGTH_SHORT).show();
+										}
+										getPlaylists(null);
+									});
+								});
 								dialog.dismiss();
 							}
 
@@ -1704,32 +1828,40 @@ public class PlaylistFragment extends Fragment implements FileBrowserDialogListe
 
 				@Override
 				public void onClick(DialogInterface dialog, int which) {
-					if (!isAdded() || getActivity() == null) return; vola = parsePlist(tmpName = plistName);
-					loki = menuPos;
-					switch (which) {
-						case 0:
-							setItem(null, -1);
-							write();
-							break;
-						case 1:
-							if (getActivity() instanceof TimidityActivity && ((TimidityActivity) getActivity()).currSongName != null) {
-								setItem(((TimidityActivity) getActivity()).currSongName, 0);
-								write();
+					if (!isAdded() || getActivity() == null) return;
+					final String targetPlist = plistName;
+					runIo(() -> {
+						final ArrayList<String> loaded = parsePlist(targetPlist);
+						postUi(() -> {
+							vola = loaded;
+							tmpName = targetPlist;
+							loki = menuPos;
+							switch (which) {
+								case 0:
+									setItem(null, -1);
+									write();
+									break;
+								case 1:
+									if (getActivity() instanceof TimidityActivity && ((TimidityActivity) getActivity()).currSongName != null) {
+										setItem(((TimidityActivity) getActivity()).currSongName, 0);
+										write();
+									}
+									break;
+								case 2:
+									new FileBrowserDialog().create(0, Globals.getSupportedExtensions(), PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
+									break;
+								case 3:
+									new FileBrowserDialog().create(1, null, PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
+									break;
+								case 4:
+									new FileBrowserDialog().create(2, null, PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
+									break;
+								case 5:
+									showAddFromExistingPlaylist(menuPos);
+									break;
 							}
-							break;
-						case 2:
-							new FileBrowserDialog().create(0, Globals.getSupportedExtensions(), PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
-							break;
-						case 3:
-							new FileBrowserDialog().create(1, null, PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
-							break;
-						case 4:
-							new FileBrowserDialog().create(2, null, PlaylistFragment.this, getActivity(), getActivity().getLayoutInflater(), false, SettingsStorage.homeFolder, getActivity().getResources().getString(R.string.fb_add));
-							break;
-						case 5:
-							showAddFromExistingPlaylist(menuPos);
-							break;
-					}
+						});
+					});
 				}
 			});
 			builderSingle.show();

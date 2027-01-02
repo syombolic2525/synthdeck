@@ -1,6 +1,7 @@
 package com.xperia64.timidityae.gui.fragments;
 
 import android.content.res.XmlResourceParser;
+import android.os.Build;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
@@ -8,8 +9,10 @@ import android.view.ViewGroup;
 import android.widget.*;
 import androidx.fragment.app.FragmentManager;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.xperia64.timidityae.BuildConfig;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.SettingsActivity;
+import com.xperia64.timidityae.util.SafPathResolver;
 import java.util.*;
 import org.xmlpull.v1.XmlPullParser;
 
@@ -40,6 +43,10 @@ public final class SettingsFinder {
                 if("PreferenceCategory".equals(xml.getName())) { group=title; continue; }
                 String key=attr(xml,"key");
                 if(key.isEmpty() || title.isEmpty()) continue;
+                if("tplusKey".equals(key) || "effectsKey".equals(key) || "dsKey".equals(key) || "playbackKey".equals(key)) continue;
+                if("sfAllFiles".equals(key) && (BuildConfig.PUBLIC_RELEASE || !BuildConfig.DEBUG || Build.VERSION.SDK_INT < Build.VERSION_CODES.R)) continue;
+                if("dynColor".equals(key) && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) continue;
+                if("defaultPath".equals(key) && SafPathResolver.shouldUseSafMode()) continue;
                 Entry e=new Entry();
                 e.page=page;
                 e.key=key;
@@ -64,6 +71,16 @@ public final class SettingsFinder {
                 if(key.startsWith("dspChorus")) aliases+=" コーラス chorus";
                 if(key.equals("manualConfig")) aliases+=" 手動 timidity.cfg 設定ファイル";
                 if(key.equals("defaultPlayerView")) aliases+=" デフォルト 初期画面 ピアノロール ビジュアライザ";
+                if(key.equals("playbackEq")) aliases+=" equalizer eq イコライザー イコライザ バンド 周波数 音質";
+                if(key.equals("naturalPolish")) aliases+=" natural polish ナチュラル補正 ニュアンス ステージ 音質";
+                if(key.equals("setupGuide")) aliases+=" setup guide getting started はじめかた 初期設定 フォルダ 導入";
+                if(key.equals("aboutSynthDeck")) aliases+=" about version バージョン アプリ情報 概要";
+                if(key.equals("releaseNotices")) aliases+=" license copyright notice ライセンス 著作権";
+                if(key.equals("clearSongOverrides")) aliases+=" clear reset override 曲別 音色設定 リセット 消去 初期化";
+                if(key.equals("tplusUnload")) aliases+=" unload instrument memory 音色 アンロード メモリ 解放";
+                if(key.equals("tplusSilKey")) aliases+=" silence skip intro 無音 曲頭 スキップ";
+                if(key.equals("compressCfg")) aliases+=" compress config tzf tcf 圧縮 設定ファイル";
+                if(key.equals("confirmUnsavedMix")) aliases+=" unsaved mix confirm prompt 未保存 変更 確認";
                 e.terms=normalize(title+" "+key+" "+e.group+" "+attr(xml,"summary")+" "+aliases);
                 entries.add(e);
             }

@@ -388,15 +388,27 @@ Instrument *load_override_soundfont_inst(const char *sf_file, int bank, int pres
 	memset(sf, 0, sizeof(SFInsts));
 	init_mblock(&sf->pool);
 	sf->fname = SFStrdup(sf, FILENAME_NORMALIZE((char *)sf_file));
+	if (sf->fname == NULL) {
+		reuse_mblock(&sf->pool);
+		free(sf);
+		return NULL;
+	}
 	sf->def_order = DEFAULT_SOUNDFONT_ORDER;
 	sf->def_cutoff_allowed = 1;
 	sf->def_resonance_allowed = 1;
 	sf->amptune = 1.0;
+	init_override_sf(sf);
+	if (sf->fname == NULL) {
+		if (sf->tf != NULL) {
+			close_file(sf->tf);
+			sf->tf = NULL;
+		}
+		reuse_mblock(&sf->pool);
+		free(sf);
+		return NULL;
+	}
 	sf->next = override_sfrecs;
 	override_sfrecs = sf;
-	init_override_sf(sf);
-	if (sf->fname == NULL)
-		return NULL;
 	return try_load_soundfont(sf, -1, bank, preset, keynote);
 }
 

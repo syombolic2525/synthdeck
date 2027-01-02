@@ -1,0 +1,4 @@
+• Added an optional confirmation prompt (on by default) before changing or replaying songs with unsaved instrument or volume edits.
+• Added a separate automatic Bluetooth delay toggle and stopped the Dry DSP preset from clearing extended DSP settings.
+• Prevented FFT swipe blocking and vertical line flashes; press and hold to inspect frequencies.
+• Made playlist operations asynchronous, improved Android/Windows CFG Studio .cfg handling and measurement safety, and fixed numerous bugs.

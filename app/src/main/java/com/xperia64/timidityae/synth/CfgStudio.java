@@ -83,28 +83,63 @@ public final class CfgStudio {
             this.layers = layers;
         }
 
-        private String signature(int key) {
-            List<String> items = new ArrayList<>();
-            for (DrumLayer l : layers) {
-                if (l.zone.low <= key && l.zone.high >= key) {
-                    items.add(l.sample + ":" + l.zone.soft + "-" + l.zone.loud + ":" + l.presetSettings + ":" + l.instSettings);
+        private static int compareLayerTuple(DrumLayer a, DrumLayer b) {
+            int cmp = Integer.compare(a.sample, b.sample);
+            if (cmp != 0) return cmp;
+            String ap = a.presetSettings == null ? "" : a.presetSettings;
+            String bp = b.presetSettings == null ? "" : b.presetSettings;
+            cmp = ap.compareTo(bp);
+            if (cmp != 0) return cmp;
+            String ai = a.instSettings == null ? "" : a.instSettings;
+            String bi = b.instSettings == null ? "" : b.instSettings;
+            return ai.compareTo(bi);
+        }
+
+        private static List<DrumLayer> activeAt(List<DrumLayer> zones, int vel) {
+            List<DrumLayer> active = new ArrayList<>();
+            for (DrumLayer l : zones) {
+                if (l.zone.soft <= vel && vel <= l.zone.loud) {
+                    active.add(l);
                 }
             }
-            if (items.isEmpty()) return null;
-            Collections.sort(items);
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < items.size(); i++) {
-                if (i > 0) sb.append(';');
-                sb.append(items.get(i));
-            }
-            return sb.toString();
+            Collections.sort(active, DrumSound::compareLayerTuple);
+            return active;
         }
 
         public boolean matches(int key, DrumSound other, int otherKey) {
             if (other == null || owner != other.owner) return false;
-            String a = signature(key);
-            if (a == null) return false;
-            return a.equals(other.signature(otherKey));
+            List<DrumLayer> left = new ArrayList<>();
+            for (DrumLayer l : layers) {
+                if (l.zone.low <= key && key <= l.zone.high) left.add(l);
+            }
+            List<DrumLayer> right = new ArrayList<>();
+            for (DrumLayer l : other.layers) {
+                if (l.zone.low <= otherKey && otherKey <= l.zone.high) right.add(l);
+            }
+            // Layer membership can only change at these velocity boundaries (MIDI note-on is 1..127).
+            java.util.TreeSet<Integer> velocities = new java.util.TreeSet<>();
+            velocities.add(1);
+            for (DrumLayer l : left) {
+                if (l.zone.soft >= 1 && l.zone.soft <= 127) velocities.add(l.zone.soft);
+                int after = l.zone.loud + 1;
+                if (after >= 1 && after <= 127) velocities.add(after);
+            }
+            for (DrumLayer l : right) {
+                if (l.zone.soft >= 1 && l.zone.soft <= 127) velocities.add(l.zone.soft);
+                int after = l.zone.loud + 1;
+                if (after >= 1 && after <= 127) velocities.add(after);
+            }
+            boolean any = false;
+            for (int vel : velocities) {
+                List<DrumLayer> a = activeAt(left, vel);
+                List<DrumLayer> b = activeAt(right, vel);
+                if (a.size() != b.size()) return false;
+                for (int i = 0; i < a.size(); i++) {
+                    if (compareLayerTuple(a.get(i), b.get(i)) != 0) return false;
+                }
+                if (!a.isEmpty()) any = true;
+            }
+            return any;
         }
     }
 
@@ -133,6 +168,7 @@ public final class CfgStudio {
         public final TreeMap<Integer, Preset> presets;
         public final String displayName;
         public final String sourceKey;
+        public final long fileBytes;
 
         SoundFont(File file, TreeMap<Integer, Preset> presets) {
             this(file, presets, file == null ? null : file.getName(),
@@ -144,6 +180,11 @@ public final class CfgStudio {
         }
 
         public SoundFont(File file, TreeMap<Integer, Preset> presets, String displayName, String sourceKey) {
+            this(file, presets, displayName, sourceKey, file != null && file.isFile() ? file.length() : 0L);
+        }
+
+        public SoundFont(File file, TreeMap<Integer, Preset> presets, String displayName, String sourceKey,
+                         long fileBytes) {
             this.file = file;
             this.presets = presets;
             this.displayName = displayName == null || displayName.trim().isEmpty()
@@ -151,6 +192,7 @@ public final class CfgStudio {
             this.sourceKey = sourceKey != null && !sourceKey.isEmpty()
                     ? sourceKey
                     : (file != null ? file.getAbsolutePath() : (this.displayName != null ? this.displayName : ""));
+            this.fileBytes = Math.max(0L, fileBytes);
         }
 
         public static SoundFont open(File file) throws IOException {
@@ -250,7 +292,7 @@ public final class CfgStudio {
                     }
                 }
                 if (result.isEmpty()) throw new IOException("プリセットがありません。");
-                return new SoundFont(backingFile, result, displayName, sourceKey);
+                return new SoundFont(backingFile, result, displayName, sourceKey, fileLen);
             } catch (EOFException e) {
                 throw new IOException("SoundFont が途中で終了しています。", e);
             }
@@ -540,6 +582,10 @@ public final class CfgStudio {
     public static final class CfgDoc {
         private static final Pattern CFG_HEADER = Pattern.compile(
                 "^\\s*(bank|drumset)\\s+(\\d+)\\s*(?:#.*)?$", Pattern.CASE_INSENSITIVE);
+        private static final Pattern CFG_BAD_HEADER = Pattern.compile(
+                "^\\s*(?:bank|drumset)\\b", Pattern.CASE_INSENSITIVE);
+        private static final Pattern CFG_ASSIGNMENT = Pattern.compile(
+                "^\\s*(\\d+)\\s+");
         private static final Pattern CFG_MAP = Pattern.compile(
                 "^\\s*(\\d+)\\s+%font\\s+(\"[^\"]+\"|[^\\s#]+)\\s+(\\d+)\\s+(\\d+)(?:\\s+(\\d+)(?=\\s|#|$))?([^#]*)(#.*)?$",
                 Pattern.CASE_INSENSITIVE);
@@ -554,8 +600,25 @@ public final class CfgStudio {
 
         public final SoundFont font;
         public final List<Row> rows = new ArrayList<>();
+        public final List<String> missingSources;
+        private Map<String, String> fontNameOverrides = Collections.emptyMap();
 
-        CfgDoc(SoundFont font) { this.font = font; }
+        CfgDoc(SoundFont font) {
+            this(font, Collections.<String>emptyList());
+        }
+
+        CfgDoc(SoundFont font, List<String> missingSources) {
+            this.font = font;
+            this.missingSources = missingSources == null || missingSources.isEmpty()
+                    ? Collections.<String>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(missingSources));
+        }
+
+        void setFontNameOverrides(Map<String, String> overrides) {
+            this.fontNameOverrides = overrides == null || overrides.isEmpty()
+                    ? Collections.<String, String>emptyMap()
+                    : new HashMap<>(overrides);
+        }
 
         public SoundFont fontFor(Row row) {
             return row.font != null ? row.font : font;
@@ -591,18 +654,28 @@ public final class CfgStudio {
             if (docs == null || docs.isEmpty()) throw new IllegalArgumentException("no docs");
             if (docs.size() == 1) return docs.get(0);
             Map<Long, Row> effective = new LinkedHashMap<>();
+            java.util.LinkedHashSet<String> missingSources = new java.util.LinkedHashSet<>();
             SoundFont primary = null;
             for (CfgDoc candidate : docs) {
                 if (candidate == null) continue;
                 if (primary == null && candidate.font != null) primary = candidate.font;
+                missingSources.addAll(candidate.missingSources);
                 for (Row row : candidate.rows) {
                     if (primary == null && row.font != null) primary = row.font;
                     long key = rowAddressKey(row.drum, row.bank, row.number);
                     effective.put(key, row);
                 }
             }
-            CfgDoc doc = new CfgDoc(primary);
-            doc.rows.addAll(effective.values());
+            CfgDoc doc = new CfgDoc(primary, new ArrayList<>(missingSources));
+            List<Row> sorted = new ArrayList<>(effective.values());
+            sorted.sort((a, b) -> {
+                int cmp = Boolean.compare(a.drum, b.drum);
+                if (cmp != 0) return cmp;
+                cmp = Integer.compare(a.bank, b.bank);
+                if (cmp != 0) return cmp;
+                return Integer.compare(a.number, b.number);
+            });
+            doc.rows.addAll(sorted);
             return doc;
         }
 
@@ -630,17 +703,21 @@ public final class CfgStudio {
             if (text == null || resolver == null) throw new IOException("CFG を読み込めません。");
             Map<Long, Row> effective = new LinkedHashMap<>();
             Set<String> visited = new HashSet<>();
+            List<String> missingSources = new ArrayList<>();
             int[] missingFonts = new int[1];
             String[] firstMissing = new String[1];
             SoundFont[] firstFont = new SoundFont[1];
             importCfgNode(text, cfgDirHint == null ? "" : cfgDirHint,
                     canonicalKey == null ? "" : canonicalKey,
                     new ArrayList<String>(), 0, visited, resolver, effective,
-                    firstFont, missingFonts, firstMissing);
+                    firstFont, missingFonts, firstMissing, missingSources);
             if (effective.isEmpty()) {
                 if (missingFonts[0] > 0) {
                     throw new IOException("CFG 内の参照 SF2 を開けません（例: " + firstMissing[0]
                             + "）。サウンドフォントフォルダを登録するか、同じフォルダに SF2 を置いてください。");
+                }
+                if (!missingSources.isEmpty()) {
+                    throw new IOException("CFG 内の参照 source を開けません（例: " + missingSources.get(0) + "）。");
                 }
                 throw new IOException("CFG 内に測定できる %font / soundfont 行が見つかりません。");
             }
@@ -650,7 +727,7 @@ public final class CfgStudio {
                 if (a.bank != b.bank) return Integer.compare(a.bank, b.bank);
                 return Integer.compare(a.number, b.number);
             });
-            CfgDoc doc = new CfgDoc(firstFont[0] != null ? firstFont[0] : sorted.get(0).font);
+            CfgDoc doc = new CfgDoc(firstFont[0] != null ? firstFont[0] : sorted.get(0).font, missingSources);
             doc.rows.addAll(sorted);
             return doc;
         }
@@ -658,7 +735,8 @@ public final class CfgStudio {
         private static void importCfgNode(String text, String currentCfgDir, String canonicalKey,
                                           List<String> inheritedDirs, int depth, Set<String> visited,
                                           CfgFontResolver resolver, Map<Long, Row> effective,
-                                          SoundFont[] firstFont, int[] missingFonts, String[] firstMissing)
+                                          SoundFont[] firstFont, int[] missingFonts, String[] firstMissing,
+                                          List<String> missingSources)
                 throws IOException {
             if (depth > MAX_CFG_DEPTH) return;
             if (canonicalKey != null && !canonicalKey.isEmpty() && !visited.add(canonicalKey)) return;
@@ -686,6 +764,10 @@ public final class CfgStudio {
                     }
                     continue;
                 }
+                if (CFG_BAD_HEADER.matcher(raw).find()) {
+                    currentBank = -1;
+                    continue;
+                }
 
                 Matcher dm = CFG_DIRECTIVE.matcher(raw);
                 if (dm.find()) {
@@ -693,13 +775,22 @@ public final class CfgStudio {
                     String arg = unquoteCfg(dm.group(2));
                     if (arg.isEmpty()) continue;
                     if ("dir".equals(kw)) {
+                        activeDirs.remove(arg);
                         activeDirs.add(0, arg);
                     } else if ("source".equals(kw) || "trysource".equals(kw)) {
-                        CfgTextSource sub = resolver.openSourceCfg(arg, activeDirs, currentCfgDir);
+                        boolean required = "source".equals(kw);
+                        CfgTextSource sub = null;
+                        try {
+                            sub = resolver.openSourceCfg(arg, activeDirs, currentCfgDir);
+                        } catch (IOException ignored) {
+                            sub = null;
+                        }
                         if (sub != null && sub.text != null) {
                             importCfgNode(sub.text, sub.cfgDirHint, sub.canonicalKey, activeDirs,
                                     depth + 1, visited, resolver, effective,
-                                    firstFont, missingFonts, firstMissing);
+                                    firstFont, missingFonts, firstMissing, missingSources);
+                        } else if (required && !missingSources.contains(arg)) {
+                            missingSources.add(arg);
                         }
                     } else if ("soundfont".equals(kw)) {
                         SoundFont sf = openFontSafe(resolver, arg, activeDirs, currentCfgDir,
@@ -715,7 +806,21 @@ public final class CfgStudio {
                 }
 
                 Matcher mm = CFG_MAP.matcher(raw);
-                if (!mm.matches() || currentBank < 0) continue;
+                if (!mm.matches()) {
+                    if (currentBank >= 0) {
+                        Matcher am = CFG_ASSIGNMENT.matcher(raw);
+                        if (am.find()) {
+                            try {
+                                int slot = Integer.parseInt(am.group(1));
+                                if (slot >= 0 && slot <= 127) {
+                                    effective.remove(rowAddressKey(currentDrum, currentBank, slot));
+                                }
+                            } catch (NumberFormatException ignored) { }
+                        }
+                    }
+                    continue;
+                }
+                if (currentBank < 0) continue;
                 int slot, presetBank, presetProg;
                 Integer sourceKey = null;
                 try {
@@ -726,7 +831,9 @@ public final class CfgStudio {
                 } catch (NumberFormatException ignored) {
                     continue;
                 }
-                if (slot < 0 || slot > 127 || (sourceKey != null && (sourceKey < 0 || sourceKey > 127))) {
+                if (slot < 0 || slot > 127 || presetBank < 0 || presetBank > 128
+                        || presetProg < 0 || presetProg > 127
+                        || (sourceKey != null && (sourceKey < 0 || sourceKey > 127))) {
                     continue;
                 }
                 String fontRef = unquoteCfg(mm.group(2));
@@ -794,10 +901,15 @@ public final class CfgStudio {
 
         private String fontNameFor(Row row) {
             SoundFont source = fontFor(row);
-            if (source != null && source.displayName != null && !source.displayName.isEmpty()) {
-                return source.displayName;
+            if (source != null) {
+                String override = fontNameOverrides.get(source.sourceKey);
+                if (override != null && !override.isEmpty()) return override;
+                if (source.displayName != null && !source.displayName.isEmpty()) {
+                    return source.displayName;
+                }
+                if (source.file != null) return source.file.getName();
             }
-            return source != null && source.file != null ? source.file.getName() : "font.sf2";
+            return "font.sf2";
         }
 
         public byte[] saveCfg(String fontName) {
@@ -868,7 +980,21 @@ public final class CfgStudio {
         }
     }
 
+    public static final class ImportedTable {
+        public final byte[] bytes;
+        public final Table table;
+
+        ImportedTable(byte[] bytes, Table table) {
+            this.bytes = bytes;
+            this.table = table;
+        }
+    }
+
     public static byte[] importTable(InputStream in) throws IOException {
+        return importTableParsed(in).bytes;
+    }
+
+    public static ImportedTable importTableParsed(InputStream in) throws IOException {
         byte[] data = bounded(in);
         if (data.length >= 4 && data[0] == 'P' && data[1] == 'K') {
             try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(data))) {
@@ -893,8 +1019,8 @@ public final class CfgStudio {
                 if (!found) throw new IOException("ZIP 内に vol8p.csv がありません。");
             }
         }
-        Table.parse(data);
-        return data;
+        Table parsed = Table.parse(data);
+        return new ImportedTable(data, parsed);
     }
 
     private static byte[] bounded(InputStream in) throws IOException {
@@ -943,6 +1069,187 @@ public final class CfgStudio {
             this.nativeAddresses = nativeAddresses == null
                     ? Collections.<Integer>emptySet() : nativeAddresses;
         }
+    }
+
+    public static boolean isInvalidFileName(String sourceName) {
+        if (sourceName == null || sourceName.trim().isEmpty()) return false;
+        if (sourceName.length() > 255) return true;
+        return sourceName.matches("(?s).*[\\p{Cntrl}/\\\\\"$].*") || sourceName.startsWith("#");
+    }
+
+    /**
+     * Preserves a relative directory prefix when a bare SF2 reference is resolved
+     * from an active {@code dir} subdirectory so same-basename files stay distinct.
+     */
+    public static String relativeDisplayRef(String ref, String resolvedPath, List<String> activeDirs) {
+        String normalized = ref == null ? "" : ref.replace('\\', '/').trim();
+        if (normalized.isEmpty() || normalized.indexOf('/') >= 0 || resolvedPath == null) {
+            return normalized;
+        }
+        String normResolved = resolvedPath.replace('\\', '/');
+        try {
+            int q = normResolved.indexOf('?');
+            if (q >= 0) normResolved = normResolved.substring(0, q);
+            normResolved = java.net.URLDecoder.decode(normResolved, StandardCharsets.UTF_8.name())
+                    .replace('\\', '/');
+        } catch (Exception ignored) { }
+        if (activeDirs != null) {
+            String lowerResolved = normResolved.toLowerCase(Locale.ROOT);
+            for (String dir : activeDirs) {
+                if (dir == null) continue;
+                String cleanDir = dir.replace('\\', '/').replaceAll("^/+|/+$", "");
+                if (cleanDir.isEmpty()) continue;
+                String needle = "/" + cleanDir + "/" + normalized;
+                if (lowerResolved.endsWith(needle.toLowerCase(Locale.ROOT))) {
+                    return cleanDir + "/" + normalized;
+                }
+            }
+        }
+        return normalized;
+    }
+
+    /**
+     * Builds exact {@code (bindingName -> sourceRef)} entries for every unique SoundFont in {@code doc}.
+     * When two distinct fonts share the same basename/display name, escalates trailing directory
+     * segments from their source refs to disambiguate them, and updates {@code doc}'s saved CFG
+     * font name overrides so written {@code %font} lines match the persisted bindings.
+     */
+    public static LinkedHashMap<String, String> disambiguateFontBindings(
+            CfgDoc doc, Map<String, String> sourceRefByFontKey) {
+        LinkedHashMap<String, SoundFont> uniqueFonts = new LinkedHashMap<>();
+        if (doc != null) {
+            for (Row row : doc.rows) {
+                SoundFont sf = doc.fontFor(row);
+                if (sf != null && !uniqueFonts.containsKey(sf.sourceKey)) {
+                    uniqueFonts.put(sf.sourceKey, sf);
+                }
+            }
+        }
+        LinkedHashMap<String, String> initialNames = new LinkedHashMap<>();
+        Map<String, List<String>> keysByLowerName = new LinkedHashMap<>();
+        for (Map.Entry<String, SoundFont> e : uniqueFonts.entrySet()) {
+            SoundFont sf = e.getValue();
+            String origRef = sourceRefByFontKey == null ? null : sourceRefByFontKey.get(sf.sourceKey);
+            if (origRef == null || origRef.isEmpty()) continue;
+            String base = sf.displayName != null && !sf.displayName.isEmpty()
+                    ? sf.displayName : (sf.file != null ? sf.file.getName() : null);
+            if (base == null || base.isEmpty()) continue;
+            base = base.replace('\\', '/');
+            initialNames.put(sf.sourceKey, base);
+            String lower = base.toLowerCase(Locale.ROOT);
+            List<String> list = keysByLowerName.get(lower);
+            if (list == null) { list = new ArrayList<>(); keysByLowerName.put(lower, list); }
+            list.add(sf.sourceKey);
+        }
+
+        Map<String, String> overrides = new HashMap<>();
+        LinkedHashMap<String, String> bindings = new LinkedHashMap<>();
+        Set<String> usedLower = new HashSet<>();
+        for (Map.Entry<String, String> e : initialNames.entrySet()) {
+            String fontKey = e.getKey();
+            String name = e.getValue();
+            String lower = name.toLowerCase(Locale.ROOT);
+            List<String> group = keysByLowerName.get(lower);
+            String origRef = sourceRefByFontKey.get(fontKey);
+            if (group != null && group.size() <= 1 && !usedLower.contains(lower)) {
+                usedLower.add(lower);
+                bindings.put(name, origRef);
+            }
+        }
+        for (Map.Entry<String, String> e : initialNames.entrySet()) {
+            String fontKey = e.getKey();
+            String name = e.getValue();
+            String lower = name.toLowerCase(Locale.ROOT);
+            String origRef = sourceRefByFontKey.get(fontKey);
+            if (bindings.containsKey(name) && origRef.equals(bindings.get(name))) continue;
+            List<String> group = keysByLowerName.get(lower);
+            if (group == null || group.size() <= 1) continue;
+            String fileName = baseNameOf(name);
+            String[] dirs = parentDirSegments(origRef);
+            String chosen = null;
+            for (int depth = 1; depth <= dirs.length; depth++) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = dirs.length - depth; i < dirs.length; i++) {
+                    sb.append(dirs[i]).append('/');
+                }
+                sb.append(fileName);
+                String candidate = sb.toString();
+                if (!usedLower.contains(candidate.toLowerCase(Locale.ROOT))) {
+                    chosen = candidate;
+                    break;
+                }
+            }
+            if (chosen == null) {
+                int idx = 1;
+                while (usedLower.contains(("sf" + idx + "/" + fileName).toLowerCase(Locale.ROOT))) idx++;
+                chosen = "sf" + idx + "/" + fileName;
+            }
+            usedLower.add(chosen.toLowerCase(Locale.ROOT));
+            overrides.put(fontKey, chosen);
+            bindings.put(chosen, origRef);
+        }
+        if (doc != null && !overrides.isEmpty()) {
+            doc.setFontNameOverrides(overrides);
+        }
+        return bindings;
+    }
+
+    /** Looks up a binding by exact normalized relative path, falling back to unique basename. */
+    public static String resolveBindingByNameOrPath(Map<String, String> bindings, String ref) {
+        if (bindings == null || bindings.isEmpty() || ref == null || ref.isEmpty()) return null;
+        String norm = ref.replace('\\', '/');
+        String exact = bindings.get(norm);
+        if (exact != null) return exact;
+        for (Map.Entry<String, String> e : bindings.entrySet()) {
+            if (e.getKey() != null && e.getKey().replace('\\', '/').equalsIgnoreCase(norm)) {
+                return e.getValue();
+            }
+        }
+        String targetBase = baseNameOf(norm);
+        String uniqueMatch = null;
+        int matchCount = 0;
+        for (Map.Entry<String, String> e : bindings.entrySet()) {
+            if (e.getKey() != null && baseNameOf(e.getKey()).equalsIgnoreCase(targetBase)) {
+                uniqueMatch = e.getValue();
+                matchCount++;
+            }
+        }
+        return matchCount == 1 ? uniqueMatch : null;
+    }
+
+    private static String baseNameOf(String path) {
+        String norm = path.replace('\\', '/');
+        int slash = norm.lastIndexOf('/');
+        return slash >= 0 ? norm.substring(slash + 1) : norm;
+    }
+
+    private static String[] parentDirSegments(String ref) {
+        String decoded = ref == null ? "" : ref;
+        try {
+            int q = decoded.indexOf('?');
+            if (q >= 0) decoded = decoded.substring(0, q);
+            decoded = java.net.URLDecoder.decode(decoded, StandardCharsets.UTF_8.name());
+        } catch (Exception ignored) { }
+        if (decoded.startsWith("content://")) {
+            int docIdx = decoded.indexOf("/document/");
+            if (docIdx >= 0) {
+                decoded = decoded.substring(docIdx + "/document/".length());
+                int colon = decoded.indexOf(':');
+                if (colon >= 0) decoded = decoded.substring(colon + 1);
+            }
+        }
+        String norm = decoded.replace('\\', '/');
+        int slash = norm.lastIndexOf('/');
+        if (slash <= 0) return new String[0];
+        String parent = norm.substring(0, slash);
+        String[] raw = parent.split("/");
+        List<String> segs = new ArrayList<>();
+        for (String s : raw) {
+            if (s != null && !s.isEmpty() && !".".equals(s) && !"..".equals(s) && !s.endsWith(":")) {
+                segs.add(s);
+            }
+        }
+        return segs.toArray(new String[0]);
     }
 
     public static boolean isSupportedSourceName(String sourceName) {

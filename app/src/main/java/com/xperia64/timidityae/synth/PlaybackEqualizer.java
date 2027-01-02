@@ -97,22 +97,18 @@ public final class PlaybackEqualizer {
 		final String presetId;
 		final int[] gainsTenths;
 		final boolean anyActive;
-		final boolean hasPositiveGain;
 
 		Config(boolean enabled, String presetId, int[] gainsTenths) {
 			this.enabled = enabled;
 			this.presetId = presetId;
 			this.gainsTenths = gainsTenths;
 			boolean active = false;
-			boolean boost = false;
 			if (enabled) {
 				for (int g : gainsTenths) {
 					if (g != 0) active = true;
-					if (g > 0) boost = true;
 				}
 			}
 			this.anyActive = active;
-			this.hasPositiveGain = boost;
 		}
 	}
 

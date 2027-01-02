@@ -93,12 +93,16 @@ sealed class Cfg {
             Font = Font,
             LoadedFonts = LoadedFonts.Count > 0 ? LoadedFonts : [Font],
             Rows = clonedRows,
+            SourcePath = SourcePath,
+            MissingSources = MissingSources,
             Newline = Newline,
             Encoding = Encoding
         };
     }
     public required List<Row> Rows {get;init;}
     public string? Template {get;init;}
+    public string? SourcePath {get;init;}
+    public IReadOnlyList<string> MissingSources {get;init;}=[];
     public string? OriginalText {get;init;}
     public string[]? Lines {get;init;}
     public string Newline {get;init;}="\r\n";
@@ -106,7 +110,7 @@ sealed class Cfg {
     public int Skipped {get;private set;}
     public int Relinked {get;private set;}
     public bool OtherPaths {get;private set;}
-    public static string Quote(string s) => "\""+s.Replace('\\','/')+"\"";
+    public static string Quote(string s) => "\""+s.Replace('\\','/').Replace("\"","").Replace('\r',' ').Replace('\n',' ')+"\"";
     public static Cfg FromFont(SoundFont sf)=>FromFonts([sf]);
     public static Cfg FromFonts(IReadOnlyList<SoundFont> fonts) {
         if (fonts.Count == 0) throw new InvalidDataException("SoundFont が指定されていません。");
@@ -139,7 +143,8 @@ sealed class Cfg {
             throw new InvalidDataException("統合できる音色が見つかりません。");
         var rows = byAddress.Values.OrderBy(r => r.Addr.Drum ? 1 : 0).ThenBy(r => r.Addr.Bank).ThenBy(r => r.Addr.Number).ToList();
         var loaded = fontByPath.Values.ToList();
-        return new Cfg { Font = loaded[0], LoadedFonts = loaded, Rows = rows };
+        var missing = docs.SelectMany(d => d.MissingSources).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return new Cfg { Font = loaded[0], LoadedFonts = loaded, Rows = rows, SourcePath = docs[0].Template ?? docs[0].SourcePath, MissingSources = missing };
     }
     static void AddFontPresets(SoundFont sf, Dictionary<Address, Row> byAddress) {
         foreach (var p in sf.Presets.Values.OrderBy(x => x.Bank).ThenBy(x => x.Program)) {
@@ -159,6 +164,9 @@ sealed class Cfg {
         string cleaned = Regex.Replace(Amp.Replace(opts, ""), @"\s+", " ").Trim();
         return cleaned.Length > 0 ? " " + cleaned : "";
     }
+    static readonly Regex BadHeader = new(@"^\s*(?:bank|drumset)\b", RegexOptions.IgnoreCase);
+    static readonly Regex Assignment = new(@"^\s*(\d+)\s+");
+    static readonly Regex AmpAny = new(@"(?<!\S)amp=", RegexOptions.IgnoreCase);
     static readonly Regex Directive = new(@"^\s*(source|trysource|dir|soundfont)\s+(""[^""]+""|[^\s#]+)", RegexOptions.IgnoreCase);
     public static bool HasExpandableDirectives(string file) {
         var (text, _) = ReadText(file);
@@ -168,94 +176,109 @@ sealed class Cfg {
         }
         return false;
     }
-    static void CollectExpandedLines(string cfgPath, HashSet<string> visited, int depth, List<(string[] Dirs, string Line)> output) {
+    static string? ResolveFromDirs(string refPath, IReadOnlyList<string> baseDirs) {
+        foreach (string baseDir in baseDirs) {
+            try {
+                foreach (string candidate in new[] { Path.GetFullPath(refPath, baseDir), Path.Combine(baseDir, Path.GetFileName(refPath)) }) {
+                    if (File.Exists(candidate)) return candidate;
+                }
+            } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) {
+                continue;
+            }
+        }
+        return null;
+    }
+    static void ImportExpandedNode(string cfgPath, List<string> inheritedDirs, HashSet<string> visited, int depth,
+        Dictionary<string, SoundFont> loadedFonts, Dictionary<Address, Row> byAddress, List<string> missingSources) {
         string full = Path.GetFullPath(cfgPath);
         if (depth > 4 || !visited.Add(full) || !File.Exists(full)) return;
         string currentDir = Path.GetDirectoryName(full)!;
-        var searchDirs = new List<string> { currentDir };
+        var searchDirs = new List<string>(inheritedDirs);
+        searchDirs.RemoveAll(d => string.Equals(d, currentDir, StringComparison.OrdinalIgnoreCase));
+        searchDirs.Insert(0, currentDir);
+        int bank = -1;
+        bool drum = false;
         var (text, _) = ReadText(full);
         foreach (string raw in Regex.Split(text, "\r\n|\n|\r")) {
+            string trimmed = raw.Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#')) continue;
+            var h = Header.Match(raw);
+            if (h.Success) {
+                if (int.TryParse(h.Groups[2].Value, out int parsedBank) && parsedBank is >= 0 and <= 127) {
+                    bank = parsedBank;
+                    drum = h.Groups[1].Value.Equals("drumset", StringComparison.OrdinalIgnoreCase);
+                } else {
+                    bank = -1;
+                }
+                continue;
+            }
+            if (BadHeader.IsMatch(raw)) {
+                bank = -1;
+                continue;
+            }
             var d = Directive.Match(raw);
             if (d.Success) {
                 string kind = d.Groups[1].Value;
                 string arg = d.Groups[2].Value.Trim('"');
+                if (string.IsNullOrWhiteSpace(arg)) continue;
                 if (kind.Equals("dir", StringComparison.OrdinalIgnoreCase)) {
                     try {
                         string resolvedDir = Path.GetFullPath(arg, currentDir);
-                        if (Directory.Exists(resolvedDir)) searchDirs.Insert(0, resolvedDir);
+                        if (Directory.Exists(resolvedDir)) {
+                            searchDirs.RemoveAll(x => string.Equals(x, resolvedDir, StringComparison.OrdinalIgnoreCase));
+                            searchDirs.Insert(0, resolvedDir);
+                        }
                     } catch { }
                     continue;
                 }
                 if (kind.Equals("soundfont", StringComparison.OrdinalIgnoreCase)) {
-                    output.Add((searchDirs.ToArray(), raw));
+                    string? sfResolved = ResolveFromDirs(arg, searchDirs);
+                    if (sfResolved == null) continue;
+                    if (!loadedFonts.TryGetValue(sfResolved, out var baseSf)) {
+                        try { baseSf = SoundFont.Open(sfResolved); loadedFonts[sfResolved] = baseSf; } catch { continue; }
+                    }
+                    AddFontPresets(baseSf, byAddress);
                     continue;
                 }
-                foreach (string baseDir in searchDirs) {
-                    try {
-                        string candidate = Path.GetFullPath(arg, baseDir);
-                        if (File.Exists(candidate)) {
-                            CollectExpandedLines(candidate, visited, depth + 1, output);
-                            break;
-                        }
-                    } catch { }
+                bool required = kind.Equals("source", StringComparison.OrdinalIgnoreCase);
+                string? subPath = ResolveFromDirs(arg, searchDirs);
+                if (subPath != null) {
+                    ImportExpandedNode(subPath, searchDirs, visited, depth + 1, loadedFonts, byAddress, missingSources);
+                } else if (required && !missingSources.Contains(arg, StringComparer.OrdinalIgnoreCase)) {
+                    missingSources.Add(arg);
                 }
                 continue;
             }
-            output.Add((searchDirs.ToArray(), raw));
-        }
-    }
-    public static Cfg? TryImportExpandedSources(string file) {
-        var expanded = new List<(string[] Dirs, string Line)>();
-        CollectExpandedLines(file, new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0, expanded);
-        var loadedFonts = new Dictionary<string, SoundFont>(StringComparer.OrdinalIgnoreCase);
-        var byAddress = new Dictionary<Address, Row>();
-        int bank = -1; bool drum = false;
-        foreach (var (baseDirs, l) in expanded) {
-            var d = Directive.Match(l);
-            if (d.Success && d.Groups[1].Value.Equals("soundfont", StringComparison.OrdinalIgnoreCase)) {
-                string sfArg = d.Groups[2].Value.Trim('"');
-                if (string.IsNullOrWhiteSpace(sfArg)) continue;
-                string? sfResolved = null;
-                foreach (string baseDir in baseDirs) {
-                    foreach (string candidate in new[] { Path.GetFullPath(sfArg, baseDir), Path.Combine(baseDir, Path.GetFileName(sfArg)) }) {
-                        if (File.Exists(candidate)) { sfResolved = candidate; break; }
+            var m = Map.Match(raw);
+            if (!m.Success) {
+                if (bank >= 0) {
+                    var am = Assignment.Match(raw);
+                    if (am.Success && int.TryParse(am.Groups[1].Value, out int shadowSlot) && shadowSlot is >= 0 and <= 127) {
+                        byAddress.Remove(new Address(drum, bank, shadowSlot));
                     }
-                    if (sfResolved != null) break;
                 }
-                if (sfResolved == null) continue;
-                if (!loadedFonts.TryGetValue(sfResolved, out var baseSf)) {
-                    try { baseSf = SoundFont.Open(sfResolved); loadedFonts[sfResolved] = baseSf; } catch { continue; }
-                }
-                AddFontPresets(baseSf, byAddress);
                 continue;
             }
-            var h = Header.Match(l);
-            if (h.Success) {
-                if (!int.TryParse(h.Groups[2].Value, out bank)) { bank = -1; continue; }
-                drum = h.Groups[1].Value.Equals("drumset", StringComparison.OrdinalIgnoreCase);
-                continue;
-            }
-            var m = Map.Match(l);
-            if (!m.Success || bank < 0 || bank > 127) continue;
+            if (bank < 0 || bank > 127) continue;
             string name = m.Groups["file"].Value.Trim('"');
             if (string.IsNullOrWhiteSpace(name)) continue;
-            string? resolved = null;
-            foreach (string baseDir in baseDirs) {
-                foreach (string candidate in new[] { Path.GetFullPath(name, baseDir), Path.Combine(baseDir, Path.GetFileName(name)) }) {
-                    if (File.Exists(candidate)) { resolved = candidate; break; }
-                }
-                if (resolved != null) break;
-            }
+            string? resolved = ResolveFromDirs(name, searchDirs);
             if (resolved == null) continue;
             if (!loadedFonts.TryGetValue(resolved, out var sf)) {
                 try { sf = SoundFont.Open(resolved); loadedFonts[resolved] = sf; } catch { continue; }
             }
-            var opts = m.Groups["opts"].Value; var amp = Amp.Matches(opts);
-            if (!int.TryParse(m.Groups["slot"].Value, out int slot) || slot > 127) continue;
-            if (!int.TryParse(m.Groups["b"].Value, out int pb) || !int.TryParse(m.Groups["p"].Value, out int pp)) continue;
-            if (amp.Count > 1 || (amp.Count > 0 && (!int.TryParse(amp[0].Groups[1].Value, out int g) || g > 800))) continue;
+            var opts = m.Groups["opts"].Value;
+            var amp = Amp.Matches(opts);
+            if (!int.TryParse(m.Groups["slot"].Value, out int slot) || slot is < 0 or > 127) continue;
+            if (!int.TryParse(m.Groups["b"].Value, out int pb) || pb is < 0 or > 128
+                || !int.TryParse(m.Groups["p"].Value, out int pp) || pp is < 0 or > 127) continue;
+            if (AmpAny.Matches(opts).Count != amp.Count || amp.Count > 1
+                || (amp.Count > 0 && (!int.TryParse(amp[0].Groups[1].Value, out int g) || g is < 0 or > 800))) continue;
             int? sk = null;
-            if (m.Groups["k"].Success) { if (!int.TryParse(m.Groups["k"].Value, out int k) || k > 127) continue; sk = k; }
+            if (m.Groups["k"].Success) {
+                if (!int.TryParse(m.Groups["k"].Value, out int k) || k is < 0 or > 127) continue;
+                sk = k;
+            }
             if (!sf.Presets.TryGetValue((pb, pp), out var p)) continue;
             var addr = new Address(drum, bank, slot);
             byAddress[addr] = new Row {
@@ -265,10 +288,17 @@ sealed class Cfg {
                 Label = m.Groups["comment"].Value.TrimStart('#', ' ')
             };
         }
+    }
+    public static Cfg? TryImportExpandedSources(string file) {
+        string full = Path.GetFullPath(file);
+        var loadedFonts = new Dictionary<string, SoundFont>(StringComparer.OrdinalIgnoreCase);
+        var byAddress = new Dictionary<Address, Row>();
+        var missingSources = new List<string>();
+        ImportExpandedNode(full, [], new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0, loadedFonts, byAddress, missingSources);
         if (byAddress.Count == 0 || loadedFonts.Count == 0) return null;
         var fontList = loadedFonts.Values.ToList();
         var rows = byAddress.Values.OrderBy(r => r.Addr.Drum ? 1 : 0).ThenBy(r => r.Addr.Bank).ThenBy(r => r.Addr.Number).ToList();
-        return new Cfg { Font = fontList[0], LoadedFonts = fontList, Rows = rows };
+        return new Cfg { Font = fontList[0], LoadedFonts = fontList, Rows = rows, SourcePath = full, MissingSources = missingSources };
     }
     public static (string Text,Encoding Enc) ReadText(string path) {
         byte[] bytes=File.ReadAllBytes(path);
@@ -308,14 +338,17 @@ sealed class Cfg {
         for(int i=0;i<lines.Length;i++) {
             string l=lines[i];var h=Header.Match(l);
             if(h.Success){
-                if(!int.TryParse(h.Groups[2].Value,out bank)){bank=-1;doc.OtherPaths=true;continue;}
-                drum=h.Groups[1].Value.Equals("drumset",StringComparison.OrdinalIgnoreCase);continue;
+                if(int.TryParse(h.Groups[2].Value,out int parsedBank)&&parsedBank is >=0 and <=127){
+                    bank=parsedBank;
+                    drum=h.Groups[1].Value.Equals("drumset",StringComparison.OrdinalIgnoreCase);
+                } else {bank=-1;doc.OtherPaths=true;}
+                continue;
             }
-            if(Regex.IsMatch(l,@"^\s*(?:bank|drumset)\b",RegexOptions.IgnoreCase)){bank=-1;doc.OtherPaths=true;}
+            if(Regex.IsMatch(l,@"^\s*(?:bank|drumset)\b",RegexOptions.IgnoreCase)){bank=-1;doc.OtherPaths=true;continue;}
             var assignment=Regex.Match(l,@"^\s*(\d+)\s+");
-            if(bank>=0 && assignment.Success && int.TryParse(assignment.Groups[1].Value,out int dest))
+            if(bank>=0 && assignment.Success && int.TryParse(assignment.Groups[1].Value,out int dest) && dest is >=0 and <=127)
                 lastAssignments[new Address(drum,bank,dest)]=i;
-            if(Regex.IsMatch(l,@"^\s*(?:source|dir|soundfont|[0-9]+\s+[^%])\b",RegexOptions.IgnoreCase))doc.OtherPaths=true;
+            if(Regex.IsMatch(l,@"^\s*(?:source|trysource|dir|soundfont|[0-9]+\s+[^%])\b",RegexOptions.IgnoreCase))doc.OtherPaths=true;
             var m=Map.Match(l);if(!m.Success){if(assignment.Success)doc.OtherPaths=true;if(l.Contains("%font",StringComparison.OrdinalIgnoreCase)&&!l.TrimStart().StartsWith('#'))doc.Skipped++;continue;}
             string name=m.Groups["file"].Value.Trim('"');
             if(string.IsNullOrWhiteSpace(name)){doc.Skipped++;doc.OtherPaths=true;continue;}
@@ -323,12 +356,12 @@ sealed class Cfg {
             bool same=paths.TryGetValue(resolved,out var sf);
             bool recover=!same && !File.Exists(resolved) && byName.TryGetValue(Path.GetFileName(name),out sf);
             var opts=m.Groups["opts"].Value;var amp=Amp.Matches(opts);
-            bool badSlot=!int.TryParse(m.Groups["slot"].Value,out int slot);
-            int presetProg=0; bool badPreset=!int.TryParse(m.Groups["b"].Value,out int presetBank)||!int.TryParse(m.Groups["p"].Value,out presetProg);
+            bool badSlot=!int.TryParse(m.Groups["slot"].Value,out int slot)||slot is <0 or >127;
+            int presetProg=0; bool badPreset=!int.TryParse(m.Groups["b"].Value,out int presetBank)||!int.TryParse(m.Groups["p"].Value,out presetProg)||presetBank is <0 or >128||presetProg is <0 or >127;
             bool badAmp=Regex.Matches(opts,@"(?<!\S)amp=",RegexOptions.IgnoreCase).Count!=amp.Count||
-                (amp.Count>0&&(!int.TryParse(amp[0].Groups[1].Value,out int gain)||gain>800));
-            if(bank<0||bank>127||badSlot||slot>127||(!same&&!recover)||amp.Count>1||badAmp||badPreset||
-               (m.Groups["k"].Success&&(!int.TryParse(m.Groups["k"].Value,out int key)||key>127))||
+                (amp.Count>0&&(!int.TryParse(amp[0].Groups[1].Value,out int gain)||gain is <0 or >800));
+            if(bank<0||bank>127||badSlot||(!same&&!recover)||amp.Count>1||badAmp||badPreset||
+               (m.Groups["k"].Success&&(!int.TryParse(m.Groups["k"].Value,out int key)||key is <0 or >127))||
                sf==null||!sf.Presets.TryGetValue((presetBank,presetProg),out var p)) {
                 doc.Skipped++;doc.OtherPaths=true;continue;
             }

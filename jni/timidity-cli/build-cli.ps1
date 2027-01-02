@@ -16,9 +16,53 @@ if (-not [System.IO.Path]::IsPathRooted($OutDir)) {
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-$ndkHome = Join-Path $env:LOCALAPPDATA 'Android\Sdk\ndk\29.0.14033849'
-if (-not (Test-Path -LiteralPath (Join-Path $ndkHome 'ndk-build.cmd'))) {
-    throw "Android NDK 29.0.14033849 not found at $ndkHome"
+$preferredNdkVersion = '29.0.14033849'
+$ndkCandidates = New-Object System.Collections.Generic.List[string]
+foreach ($direct in @($env:ANDROID_NDK_HOME, $env:ANDROID_NDK_ROOT)) {
+    if (-not [string]::IsNullOrWhiteSpace($direct)) {
+        $ndkCandidates.Add($direct)
+    }
+}
+$sdkRoots = New-Object System.Collections.Generic.List[string]
+foreach ($sdkRoot in @(
+    $env:ANDROID_HOME,
+    $env:ANDROID_SDK_ROOT,
+    $(if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { Join-Path $env:LOCALAPPDATA 'Android\Sdk' } else { $null })
+)) {
+    if (-not [string]::IsNullOrWhiteSpace($sdkRoot) -and -not $sdkRoots.Contains($sdkRoot)) {
+        $sdkRoots.Add($sdkRoot)
+    }
+}
+foreach ($sdkRoot in $sdkRoots) {
+    $ndkCandidates.Add((Join-Path $sdkRoot "ndk\$preferredNdkVersion"))
+}
+$ndkHome = $null
+foreach ($candidate in $ndkCandidates) {
+    if (Test-Path -LiteralPath (Join-Path $candidate 'ndk-build.cmd')) {
+        $ndkHome = $candidate
+        break
+    }
+}
+if (-not $ndkHome) {
+    $installed = @()
+    foreach ($sdkRoot in $sdkRoots) {
+        $ndkDir = Join-Path $sdkRoot 'ndk'
+        if (Test-Path -LiteralPath $ndkDir) {
+            $installed += Get-ChildItem -LiteralPath $ndkDir -Directory | Where-Object {
+                Test-Path -LiteralPath (Join-Path $_.FullName 'ndk-build.cmd')
+            }
+        }
+    }
+    $newest = $installed | Sort-Object {
+        $v = $null
+        if ([version]::TryParse($_.Name, [ref]$v)) { $v } else { [version]'0.0' }
+    }, Name -Descending | Select-Object -First 1
+    if ($newest) {
+        $ndkHome = $newest.FullName
+    }
+}
+if (-not $ndkHome) {
+    throw "Android NDK containing ndk-build.cmd not found. Checked ANDROID_NDK_HOME, ANDROID_NDK_ROOT, and ndk directories under: $($sdkRoots -join ', ')"
 }
 $ndkBuild = Join-Path $ndkHome 'ndk-build.cmd'
 

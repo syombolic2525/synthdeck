@@ -7,9 +7,12 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * Scenario 4c: Concurrency & lifecycle verification between live MIDI pump and song play/stop.
@@ -26,6 +29,7 @@ public class FluidSynthLiveMidiConcurrencyTest {
 		AtomicBoolean songOutputActive = new AtomicBoolean(false);
 		AtomicInteger pumpStartCount = new AtomicInteger(0);
 		CountDownLatch firstPumpRunning = new CountDownLatch(1);
+		AtomicReference<CountDownLatch> resumePumpLatch = new AtomicReference<>(null);
 		AtomicBoolean unblockSignal = new AtomicBoolean(false);
 
 		final LiveMidiPumpCoordinator[] holder = new LiveMidiPumpCoordinator[1];
@@ -41,6 +45,8 @@ public class FluidSynthLiveMidiConcurrencyTest {
 							maxConcurrentPumps.accumulateAndGet(cur, Math::max);
 							pumpStartCount.incrementAndGet();
 							firstPumpRunning.countDown();
+							CountDownLatch resume = resumePumpLatch.get();
+							if (resume != null) resume.countDown();
 							try {
 								while (holder[0].shouldContinuePumping() && !unblockSignal.get()) {
 									if (songOutputActive.get()) {
@@ -73,8 +79,8 @@ public class FluidSynthLiveMidiConcurrencyTest {
 		assertTrue("Initial live MIDI pump should start", firstPumpRunning.await(2, TimeUnit.SECONDS));
 		assertEquals(1, activePumps.get());
 
-		// 2. Race: live MIDI feeder + song play/stop across threads with synchronization latches
-		CountDownLatch raceStart = new CountDownLatch(1);
+		// 2. Race: live MIDI feeder + song play/stop across threads with barrier synchronization
+		CyclicBarrier raceStart = new CyclicBarrier(2);
 		CountDownLatch raceDone = new CountDownLatch(2);
 		AtomicBoolean songFailed = new AtomicBoolean(false);
 
@@ -117,7 +123,6 @@ public class FluidSynthLiveMidiConcurrencyTest {
 
 		liveThread.start();
 		songThread.start();
-		raceStart.countDown();
 
 		assertTrue("Interleaved threads must complete without deadlock/stuck stop wait",
 				raceDone.await(10, TimeUnit.SECONDS));
@@ -126,9 +131,11 @@ public class FluidSynthLiveMidiConcurrencyTest {
 		assertFalse("Live pump must never run concurrently with song playback", overlapWithSong.get());
 
 		// 3. After song ends with liveMidiActive=true, live pump must resume cleanly
-		long deadline = System.currentTimeMillis() + 2000;
-		while (activePumps.get() == 0 && System.currentTimeMillis() < deadline) {
-			Thread.sleep(10);
+		CountDownLatch resumed = new CountDownLatch(1);
+		resumePumpLatch.set(resumed);
+		if (activePumps.get() == 0) {
+			assertTrue("Live MIDI pump must resume automatically after song stop",
+					resumed.await(2, TimeUnit.SECONDS));
 		}
 		assertTrue("Live MIDI pump must resume automatically after song stop", coord.isPumpThreadAlive());
 		assertEquals(1, activePumps.get());
@@ -199,7 +206,7 @@ public class FluidSynthLiveMidiConcurrencyTest {
 		assertTrue("Delayed pump thread should exit once unblocked", pumpExited.await(2, TimeUnit.SECONDS));
 		long deadline = System.currentTimeMillis() + 1000;
 		while (coord.isPumpThreadAlive() && System.currentTimeMillis() < deadline) {
-			Thread.sleep(10);
+			Thread.yield();
 		}
 		assertFalse("Pump thread must be dead after delayed exit", coord.isPumpThreadAlive());
 
@@ -258,7 +265,12 @@ public class FluidSynthLiveMidiConcurrencyTest {
 		try {
 			caller.start();
 			assertTrue(callerEnteredJoin.await(2, TimeUnit.SECONDS));
-			Thread.sleep(30);
+			long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+			while (caller.getState() != Thread.State.TIMED_WAITING
+					&& caller.getState() != Thread.State.WAITING
+					&& System.nanoTime() < waitDeadline) {
+				LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+			}
 			caller.interrupt();
 			caller.join(2000);
 			assertFalse("Caller must exit quickly when interrupted rather than hanging", caller.isAlive());
@@ -398,7 +410,7 @@ public class FluidSynthLiveMidiConcurrencyTest {
 				pumpExited.await(2, TimeUnit.SECONDS));
 		long deadline = System.currentTimeMillis() + 1000;
 		while (coord.isPumpThreadAlive() && System.currentTimeMillis() < deadline) {
-			Thread.sleep(10);
+			Thread.yield();
 		}
 		assertFalse(coord.isPumpThreadAlive());
 		assertEquals("Late pump exit after release must never start a new pump", 1, starts.get());

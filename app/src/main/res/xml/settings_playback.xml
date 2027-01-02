@@ -10,6 +10,11 @@
 			android:defaultValue="true"
 			android:title="@string/bt_start_pause_guard"
 			android:summary="@string/bt_start_pause_guard_summary"/>
+		<SwitchPreferenceCompat
+			android:defaultValue="true"
+			android:key="btLatencyAuto"
+			android:summary="@string/sett_bt_auto_sum"
+			android:title="@string/sett_bt_auto"/>
 		<SeekBarPreference
 			android:defaultValue="150"
 			android:key="btLatencyMs"
@@ -25,6 +30,11 @@
 	</PreferenceCategory>
 
 	<PreferenceCategory android:title="@string/settings_play">
+		<SwitchPreferenceCompat
+			android:defaultValue="true"
+			android:key="confirmUnsavedMix"
+			android:summary="@string/sett_confirm_unsaved_mix_sum"
+			android:title="@string/sett_confirm_unsaved_mix"/>
 		<SwitchPreferenceCompat
 			android:defaultValue="false"
 			android:key="reShuffle"

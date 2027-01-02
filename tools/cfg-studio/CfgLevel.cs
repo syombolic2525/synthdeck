@@ -97,13 +97,13 @@ static class CfgLevel {
     }
 
     public static async Task<(double Lufs, double PeakDb)> MeasureMixLoudness(Cfg doc, string engine,
-        CancellationToken ct = default) {
+        CancellationToken ct = default, FontStageCache? fontCache = null) {
         string dir = Path.Combine(Path.GetTempPath(), "SynthDeckCfgStudio");
         Directory.CreateDirectory(dir);
         string midi = Path.Combine(dir, "level-reference-" + Guid.NewGuid().ToString("N") + ".mid");
         try {
             ReferenceMix.WriteMidi(midi);
-            using var session = new RenderSession(engine);
+            using var session = new RenderSession(engine, fontCache);
             return await session.RenderMix(doc, midi, ct);
         } finally {
             try { File.Delete(midi); } catch { }
@@ -112,7 +112,7 @@ static class CfgLevel {
 
     public static async Task<AnchorInfo> Measure(Cfg doc, string engine, CancellationToken ct = default,
         IProgress<(int Done, int Total, string Phase)>? progress = null, Func<Row, int?>? ampOf = null,
-        string? tablePath = null, string? nativePath = null) {
+        string? tablePath = null, string? nativePath = null, FontStageCache? fontCache = null) {
         ampOf ??= r => r.Final;
         var table = LoadTable(engine, tablePath);
         var native = LoadNative(engine, nativePath);
@@ -141,7 +141,7 @@ static class CfgLevel {
         int completed = 0;
         int workers = Math.Min(Math.Clamp(Environment.ProcessorCount, 1, 12), primary.Length);
         await Task.WhenAll(Enumerable.Range(0, workers).Select(async worker => {
-            using var session = new RenderSession(engine);
+            using var session = new RenderSession(engine, fontCache);
             for (int i = worker; i < primary.Length; i += workers) {
                 ct.ThrowIfCancellationRequested();
                 var probe = primary[i];
@@ -197,12 +197,13 @@ static class CfgLevel {
 
         var initialFinal = doc.Rows.Select(r => r.Final).ToArray();
         bool fullMix = IsFullMix(doc);
+        using var fontCache = new FontStageCache();
         double sourceLevel, targetLevel, applied;
         int measured, shifted, held = 0;
         bool peakLimited = false;
         string metric;
         if (fullMix) {
-            var mix = await MeasureMixLoudness(doc, engine, ct);
+            var mix = await MeasureMixLoudness(doc, engine, ct, fontCache);
             if (!double.IsFinite(mix.Lufs))
                 throw new InvalidDataException("基準曲のラウドネスを測定できません。");
             sourceLevel = mix.Lufs;
@@ -234,7 +235,7 @@ static class CfgLevel {
                 if (activeRows.Count == 0) break;
                 if (unresolvedImplicit.Count > 0) {
                     var unclampedOut = new Dictionary<Row, double>();
-                    var result = await ScaleRows(doc, unresolvedImplicit, step, engine, ct, progress, unclampedOut);
+                    var result = await ScaleRows(doc, unresolvedImplicit, step, engine, ct, progress, unclampedOut, fontCache);
                     held = Math.Max(held, result.Held);
                     double invFactor = Math.Pow(10, -step / 20.0);
                     foreach (var r in unresolvedImplicit) {
@@ -257,7 +258,7 @@ static class CfgLevel {
                 }
                 if (changedCount == 0) break;
                 totalDelta = nextTotal;
-                mix = await MeasureMixLoudness(doc, engine, ct);
+                mix = await MeasureMixLoudness(doc, engine, ct, fontCache);
                 if (!double.IsFinite(mix.Lufs))
                     throw new InvalidDataException("基準曲のラウドネスを測定できません。");
                 double dist = Math.Abs(targetLevel - mix.Lufs);
@@ -271,7 +272,7 @@ static class CfgLevel {
             applied = bestTotal;
             shifted = doc.Rows.Where((r, i) => r.Final != initialFinal[i]).Count();
         } else {
-            var measurement = await Measure(doc, engine, ct, progress, r => r.Final, tablePath, nativePath);
+            var measurement = await Measure(doc, engine, ct, progress, r => r.Final, tablePath, nativePath, fontCache);
             sourceLevel = measurement.Anchor;
             targetLevel = targetAnchor;
             applied = targetLevel - sourceLevel;
@@ -286,7 +287,7 @@ static class CfgLevel {
             }
             var result = Math.Abs(applied) < 1e-9
                 ? (Shifted: 0, Held: 0)
-                : await ScaleRows(doc, scalableRows, applied, engine, ct, progress);
+                : await ScaleRows(doc, scalableRows, applied, engine, ct, progress, fontCache: fontCache);
             shifted = result.Shifted;
             held = result.Held;
         }

@@ -117,10 +117,6 @@ static jmethodID updateMaxVoiceId;
 static jmethodID updateKeyId;
 static JavaVM* mJavaVM;
 
-static int libsLoaded = 0;
-static void* libHandle;
-static int badState = 0;
-
 static jmethodID pushCmsgId;
 static jbyteArray sPushBuf = NULL;
 static int sPushBufCap = 0;
@@ -184,17 +180,6 @@ static void android_jni_attach_thread_once(void)
 {
 	pthread_once(&sThreadKeyOnce, android_jni_thread_key_init);
 }
-
-static void Android_JNI_ThreadDestroyed(void* value)
-{
-	/* The thread is being destroyed, detach it from the Java VM and set the mThreadKey value to NULL as required */
-	JNIEnv *env = (JNIEnv*) value;
-	if (env != NULL)
-	{
-		(*mJavaVM)->DetachCurrentThread(mJavaVM);
-	}
-}
-
 
 // Note: It appears that TiMidity++ is multithreaded, at least enough that we have to get the env this way
 static JNIEnv* Android_JNI_GetEnv(void)
@@ -286,7 +271,6 @@ Java_com_xperia64_timidityae_JNIHandler_loadLib(JNIEnv * env, jobject  obj, jstr
 	(void) env;
 	(void) obj;
 	(void) path;
-	libsLoaded = 1;
 	return 0;
 }
 
@@ -481,17 +465,6 @@ Java_com_xperia64_timidityae_JNIHandler_setFreeverbReturnNative(JNIEnv *env, jcl
 }
 
 JNIEXPORT void JNICALL
-Java_com_xperia64_timidityae_JNIHandler_setExtendedDspNative(JNIEnv *env, jclass cls, jint enabled)
-{
-	(void)env;
-	(void)cls;
-	int mask = enabled ? EXT_DSP_ALL : 0;
-	__atomic_store_n(&sExtendedDspMask, mask, __ATOMIC_RELEASE);
-	/* Applied atomically on the next prepareTimidity() reload to avoid
-	 * mid-block torn reads of opt_* on the synthesis thread. */
-}
-
-JNIEXPORT void JNICALL
 Java_com_xperia64_timidityae_JNIHandler_setExtendedDspMaskNative(JNIEnv *env, jclass cls, jint mask)
 {
 	(void)env;
@@ -653,11 +626,6 @@ Java_com_xperia64_timidityae_JNIHandler_getActiveNotes(JNIEnv * env, jobject  ob
 		return;
 	droid_fill_active_notes((int *)buf);
 	(*env)->SetIntArrayRegion(env, out, 0, MAX_CHANNELS * 4, buf);
-}
-	JNIEXPORT jlong JNICALL
-Java_com_xperia64_timidityae_JNIHandler_getPlaybackTimeMsTimidityNative(JNIEnv * env, jobject obj)
-{
-	return (jlong)droid_playback_time_ms();
 }
 	JNIEXPORT jlong JNICALL
 Java_com_xperia64_timidityae_JNIHandler_getPlaybackTimeMsTimidityWithPlayedNative(JNIEnv * env, jobject obj, jlong playedFrames)

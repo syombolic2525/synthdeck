@@ -237,6 +237,11 @@ public class MeterFragment extends AudioAnalysisFragment implements MixerInterac
     }
 
     @Override
+    protected boolean shouldRunBaseAnalyzer() {
+        return !keyboardMode;
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         applyKeyboardMode();
@@ -355,6 +360,7 @@ public class MeterFragment extends AudioAnalysisFragment implements MixerInterac
         clearSoloBtn = null;
         clearMuteBtn = null;
         saveSwapBtn = null;
+        exportCfgBtn = null;
         resetSwapBtn = null;
         super.onDestroyView();
     }

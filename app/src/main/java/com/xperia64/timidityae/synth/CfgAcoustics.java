@@ -248,7 +248,7 @@ public final class CfgAcoustics {
             double rr = right.run(b / 32768.0);
             double energy = (l * l + rr * rr) * 0.5;
             int j = f % window;
-            sum += energy - ring[j];
+            sum = Math.max(0.0, sum + energy - ring[j]);
             ring[j] = energy;
             int h = f / SLOT;
             int t = f % SLOT;

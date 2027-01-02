@@ -17,6 +17,10 @@ import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
+import android.database.Cursor;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
@@ -351,7 +355,7 @@ public final class MixToCfgExportDialog implements DefaultLifecycleObserver {
 					? host.getString(R.string.mix_cfg_coord_drum, item.channel + 1, item.targetBank)
 					: host.getString(R.string.mix_cfg_coord_melodic, item.channel + 1, item.targetBank, item.targetProgram);
 			TextView title = new TextView(host);
-			title.setText(coord + "  " + item.origLabel);
+			title.setText(host.getString(R.string.mix_cfg_item_title, coord, item.origLabel));
 			title.setTextColor(defaultText);
 			title.setTextSize(12.5f);
 			title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
@@ -362,7 +366,7 @@ public final class MixToCfgExportDialog implements DefaultLifecycleObserver {
 			row.addView(top);
 
 			TextView arrowLine = new TextView(host);
-			String arrowText = "→ " + (item.isExportable()
+			String arrowText = host.getString(R.string.mix_cfg_item_arrow, item.isExportable()
 					? item.replacementLabel
 					: host.getString(R.string.mix_cfg_unresolved_item));
 			arrowLine.setText(arrowText);
@@ -522,12 +526,19 @@ public final class MixToCfgExportDialog implements DefaultLifecycleObserver {
 					resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
 				} catch (SecurityException ignored) {
 				}
+				boolean wasEmptyNewDoc = isNewEmptyDocument(resolver, uri);
 				try (OutputStream os = resolver.openOutputStream(uri, "wt")) {
 					if (os == null) throw new IOException("openOutputStream null");
 					os.write(built.cfgBytes);
 				}
 				try (InputStream in = resolver.openInputStream(uri)) {
 					if (in == null || !CfgStudioDialog.streamMatchesBytes(in, built.cfgBytes)) {
+						if (wasEmptyNewDoc) {
+							try {
+								DocumentsContract.deleteDocument(resolver, uri);
+							} catch (Exception ignored) {
+							}
+						}
 						throw new IOException("verify failed");
 					}
 				}
@@ -737,7 +748,9 @@ public final class MixToCfgExportDialog implements DefaultLifecycleObserver {
 			if (!instOv && !volOv) continue;
 
 			boolean isDrum = JNIHandler.isChannelDrum(ch);
-			int origProg = Math.max(0, Math.min(127, JNIHandler.getChannelSongOriginalProgram(ch)));
+			int rawOrigProg = JNIHandler.getChannelSongOriginalProgram(ch);
+			if (rawOrigProg < 0 && !instOv) continue;
+			int origProg = Math.max(0, Math.min(127, rawOrigProg));
 			int curBank = Math.max(0, Math.min(127, JNIHandler.getChannelBank(ch)));
 			int targetBank = isDrum ? origProg : curBank;
 			int targetProg = origProg;
@@ -920,15 +933,41 @@ public final class MixToCfgExportDialog implements DefaultLifecycleObserver {
 		return out;
 	}
 
+	private static boolean isNewEmptyDocument(ContentResolver resolver, Uri uri) {
+		try (Cursor c = resolver.query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+			if (c != null && c.moveToFirst()) {
+				if (c.isNull(0)) return true;
+				return c.getLong(0) == 0L;
+			}
+		} catch (Exception ignored) {
+		}
+		return false;
+	}
+
 	private static List<MixToCfgBuilder.DrumKeyEntry> extractSf2DrumKeys(
 			Context appCtx, String sfRef, String sfName, int sfPreset, int amp, int pan, int note) {
 		List<Integer> keys = new ArrayList<>();
 		try {
-			String enginePath = SoundfontVault.enginePathFor(appCtx, sfRef);
-			if (enginePath != null && sfName.toLowerCase(Locale.ROOT).endsWith(".sf2")) {
-				File f = new File(enginePath);
-				if (f.isFile() && f.length() > 0) {
-					CfgStudio.SoundFont sf = CfgStudio.SoundFont.open(f);
+			if (sfName != null && sfName.toLowerCase(Locale.ROOT).endsWith(".sf2")) {
+				CfgStudio.SoundFont sf = null;
+				if (sfRef != null && sfRef.startsWith("content://")) {
+					try (ParcelFileDescriptor pfd = appCtx.getContentResolver().openFileDescriptor(Uri.parse(sfRef), "r")) {
+						if (pfd != null) {
+							try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor())) {
+								sf = CfgStudio.SoundFont.open(fis.getChannel(), null, sfName, sfRef);
+							}
+						}
+					}
+				} else {
+					String enginePath = SoundfontVault.enginePathFor(appCtx, sfRef);
+					if (enginePath != null) {
+						File f = new File(enginePath);
+						if (f.isFile() && f.length() > 12) {
+							sf = CfgStudio.SoundFont.open(f);
+						}
+					}
+				}
+				if (sf != null) {
 					CfgStudio.Preset drum = null;
 					for (CfgStudio.Preset p : sf.presets.values()) {
 						if (p.bank == 128 && p.program == sfPreset) {

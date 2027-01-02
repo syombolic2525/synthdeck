@@ -235,7 +235,7 @@ public final class TimidityPlayer extends SimpleBasePlayer {
 
 	@Override
 	protected ListenableFuture<?> handleStop() {
-		if (released) return Futures.immediateVoidFuture();
+		if (released || JNIHandler.isExportingWav()) return Futures.immediateVoidFuture();
 		service.shouldAdvance = false;
 		service.fullStop = true;
 		Globals.hardStop = true;

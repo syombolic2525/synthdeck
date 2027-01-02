@@ -15,6 +15,7 @@ import com.xperia64.timidityae.util.WavWriter;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Coordinates single-track and current-track WAV export sessions on behalf of {@link MusicService}.
@@ -43,35 +44,30 @@ final class WavExportCoordinator {
         void onCurrentExportFinished(long gen);
     }
 
-    private volatile String activeExportUri;
+    private final AtomicReference<String> activeExportUri = new AtomicReference<>();
 
     String getActiveExportUri() {
-        return activeExportUri;
+        return activeExportUri.get();
     }
 
     /** Returns true if a cancel request with {@code canceledUri} applies to the active export (or has no URI filter). */
     boolean matchesStopRequest(String canceledUri) {
-        return canceledUri == null || canceledUri.equals(activeExportUri);
+        return canceledUri == null || canceledUri.equals(activeExportUri.get());
     }
 
     /** Notifies UI that an in-flight export was interrupted (e.g. by stop/destroy) and clears tracking. */
     void notifyInterruptedIfActive(Context ctx) {
-        String uri = activeExportUri;
+        String uri = activeExportUri.getAndSet(null);
         if (uri == null) return;
-        activeExportUri = null;
         if (ctx != null) {
-            Intent interrupted = new Intent(Constants.ta_rec);
-            interrupted.putExtra(Constants.ta_cmd, Constants.ta_cmd_special_notification_finished);
-            interrupted.putExtra(Constants.msrv_outuri, uri);
-            interrupted.putExtra("exportError", true);
-            AppBroadcast.send(ctx, interrupted);
+            sendExportFinished(ctx, uri, true);
         }
     }
 
     /** Clears active URI only if no newer export replaced it. */
     void clearIfMatches(String uri) {
-        if (uri == null || uri.equals(activeExportUri)) {
-            activeExportUri = null;
+        if (uri != null) {
+            activeExportUri.compareAndSet(uri, null);
         }
     }
 
@@ -89,35 +85,43 @@ final class WavExportCoordinator {
         Log.i(TAG, "WAV export write_new: snapshot=" + hasSnapshot
                 + " soloMask=" + Long.toHexString(soloMask)
                 + " muteMask=" + Long.toHexString(muteMask));
-        activeExportUri = outputUri;
+        activeExportUri.set(outputUri);
         final long exportGen = host.nextGeneration();
         host.submitWorker(() -> {
-            JNIHandler.waitForStop();
-            if (exportGen != host.currentGeneration()) return;
-            String resolvedInput = resolveAndPrepareInput(host, input);
-            if (exportGen != host.currentGeneration()) return;
-            WavWriter writer = resolvedInput == null ? null
-                    : prepareWaveOutput(host, exportGen, output, outputUri, targetHadContent);
             boolean startedExport = false;
-            if (writer != null) {
-                if (exportGen != host.currentGeneration()) {
-                    JNIHandler.wavOutput.abortIfCurrent(writer);
-                    return;
+            WavWriter writer = null;
+            String resolvedInput = null;
+            try {
+                JNIHandler.waitForStop();
+                if (exportGen != host.currentGeneration()) return;
+                resolvedInput = resolveAndPrepareInput(host, input);
+                if (exportGen != host.currentGeneration()) return;
+                writer = resolvedInput == null ? null
+                        : prepareWaveOutput(host, exportGen, output, outputUri, targetHadContent);
+                if (writer != null) {
+                    if (exportGen != host.currentGeneration()) {
+                        JNIHandler.wavOutput.abortIfCurrent(writer);
+                        writer = null;
+                        return;
+                    }
+                    host.setBreakLoops(false);
+                    JNIHandler.setPendingExportMixerSnapshot(hasSnapshot
+                            ? new JNIHandler.ExportMixerSnapshot(true, soloMask, muteMask)
+                            : null);
+                    if (JNIHandler.play(resolvedInput, new File(resolvedInput).exists(), true) != 0) {
+                        JNIHandler.wavOutput.abortIfCurrent(writer);
+                        writer = null;
+                    } else {
+                        startedExport = true;
+                    }
                 }
-                host.setBreakLoops(false);
-                JNIHandler.setPendingExportMixerSnapshot(hasSnapshot
-                        ? new JNIHandler.ExportMixerSnapshot(true, soloMask, muteMask)
-                        : null);
-                if (JNIHandler.play(resolvedInput, new File(resolvedInput).exists(), true) != 0) {
-                    JNIHandler.wavOutput.abortIfCurrent(writer);
-                } else {
-                    startedExport = true;
+            } finally {
+                if (!startedExport) {
+                    if (writer != null) JNIHandler.wavOutput.abortIfCurrent(writer);
+                    finishNewExport(host, exportGen, outputUri, true);
                 }
             }
-            if (!startedExport) {
-                finishNewExport(host, exportGen, outputUri, true);
-                return;
-            }
+            if (!startedExport) return;
             final String exportInput = resolvedInput;
             new Thread(() -> awaitNewExportCompletion(host, exportInput, outputUri, exportGen),
                     "timidity-write-new").start();
@@ -150,64 +154,72 @@ final class WavExportCoordinator {
     }
 
     private void awaitNewExportCompletion(Host host, String exportInput, String outputUri, long exportGen) {
-        while (!host.isBreakLoops() && exportGen == host.currentGeneration()
-                && JNIHandler.state != JNIHandler.PlaybackState.STATE_PLAYING) {
-            JNIHandler.PlaybackState st = JNIHandler.state;
-            if (st == JNIHandler.PlaybackState.STATE_IDLE
-                    || st == JNIHandler.PlaybackState.STATE_ERROR
-                    || st == JNIHandler.PlaybackState.STATE_UNINIT
-                    || st == JNIHandler.PlaybackState.STATE_STOPPING) {
-                break;
-            }
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        if (!host.isBreakLoops() && exportGen == host.currentGeneration()
-                && JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
-                && exportInput != null
-                && (new File(exportInput + ".def.tcf").exists()
-                    || new File(exportInput + ".def.tzf").exists()
-                    || JNIHandler.startupMixPreset != null)) {
-            final SongMixPresetStore.SongMixPreset exportMixPreset = JNIHandler.startupMixPreset;
-            String suffix = choosePresetSuffix(exportInput);
-            JNIHandler.shouldPlayNow = false;
-            JNIHandler.currTime = 0;
-
-            while (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
-                    && !host.isBreakLoops()
-                    && exportGen == host.currentGeneration()
-                    && !JNIHandler.startupPresetReady
-                    && !JNIHandler.dataWritten) {
+        boolean finished = false;
+        try {
+            while (!host.isBreakLoops() && exportGen == host.currentGeneration()
+                    && JNIHandler.state != JNIHandler.PlaybackState.STATE_PLAYING) {
+                JNIHandler.PlaybackState st = JNIHandler.state;
+                if (st == JNIHandler.PlaybackState.STATE_IDLE
+                        || st == JNIHandler.PlaybackState.STATE_ERROR
+                        || st == JNIHandler.PlaybackState.STATE_UNINIT
+                        || st == JNIHandler.PlaybackState.STATE_STOPPING) {
+                    break;
+                }
                 try {
-                    Thread.sleep(25);
-                } catch (InterruptedException e) {
+                    Thread.sleep(10);
+                } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                     break;
                 }
             }
-            if (!host.isBreakLoops() && exportGen == host.currentGeneration() && JNIHandler.isActive()) {
-                final String exportDefPreset = (suffix != null) ? (exportInput + suffix) : null;
-                host.beginStartupPresetApply(exportDefPreset, exportMixPreset, exportGen);
-            } else if (exportGen == host.currentGeneration()) {
-                JNIHandler.applyPendingExportMixerSnapshotIfPresent();
-                JNIHandler.shouldPlayNow = true;
+            if (!host.isBreakLoops() && exportGen == host.currentGeneration()
+                    && JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
+                    && exportInput != null
+                    && (new File(exportInput + ".def.tcf").exists()
+                        || new File(exportInput + ".def.tzf").exists()
+                        || JNIHandler.startupMixPreset != null)) {
+                final SongMixPresetStore.SongMixPreset exportMixPreset = JNIHandler.startupMixPreset;
+                String suffix = choosePresetSuffix(exportInput);
+                JNIHandler.shouldPlayNow = false;
+                JNIHandler.currTime = 0;
+
+                while (JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
+                        && !host.isBreakLoops()
+                        && exportGen == host.currentGeneration()
+                        && !JNIHandler.startupPresetReady
+                        && !JNIHandler.dataWritten) {
+                    try {
+                        Thread.sleep(25);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                if (!host.isBreakLoops() && exportGen == host.currentGeneration() && JNIHandler.isActive()) {
+                    final String exportDefPreset = (suffix != null) ? (exportInput + suffix) : null;
+                    host.beginStartupPresetApply(exportDefPreset, exportMixPreset, exportGen);
+                } else if (exportGen == host.currentGeneration()) {
+                    JNIHandler.applyPendingExportMixerSnapshotIfPresent();
+                    JNIHandler.shouldPlayNow = true;
+                }
+            }
+            if (exportGen != host.currentGeneration()) return;
+            JNIHandler.waitForPlaybackEnd();
+            JNIHandler.waitForStop();
+            if (exportGen != host.currentGeneration()) return;
+            finished = true;
+            finishNewExport(host, exportGen, outputUri, JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR);
+        } finally {
+            if (!finished) {
+                finishNewExport(host, exportGen, outputUri, true);
             }
         }
-        if (exportGen != host.currentGeneration()) return;
-        JNIHandler.waitForPlaybackEnd();
-        JNIHandler.waitForStop();
-        if (exportGen != host.currentGeneration()) return;
-        finishNewExport(host, exportGen, outputUri, JNIHandler.state == JNIHandler.PlaybackState.STATE_ERROR);
     }
 
     private void finishNewExport(Host host, long generation, String uri, boolean error) {
+        clearIfMatches(uri);
         host.postUi(() -> {
-            if (generation != host.currentGeneration() || host.isServiceDestroyed()) return;
-            clearIfMatches(uri);
+            if (host.isServiceDestroyed()) return;
             sendExportFinished(host.appContext(), uri, error);
         });
     }
@@ -238,13 +250,21 @@ final class WavExportCoordinator {
                 + " snapshot=" + hasSnapshot
                 + " soloMask=" + Long.toHexString(soloMask)
                 + " muteMask=" + Long.toHexString(muteMask));
-        if (activeExportUri != null || JNIHandler.isExportingWav() || host.isReloadRunning() || !JNIHandler.isActive()
+        if (JNIHandler.isExportingWav() || host.isReloadRunning() || !JNIHandler.isActive()
                 || JNIHandler.mediaBackendFormat != JNIHandler.MediaFormat.FMT_TIMIDITY) {
             sendExportFinished(host.appContext(), outputUri, true);
             return;
         }
+        if (outputUri != null) {
+            if (!activeExportUri.compareAndSet(null, outputUri)) {
+                sendExportFinished(host.appContext(), outputUri, true);
+                return;
+            }
+        } else if (activeExportUri.get() != null) {
+            sendExportFinished(host.appContext(), null, true);
+            return;
+        }
         host.onCurrentExportBeforeStart();
-        activeExportUri = outputUri;
         final long currentGen = host.nextGeneration();
         new Thread(() -> {
             boolean recorded = false;
@@ -293,13 +313,14 @@ final class WavExportCoordinator {
                     JNIHandler.waitForStop();
                 }
             } finally {
-                // Even a pause lost while opening the output must dismiss the progress dialog.
+                // Even a pause lost or superseded while opening the output must release tracking and dismiss the progress dialog.
                 final boolean failed = !recorded;
+                clearIfMatches(outputUri);
                 host.postUi(() -> {
-                    if (currentGen != host.currentGeneration() || host.isServiceDestroyed()) return;
-                    clearIfMatches(outputUri);
-                    host.onCurrentExportFinished(currentGen);
+                    if (host.isServiceDestroyed()) return;
                     sendExportFinished(host.appContext(), outputUri, failed);
+                    if (currentGen != host.currentGeneration()) return;
+                    host.onCurrentExportFinished(currentGen);
                     Intent stopUi = new Intent(Constants.ta_rec);
                     stopUi.putExtra(Constants.ta_cmd, Constants.ta_cmd_pause_stop);
                     stopUi.putExtra(Constants.ta_pause, false);

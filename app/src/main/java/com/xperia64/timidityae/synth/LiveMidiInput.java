@@ -301,10 +301,14 @@ public final class LiveMidiInput {
 		} catch (Exception e) {
 			Log.w(TAG, "device close failed", e);
 		}
+		boolean shouldDeactivate = false;
 		if (eng != null && eng.supportsLiveMidi()) {
 			synchronized (LiveMidiInput.class) {
-				if (current == null) eng.setLiveMidiActive(false);
+				shouldDeactivate = (current == null);
 			}
+		}
+		if (shouldDeactivate) {
+			eng.setLiveMidiActive(false);
 		}
 		thread.quitSafely();
 	}

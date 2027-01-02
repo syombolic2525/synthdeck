@@ -68,6 +68,14 @@ public final class SoundfontVault {
 	private static final String PREFS = "sf_vault";
 	private static final String KEY_TREE = "library_tree";
 	private static final String KEY_TREE_LABEL = "library_tree_label";
+	private static final String LEGACY_SDCARD_ALIAS = File.separator + "sdcard";
+	private static final String[] WALK_PROJECTION = {
+			DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+			DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+			DocumentsContract.Document.COLUMN_MIME_TYPE,
+			DocumentsContract.Document.COLUMN_SIZE,
+			DocumentsContract.Document.COLUMN_LAST_MODIFIED
+	};
 
 	/** Extensions shown in the SoundFont picker UI (excludes raw .pat files). */
 	public static final String[] SUPPORTED_EXT = {"sf2", "sf3", "sfz", "dls", "cfg"};
@@ -368,10 +376,31 @@ public final class SoundfontVault {
 		return listLibraryInternal(c, false, MAX_RESOLVE_DEPTH, MAX_RESOLVE_ENTRIES);
 	}
 
+	/** Returns absolute paths of currently materialized cache files for safe sweeping. */
+	static synchronized Set<String> getActiveCachePaths() {
+		Set<String> out = new HashSet<>();
+		for (MaterializedEntry entry : materialized.values()) {
+			if (entry != null && entry.file != null) {
+				out.add(entry.file.getAbsolutePath());
+			}
+		}
+		return out;
+	}
+
 	private static ArrayList<Entry> listLibraryInternal(Context c, boolean supportedOnly, int maxDepth, int maxEntries) {
 		ArrayList<Entry> out = new ArrayList<>();
 		Uri tree = getLibraryTree(c);
 		if (tree == null) return out;
+		String rootDocId = null;
+		try {
+			rootDocId = DocumentsContract.getTreeDocumentId(tree);
+		} catch (Exception e) {
+			Log.w(TAG, "Cannot resolve library tree document ID", e);
+		}
+		if (rootDocId != null && !rootDocId.isEmpty()) {
+			walk(c, tree, rootDocId, "", 0, maxDepth, maxEntries, supportedOnly, out);
+			return out;
+		}
 		DocumentFile root;
 		try {
 			root = DocumentFile.fromTreeUri(c, tree);
@@ -380,7 +409,7 @@ public final class SoundfontVault {
 			return out;
 		}
 		if (root == null) return out;
-		walk(root, "", 0, maxDepth, maxEntries, supportedOnly, out);
+		walkDocumentFile(root, "", 0, maxDepth, maxEntries, supportedOnly, out);
 		return out;
 	}
 
@@ -468,7 +497,71 @@ public final class SoundfontVault {
 				|| lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".rar");
 	}
 
-	private static void walk(DocumentFile dir, String prefix, int depth, int maxDepth, int maxEntries,
+	private static void walk(Context c, Uri treeUri, String parentDocId, String prefix,
+			int depth, int maxDepth, int maxEntries, boolean supportedOnly, List<Entry> out) {
+		if (depth > maxDepth || out.size() >= maxEntries) return;
+		ArrayList<String[]> subDirs = new ArrayList<>();
+		ArrayList<Entry> localEntries = new ArrayList<>();
+		boolean queryOk = false;
+		try {
+			Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+			try (Cursor cursor = c.getContentResolver().query(childrenUri, WALK_PROJECTION, null, null, null)) {
+				android.os.Bundle extras = cursor != null ? cursor.getExtras() : null;
+				if (cursor != null && (extras == null || extras.getString(DocumentsContract.EXTRA_ERROR) == null)) {
+					int remaining = maxEntries - out.size();
+					while (cursor.moveToNext()) {
+						if (localEntries.size() >= remaining) break;
+						String childId = cursor.getString(0);
+						String name = cursor.getString(1);
+						String mime = cursor.getString(2);
+						long size = cursor.isNull(3) ? 0L : cursor.getLong(3);
+						// cursor column 4 is COLUMN_LAST_MODIFIED
+						if (childId == null || name == null || name.isEmpty()) continue;
+						String rel = prefix.isEmpty() ? name : prefix + "/" + name;
+						if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+							subDirs.add(new String[]{childId, rel});
+						} else if (supportedOnly ? isSupportedName(name) : !isIgnoredForStaging(name)) {
+							Uri childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
+							localEntries.add(new Entry(childUri.toString(), rel, name, size));
+						}
+					}
+					queryOk = true;
+				}
+			}
+		} catch (Exception e) {
+			Log.w(TAG, "Fast library walk failed for " + parentDocId + ", falling back to DocumentFile", e);
+			queryOk = false;
+		}
+		if (queryOk) {
+			out.addAll(localEntries);
+			for (String[] sub : subDirs) {
+				if (out.size() >= maxEntries) return;
+				walk(c, treeUri, sub[0], sub[1], depth + 1, maxDepth, maxEntries, supportedOnly, out);
+			}
+			return;
+		}
+		DocumentFile dir = resolveDocumentFile(c, treeUri, prefix);
+		if (dir != null) {
+			walkDocumentFile(dir, prefix, depth, maxDepth, maxEntries, supportedOnly, out);
+		}
+	}
+
+	private static DocumentFile resolveDocumentFile(Context c, Uri treeUri, String prefix) {
+		try {
+			DocumentFile df = DocumentFile.fromTreeUri(c, treeUri);
+			if (df == null || prefix == null || prefix.isEmpty()) return df;
+			for (String seg : prefix.split("/")) {
+				if (seg.isEmpty()) continue;
+				df = df.findFile(seg);
+				if (df == null) return null;
+			}
+			return df;
+		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	private static void walkDocumentFile(DocumentFile dir, String prefix, int depth, int maxDepth, int maxEntries,
 			boolean supportedOnly, List<Entry> out) {
 		if (depth > maxDepth || out.size() >= maxEntries) return;
 		DocumentFile[] children;
@@ -485,7 +578,7 @@ public final class SoundfontVault {
 			if (name == null) continue;
 			String rel = prefix.isEmpty() ? name : prefix + "/" + name;
 			if (f.isDirectory()) {
-				walk(f, rel, depth + 1, maxDepth, maxEntries, supportedOnly, out);
+				walkDocumentFile(f, rel, depth + 1, maxDepth, maxEntries, supportedOnly, out);
 			} else if (supportedOnly ? isSupportedName(name) : !isIgnoredForStaging(name)) {
 				long len;
 				try {
@@ -929,7 +1022,7 @@ public final class SoundfontVault {
 		throw new IOException("Rename failed for " + dst, renameErr);
 	}
 
-	@android.annotation.TargetApi(android.os.Build.VERSION_CODES.O)
+	@androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
 	private static void replaceWithNio(File tmp, File dst) throws IOException {
 		java.nio.file.Files.move(tmp.toPath(), dst.toPath(),
 				java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -1087,9 +1180,9 @@ public final class SoundfontVault {
 	private static String normalizeComparablePath(String path) {
 		if (path == null || path.isEmpty()) return null;
 		String norm = path.trim().replace('\\', '/');
-		if (norm.startsWith("/sdcard/")) {
+		if (norm.startsWith(LEGACY_SDCARD_ALIAS + "/")) {
 			norm = Environment.getExternalStorageDirectory().getAbsolutePath().replace('\\', '/')
-					+ norm.substring("/sdcard".length());
+					+ norm.substring(LEGACY_SDCARD_ALIAS.length());
 		}
 		try {
 			return new File(norm).getCanonicalPath();
@@ -2259,12 +2352,32 @@ public final class SoundfontVault {
 			} else if ("home".equalsIgnoreCase(volume)) {
 				base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).getAbsolutePath();
 			} else {
-				base = "/storage/" + volume;
+				base = resolveVolumeRoot(c, volume);
 			}
 			return rel.isEmpty() ? base : base + "/" + rel;
 		} catch (Exception e) {
 			return null;
 		}
+	}
+
+	private static String resolveVolumeRoot(Context c, String volume) {
+		if (c != null) {
+			File[] dirs = c.getExternalFilesDirs(null);
+			if (dirs != null) {
+				String marker = File.separator + "Android" + File.separator;
+				String suffix = File.separator + volume;
+				for (File d : dirs) {
+					if (d == null) continue;
+					String p = d.getAbsolutePath();
+					int idx = p.indexOf(marker);
+					if (idx > 0) {
+						String root = p.substring(0, idx);
+						if (root.endsWith(suffix)) return root;
+					}
+				}
+			}
+		}
+		return File.separator + "storage" + File.separator + volume;
 	}
 
 	public static String displayName(Context c, Uri doc) {
@@ -2358,6 +2471,7 @@ public final class SoundfontVault {
 	 */
 	public static synchronized void clearStagedCaches() {
 		materialized.clear();
+		cachedSummary = null;
 	}
 
 	/** Closes descriptors retired by earlier cache invalidations (safe after engine unload). */

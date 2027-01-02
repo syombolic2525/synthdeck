@@ -36,7 +36,7 @@ public final class AudioLatencyMonitor {
 	public static int calibratedLatency(Snapshot snap, int offsetMs) {
 		if (snap == null) return 0;
 		int trim = clamp(offsetMs, -300, 300);
-		if (OutputLatency.isForced() || (snap.isBluetooth && OutputLatency.getConfiguredMs() != OutputLatency.DEFAULT_BLUETOOTH_MS)) {
+		if (OutputLatency.isForced() || (snap.isBluetooth && OutputLatency.isManualOverride())) {
 			return clamp(OutputLatency.getConfiguredMs() + trim, -200, 1000);
 		}
 		return computeEffectiveLatencyMs(snap.routeKind, snap.measuredDownstreamMs, trim);

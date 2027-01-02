@@ -25,6 +25,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
@@ -38,6 +39,7 @@ import com.google.android.material.color.MaterialColors;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.gui.MidiLcdView;
+import com.xperia64.timidityae.synth.AudioLatencyMonitor;
 import com.xperia64.timidityae.synth.MidiTextExtractor;
 import com.xperia64.timidityae.util.MidiTitleReader;
 import com.xperia64.timidityae.util.SettingsStorage;
@@ -63,6 +65,7 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 
 	private static final String PREF_FOLLOW = "lyric_follow";
 	private static final long TICK_INTERVAL_MS = 120L;
+	private static final long PAUSED_TICK_INTERVAL_MS = 500L;
 
 	private static final ExecutorService EXTRACTOR_EXEC = Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "synthdeck-midi-text");
@@ -113,7 +116,9 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 			if (!isResumed() || lyrics == null) return;
 			updateLiveTimelineAndLcd();
 			if (needsClockTick()) {
-				uiHandler.postDelayed(this, TICK_INTERVAL_MS);
+				long delay = JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
+						? TICK_INTERVAL_MS : PAUSED_TICK_INTERVAL_MS;
+				uiHandler.postDelayed(this, delay);
 			}
 		}
 	};
@@ -207,12 +212,31 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 			});
 		}
 
-		// Pause auto-scroll as soon as the user drags the scroll view manually.
+		// Pause auto-scroll only after the user drags past touch slop.
+		final int touchSlop = ViewConfiguration.get(requireContext()).getScaledTouchSlop();
+		final float[] touchDown = new float[2];
+		final boolean[] touchArmed = {false};
 		scrollContainer.setOnTouchListener((v, event) -> {
-			if (event.getActionMasked() == MotionEvent.ACTION_MOVE && follow && !userScrolled) {
-				if (!extractedLines.isEmpty() || !lastText.isEmpty()) {
-					userScrolled = true;
-					syncJumpButton();
+			int action = event.getActionMasked();
+			if (action == MotionEvent.ACTION_DOWN) {
+				touchDown[0] = event.getX();
+				touchDown[1] = event.getY();
+				touchArmed[0] = true;
+			} else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+				touchArmed[0] = false;
+			} else if (action == MotionEvent.ACTION_MOVE && follow && !userScrolled) {
+				if (!touchArmed[0]) {
+					touchDown[0] = event.getX();
+					touchDown[1] = event.getY();
+					touchArmed[0] = true;
+				} else {
+					float dx = event.getX() - touchDown[0];
+					float dy = event.getY() - touchDown[1];
+					if (dx * dx + dy * dy > (float) touchSlop * touchSlop
+							&& (!extractedLines.isEmpty() || !lastText.isEmpty())) {
+						userScrolled = true;
+						syncJumpButton();
+					}
 				}
 			}
 			return false;
@@ -260,7 +284,9 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 	private void scheduleTickIfNeeded() {
 		uiHandler.removeCallbacks(tickRunnable);
 		if (isResumed() && needsClockTick()) {
-			uiHandler.postDelayed(tickRunnable, TICK_INTERVAL_MS);
+			long delay = JNIHandler.state == JNIHandler.PlaybackState.STATE_PLAYING
+					? TICK_INTERVAL_MS : PAUSED_TICK_INTERVAL_MS;
+			uiHandler.postDelayed(tickRunnable, delay);
 		}
 	}
 
@@ -320,6 +346,7 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 	/** Called by PlayerFragment on visibility / periodic updates. */
 	public void updateLyrics() {
 		render(false);
+		scheduleTickIfNeeded();
 	}
 
 	private void ensureExtractedForSong(String songPath) {
@@ -485,7 +512,7 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 		if (extractedLines.isEmpty()) return;
 		if (!timelineBufferBound) bindExtractedTimelineBuffer();
 
-		int nowMs = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, JNIHandler.getPlaybackTimeMs()));
+		int nowMs = resolvePlaybackTimeMs();
 		int activeIdx = findActiveLineIndex(nowMs);
 		if (activeIdx == lastActiveLineIdx) {
 			return;
@@ -519,19 +546,40 @@ public class LyricFragment extends Fragment implements JNIHandler.LyricListener 
 			lcdView.setVisibility(View.GONE);
 			return;
 		}
-		int nowMs = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, JNIHandler.getPlaybackTimeMs()));
+		int nowMs = resolvePlaybackTimeMs();
 		MidiTextExtractor.LcdState state = extractedData.lcdStateAt(nowMs);
 		lcdView.setVisibility(View.VISIBLE);
 		lcdView.setLcdState(state);
 	}
 
+	private int resolvePlaybackTimeMs() {
+		long rawMs = JNIHandler.getPlaybackTimeMs();
+		int latencyMs = 0;
+		Context ctx = getContext();
+		if (ctx != null) {
+			try {
+				latencyMs = AudioLatencyMonitor.calibratedLatency(
+						JNIHandler.getAudioLatencySnapshot(ctx), SettingsStorage.prefs(ctx));
+			} catch (Throwable ignored) {
+			}
+		}
+		int trimOffsetMs = (!JNIHandler.isUsingFluidSynth() && !SettingsStorage.preserveSilence)
+				? extractedData.firstNoteMs : 0;
+		long adjusted = Math.max(0L, rawMs - latencyMs + trimOffsetMs);
+		return (int) Math.min(Integer.MAX_VALUE, adjusted);
+	}
+
 	private int findActiveLineIndex(int nowMs) {
+		int lo = 0;
+		int hi = extractedLines.size() - 1;
 		int active = -1;
-		for (int i = 0; i < extractedLines.size(); i++) {
-			if (extractedLines.get(i).startMs <= nowMs) {
-				active = i;
+		while (lo <= hi) {
+			int mid = (lo + hi) >>> 1;
+			if (extractedLines.get(mid).startMs <= nowMs) {
+				active = mid;
+				lo = mid + 1;
 			} else {
-				break;
+				hi = mid - 1;
 			}
 		}
 		return active;

@@ -282,12 +282,7 @@ public final class DefaultSoundfontInstaller {
 	private static void deliverCallback(Executor callbackExecutor, final InstallCallback callback,
 			final InstallResult result) {
 		if (callback == null) return;
-		try { callbackExecutor.execute(new Runnable() { @Override public void run() { callback.onComplete(result); } }); } catch (RejectedExecutionException ignored) {} if (false) callbackExecutor.execute(new Runnable() {
-			@Override
-			public void run() {
-				callback.onComplete(result);
-			}
-		});
+		try { callbackExecutor.execute(new Runnable() { @Override public void run() { callback.onComplete(result); } }); } catch (RejectedExecutionException ignored) {}
 	}
 
 	private static boolean isRetryable(InstallResult result) {

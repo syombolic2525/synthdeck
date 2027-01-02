@@ -40,12 +40,20 @@ public class VerifiedS19CfgPrecisionParityTest {
 
     @Test
     public void s19_drumOnlySoundFontShiftsUnmeasuredRowsConsistentlyAt0Plus3Minus3Db() throws Exception {
-        File repoRoot = new File("..").getCanonicalFile();
-        File engine = new File(repoRoot, "build/cfg-remeasure-20261218-remeasure/backup/createcfg-tools/timidity.exe");
-        File volCsv = new File(repoRoot, "build/cfg-remeasure-20261218-remeasure/backup/createcfg-tools/vol8p.csv");
-        File sf2 = new File(repoRoot, "app/src/main/assets/TimGM6mb.sf2");
-        Assume.assumeTrue("Local timidity.exe + vol8p.csv + TimGM6mb.sf2 required",
-                engine.isFile() && volCsv.isFile() && sf2.isFile());
+        File repoRoot = new File("app").isDirectory()
+                ? new File(".").getCanonicalFile()
+                : new File("..").getCanonicalFile();
+        File engine = resolveOptionalFile("synthdeck.s19.engine", "SYNTHDECK_S19_ENGINE",
+                new File(repoRoot, "build/cfg-remeasure-20261218-remeasure/backup/createcfg-tools/timidity.exe"));
+        File volCsv = resolveOptionalFile("synthdeck.s19.vol", "SYNTHDECK_S19_VOL",
+                new File(repoRoot, "build/cfg-remeasure-20261218-remeasure/backup/createcfg-tools/vol8p.csv"));
+        File sf2 = resolveOptionalFile("synthdeck.s19.sf2", "SYNTHDECK_S19_SF2",
+                new File(repoRoot, "app/src/main/assets/TimGM6mb.sf2"));
+        File optionalCfg = resolveOptionalFile("synthdeck.s19.cfg", "SYNTHDECK_S19_CFG", null);
+        Assume.assumeTrue("Local timidity.exe + vol8p.csv + SF2 required",
+                engine != null && engine.isFile() && volCsv != null && volCsv.isFile()
+                        && sf2 != null && sf2.isFile()
+                        && (optionalCfg == null || optionalCfg.isFile()));
 
         String rawCsv = new String(readAll(volCsv), StandardCharsets.UTF_8);
         Table fullTable = Table.parse(rawCsv.getBytes(StandardCharsets.UTF_8));
@@ -104,6 +112,18 @@ public class VerifiedS19CfgPrecisionParityTest {
         assertEquals("Full vol8p.csv must measure GS key 82 directly (3 probes)", 3, fullRes.measured);
         assertTrue("Median calibration error should be tight (< 0.25 dB), got " + fullRes.medianErrorDb,
                 fullRes.medianErrorDb != null && fullRes.medianErrorDb < 0.25);
+    }
+
+    private static File resolveOptionalFile(String sysProp, String envVar, File fallback) {
+        String prop = System.getProperty(sysProp);
+        if (prop != null && !prop.trim().isEmpty()) {
+            return new File(prop.trim());
+        }
+        String env = System.getenv(envVar);
+        if (env != null && !env.trim().isEmpty()) {
+            return new File(env.trim());
+        }
+        return fallback;
     }
 
     private static Map<Integer, Integer> parseDrumAmps(String cfg) {

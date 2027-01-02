@@ -26,7 +26,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include <limits.h>
 #include <pthread.h>
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
 #ifndef NO_STRING_H
 #include <string.h>
 #else
@@ -132,7 +136,7 @@ extern void midi_ext_drum_override(int ch, int count, const int *keys, const int
 typedef struct {
 	int valid; /* 0=none, 1=single, 2=drum table */
 	int kind;
-	char path[1024];
+	char path[PATH_MAX];
 	int is_drum;
 	int sf_bank;
 	int sf_preset;

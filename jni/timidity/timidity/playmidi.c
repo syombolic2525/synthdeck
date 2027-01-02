@@ -1986,9 +1986,16 @@ static int find_free_voice(void)
     return lowest;
 }
 
+#ifndef PATH_MAX
+#include <limits.h>
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+#endif
+
 typedef struct {
 	int kind; /* 0=none, 1=SF2, 2=GUS .pat */
-	char path[1024];
+	char path[PATH_MAX];
 	int sf_bank;
 	int sf_preset;
 	int sf_keynote;
@@ -2238,6 +2245,8 @@ static int find_samples(MidiEvent *e, int *vlist)
 				used_ext_override = 1;
 				if (ip->sample->note_to_use)
 					note = ip->sample->note_to_use;
+			} else if (!ISDRUMCHANNEL(ch)) {
+				return 0; /* Unmapped drum note on melodic channel: stay silent instead of melodic fallback */
 			}
 		} else if (ov->mel_inst != NULL) {
 			ip = ov->mel_inst;
@@ -2250,21 +2259,6 @@ static int find_samples(MidiEvent *e, int *vlist)
 	if (!used_ext_override) {
 	if (ISDRUMCHANNEL(ch)) {
 		note = e->a & 0x7f;
-		if (!prescanning_flag && ch_override[ch].active && ch_override[ch].is_drum) {
-			ChannelInstOverride *ov = &ch_override[ch];
-			if (!ov->drum_tried[note]) {
-				ov->drum_tried[note] = 1;
-				if (ov->active == 3 && ov->drum_slots != NULL) {
-					ov->drum_inst[note] = load_ext_slot_inst(&ov->drum_slots[note], 1, note);
-				} else {
-					ov->drum_inst[note] = load_ext_slot_inst(&ov->single, 1, note);
-				}
-			}
-			if (ov->drum_inst[note] != NULL) {
-				ip = ov->drum_inst[note];
-				used_ext_override = 1;
-			}
-		}
 		if (ip == NULL) {
 			instrument_map(channel[ch].mapID, &bank, &note);
 			if (! (ip = play_midi_load_instrument(1, bank, note)))
@@ -2738,6 +2732,7 @@ static void init_voice_tremolo(int v)
   vp->tremolo_depth = vp->sample->tremolo_depth;
 }
 
+#if !defined(SYNTHDECK_CFG_CLI)
 static const SdxPatchSpec *sdx_lookup_patch_spec(int ch, int note)
 {
 	int bk = channel[ch].bank;
@@ -2777,6 +2772,7 @@ static int sdx_count_active_notes(void)
 	}
 	return active;
 }
+#endif /* !SYNTHDECK_CFG_CLI */
 
 static void start_note(MidiEvent *e, int i, int vid, int cnt, int active_n)
 {
@@ -2820,6 +2816,7 @@ static void start_note(MidiEvent *e, int i, int vid, int cnt, int active_n)
   init_voice_filter(i);		/* resonant lowpass filter */
   init_voice_vibrato(i);	/* vibrato */
   voice[i].panning = get_panning(ch, note, i);	/* pan */
+#if !defined(SYNTHDECK_CFG_CLI)
   if (active_n > 0) {
       const SdxPatchSpec *pspec = sdx_lookup_patch_spec(ch, note);
       int ch_pan = (channel[ch].panning != NO_PANNING) ? (int)channel[ch].panning : 64;
@@ -2831,6 +2828,10 @@ static void start_note(MidiEvent *e, int i, int vid, int cnt, int active_n)
   } else {
       memset(&voice[i].sdx, 0, sizeof(voice[i].sdx));
   }
+#else
+  (void)active_n;
+  memset(&voice[i].sdx, 0, sizeof(voice[i].sdx));
+#endif
   init_voice_pan_delay(i);	/* panning-delay */
   init_voice_portamento(i);	/* portamento or legato */
 
@@ -3298,8 +3299,10 @@ static void note_on(MidiEvent *e)
     int i, nv, v, ch, note;
     int vlist[32];
     int vid;
+#if !defined(SYNTHDECK_CFG_CLI)
     static uint32 sdx_next_event;
     uint32 event_id;
+#endif
     int active_n;
 	int32 random_delay = 0;
 
@@ -3321,12 +3324,16 @@ static void note_on(MidiEvent *e)
 	return;
 
     vid = new_vidq(e->channel, note);
+#if !defined(SYNTHDECK_CFG_CLI)
     event_id = ++sdx_next_event;
     /* find_samples has already marked these slots VOICE_ON. Replace any
      * recycled IDs on every layer before counting, including while bypassed. */
     for (i = 0; i < nv; i++)
         voice[vlist[i]].sdx_event_id = event_id;
     active_n = !prescanning_flag && sdx_is_any_active() ? sdx_count_active_notes() : 0;
+#else
+    active_n = 0;
+#endif
 
 	recompute_bank_parameter(ch, note);
 	recompute_channel_filter(ch, note);
@@ -6640,7 +6647,9 @@ static void skip_to(int32 until_time)
   //__android_log_print(ANDROID_LOG_DEBUG, "TIMIDITY", "skip to jump");
   reset_midi(0);
   reset_gs_xg_effects_on_seek();
+#if !defined(SYNTHDECK_CFG_CLI)
   sdx_reset_playback();
+#endif
   buffered_count=0;
   buffer_pointer=common_buffer;
   current_event=event_list;

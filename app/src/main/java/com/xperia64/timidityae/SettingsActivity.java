@@ -72,7 +72,6 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 	public static String ROOT_PREFS = "RootPreferences";
 	public static String DISP_PREFS = "DispPreferences";
 	public static String TIM_PREFS = "TimPreferences";
-	public static String SOX_PREFS = "SoXPreferences";
 
 	public boolean loadDispSettings = false; private androidx.appcompat.app.AlertDialog settingsFinderDialog;
 
@@ -438,8 +437,6 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 					needRestart = true;
 					if (!SettingsStorage.manualConfig) needUpdateSf = true;
 					break;
-				case 5:
-					break;
 			}
 			return;
 		}
@@ -471,8 +468,6 @@ public class SettingsActivity extends AppCompatActivity implements FileBrowserDi
 				} catch (SecurityException e) {
 					Toast.makeText(this, getResources().getString(R.string.invalidfold), Toast.LENGTH_SHORT).show();
 				}
-			} else {
-				// Keep existing grant when picker is cancelled.
 			}
 		}
 	}

@@ -402,16 +402,21 @@ public class GusToneMapTest {
 	}
 
 	@Test
-	public void copydrumsetHonorsProgbaseOffset() throws Exception {
+	public void copydrumsetUsesRawDrumsetIndexMatchingTimidity() throws Exception {
 		GusToneMap map = GusToneMap.parse(cfg(
 				"progbase 1\n"
-						+ "drumset 1\n"
+						+ "drumset 2\n"
 						+ "    36 %font ESFM.SF2 128 0 36\n"
 						+ "drumset 9\n"
-						+ "#extension copydrumset 1\n",
+						+ "#extension copydrumset 1\n"
+						+ "drumset 10\n"
+						+ "#extension copydrumset 2\n",
 				"progbase_drum.cfg"));
-		// With progbase 1, drumset 1 -> internal 0, drumset 9 -> internal 8.
+		// With progbase 1, drumset 2 -> internal 1, drumset 9 -> internal 8, drumset 10 -> internal 9.
+		// Internal drumset 0 stays empty so fallback cannot mask a wrong copy.
+		// Matching timidity.c:1569, #extension copydrumset uses the raw internal drumset index without subtracting progbase.
 		assertArrayEquals(new int[]{128, 0}, map.drum(8, 36));
+		assertNull(map.drum(9, 36));
 	}
 
 	@Test
@@ -442,5 +447,54 @@ public class GusToneMapTest {
 			raf.setLength((long) GusToneMap.MAX_CFG_BYTES + 16L);
 		}
 		assertNull(GusToneMap.readCfgText(big));
+	}
+
+	@Test
+	public void alternateMapIdsDoNotClobberStandardMappingsAndFallbackWhenMissing() throws Exception {
+		GusToneMap map = GusToneMap.parse(cfg(
+				"bank 0\n"
+						+ "    0 %font ESFM.SF2 0 0\n"
+						+ "    1 %font ESFM.SF2 0 1\n"
+						+ "bank sc88pro 0\n"
+						+ "    4 %font ESFM.SF2 3 4\n"
+						+ "bank 8\n"
+						+ "    0 %font ESFM.SF2 8 0\n"
+						+ "bank gm2 0\n"
+						+ "    0 %font GM2.SF2 1 50\n"
+						+ "    2 %font GM2.SF2 1 52\n"
+						+ "bank gm2 8\n"
+						+ "#extension copybank 0\n"
+						+ "    0 %font GM2.SF2 8 50\n"
+						+ "bank xg 0\n"
+						+ "    1 %font XG.SF2 2 60\n"
+						+ "    3 %font XG.SF2 2 63\n",
+				"multimap.cfg"));
+
+		// Standard/GS/sc88pro mappings must not be overwritten by later gm2/xg sections.
+		assertArrayEquals(new int[]{0, 0}, map.melodic(0, 0));
+		assertArrayEquals(new int[]{0, 1}, map.melodic(0, 1));
+		assertArrayEquals(new int[]{3, 4}, map.melodic(0, 4));
+		assertArrayEquals(new int[]{8, 0}, map.melodic(8, 0));
+		assertEquals("", map.melodicEntry(0, 0).mapId);
+		assertEquals("sc88pro", map.melodicEntry(0, 4).mapId);
+
+		// Alternate mapid entries remain usable as fallbacks when no standard entry exists.
+		assertArrayEquals(new int[]{1, 52}, map.melodic(0, 2));
+		assertArrayEquals(new int[]{2, 63}, map.melodic(0, 3));
+		assertEquals("gm2", map.melodicEntry(0, 2).mapId);
+		assertEquals("xg", map.melodicEntry(0, 3).mapId);
+
+		// Native last-wins table must emit alternate mapid entries before standard entries.
+		int[] tbl = map.melodicTable();
+		int lastBank0Prog0SfBank = -1;
+		int lastBank0Prog0SfPreset = -1;
+		for (int i = 0; i < tbl.length; i += 4) {
+			if (tbl[i] == 0 && tbl[i + 1] == 0) {
+				lastBank0Prog0SfBank = tbl[i + 2];
+				lastBank0Prog0SfPreset = tbl[i + 3];
+			}
+		}
+		assertEquals(0, lastBank0Prog0SfBank);
+		assertEquals(0, lastBank0Prog0SfPreset);
 	}
 }

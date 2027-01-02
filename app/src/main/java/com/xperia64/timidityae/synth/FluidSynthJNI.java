@@ -60,9 +60,7 @@ final class FluidSynthJNI {
 
 	static native int nativeLoadOverrideSoundfont(long handle, String path);
 
-	static native int nativeProgramSelect(long handle, int chan, int sfont, int bank, int preset);
-
-	static native void nativeSetGain(long handle, int permille);
+	static native int nativeUnloadSoundfont(long handle, int sfId);
 
 	static native void nativeNoteOn(long handle, int chan, int key, int vel);
 
@@ -87,8 +85,6 @@ final class FluidSynthJNI {
 	static native void nativeSetChannelDrumOverrideMap(long handle, int chan, int[] map);
 
 	static native void nativeGetChannelState(long handle, int[] progs, int[] banks, int[] vols, int[] drums);
-
-	static native int nativeRender(long handle, short[] out, int frames);
 
 	static native int nativeRenderFloat(long handle, float[] out, int frames);
 
@@ -117,8 +113,6 @@ final class FluidSynthJNI {
 	static native long nativePlayerTickToMs(long handle, int ticks);
 
 	static native int nativePlayerMsToTick(long handle, long ms);
-
-	static native void nativePlayerSetTempo(long handle, int bpm);
 
 	static native void nativePlayerSetTempoFactor(long handle, double factor);
 

@@ -35,6 +35,10 @@ public class Constants {
 
 	public static final String msrv_plist_token = msrv + "_PlistToken";
 	public static final String msrv_fg = msrv + "_FG";
+	public static final String msrv_eof_proceed = msrv + "_EofProceed";
+	public static final String msrv_force_prev_track = msrv + "_ForcePrevTrack";
+	public static final String msrv_quit_service = msrv + "_QuitService";
+	public static final String msrv_hard_stop = msrv + "_HardStop";
 
 	// MusicService Broadcast Commands
 	public static final int msrv_cmd_error = -5;
@@ -61,6 +65,8 @@ public class Constants {
 	public static final int msrv_cmd_ab_marker = 20;
 	public static final int msrv_cmd_remove_plist_item = 21;
 	public static final int msrv_cmd_switch_backend = 22;
+	public static final int msrv_cmd_eof_confirm_result = 23;
+	public static final int msrv_cmd_eof_save_pending = 24;
 
 	// TimidityActivity Broadcast Arguments
 	private static final String ta_PRFX = ".TimidityActivity";
@@ -77,6 +83,10 @@ public class Constants {
 	public static final String ta_pausea = ta + "_PauseArg";
 	public static final String ta_highlight = ta + "_Highlight";
 	public static final String ta_en_play = ta+"_EnablePlay";
+	public static final String ta_eof_action = ta + "_EofAction";
+	public static final String ta_override_count = ta + "_OverrideCount";
+	public static final String ta_save_error = ta + "_SaveError";
+	public static final String ta_hard_stop = ta + "_HardStop";
 
 	// TimidityActivity Broadcast Commands
 	public static final int ta_cmd_error = -5;
@@ -95,6 +105,7 @@ public class Constants {
 	public static final int ta_cmd_soundfont_changed = 11;
 	public static final int ta_cmd_mixer_state_changed = 12;
 	public static final int ta_cmd_seek_synced = 13;
+	public static final int ta_cmd_confirm_unsaved_eof = 14;
 
 	// Settings names
 	public static final String sett_first_run = "tplusFirstRun";
@@ -119,6 +130,7 @@ public class Constants {
 	public static final String sett_default_back_btn = "useDefBack";
 	public static final String sett_compress_midi_cfg = "compressCfg";
 	public static final String sett_reshuffle_plist = "reShuffle";
+	public static final String sett_confirm_unsaved_mix = "confirmUnsavedMix";
 	public static final String sett_free_insts = "tplusUnload";
 	public static final String sett_preserve_silence = "tplusSilKey";
 	public static final String sett_native_midi = "nativeMidiSwitch";
@@ -165,43 +177,18 @@ public class Constants {
 	// Fragment Keys
 	public static final String currFoldKey = "CURRENT_FOLDER";
 	public static final String currPlistDirectory = "CURRENT_PLIST_DIR";
-	public static final String currPlistSearch = "CURRENT_PLIST_SEARCH";
 
 	// controlTimidity commands
-	public static final int jni_tim_none = 0;
-	public static final int jni_tim_quit = 1;
-	public static final int jni_tim_next = 2;
-	public static final int jni_tim_previous = 3;
-	public static final int jni_tim_forward = 4;
-	public static final int jni_tim_back = 5;
 	public static final int jni_tim_jump = 6;
-	public static final int jni_tim_toggle_pause = 7;
-	public static final int jni_tim_restart = 8;
 	public static final int jni_tim_pause = 9;
 	public static final int jni_tim_continue = 10;
-	public static final int jni_tim_really_previous = 11;
-	public static final int jni_tim_change_volume = 12;
-	public static final int jni_tim_load_file = 13;
-	public static final int jni_tim_tune_end = 14;
 	public static final int jni_tim_keyup = 15;
 	public static final int jni_tim_keydown = 16;
 	public static final int jni_tim_speedup = 17;
 	public static final int jni_tim_speeddown = 18;
 	public static final int jni_tim_voiceincr = 19;
 	public static final int jni_tim_voicedecr = 20;
-	public static final int jni_tim_toggle_drumchan = 21;
-	public static final int jni_tim_reload = 22;
-	public static final int jni_tim_toggle_sndspec = 23;
-	public static final int jni_tim_change_rev_effb = 24;
-	public static final int jni_tim_change_rev_time = 25;
-	public static final int jni_tim_sync_restart = 26;
-	public static final int jni_tim_toggle_ctl_speana = 27;
-	public static final int jni_tim_change_rate = 28;
-	public static final int jni_tim_output_changed = 29;
 	public static final int jni_tim_stop = 30;
-	public static final int jni_tim_toggle_mute = 31;
-	public static final int jni_tim_solo_play = 32;
-	public static final int jni_tim_mute_clear = 33;
 	public static final int jni_tim_holdmask = 0x800;
 	public static final int jni_tim_unholdmask = 0x8000;
 
@@ -210,50 +197,10 @@ public class Constants {
 
 	/*
 	 * RESAMPLE_CSPLINE, 0
-		RESAMPLE_LAGRANGE, 1
-		RESAMPLE_GAUSS, 2
-		RESAMPLE_NEWTON, 3
-		RESAMPLE_LINEAR, 4
-		RESAMPLE_NONE 5
-	 
-	/*
-	 * #define RC_ERROR	-1
-	#ifdef RC_NONE
-	#undef RC_NONE
-	#endif
-	#define RC_NONE		0
-	#define RC_QUIT		1
-	#define RC_NEXT		2
-	#define RC_PREVIOUS	3 // Restart this song at beginning, or the previous
-				     song if we're less than a second into this one. 
-	#define RC_FORWARD	4
-	#define RC_BACK		5
-	#define RC_JUMP		6
-	#define RC_TOGGLE_PAUSE 7	Pause/continue 
-	#define RC_RESTART	8	/* Restart song at beginning 
-	#define RC_PAUSE	9	/* Really pause playing 
-	#define RC_CONTINUE	10	/* Continue if paused 
-	#define RC_REALLY_PREVIOUS 11	/* Really go to the previous song 
-	#define RC_CHANGE_VOLUME 12
-	#define RC_LOAD_FILE	13	/* Load a new midifile 
-	#define RC_TUNE_END	14	/* The tune is over, play it again sam? 
-	#define RC_KEYUP	15	/* Key up 
-	#define RC_KEYDOWN	16	/* Key down 
-	#define RC_SPEEDUP	17	/* Speed up 
-	#define RC_SPEEDDOWN	18	/* Speed down 
-	#define RC_VOICEINCR	19	/* Increase voices 
-	#define RC_VOICEDECR	20	/* Decrease voices 
-	#define RC_TOGGLE_DRUMCHAN 21	/* Toggle drum channel 
-	#define RC_RELOAD	22	/* Reload & Play 
-	#define RC_TOGGLE_SNDSPEC 23	/* Open/Close Sound Spectrogram Window 
-	#define RC_CHANGE_REV_EFFB 24
-	#define RC_CHANGE_REV_TIME 25
-	#define RC_SYNC_RESTART 26
-	#define RC_TOGGLE_CTL_SPEANA 27
-	#define RC_CHANGE_RATE	28
-	#define RC_OUTPUT_CHANGED      29
-	#define RC_STOP		30	/* Stop to play 
-	#define RC_TOGGLE_MUTE	31
-	#define RC_SOLO_PLAY	32
-	#define RC_MUTE_CLEAR	33*/
+	 * RESAMPLE_LAGRANGE, 1
+	 * RESAMPLE_GAUSS, 2
+	 * RESAMPLE_NEWTON, 3
+	 * RESAMPLE_LINEAR, 4
+	 * RESAMPLE_NONE 5
+	 */
 }

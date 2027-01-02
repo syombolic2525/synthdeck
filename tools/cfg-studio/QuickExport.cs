@@ -133,16 +133,21 @@ public partial class MainWindow {
         if (DropBorder != null) DropBorder.BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85));
         if (work != null || e.Data.GetData(DataFormats.FileDrop) is not string[] dropped || dropped.Length == 0) return;
 
-        // Expand any dropped directories into their .sf2 files.
+        // Expand any dropped directories into their .sf2 / .cfg files.
         var files = new List<string>();
         foreach (string raw in dropped) {
             if (Directory.Exists(raw)) {
-                files.AddRange(Directory.EnumerateFiles(raw, "*.sf2", SearchOption.TopDirectoryOnly).OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+                files.AddRange(Directory.EnumerateFiles(raw, "*.*", SearchOption.TopDirectoryOnly)
+                    .Where(f => {
+                        string e = Path.GetExtension(f);
+                        return e.Equals(".sf2", StringComparison.OrdinalIgnoreCase) || e.Equals(".cfg", StringComparison.OrdinalIgnoreCase);
+                    })
+                    .OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
             } else if (File.Exists(raw)) {
                 files.Add(raw);
             }
         }
-        if (files.Count == 0) { Notify("フォルダー内に SF2 ファイルが見つかりませんでした。"); return; }
+        if (files.Count == 0) { Notify("フォルダー内に SF2 / CFG ファイルが見つかりませんでした。"); return; }
 
         if (EditTab.IsChecked == true) {
             if (files.Count > 1) {
@@ -363,10 +368,13 @@ public partial class MainWindow {
             if (combine) {
                 var items = queue.ToList();
                 var sfOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var preloadedDocs = new Dictionary<string, Cfg>(StringComparer.OrdinalIgnoreCase);
                 foreach (var it in items) {
                     if (!it.IsSf2 && Cfg.NearbyFonts(it.Source).Count == 0) {
                         var expanded = await Task.Run(() => Cfg.TryImportExpandedSources(it.Source));
-                        if (expanded == null) {
+                        if (expanded != null) {
+                            preloadedDocs[Path.GetFullPath(it.Source)] = expanded;
+                        } else {
                             string? chosen = Pick($"「{it.Name}」が参照する SF2 を選択", "SoundFont|*.sf2", Path.GetDirectoryName(it.Source));
                             if (chosen == null) {
                                 Notify("SF2 が未選択のため統合を中止しました。");
@@ -387,7 +395,7 @@ public partial class MainWindow {
                 });
 
                 var (doc, result) = await Task.Run(async () => {
-                    var combined = App.OpenCombinedSources(items.Select(x => x.Source).ToList(), sfOverrides);
+                    var combined = App.OpenCombinedSources(items.Select(x => x.Source).ToList(), sfOverrides, preloadedDocs);
                     var rep = await PrecisionFit.Export(combined, prefs.Engine, output, prog, cancel.Token,
                         targetAnchor, false, false, targetLufs, tablePath, nativePath, rec, applyToSource: true, fitMode: fitMode);
                     return (combined, rep);
@@ -422,17 +430,20 @@ public partial class MainWindow {
 
                     try {
                         string? sfOverride = null;
+                        Cfg? preloadedDoc = null;
                         if (item.Source.EndsWith(".cfg", StringComparison.OrdinalIgnoreCase) && Cfg.NearbyFonts(item.Source).Count == 0) {
                             // Try source expansion off the UI thread before prompting user
                             var expanded = await Task.Run(() => Cfg.TryImportExpandedSources(item.Source));
-                            if (expanded == null) {
+                            if (expanded != null) {
+                                preloadedDoc = expanded;
+                            } else {
                                 sfOverride = Pick($"「{item.Name}」が参照する SF2 を選択", "SoundFont|*.sf2", Path.GetDirectoryName(item.Source));
                                 if (sfOverride == null) { item.Failed = true; item.Detail = "SF2 が未選択のためスキップ"; continue; }
                             }
                         }
                         string output = NextOutput(item.Source);
                         var (doc, result) = await Task.Run(async () => {
-                            var d = App.OpenDoc(item.Source, sfOverride);
+                            var d = preloadedDoc ?? App.OpenDoc(item.Source, sfOverride);
                             var rep = await PrecisionFit.Export(d, prefs.Engine, output, prog, cancel.Token,
                                 targetAnchor, false, false, targetLufs, tablePath, nativePath, rec, applyToSource: true, fitMode: fitMode);
                             return (d, rep);

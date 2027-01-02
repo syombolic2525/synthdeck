@@ -13,8 +13,7 @@ import android.app.AlertDialog;
 import android.app.ProgressDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.os.Build;
-import android.os.Environment;
+
 import android.text.InputFilter;
 import android.text.InputType;
 import android.widget.EditText;
@@ -25,7 +24,6 @@ import com.xperia64.timidityae.R;
 import com.xperia64.timidityae.TimidityActivity;
 
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.Locale;
@@ -36,6 +34,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 	private String currSongName;
 	private AlertDialog alerty;
 	private volatile boolean localfinished;
+	private volatile boolean saveError;
 	private volatile boolean cancelled;
 
 	public ConfigSaver(Activity context, String currSongName) {
@@ -155,6 +154,7 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 	private void writeConfig(final String finalval, final String needToRename, final String overwriteRoot) {
 		if (context == null || context.isFinishing() || context.isDestroyed() || finalval == null) return;
 		localfinished = false;
+		saveError = false;
 		cancelled = false;
 		Intent new_intent = new Intent();
 		new_intent.setAction(Constants.msrv_rec);
@@ -199,8 +199,10 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 							return;
 						}
 						String trueName = finalval;
-						boolean writeOk = true;
-						if (DocumentFileUtils.docFileDevice != null && needToRename != null) {
+						boolean writeOk = !saveError;
+						if (saveError && DocumentFileUtils.docFileDevice != null && needToRename != null) {
+							DocumentFileUtils.tryToDeleteFile(context, finalval);
+						} else if (writeOk && DocumentFileUtils.docFileDevice != null && needToRename != null) {
 							String backupPath = null;
 							if (overwriteRoot != null && new File(overwriteRoot + needToRename).exists()) {
 								String backupName = needToRename + ".bak." + System.currentTimeMillis();
@@ -243,6 +245,10 @@ public class ConfigSaver implements TimidityActivity.SpecialAction {
 	@Override
 	public AlertDialog getAlertDialog() {
 		return alerty;
+	}
+
+	public void setSaveError(boolean saveError) {
+		this.saveError = saveError;
 	}
 
 	@Override

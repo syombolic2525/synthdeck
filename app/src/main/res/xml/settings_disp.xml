@@ -17,15 +17,15 @@
 			android:title="@string/viz_color"
 			android:entries="@array/viz_palettes"
 			android:entryValues="@array/viz_palette_values"
-			android:summary="%s"
-			android:defaultValue="studio"/>
+			android:defaultValue="studio"
+			app:useSimpleSummaryProvider="true"/>
 		<ListPreference
 			android:key="studioRollKeyRange"
 			android:title="@string/viz_roll_range"
 			android:entries="@array/viz_roll_ranges"
 			android:entryValues="@array/viz_roll_range_values"
-			android:summary="%s"
-			android:defaultValue="auto"/>
+			android:defaultValue="auto"
+			app:useSimpleSummaryProvider="true"/>
 		<SwitchPreferenceCompat
 			android:key="studioKeyLight"
 			android:title="@string/viz_glow"
@@ -36,8 +36,8 @@
 			android:title="@string/viz_fft"
 			android:entries="@array/viz_panels"
 			android:entryValues="@array/viz_panel_values"
-			android:summary="%s"
-			android:defaultValue="both"/>
+			android:defaultValue="both"
+			app:useSimpleSummaryProvider="true"/>
 		<ListPreference
 			android:defaultValue="studio"
 			android:entries="@array/fft_color_items"

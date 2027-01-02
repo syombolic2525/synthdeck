@@ -35,8 +35,10 @@ import androidx.preference.PreferenceManager;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.xperia64.timidityae.JNIHandler;
 import com.xperia64.timidityae.R;
+import com.xperia64.timidityae.gui.MidiScoreCache;
 import com.xperia64.timidityae.gui.PianoRollClockSmoother;
 import com.xperia64.timidityae.gui.PianoRollView;
+import com.xperia64.timidityae.gui.UiUtils;
 import com.xperia64.timidityae.synth.AudioLatencyMonitor;
 import com.xperia64.timidityae.synth.MidiNoteTimeline;
 import com.xperia64.timidityae.util.DocStage;
@@ -66,11 +68,6 @@ public class PianoRollFragment extends Fragment {
 	private static final long LATENCY_POLL_INTERVAL_MS = 250L;
 	private static final int OFFSET_MIN_MS = -300;
 	private static final int OFFSET_MAX_MS = 300;
-	private static final int OFFSET_STEP_MS = 5;
-
-	// 1-entry static cache for instant tab switches with zero flash or re-parse
-	private static volatile String cachedSongKey;
-	private static volatile MidiNoteTimeline cachedTimeline;
 
 	private PianoRollView rollView;
 	private ViewGroup headerTopRow;
@@ -467,6 +464,12 @@ public class PianoRollFragment extends Fragment {
 		lastFrameUptimeMs = now;
 		lastLatencyPollUptimeMs = now;
 		smoother.reset();
+		Context ctx = getContext();
+		if (ctx != null) {
+			SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(ctx);
+			btUserOffsetMs = clampOffset(prefs.getInt(PREF_OFFSET_BT_MS, 0));
+			localUserOffsetMs = clampOffset(prefs.getInt(PREF_OFFSET_LOCAL_MS, 0));
+		}
 		refreshLatencySnapshot(true);
 		if (rollView != null) {
 			rollView.removeCallbacks(frameLoop);
@@ -547,11 +550,13 @@ public class PianoRollFragment extends Fragment {
 			if (rollView != null) rollView.setTimeline(null);
 			return;
 		}
-		if (key.equals(cachedSongKey)) {
+		final int trimKey = trimSilence ? 1 : 0;
+		final MidiNoteTimeline cached = MidiScoreCache.getCached(path, trimKey);
+		if (cached != null) {
 			loadedSongKey = key;
 			++loadGeneration;
 			smoother.reset();
-			bindTimeline(cachedTimeline);
+			bindTimeline(cached);
 			return;
 		}
 		Context ctx = getContext();
@@ -565,33 +570,31 @@ public class PianoRollFragment extends Fragment {
 		pendingLoad = TIMELINE_EXECUTOR.submit(new Runnable() {
 			@Override
 			public void run() {
-				MidiNoteTimeline tl = null;
-				Uri docUri = path.startsWith("content://") ? Uri.parse(path) : DocStage.documentForPath(path);
-				if (docUri == null) {
-					docUri = com.xperia64.timidityae.util.MusicDocument.source(appCtx, path);
-				}
-				if (docUri == null && !new java.io.File(path).canRead()) {
-					docUri = com.xperia64.timidityae.util.SafPathResolver.toDocumentUri(appCtx, path);
-				}
-				if (docUri != null) {
-					try (InputStream in = appCtx.getContentResolver().openInputStream(docUri)) {
-						if (in != null) tl = MidiNoteTimeline.parse(in);
-					} catch (Exception ignored) {}
-				}
-				if (tl == null && !path.startsWith("content://")) {
-					tl = MidiNoteTimeline.parseFile(path);
-				}
-				if (tl != null && trimSilence) {
-					tl = tl.trimLeadingSilence();
-				}
-				final MidiNoteTimeline parsed = tl;
+				final MidiNoteTimeline parsed = MidiScoreCache.getOrParse(path, trimKey, () -> {
+					MidiNoteTimeline tl = null;
+					Uri docUri = path.startsWith("content://") ? Uri.parse(path) : DocStage.documentForPath(path);
+					if (docUri == null) {
+						docUri = com.xperia64.timidityae.util.MusicDocument.source(appCtx, path);
+					}
+					if (docUri == null && !new java.io.File(path).canRead()) {
+						docUri = com.xperia64.timidityae.util.SafPathResolver.toDocumentUri(appCtx, path);
+					}
+					if (docUri != null) {
+						try (InputStream in = appCtx.getContentResolver().openInputStream(docUri)) {
+							if (in != null) tl = MidiNoteTimeline.parse(in);
+						} catch (Exception ignored) {}
+					}
+					if (tl == null && !path.startsWith("content://")) {
+						tl = MidiNoteTimeline.parseFile(path);
+					}
+					if (tl != null && trimSilence) {
+						tl = tl.trimLeadingSilence();
+					}
+					return tl;
+				});
 				mainHandler.post(new Runnable() {
 					@Override
 					public void run() {
-						if (gen != loadGeneration || rollView == null || !isAdded()) return; if (parsed != null) {
-							cachedTimeline = parsed;
-							cachedSongKey = key;
-						}
 						if (gen != loadGeneration || rollView == null || !isAdded()) return;
 						bindTimeline(parsed);
 					}
@@ -841,14 +844,14 @@ public class PianoRollFragment extends Fragment {
 			styleDialog = null;
 		}
 
-		final int padH = dp(ctx, 22);
-		final int padV = dp(ctx, 12);
-		final int colorOnSurface = resolveThemeColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0xFFECEFF4);
-		final int colorMuted = resolveThemeColor(ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB0B8C4);
+		final int padH = UiUtils.dp(ctx, 22);
+		final int padV = UiUtils.dp(ctx, 12);
+		final int colorOnSurface = UiUtils.resolveThemeColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0xFFECEFF4);
+		final int colorMuted = UiUtils.resolveThemeColor(ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB0B8C4);
 
 		LinearLayout root = new LinearLayout(ctx);
 		root.setOrientation(LinearLayout.VERTICAL);
-		root.setPadding(padH, padV, padH, dp(ctx, 4));
+		root.setPadding(padH, padV, padH, UiUtils.dp(ctx, 4));
 
 		final TextView statsView = new TextView(ctx);
 		statsView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
@@ -861,8 +864,8 @@ public class PianoRollFragment extends Fragment {
 		hintView.setTextColor(colorMuted);
 		LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		hintLp.topMargin = dp(ctx, 4);
-		hintLp.bottomMargin = dp(ctx, 12);
+		hintLp.topMargin = UiUtils.dp(ctx, 4);
+		hintLp.bottomMargin = UiUtils.dp(ctx, 12);
 		root.addView(hintView, hintLp);
 
 		final SeekBar seekBar = new SeekBar(ctx);
@@ -874,9 +877,9 @@ public class PianoRollFragment extends Fragment {
 		rangeRow.setOrientation(LinearLayout.HORIZONTAL);
 		LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		rangeLp.topMargin = dp(ctx, 2);
-		rangeRow.addView(makeRangeLabel(ctx, getString(R.string.piano_speed_range_min), Gravity.START, colorMuted));
-		rangeRow.addView(makeRangeLabel(ctx, getString(R.string.piano_speed_range_max), Gravity.END, colorMuted));
+		rangeLp.topMargin = UiUtils.dp(ctx, 2);
+		rangeRow.addView(UiUtils.makeRangeLabel(ctx, getString(R.string.piano_speed_range_min), Gravity.START, colorMuted));
+		rangeRow.addView(UiUtils.makeRangeLabel(ctx, getString(R.string.piano_speed_range_max), Gravity.END, colorMuted));
 		root.addView(rangeRow, rangeLp);
 
 		LinearLayout presetRow = new LinearLayout(ctx);
@@ -884,7 +887,7 @@ public class PianoRollFragment extends Fragment {
 		presetRow.setGravity(Gravity.CENTER);
 		LinearLayout.LayoutParams presetRowLp = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		presetRowLp.topMargin = dp(ctx, 14);
+		presetRowLp.topMargin = UiUtils.dp(ctx, 14);
 
 		final int[] presetValues = { 20, 50, 100, 150, 200 };
 		final int[] presetLabels = {
@@ -896,12 +899,12 @@ public class PianoRollFragment extends Fragment {
 		};
 		final TextView[] presetButtons = new TextView[presetValues.length];
 		for (int i = 0; i < presetValues.length; i++) {
-			TextView btn = makeChipButton(ctx, getString(presetLabels[i]), colorOnSurface);
-			btn.setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7));
+			TextView btn = UiUtils.makeChipButton(ctx, getString(presetLabels[i]), colorOnSurface);
+			btn.setPadding(UiUtils.dp(ctx, 10), UiUtils.dp(ctx, 7), UiUtils.dp(ctx, 10), UiUtils.dp(ctx, 7));
 			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
 					ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 			if (i < presetValues.length - 1) {
-				lp.setMarginEnd(dp(ctx, 6));
+				lp.setMarginEnd(UiUtils.dp(ctx, 6));
 			}
 			presetRow.addView(btn, lp);
 			presetButtons[i] = btn;
@@ -933,7 +936,7 @@ public class PianoRollFragment extends Fragment {
 				if (!fromUser || updatingSeek[0]) return;
 				int nextPct = PianoRollView.clampSpeedPercent(
 						PianoRollView.SPEED_MIN_PERCENT + progress * PianoRollView.SPEED_STEP_PERCENT);
-				applySpeedPercent(nextPct, true);
+				applySpeedPercent(nextPct, false);
 				refreshDialogLabels.run();
 			}
 
@@ -943,6 +946,7 @@ public class PianoRollFragment extends Fragment {
 
 			@Override
 			public void onStopTrackingTouch(SeekBar sb) {
+				persistSpeedPercent(speedPercent);
 			}
 		});
 
@@ -976,83 +980,7 @@ public class PianoRollFragment extends Fragment {
 				.show();
 	}
 
-	private void applyUserOffset(boolean isBluetooth, int newOffsetMs) {
-		int clamped = clampOffset(newOffsetMs);
-		if (isBluetooth) {
-			btUserOffsetMs = clamped;
-		} else {
-			localUserOffsetMs = clamped;
-		}
-		Context ctx = getContext();
-		if (ctx != null) {
-			PreferenceManager.getDefaultSharedPreferences(ctx)
-					.edit()
-					.putInt(isBluetooth ? PREF_OFFSET_BT_MS : PREF_OFFSET_LOCAL_MS, clamped)
-					.apply();
-		}
-		updateLatencyChip(true); smoother.reset(); if (rollView != null) { if (rollView.hasTimeline()) updateScoreClock(0L); rollView.invalidate(); }
-	}
-
-	private String formatRouteLabel(Context ctx, AudioLatencyMonitor.Snapshot snap) {
-		int resId;
-		switch (snap.routeKind) {
-			case BLUETOOTH_A2DP:
-				resId = R.string.piano_latency_route_bt_a2dp;
-				break;
-			case BLUETOOTH_LE:
-				resId = R.string.piano_latency_route_bt_le;
-				break;
-			case BLUETOOTH_SCO:
-				resId = R.string.piano_latency_route_bt_sco;
-				break;
-			case HEARING_AID:
-				resId = R.string.piano_latency_route_hearing_aid;
-				break;
-			case STANDARD:
-			default:
-				resId = R.string.piano_latency_route_standard;
-				break;
-		}
-		String routeName = ctx.getString(resId);
-		if (snap.deviceName != null && !snap.deviceName.isEmpty()) {
-			return ctx.getString(R.string.piano_latency_route_with_device, routeName, snap.deviceName);
-		}
-		return routeName;
-	}
-
-	private static TextView makeRangeLabel(Context ctx, String text, int gravity, int color) {
-		TextView tv = new TextView(ctx);
-		tv.setText(text);
-		tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-		tv.setTextColor(color);
-		tv.setGravity(gravity);
-		tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-		return tv;
-	}
-
-	private static TextView makeChipButton(Context ctx, String text, int textColor) {
-		TextView tv = new TextView(ctx);
-		tv.setText(text);
-		tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-		tv.setTextColor(textColor);
-		tv.setGravity(Gravity.CENTER);
-		tv.setClickable(true);
-		tv.setFocusable(true);
-		tv.setBackgroundResource(R.drawable.bg_studio_chip);
-		tv.setPadding(dp(ctx, 12), dp(ctx, 7), dp(ctx, 12), dp(ctx, 7));
-		return tv;
-	}
-
 	private static int clampOffset(int offsetMs) {
 		return Math.max(OFFSET_MIN_MS, Math.min(OFFSET_MAX_MS, offsetMs));
-	}
-
-	private static int dp(Context ctx, int value) {
-		return Math.round(value * ctx.getResources().getDisplayMetrics().density);
-	}
-
-	private static int resolveThemeColor(Context ctx, int attr, int fallback) {
-		TypedValue tv = new TypedValue();
-		return ctx.getTheme().resolveAttribute(attr, tv, true) ? tv.data : fallback;
 	}
 }

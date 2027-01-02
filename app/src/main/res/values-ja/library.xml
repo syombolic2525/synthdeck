@@ -20,7 +20,6 @@
     <string name="lib_saved">%1$s に%2$d曲追加</string>
     <string name="lib_songs">%1$d曲</string>
     <string name="lib_selected">%1$d件選択中</string>
-    <string name="lib_edit">編集</string>
     <string name="lib_back">‹ 一覧</string>
     <string name="lib_more">一括操作…</string>
     <string name="lib_empty">曲はまだありません</string>
@@ -36,7 +35,6 @@
     <string name="lib_original">元の順序</string>
     <string name="lib_play">選択した曲を再生</string>
     <string name="lib_review">選択内容を確認</string>
-    <string name="lib_folder">フォルダ</string>
     <string name="lib_library">保存済みリスト</string>
     <string name="lib_browse">ファイルタブから選ぶ</string>
     <string name="lib_add">＋ 曲を追加</string>

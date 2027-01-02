@@ -10,6 +10,7 @@ import android.media.AudioDeviceInfo;
 import com.xperia64.timidityae.synth.AudioLatencyMonitor.RouteKind;
 import com.xperia64.timidityae.synth.AudioLatencyMonitor.Snapshot;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -19,6 +20,12 @@ public class AudioLatencyMonitorTest {
 	@Before
 	public void setUp() {
 		AudioLatencyMonitor.resetSmoothing();
+		OutputLatency.configure(OutputLatency.DEFAULT_BLUETOOTH_MS, false, false);
+	}
+
+	@After
+	public void tearDown() {
+		OutputLatency.configure(OutputLatency.DEFAULT_BLUETOOTH_MS, false, false);
 	}
 
 	@Test
@@ -172,5 +179,27 @@ public class AudioLatencyMonitorTest {
 		assertEquals(0, AudioLatencyMonitor.calibratedLatency(null, 50));
 		Snapshot snap = new Snapshot(RouteKind.STANDARD, false, "", 30, 0);
 		assertEquals(30, AudioLatencyMonitor.calibratedLatency(snap, (android.content.SharedPreferences) null));
+	}
+
+	@Test
+	public void calibratedLatencyRespectsExplicitManualBluetoothOverride() {
+		Snapshot btSnap = new Snapshot(RouteKind.BLUETOOTH_A2DP, true, "BT", 240, 240);
+		Snapshot stdSnap = new Snapshot(RouteKind.STANDARD, false, "Speaker", 30, 30);
+
+		// Explicit manual override at exact default 150 ms overrides auto-detection on Bluetooth.
+		OutputLatency.configure(OutputLatency.DEFAULT_BLUETOOTH_MS, false, true);
+		assertEquals(150, AudioLatencyMonitor.calibratedLatency(btSnap, 0));
+		assertEquals(170, AudioLatencyMonitor.calibratedLatency(btSnap, 20));
+		assertEquals(30, AudioLatencyMonitor.calibratedLatency(stdSnap, 0));
+
+		// With manualOverride disabled, auto-detection runs even when configuredMs differs from default.
+		OutputLatency.configure(OutputLatency.DEFAULT_BLUETOOTH_MS, false, false);
+		assertEquals(240, AudioLatencyMonitor.calibratedLatency(btSnap, 0));
+		OutputLatency.configure(220, false, false);
+		assertEquals(240, AudioLatencyMonitor.calibratedLatency(btSnap, 0));
+
+		// Force still applies to all outputs even when manualOverride is false.
+		OutputLatency.configure(OutputLatency.DEFAULT_BLUETOOTH_MS, true, false);
+		assertEquals(150, AudioLatencyMonitor.calibratedLatency(stdSnap, 0));
 	}
 }

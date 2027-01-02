@@ -159,10 +159,6 @@ public class EffectsPrefsFragment extends StudioPreferences {
 					if (dspChorusLevel != null) dspChorusLevel.setValue(v[3]);
 					if (dspDelay != null) dspDelay.setValue(Integer.toString(v[4]));
 					if (dspDelayMs != null) dspDelayMs.setValue(v[5]);
-					if (kind == 1 && isAdded() && getContext() != null) {
-						JNIHandler.setExtendedDspMask(requireContext(), 0);
-						syncExtendedDspToggles();
-					}
 				} finally {
 					applyingDspPreset = false;
 				}
@@ -241,6 +237,12 @@ public class EffectsPrefsFragment extends StudioPreferences {
 		if (dspExtTva != null) dspExtTva.setChecked((mask & JNIHandler.EXTENDED_DSP_TVA) != 0);
 	}
 
+	private String withManualCfgNote(String base, boolean show) {
+		if (!show) return base;
+		String note = getString(R.string.sett_dsp_manual_cfg_note);
+		return base == null || base.isEmpty() ? note : base + " (" + note + ")";
+	}
+
 	private void updateExtendedDspRow(TwoStatePreference pref, boolean isTimidity, int summaryRes) {
 		if (pref == null) return;
 		if (!isTimidity) {
@@ -270,6 +272,7 @@ public class EffectsPrefsFragment extends StudioPreferences {
 				? s.prefs.getString(Constants.sett_synth_engine, EngineManager.ID_TIMIDITY)
 				: EngineManager.ID_TIMIDITY;
 		boolean isTimidity = EngineManager.ID_TIMIDITY.equals(engineId);
+		boolean showManualNote = manualCfg && isTimidity;
 
 		String presetVal = (changed == dspPreset && pendingValue != null)
 				? String.valueOf(pendingValue)
@@ -313,13 +316,15 @@ public class EffectsPrefsFragment extends StudioPreferences {
 		else if ("1".equals(revVal)) revDescRes = R.string.dsp_reverb_desc_old;
 		else if ("4".equals(revVal)) revDescRes = R.string.dsp_reverb_desc_global;
 		else revDescRes = R.string.dsp_reverb_desc_freeverb;
-		dspReverb.setSummary(revDescRes);
+		dspReverb.setSummary(withManualCfgNote(getString(revDescRes), showManualNote));
 
 		boolean revOn = !"0".equals(revVal);
 		dspReverbLevel.setEnabled(revOn);
-		if (!revOn) dspReverbLevel.setSummary(R.string.dsp_level_disabled_off);
-		else if (revLvl <= 0) dspReverbLevel.setSummary(R.string.dsp_reverb_level_auto);
-		else dspReverbLevel.setSummary(getString(R.string.dsp_reverb_level_fixed, revLvl));
+		String revLvlSum;
+		if (!revOn) revLvlSum = getString(R.string.dsp_level_disabled_off);
+		else if (revLvl <= 0) revLvlSum = getString(R.string.dsp_reverb_level_auto);
+		else revLvlSum = getString(R.string.dsp_reverb_level_fixed, revLvl);
+		dspReverbLevel.setSummary(withManualCfgNote(revLvlSum, showManualNote));
 
 		if (dspFreeverbReturn != null) {
 			boolean freeverbMode = "3".equals(revVal) || "4".equals(revVal);
@@ -344,26 +349,40 @@ public class EffectsPrefsFragment extends StudioPreferences {
 		if ("0".equals(choVal)) choDescRes = R.string.dsp_chorus_desc_off;
 		else if ("2".equals(choVal)) choDescRes = R.string.dsp_chorus_desc_surround;
 		else choDescRes = R.string.dsp_chorus_desc_normal;
-		dspChorus.setSummary(choDescRes);
+		dspChorus.setSummary(withManualCfgNote(getString(choDescRes), showManualNote));
 
 		boolean choOn = !"0".equals(choVal);
 		dspChorusLevel.setEnabled(choOn);
-		if (!choOn) dspChorusLevel.setSummary(R.string.dsp_level_disabled_off);
-		else if (choLvl <= 0) dspChorusLevel.setSummary(R.string.dsp_chorus_level_auto);
-		else dspChorusLevel.setSummary(getString(R.string.dsp_chorus_level_fixed, choLvl));
+		String choLvlSum;
+		if (!choOn) choLvlSum = getString(R.string.dsp_level_disabled_off);
+		else if (choLvl <= 0) choLvlSum = getString(R.string.dsp_chorus_level_auto);
+		else choLvlSum = getString(R.string.dsp_chorus_level_fixed, choLvl);
+		dspChorusLevel.setSummary(withManualCfgNote(choLvlSum, showManualNote));
 
-		boolean delOn = !"0".equals(delVal);
-		if (!delOn) {
-			dspDelay.setSummary(R.string.dsp_delay_desc_off);
+		if (!isTimidity) {
+			dspDelay.setEnabled(false);
+			dspDelay.setSummary(R.string.dsp_extended_timidity_only);
+			dspDelayMs.setEnabled(false);
+			dspDelayMs.setSummary(R.string.dsp_extended_timidity_only);
 		} else {
-			int idx = dspDelay.findIndexOfValue(delVal);
-			CharSequence[] entries = dspDelay.getEntries();
-			String label = (idx >= 0 && entries != null && idx < entries.length) ? entries[idx].toString() : delVal;
-			dspDelay.setSummary(getString(R.string.dsp_delay_desc_side, label));
+			dspDelay.setEnabled(true);
+			boolean delOn = !"0".equals(delVal);
+			String delSum;
+			if (!delOn) {
+				delSum = getString(R.string.dsp_delay_desc_off);
+			} else {
+				int idx = dspDelay.findIndexOfValue(delVal);
+				CharSequence[] entries = dspDelay.getEntries();
+				String label = (idx >= 0 && entries != null && idx < entries.length) ? entries[idx].toString() : delVal;
+				delSum = getString(R.string.dsp_delay_desc_side, label);
+			}
+			dspDelay.setSummary(withManualCfgNote(delSum, showManualNote));
+			dspDelayMs.setEnabled(delOn);
+			String delMsSum = !delOn
+					? getString(R.string.dsp_level_disabled_off)
+					: getString(R.string.dsp_delay_ms_active, delMs);
+			dspDelayMs.setSummary(withManualCfgNote(delMsSum, showManualNote));
 		}
-		dspDelayMs.setEnabled(delOn);
-		if (!delOn) dspDelayMs.setSummary(R.string.dsp_level_disabled_off);
-		else dspDelayMs.setSummary(getString(R.string.dsp_delay_ms_active, delMs));
 
 		updateExtendedDspRow(dspExtDelay, isTimidity, R.string.dsp_ext_delay_sum);
 		updateExtendedDspRow(dspExtEq, isTimidity, R.string.dsp_ext_eq_sum);

@@ -40,7 +40,7 @@ import java.util.Set;
 public final class MidiTextExtractor {
 
 	private static final int MAX_FILE_BYTES = 16 * 1024 * 1024;
-	private static final int MAX_HEADER_SCAN = 4096;
+	private static final int MAX_HEADERS = 1024;
 	private static final int MAX_EVENTS = 20_000;
 	private static final int MAX_EVENT_BYTES = 4096;
 	private static final int DEFAULT_TEMPO_US = 500_000;
@@ -152,11 +152,17 @@ public final class MidiTextExtractor {
 		public final List<HeaderItem> headers;
 		public final List<TimedEvent> events;
 		public final boolean hasLcd;
+		public final int firstNoteMs;
 
 		public SongTextData(List<HeaderItem> headers, List<TimedEvent> events, boolean hasLcd) {
+			this(headers, events, hasLcd, 0);
+		}
+
+		public SongTextData(List<HeaderItem> headers, List<TimedEvent> events, boolean hasLcd, int firstNoteMs) {
 			this.headers = Collections.unmodifiableList(new ArrayList<>(headers));
 			this.events = Collections.unmodifiableList(new ArrayList<>(events));
 			this.hasLcd = hasLcd;
+			this.firstNoteMs = Math.max(0, firstNoteMs);
 		}
 
 		public boolean isEmpty() {
@@ -414,16 +420,16 @@ public final class MidiTextExtractor {
 	/** Pure-Java SMF / RIFF-RMID parser. */
 	public static SongTextData parse(byte[] data) {
 		if (data == null || data.length < 14) return SongTextData.EMPTY;
-		int header = findMThd(data, data.length);
+		int header = SmfBytes.findMThd(data, data.length);
 		if (header < 0 || header + 14 > data.length) return SongTextData.EMPTY;
-		long headerLenLong = readU32(data, header + 4);
+		long headerLenLong = SmfBytes.readU32(data, header + 4);
 		if (headerLenLong < 6 || headerLenLong > 65535) return SongTextData.EMPTY;
 		int headerLen = (int) headerLenLong;
 		long headerEndLong = (long) header + 8L + headerLen;
 		if (headerEndLong > data.length) return SongTextData.EMPTY;
-		int format = readU16(data, header + 8);
+		int format = SmfBytes.readU16(data, header + 8);
 		if (format > 2) return SongTextData.EMPTY;
-		int division = readU16(data, header + 12);
+		int division = SmfBytes.readU16(data, header + 12);
 		boolean isSmpte = (division & 0x8000) != 0;
 		int ppq = isSmpte ? 480 : Math.max(1, division);
 		double smpteTicksPerSec = 1000.0;
@@ -439,20 +445,20 @@ public final class MidiTextExtractor {
 		List<HeaderItem> headers = new ArrayList<>();
 		List<RawEvent> rawEvents = new ArrayList<>();
 		int[] seqCounter = {0};
-		boolean[] karDetected = {false};
 		boolean[] hasLcd = {false};
+		long[] firstNoteTick = {Long.MAX_VALUE};
 
 		int pos = (int) headerEndLong;
 		int trackIndex = 0;
 		while (pos + 8 <= data.length) {
-			long chunkLen = readU32(data, pos + 4);
+			long chunkLen = SmfBytes.readU32(data, pos + 4);
 			int chunkStart = pos + 8;
 			if (chunkLen < 0) break;
 			long chunkEndLong = (long) chunkStart + chunkLen;
 			int chunkEnd = (int) Math.min((long) data.length, chunkEndLong);
-			if (isTag(data, pos, 'M', 'T', 'r', 'k')) {
+			if (SmfBytes.isTag(data, pos, 'M', 'T', 'r', 'k')) {
 				parseTrack(data, chunkStart, chunkEnd, trackIndex, tempos, headers, rawEvents,
-						seqCounter, karDetected, hasLcd);
+						seqCounter, hasLcd, firstNoteTick);
 				trackIndex++;
 			}
 			if (chunkEndLong > data.length || chunkEndLong <= pos) break;
@@ -506,13 +512,19 @@ public final class MidiTextExtractor {
 			timed.add(new TimedEvent(ms, re.order, re.kind, re.bytes, re.bitmap, re.newLine));
 		}
 
-		return new SongTextData(headers, timed, hasLcd[0]);
+		int firstNoteMs = 0;
+		if (firstNoteTick[0] != Long.MAX_VALUE && firstNoteTick[0] > 0L) {
+			firstNoteMs = isSmpte
+					? (int) Math.min(Integer.MAX_VALUE, Math.round((firstNoteTick[0] * 1000.0) / smpteTicksPerSec))
+					: tickToMs(firstNoteTick[0], tempoTicks, tempoMs, tempoUs, tCount, ppq);
+		}
+		return new SongTextData(headers, timed, hasLcd[0], firstNoteMs);
 	}
 
 	private static void parseTrack(byte[] data, int start, int end, int trackIndex,
 	                               List<TempoPoint> tempos, List<HeaderItem> headers,
 	                               List<RawEvent> events, int[] seqCounter,
-	                               boolean[] karDetected, boolean[] hasLcd) {
+	                               boolean[] hasLcd, long[] firstNoteTick) {
 		int[] pos = {start};
 		int runningStatus = 0;
 		long tick = 0;
@@ -523,7 +535,7 @@ public final class MidiTextExtractor {
 		Arrays.fill(xgLcdBuf, (byte) ' ');
 
 		while (pos[0] < end) {
-			int delta = readVarLen(data, pos, end);
+			int delta = SmfBytes.readVarLen(data, pos, end);
 			if (delta < 0) break;
 			tick += delta;
 			if (pos[0] >= end) break;
@@ -539,7 +551,7 @@ public final class MidiTextExtractor {
 			if (status == 0xFF) {
 				if (pos[0] >= end) break;
 				int metaType = data[pos[0]++] & 0xFF;
-				int metaLen = readVarLen(data, pos, end);
+				int metaLen = SmfBytes.readVarLen(data, pos, end);
 				if (metaLen < 0 || metaLen > end - pos[0]) break;
 				int payloadStart = pos[0];
 				pos[0] += metaLen;
@@ -555,17 +567,15 @@ public final class MidiTextExtractor {
 					int cappedLen = Math.min(metaLen, MAX_EVENT_BYTES);
 					byte[] raw = Arrays.copyOfRange(data, payloadStart, payloadStart + cappedLen);
 					handleMetaText(metaType, trackIndex, tick, raw, headers, events,
-							seqCounter, karDetected, trackIsKaraoke);
+							seqCounter, trackIsKaraoke);
 					if (metaType == 0x03 && isKaraokeTrackName(raw)) {
 						trackIsKaraoke = true;
-						karDetected[0] = true;
 					} else if (metaType == 0x01 && isKarHeaderTag(raw)) {
-						karDetected[0] = true;
 						trackIsKaraoke = true;
 					}
 				}
 			} else if (status == 0xF0 || status == 0xF7) {
-				int sysexLen = readVarLen(data, pos, end);
+				int sysexLen = SmfBytes.readVarLen(data, pos, end);
 				if (sysexLen < 0 || sysexLen > end - pos[0]) break;
 				int payloadStart = pos[0];
 				pos[0] += sysexLen;
@@ -578,25 +588,34 @@ public final class MidiTextExtractor {
 				int dataLen = (high == 0xC0 || high == 0xD0) ? 1
 						: (high == 0x80 || high == 0x90 || high == 0xA0 || high == 0xB0 || high == 0xE0) ? 2 : 0;
 				if (dataLen == 0 || pos[0] + dataLen > end) break;
+				if (high == 0x90 && (data[pos[0] + 1] & 0x7F) > 0 && tick < firstNoteTick[0]) {
+					firstNoteTick[0] = tick;
+				}
 				pos[0] += dataLen;
 			}
 		}
 	}
 
+	private static void addHeader(List<HeaderItem> headers, HeaderItem item) {
+		if (headers.size() < MAX_HEADERS) {
+			headers.add(item);
+		}
+	}
+
 	private static void handleMetaText(int metaType, int trackIndex, long tick, byte[] raw,
 	                                   List<HeaderItem> headers, List<RawEvent> events,
-	                                   int[] seqCounter, boolean[] karDetected, boolean trackIsKaraoke) {
+	                                   int[] seqCounter, boolean trackIsKaraoke) {
 		switch (metaType) {
 			case 0x02: // Copyright
 				if (!isBlankAscii(raw)) {
-					headers.add(new HeaderItem(HeaderKind.COPYRIGHT, raw));
+					addHeader(headers, new HeaderItem(HeaderKind.COPYRIGHT, raw));
 				}
 				break;
 			case 0x03: // Sequence / Track Name
 				if (trackIndex == 0 && !isBlankAscii(raw)) {
 					String check = MidiTitleReader.cleanTitle(TextDecoder.decodeAuto(raw, 0, raw.length));
 					if (check != null) {
-						headers.add(new HeaderItem(HeaderKind.TITLE, raw));
+						addHeader(headers, new HeaderItem(HeaderKind.TITLE, raw));
 					}
 				}
 				break;
@@ -626,29 +645,25 @@ public final class MidiTextExtractor {
 				if (raw[0] == '@' && raw.length >= 2) {
 					char tag = (char) (raw[1] & 0xFF);
 					if (tag == 'T' && raw.length > 2) {
-						headers.add(new HeaderItem(HeaderKind.TITLE, Arrays.copyOfRange(raw, 2, raw.length)));
-						karDetected[0] = true;
+						addHeader(headers, new HeaderItem(HeaderKind.TITLE, Arrays.copyOfRange(raw, 2, raw.length)));
 						break;
 					} else if (tag == 'L' && raw.length > 2) {
-						headers.add(new HeaderItem(HeaderKind.LANGUAGE, Arrays.copyOfRange(raw, 2, raw.length)));
-						karDetected[0] = true;
+						addHeader(headers, new HeaderItem(HeaderKind.LANGUAGE, Arrays.copyOfRange(raw, 2, raw.length)));
 						break;
 					} else if (tag == 'I' && raw.length > 2) {
-						headers.add(new HeaderItem(HeaderKind.COMMENT, Arrays.copyOfRange(raw, 2, raw.length)));
-						karDetected[0] = true;
+						addHeader(headers, new HeaderItem(HeaderKind.COMMENT, Arrays.copyOfRange(raw, 2, raw.length)));
 						break;
 					} else if (tag == 'K' || tag == 'V') {
-						karDetected[0] = true;
 						break;
 					}
 				}
-				if (trackIsKaraoke || (karDetected[0] && (tick > 0 || raw[0] == '/' || raw[0] == '\\'))) {
+				if (trackIsKaraoke) {
 					boolean nl = (raw[0] == '/' || raw[0] == '\\');
 					byte[] body = nl ? Arrays.copyOfRange(raw, 1, raw.length) : raw;
 					events.add(new RawEvent(tick, seqCounter[0]++, EventKind.KARAOKE, body, null, nl));
 				} else if (tick == 0) {
 					if (!isBlankAscii(raw)) {
-						headers.add(new HeaderItem(HeaderKind.COMMENT, raw));
+						addHeader(headers, new HeaderItem(HeaderKind.COMMENT, raw));
 					}
 				} else {
 					if (!isBlankAscii(raw)) {
@@ -882,39 +897,5 @@ public final class MidiTextExtractor {
 		long dt = tick - tempoTicks[idx];
 		double ms = tempoMs[idx] + (dt * (double) tempoUs[idx]) / (ppq * 1000.0);
 		return (int) Math.min(Integer.MAX_VALUE, Math.max(0L, Math.round(ms)));
-	}
-
-	private static int readVarLen(byte[] data, int[] pos, int end) {
-		int value = 0;
-		for (int i = 0; i < 4; i++) {
-			if (pos[0] >= end) return -1;
-			int b = data[pos[0]++] & 0xFF;
-			value = (value << 7) | (b & 0x7F);
-			if ((b & 0x80) == 0) return value;
-		}
-		return -1;
-	}
-
-	private static int findMThd(byte[] data, int length) {
-		int limit = Math.min(length - 4, MAX_HEADER_SCAN);
-		for (int i = 0; i <= limit; i++) {
-			if (isTag(data, i, 'M', 'T', 'h', 'd')) return i;
-		}
-		return -1;
-	}
-
-	private static boolean isTag(byte[] data, int pos, char a, char b, char c, char d) {
-		return pos >= 0 && pos + 3 < data.length
-				&& data[pos] == a && data[pos + 1] == b
-				&& data[pos + 2] == c && data[pos + 3] == d;
-	}
-
-	private static int readU16(byte[] data, int pos) {
-		return ((data[pos] & 0xFF) << 8) | (data[pos + 1] & 0xFF);
-	}
-
-	private static long readU32(byte[] data, int pos) {
-		return ((long) (data[pos] & 0xFF) << 24) | ((data[pos + 1] & 0xFF) << 16)
-				| ((data[pos + 2] & 0xFF) << 8) | (data[pos + 3] & 0xFF);
 	}
 }

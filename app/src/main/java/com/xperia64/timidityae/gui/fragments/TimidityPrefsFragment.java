@@ -60,6 +60,8 @@ public class TimidityPrefsFragment extends StudioPreferences {
 	private EditTextPreference volume; // Amplification. Default 70, max 800
 	private EditTextPreference bufferSize; // Buffer size, in something. I use 192000 by default.
 	private ListPreference verbosity;
+	private Preference.SummaryProvider<EditTextPreference> defaultBuffSummaryProvider;
+	private Preference.SummaryProvider<ListPreference> defaultVerbSummaryProvider;
 	private ListPreference synthEngine; // TiMidity++ or FluidSynth (5B seam)
 	private Preference liveMidiPref; // USB/BT MIDI keyboard (5B-1)
 	private SeekBarPreference dspPolyphony;
@@ -97,8 +99,12 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		}
 		if (bufferSize != null) {
 			bufferSize.setOnBindEditTextListener(et -> { et.setSingleLine(true); et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); });
+			defaultBuffSummaryProvider = bufferSize.getSummaryProvider();
 		}
 		verbosity = (ListPreference) findPreference("timidityVerbosity");
+		if (verbosity != null) {
+			defaultVerbSummaryProvider = verbosity.getSummaryProvider();
+		}
 
 		reinstallSoundfont = findPreference("reSF");
 		clearSongOverridesPref = findPreference("clearSongOverrides");
@@ -238,6 +244,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 						s.needRestart = true;
 						return true;
 					}
+					Toast.makeText(s, R.string.sett_vol_invalid, Toast.LENGTH_SHORT).show();
 					return false;
 				}
 				return true;
@@ -272,6 +279,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 							return true;
 						}
 					}
+					Toast.makeText(s, R.string.invalidbuff, Toast.LENGTH_SHORT).show();
 					return false;
 				}
 				return true;
@@ -360,6 +368,36 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		});
 
 		setupPolyphonyPref();
+		updateEngineDependentPrefs(synthEngine != null ? synthEngine.getValue() : EngineManager.ID_TIMIDITY);
+	}
+
+	private void updateEngineDependentPrefs(String engineId) {
+		if (!isAdded()) return;
+		boolean isTimidity = EngineManager.ID_TIMIDITY.equals(engineId);
+		if (psilence != null) {
+			psilence.setEnabled(isTimidity);
+			psilence.setSummary(isTimidity ? R.string.sett_sil_sum : R.string.dsp_extended_timidity_only);
+		}
+		if (unload != null) {
+			unload.setEnabled(isTimidity);
+			unload.setSummary(isTimidity ? R.string.sett_unload_sum : R.string.dsp_extended_timidity_only);
+		}
+		if (bufferSize != null) {
+			bufferSize.setEnabled(isTimidity);
+			if (isTimidity) {
+				bufferSize.setSummaryProvider(defaultBuffSummaryProvider);
+			} else {
+				bufferSize.setSummaryProvider(pref -> getString(R.string.dsp_extended_timidity_only));
+			}
+		}
+		if (verbosity != null) {
+			verbosity.setEnabled(isTimidity);
+			if (isTimidity) {
+				verbosity.setSummaryProvider(defaultVerbSummaryProvider);
+			} else {
+				verbosity.setSummaryProvider(pref -> getString(R.string.dsp_extended_timidity_only));
+			}
+		}
 	}
 
 	private void setupPolyphonyPref() {
@@ -452,6 +490,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 					updateLiveMidiSummary();
 				}
 				updateSynthEngineSummary(String.valueOf(value));
+				updateEngineDependentPrefs(String.valueOf(value));
 				if (dspPolyphony != null) updatePolyphonySummary(dspPolyphony.getValue(), String.valueOf(value));
 				s.needRestart = true;
 				return true;
@@ -600,6 +639,7 @@ public class TimidityPrefsFragment extends StudioPreferences {
 		if (allFiles != null) updateAllFilesSummary(allFiles);
 		updateClearSongOverridesSummary();
 		if (dspPolyphony != null) updatePolyphonySummary(dspPolyphony.getValue());
+		updateEngineDependentPrefs(synthEngine != null ? synthEngine.getValue() : EngineManager.ID_TIMIDITY);
 	}
 
 	private void bindClearSongOverridesPref() {

@@ -66,3 +66,82 @@ jobs:
             tools/native-qa/sdx_fuzz_and_bench.c jni/timidity/timidity/sdx_engine.c \
             -lm -o /tmp/sdx_qa
           /tmp/sdx_qa
+
+          gcc -O2 -g -std=c11 -Wall -Wextra -DSDX_HOST_STANDALONE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
+            -Itools/native-qa -Ijni/timidity/timidity \
+            jni/tests/test_sdx_engine.c jni/timidity/timidity/sdx_engine.c \
+            -lm -o /tmp/test_sdx_engine
+          /tmp/test_sdx_engine
+
+          gcc -O2 -g -std=c11 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
+            jni/tests/audio_quality.c \
+            -lm -o /tmp/audio_quality
+          /tmp/audio_quality
+
+  native-and-apk-build:
+    name: Native Build, Release APK & 16 KB Alignment Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK and compile androidTest sources
+        run: ./gradlew -PpublicRelease=true -Pabis=arm64-v8a,armeabi-v7a :app:assembleRelease :app:compileDebugAndroidTestJavaWithJavac --stacktrace
+
+      - name: Verify 16 KB ELF LOAD alignment for arm64-v8a libraries
+        run: |
+          python3 - <<'PY'
+          import glob, os, subprocess, sys, tempfile, zipfile
+
+          apks = sorted(glob.glob("app/build/outputs/apk/release/*.apk"))
+          if not apks:
+              sys.exit("No release APK found under app/build/outputs/apk/release/")
+
+          apk_path = apks[0]
+          print(f"Checking 16 KB ELF LOAD alignment in {apk_path}")
+          failed = []
+          checked = 0
+          with zipfile.ZipFile(apk_path, "r") as zf, tempfile.TemporaryDirectory() as tmp:
+              sos = sorted(n for n in zf.namelist() if n.startswith("lib/arm64-v8a/") and n.endswith(".so"))
+              if not sos:
+                  sys.exit("No lib/arm64-v8a/*.so entries found in release APK")
+              for entry in sos:
+                  out_path = os.path.join(tmp, os.path.basename(entry))
+                  with zf.open(entry) as src, open(out_path, "wb") as dst:
+                      dst.write(src.read())
+                  res = subprocess.run(["readelf", "-lW", out_path], capture_output=True, text=True, check=True)
+                  load_aligns = []
+                  for line in res.stdout.splitlines():
+                      parts = line.split()
+                      if parts and parts[0] == "LOAD":
+                          load_aligns.append(int(parts[-1], 16))
+                  if not load_aligns:
+                      failed.append(f"{entry}: no LOAD program headers found")
+                      continue
+                  min_align = min(load_aligns)
+                  checked += 1
+                  status = "OK" if min_align >= 0x4000 else "FAIL"
+                  print(f"  [{status}] {entry}: min LOAD align = {hex(min_align)}")
+                  if min_align < 0x4000:
+                      failed.append(f"{entry}: align {hex(min_align)} < 0x4000")
+
+          if failed:
+              sys.exit("16 KB alignment check failed:\n" + "\n".join(failed))
+          print(f"Verified {checked} arm64-v8a libraries (>= 0x4000).")
+          PY

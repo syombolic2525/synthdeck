@@ -553,7 +553,6 @@ public final class ChannelSwapDialog {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             instCleared.set(true);
             lastGmProgram.set(-1);
-            applyGen.incrementAndGet();
             if (activeTab[0] == MODE_EXTERNAL) filterExternalList.run(); else statusText.setVisibility(View.GONE);
             boolean hadOverride = JNIHandler.isChannelInstOverridden(ch) || JNIHandler.isChannelVolOverridden(ch);
             if (JNIHandler.isChannelUserMuted(ch)) JNIHandler.toggleChannelMute(ch);
@@ -640,7 +639,7 @@ public final class ChannelSwapDialog {
                     }
                     boolean ok = SoundfontCatalog.applyCandidate(appCtx, ch, chosen);
                     final boolean restored;
-                    if (myGen != applyGen.get() && isSameSong.getAsBoolean()) {
+                    if (ok && myGen != applyGen.get() && isSameSong.getAsBoolean()) {
                         int gmProg = lastGmProgram.get();
                         if (instCleared.get()) {
                             JNIHandler.clearChannelProgramOverride(ch);
@@ -696,7 +695,6 @@ public final class ChannelSwapDialog {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 instCleared.set(true);
                 lastGmProgram.set(-1);
-                applyGen.incrementAndGet();
                 if (activeTab[0] == MODE_EXTERNAL) filterExternalList.run(); else statusText.setVisibility(View.GONE);
                 JNIHandler.clearChannelProgramOverride(ch);
                 refreshHeader.run();

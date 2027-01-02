@@ -94,7 +94,7 @@
                 <Button android:id="@+id/cfgLevelMinus3" style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:minWidth="0dp" android:paddingStart="8dp"
-                    android:paddingEnd="8dp" android:textAllCaps="false" android:text="-3" />
+                    android:paddingEnd="8dp" android:textAllCaps="false" android:text="@string/cfg_studio_step_minus3" />
                 <Button android:id="@+id/cfgLevelReset" style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:minWidth="0dp" android:paddingStart="8dp"
@@ -102,7 +102,7 @@
                 <Button android:id="@+id/cfgLevelPlus3" style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:minWidth="0dp" android:paddingStart="8dp"
-                    android:paddingEnd="8dp" android:textAllCaps="false" android:text="+3" />
+                    android:paddingEnd="8dp" android:textAllCaps="false" android:text="@string/cfg_studio_step_plus3" />
             </LinearLayout>
         </LinearLayout>
         <TextView android:id="@+id/cfgLevelHint" android:layout_width="match_parent"

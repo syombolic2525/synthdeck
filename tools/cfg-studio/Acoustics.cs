@@ -80,7 +80,7 @@ static class Acoustics {
         string Id()=>Encoding.ASCII.GetString(r.ReadBytes(4));
         if(Id()!="RIFF")throw new InvalidDataException("WAV 形式が不正です。");
         long end=8L+r.ReadUInt32();if(Id()!="WAVE"||end>r.BaseStream.Length)throw new InvalidDataException("WAV が不完全です。");
-        bool format=false;byte[]? data=null;
+        bool format=false;long dataStart=-1,dataSize=0;
         while(r.BaseStream.Position+8<=end) {
             string id=Id();long size=r.ReadUInt32();long start=r.BaseStream.Position;
             if(start+size>end)throw new InvalidDataException("WAV チャンクが不完全です。");
@@ -88,26 +88,39 @@ static class Acoustics {
                 r.ReadUInt32()==Rate*4&&r.ReadUInt16()==4&&r.ReadUInt16()==16;
             if(id=="data"){
                 if(size>256L*1024*1024)throw new InvalidDataException("基準曲の WAV が長すぎます。");
-                if(data!=null)throw new InvalidDataException("WAV に複数の data チャンクがあります。");
-                data=r.ReadBytes((int)size);
-                if(data.Length!=size)throw new InvalidDataException("WAV データが途中で切れています。");
+                if(dataStart>=0)throw new InvalidDataException("WAV に複数の data チャンクがあります。");
+                dataStart=start;dataSize=size;
             }
             r.BaseStream.Position=start+size+(size&1);
         }
-        if(!format||data==null)throw new InvalidDataException("基準曲のステレオ48 kHz WAV が不正です。");
-        const int window=Rate*4/10,hop=Rate/10;
-        int frames=data.Length/4;
+        if(!format||dataStart<0)throw new InvalidDataException("基準曲のステレオ48 kHz WAV が不正です。");
+        const int window=Rate*4/10,hop=Rate/10,chunkSize=64*1024;
         var left=new KFilter();var right=new KFilter();
         var ringL=new double[window];var ringR=new double[window];
         double sumL=0,sumR=0;var blocks=new List<double>();int peak=0;
-        for(int f=0;f<frames;f++) {
-            int a=BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(f*4));
-            int b=BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(f*4+2));
-            peak=Math.Max(peak,Math.Max(Math.Abs(a),Math.Abs(b)));
-            double l=left.Run(a/32768d),rr=right.Run(b/32768d);
-            int j=f%window;
-            sumL=Math.Max(0.0,sumL+l*l-ringL[j]);sumR=Math.Max(0.0,sumR+rr*rr-ringR[j]);ringL[j]=l*l;ringR[j]=rr*rr;
-            if(f>=window-1 && (f-window+1)%hop==0)blocks.Add((sumL+sumR)/window);
+        byte[] buf=new byte[chunkSize];
+        r.BaseStream.Position=dataStart;
+        long remaining=dataSize;
+        int carry=0;
+        long f=0;
+        while(remaining>0) {
+            int want=(int)Math.Min(remaining,chunkSize-carry);
+            int read=r.BaseStream.Read(buf,carry,want);
+            if(read==0)throw new InvalidDataException("WAV データが途中で切れています。");
+            remaining-=read;
+            int total=carry+read;
+            int frameBytes=(total/4)*4;
+            for(int pos=0;pos<frameBytes;pos+=4,f++) {
+                int a=BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(pos,2));
+                int b=BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(pos+2,2));
+                peak=Math.Max(peak,Math.Max(Math.Abs(a),Math.Abs(b)));
+                double l=left.Run(a/32768d),rr=right.Run(b/32768d);
+                int j=(int)(f%window);
+                sumL=Math.Max(0.0,sumL+l*l-ringL[j]);sumR=Math.Max(0.0,sumR+rr*rr-ringR[j]);ringL[j]=l*l;ringR[j]=rr*rr;
+                if(f>=window-1 && (f-window+1)%hop==0)blocks.Add((sumL+sumR)/window);
+            }
+            carry=total-frameBytes;
+            if(carry>0)Buffer.BlockCopy(buf,frameBytes,buf,0,carry);
         }
         if(blocks.Count==0)throw new InvalidDataException("基準曲の WAV が短すぎます。");
         double peakDb=20*Math.Log10(Math.Max(1,peak)/32768d);
@@ -160,7 +173,7 @@ static class Acoustics {
             int a=BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(pos)), b=BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(pos+2));
             peak=Math.Max(peak,Math.Max(Math.Abs(a),Math.Abs(b)));
             double l=left.Run(a/32768d),rr=right.Run(b/32768d),energy=(l*l+rr*rr)*.5;
-            int j=f%window;sum+=energy-ring[j];ring[j]=energy;
+            int j=f%window;sum=Math.Max(0.0,sum+energy-ring[j]);ring[j]=energy;
             int h=f/Slot, t=f%Slot;
             if(h<hits.Count && t>=window-1 && t<Rate*.54)maxima[h]=Math.Max(maxima[h],sum/window);
         }

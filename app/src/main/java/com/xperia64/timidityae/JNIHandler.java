@@ -46,7 +46,6 @@ public class JNIHandler {
 	private static native int prepareTimidity(String config, String config2, int jmono, int jcustResamp, int jPresSil, int jreloading, int jfreeInsts, int jverbosity, int jvolume, int polyphony);
 	private static native int loadSongTimidity(String filename);
 	private static native void setFreeverbReturnNative(int percent);
-	private static native void setExtendedDspNative(int enabled);
 	private static native void setExtendedDspMaskNative(int mask);
 	private static native void setSdxLiveNative(int enabled, int presetId, int scope,
 			int stagePct, int fatiguePct, int handAltPct, int groovePct, int dynamicsPct,
@@ -250,7 +249,6 @@ public class JNIHandler {
 
 	public static native void getChannelActivity(int[] out);
 	public static native void getActiveNotes(int[] out);
-	public static native long getPlaybackTimeMsTimidityNative();
 	public static native long getPlaybackTimeMsTimidityWithPlayedNative(long playedFrames);
 	public static native int getPlaybackEpochTimidityNative();
 
@@ -506,7 +504,12 @@ public class JNIHandler {
 	static volatile boolean reloadSeekingInProgress = false;
 	static volatile boolean preserveLatencySmoothingOnRelease = false;
 	public static volatile boolean readyForSeek = false;
+	static volatile boolean startupPresetsCheckPending = false;
 	static volatile boolean startupPresetsPending = false;
+
+	public static boolean isStartupPresetsPending() {
+		return startupPresetsPending;
+	}
 
 	private static String findStartupPreset(String song) { if (song == null || song.isEmpty()) return null;
 		boolean compressed = SettingsStorage.compressCfg;
@@ -655,50 +658,95 @@ public class JNIHandler {
 		return true;
 	}
 
-	public static synchronized void pause() {
-		if (state == STATE_PLAYING || state == STATE_PAUSED) {
+	public static void pause() {
+		final boolean resuming;
+		final MediaFormat fmt;
+		final boolean waitSeekFlush;
+		final int preEpoch;
+		final long resumeSerial;
+		synchronized (JNIHandler.class) {
 			if (state == STATE_PAUSED) {
+				resuming = true;
+				fmt = mediaBackendFormat;
+				resumeSerial = playbackSerial.get();
 				pauseAfterSeek = false;
 				pausedSeekTargetMs = -1L;
-				switch (mediaBackendFormat) {
-					case FMT_MEDIAPLAYER:
+				if (fmt == MediaFormat.FMT_TIMIDITY) {
+					waitSeekFlush = (fluidEngine == null && timidityPausedSeekPending);
+					timidityPausedSeekPending = false;
+					preEpoch = trackClockEpoch.get();
+					if (fluidEngine == null) controlTimidity(Constants.jni_tim_continue, 0);
+					state = (!waitSeekFlush || isWritingWav()) ? STATE_PLAYING : STATE_RESUMING;
+				} else {
+					waitSeekFlush = false;
+					preEpoch = 0;
+				}
+			} else if (state == STATE_PLAYING) {
+				resuming = false;
+				fmt = mediaBackendFormat;
+				resumeSerial = playbackSerial.get();
+				waitSeekFlush = false;
+				preEpoch = 0;
+				state = STATE_PAUSED;
+			} else {
+				return;
+			}
+		}
+		if (resuming) {
+			switch (fmt) {
+				case FMT_MEDIAPLAYER:
+					synchronized (mediaPlayerLock) {
 						MediaPlayer mp = mMediaPlayer;
 						if (mp != null) {
 							try {
 								mp.start();
 							} catch (IllegalStateException ignored) {}
 						}
-						state = STATE_PLAYING;
-						notifyStateSignal();
-						break;
-					case FMT_SOX:
-						state = STATE_PLAYING;
-						notifyStateSignal();
-						break;
-					case FMT_TIMIDITY:
-						boolean waitSeekFlush = (fluidEngine == null && timidityPausedSeekPending);
-						timidityPausedSeekPending = false;
-						int preEpoch = trackClockEpoch.get();
-						if (fluidEngine == null) controlTimidity(Constants.jni_tim_continue, 0);
-						if (waitSeekFlush && !isWritingWav()) {
-							long deadline = SystemClock.uptimeMillis() + 100L;
-							while (trackClockEpoch.get() == preEpoch && SystemClock.uptimeMillis() < deadline) {
-								try {
-									Thread.sleep(5);
-								} catch (InterruptedException e) {
-									Thread.currentThread().interrupt();
-									break;
-								}
+					}
+					synchronized (JNIHandler.class) {
+						if (playbackSerial.get() == resumeSerial && state == STATE_PAUSED) {
+							state = STATE_PLAYING;
+						}
+					}
+					notifyStateSignal();
+					break;
+				case FMT_SOX:
+					synchronized (JNIHandler.class) {
+						if (playbackSerial.get() == resumeSerial && state == STATE_PAUSED) {
+							state = STATE_PLAYING;
+						}
+					}
+					notifyStateSignal();
+					break;
+				case FMT_TIMIDITY:
+					if (waitSeekFlush && !isWritingWav()) {
+						long deadline = SystemClock.uptimeMillis() + 100L;
+						while (trackClockEpoch.get() == preEpoch) {
+							PlaybackState cur = state;
+							if (playbackSerial.get() != resumeSerial
+									|| (cur != STATE_RESUMING && cur != STATE_PAUSED)) {
+								break;
+							}
+							long remaining = deadline - SystemClock.uptimeMillis();
+							if (remaining <= 0L) break;
+							if (!awaitStateSignal(Math.min(5L, remaining))) {
+								break;
 							}
 						}
-						state = STATE_PLAYING;
-						notifyStateSignal();
-						break;
-				}
-			} else {
-				state = STATE_PAUSED;
-				switch (mediaBackendFormat) {
-					case FMT_MEDIAPLAYER:
+					}
+					synchronized (JNIHandler.class) {
+						if (playbackSerial.get() == resumeSerial
+								&& (state == STATE_RESUMING || state == STATE_PAUSED)) {
+							state = STATE_PLAYING;
+						}
+					}
+					notifyStateSignal();
+					break;
+			}
+		} else {
+			switch (fmt) {
+				case FMT_MEDIAPLAYER:
+					synchronized (mediaPlayerLock) {
 						MediaPlayer mp = mMediaPlayer;
 						if (mp != null) {
 							try {
@@ -707,36 +755,40 @@ public class JNIHandler {
 								mp.pause();
 							} catch (IllegalStateException ignored) {}
 						}
-						notifyStateSignal();
-						break;
-					case FMT_SOX:
+					}
+					notifyStateSignal();
+					break;
+				case FMT_SOX:
+					synchronized (audioTrackLock) {
+						if (mAudioTrack != null) {
+							try {
+								mAudioTrack.pause();
+							} catch (Exception e) {
+								Log.w(TAG, "SoX AudioTrack.pause failed", e);
+							}
+						}
+					}
+					notifyStateSignal();
+					break;
+				case FMT_TIMIDITY:
+					synchronized (JNIHandler.class) {
+						if (playbackSerial.get() == resumeSerial && state == STATE_PAUSED && fluidEngine == null) {
+							controlTimidity(Constants.jni_tim_pause, 0);
+						}
+					}
+					if (!isWritingWav()) {
 						synchronized (audioTrackLock) {
 							if (mAudioTrack != null) {
 								try {
 									mAudioTrack.pause();
 								} catch (Exception e) {
-									Log.w(TAG, "SoX AudioTrack.pause failed", e);
+									Log.w(TAG, "AudioTrack.pause failed", e);
 								}
 							}
 						}
-						notifyStateSignal();
-						break;
-					case FMT_TIMIDITY:
-						if (fluidEngine == null) controlTimidity(Constants.jni_tim_pause, 0);
-						if (!isWritingWav()) {
-							synchronized (audioTrackLock) {
-								if (mAudioTrack != null) {
-									try {
-										mAudioTrack.pause();
-									} catch (Exception e) {
-										Log.w(TAG, "AudioTrack.pause failed", e);
-									}
-								}
-							}
-						}
-						notifyStateSignal();
-						break;
-				}
+					}
+					notifyStateSignal();
+					break;
 			}
 		}
 	}
@@ -783,6 +835,7 @@ public class JNIHandler {
 				return;
 			}
 			timidityPausedSeekPending = false;
+			startupPresetsCheckPending = false;
 			startupPresetsPending = false;
 			readyForSeek = false;
 			shouldPlayNow = true;
@@ -837,6 +890,26 @@ public class JNIHandler {
 	private static final Object seekLock = new Object();
 	private static final Object stateSignal = new Object();
 	private static final Object mediaPlayerLock = new Object();
+	private static final java.util.concurrent.atomic.AtomicLong seekEpoch = new java.util.concurrent.atomic.AtomicLong();
+	private static volatile PlaybackState pendingSeekRestoreState = PlaybackState.STATE_PLAYING;
+
+	public static void releaseMediaPlayer() {
+		synchronized (mediaPlayerLock) {
+			MediaPlayer mp = mMediaPlayer;
+			mMediaPlayer = null;
+			if (mp != null) {
+				try {
+					mp.setOnCompletionListener(null);
+					mp.setOnPreparedListener(null);
+					mp.setOnErrorListener(null);
+					mp.stop();
+				} catch (Throwable ignored) {}
+				try {
+					mp.release();
+				} catch (Throwable ignored) {}
+			}
+		}
+	}
 
 	private static void notifyStateSignal() {
 		synchronized (stateSignal) {
@@ -857,18 +930,31 @@ public class JNIHandler {
 	}
 
 	public static void seekTo(int time) {
+		boolean waitReadyOutsideLock = false;
+		boolean shouldPause = false;
+		long mySeekSerial = 0L;
+		long mySeekEpoch = 0L;
+		PlaybackState restoreState = STATE_PLAYING;
 		synchronized (seekLock) {
 			PlaybackState oldstate;
 			MediaFormat fmt;
 			synchronized (JNIHandler.class) {
 				oldstate = state;
 				fmt = mediaBackendFormat;
-				if (oldstate != STATE_PLAYING && oldstate != STATE_PAUSED) {
+				if (oldstate == STATE_PLAYING || oldstate == STATE_PAUSED) {
+					restoreState = oldstate;
+					if (fmt == MediaFormat.FMT_SOX || fmt == MediaFormat.FMT_TIMIDITY) {
+						pendingSeekRestoreState = oldstate;
+						state = STATE_SEEKING;
+					}
+				} else if (oldstate == STATE_SEEKING
+						&& (fmt == MediaFormat.FMT_SOX || fmt == MediaFormat.FMT_TIMIDITY)) {
+					restoreState = pendingSeekRestoreState;
+				} else {
 					return;
 				}
-				if (fmt == MediaFormat.FMT_SOX || fmt == MediaFormat.FMT_TIMIDITY) {
-					state = STATE_SEEKING;
-				}
+				mySeekSerial = playbackSerial.get();
+				mySeekEpoch = seekEpoch.incrementAndGet();
 			}
 			switch (fmt) {
 				case FMT_MEDIAPLAYER:
@@ -877,7 +963,7 @@ public class JNIHandler {
 						if (mp != null) {
 							int clamped = Math.max(0, maxTime > 0 ? Math.min(maxTime, time) : time);
 							currTime = clamped;
-							pausedSeekTargetMs = (oldstate == STATE_PAUSED) ? clamped : -1L;
+							pausedSeekTargetMs = (restoreState == STATE_PAUSED) ? clamped : -1L;
 							try {
 								mp.seekTo(clamped);
 							} catch (IllegalStateException ignored) {}
@@ -886,47 +972,65 @@ public class JNIHandler {
 					break;
 				case FMT_SOX:
 					trackClockEpoch.incrementAndGet();
-					pausedSeekTargetMs = (oldstate == STATE_PAUSED) ? Math.max(0L, (long) time * 1000L) : -1L;
+					pausedSeekTargetMs = (restoreState == STATE_PAUSED) ? Math.max(0L, (long) time * 1000L) : -1L;
 					soxSeek(time);
-					if (oldstate == STATE_PAUSED) {
+					if (restoreState == STATE_PAUSED) {
 						flushTrack();
 					}
 					synchronized (JNIHandler.class) {
-						if (state == STATE_SEEKING) state = oldstate;
-						if (pauseAfterSeek) {
-							pauseAfterSeek = false;
-							if (state == STATE_PLAYING) {
-								pause();
+						if (playbackSerial.get() == mySeekSerial && seekEpoch.get() == mySeekEpoch) {
+							if (state == STATE_SEEKING) state = restoreState;
+							if (pauseAfterSeek) {
+								pauseAfterSeek = false;
+								if (state == STATE_PLAYING) shouldPause = true;
 							}
 						}
 					}
 					break;
 				case FMT_TIMIDITY:
 					trackClockEpoch.incrementAndGet();
-					pausedSeekTargetMs = (oldstate == STATE_PAUSED) ? Math.max(0L, (long) time * 1000L) : -1L;
+					pausedSeekTargetMs = (restoreState == STATE_PAUSED) ? Math.max(0L, (long) time * 1000L) : -1L;
 					if (fluidEngine != null) {
 						fluidEngine.seekTo(time);
 					} else {
-						if (oldstate == STATE_PAUSED) {
+						if (restoreState == STATE_PAUSED) {
 							timidityPausedSeekPending = true;
 							flushTrack();
 						}
 						controlTimidity(Constants.jni_tim_jump, time);
-						if (!onMainThread()) {
-							waitUntilReady();
-						}
+						waitReadyOutsideLock = !onMainThread();
 					}
-					synchronized (JNIHandler.class) {
-						if (state == STATE_SEEKING) state = oldstate;
-						if (pauseAfterSeek) {
-							pauseAfterSeek = false;
-							if (state == STATE_PLAYING) {
-								pause();
+					if (!waitReadyOutsideLock) {
+						synchronized (JNIHandler.class) {
+							if (playbackSerial.get() == mySeekSerial && seekEpoch.get() == mySeekEpoch) {
+								if (state == STATE_SEEKING) state = restoreState;
+								if (pauseAfterSeek) {
+									pauseAfterSeek = false;
+									if (state == STATE_PLAYING) shouldPause = true;
+								}
 							}
 						}
 					}
 					break;
 			}
+		}
+		if (waitReadyOutsideLock) {
+			waitUntilReady();
+			synchronized (seekLock) {
+				synchronized (JNIHandler.class) {
+					if (playbackSerial.get() == mySeekSerial && seekEpoch.get() == mySeekEpoch) {
+						if (state == STATE_SEEKING) state = restoreState;
+						if (pauseAfterSeek) {
+							pauseAfterSeek = false;
+							if (state == STATE_PLAYING) shouldPause = true;
+						}
+					}
+				}
+			}
+			notifyStateSignal();
+		}
+		if (shouldPause) {
+			pause();
 		}
 	}
 
@@ -1662,6 +1766,7 @@ public class JNIHandler {
 		pausedSeekTargetMs = -1L;
 		timidityPausedSeekPending = false;
 		pauseAfterSeek = false;
+		pendingSeekRestoreState = STATE_PLAYING;
 		deadObjectRetries = 0;
 		errorReason = "";
 		keyOffset = 0;
@@ -1674,6 +1779,7 @@ public class JNIHandler {
 		notifyLyricChanged();
 		dataWritten = false;
 		readyForSeek = false;
+		startupPresetsCheckPending = false;
 		startupPresetsPending = false;
 		resetChannelArrays();
 		if (mediaBackendFormat == MediaFormat.FMT_TIMIDITY) {
@@ -1912,27 +2018,37 @@ public class JNIHandler {
 
 					case FMT_TIMIDITY:
 						resetTrackClock();
+						if (autoLoadPreset) {
+							// Set synchronously before spawning playThread so MusicService cannot race past preset discovery.
+							startupPresetsCheckPending = true;
+							startupPresetsPending = true;
+							shouldPlayNow = false;
+						} else if (reloadSeekingInProgress) {
+							shouldPlayNow = false;
+						}
 						playThread = new Thread(new Runnable() {
 							public void run() {
-								Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
 								AudioTrack ownedTrack = null;
 								try {
 									if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
 									if (autoLoadPreset) {
 										String preset = findStartupPreset(songTitle);
 										if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
-										startupPreset = preset;
 										Context appCtx = TimidityApplication.appContext();
 										com.xperia64.timidityae.util.SongMixPresetStore.SongMixPreset mixPreset = (appCtx != null) ? com.xperia64.timidityae.util.SongMixPresetStore.load(appCtx, songTitle) : null;
-										if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
-										startupMixPreset = mixPreset;
-										startupPresetsPending = (preset != null || mixPreset != null);
-										ExportMixerSnapshot snap = wavOutput.getPendingSnapshot();
-										boolean gatedForExportSnapshot = exportingWav && snap != null && snap.explicit;
-										shouldPlayNow = (!startupPresetsPending && !reloadSeekingInProgress && !gatedForExportSnapshot);
-									} else if (reloadSeekingInProgress) {
-										shouldPlayNow = false;
+										synchronized (JNIHandler.class) {
+											if (serial != playbackSerial.get() || state == STATE_REQSTOP) return;
+											startupPreset = preset;
+											startupMixPreset = mixPreset;
+											boolean hasPresets = (preset != null || mixPreset != null);
+											startupPresetsPending = hasPresets;
+											startupPresetsCheckPending = false;
+											ExportMixerSnapshot snap = wavOutput.getPendingSnapshot();
+											boolean gatedForExportSnapshot = exportingWav && snap != null && snap.explicit;
+											shouldPlayNow = (!hasPresets && !reloadSeekingInProgress && !gatedForExportSnapshot);
+										}
 									}
+									Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
 									if (!exportingWav) {
 										int outCh = (channelMode == 2) ? 2 : 1;
 										AudioTrack track;
@@ -2019,8 +2135,14 @@ public class JNIHandler {
 										}
 									}
 									synchronized (JNIHandler.class) {
-										if (playThread == Thread.currentThread() && state != STATE_ERROR) {
-											state = STATE_IDLE;
+										if (serial == playbackSerial.get()) {
+											startupPresetsCheckPending = false;
+											if (playThread == Thread.currentThread()) {
+												startupPresetsPending = false;
+												if (state != STATE_ERROR) {
+													state = STATE_IDLE;
+												}
+											}
 										}
 									}
 									notifyStateSignal();
@@ -2031,7 +2153,21 @@ public class JNIHandler {
 								}
 							}
 						}, "timidity-synth-play");
-						playThread.start();
+						try {
+							playThread.start();
+						} catch (Throwable t) {
+							synchronized (JNIHandler.class) {
+								if (serial == playbackSerial.get()) {
+									startupPresetsCheckPending = false;
+									startupPresetsPending = false;
+									if (!reloadSeekingInProgress) shouldPlayNow = true;
+									state = STATE_ERROR;
+									errorReason = "Failed to start playback worker";
+								}
+							}
+							notifyStateSignal();
+							return -1;
+						}
 						break;
 				}
 				return 0;

@@ -10,25 +10,20 @@
     <string name="settings_files">Export &amp; misc</string>
     <string name="settings_engine">Synth engine</string>
     <string name="settings_output">Quality &amp; output</string>
-    <string name="settings_effect">Spatial effects</string>
-    <string name="settings_voices">Polyphony &amp; MIDI</string>
     <string name="settings_library">File browser</string>
     <string name="settings_visual">Visualizer</string>
     <string name="settings_design">Theme &amp; text</string>
     <string name="settings_shortcuts">Customize</string>
-    <string name="settings_go">Jump to section</string>
     <string name="settings_hint_audio">SoundFonts, synth engine, output quality and polyphony</string>
     <string name="settings_hint_effects">Reverb, chorus, GS/XG extended DSP, TVA and SoX</string>
     <string name="settings_hint_appearance">Piano roll motion, colors, FFT, theme and text</string>
     <string name="settings_hint_playback">Bluetooth sync, playback, folders and export</string>
     <string name="viz_color">Piano roll colors</string>
-    <string name="viz_color_hint">Choose the color palette for the 16 channels</string>
     <string name="viz_default">Studio</string>
     <string name="viz_ocean">Lagoon</string>
     <string name="viz_sunset">Sunset</string>
     <string name="viz_classic">Classic</string>
     <string name="viz_roll_range">Keyboard range</string>
-    <string name="viz_roll_range_hint">Auto-expand beyond 88 keys when a song needs it, or lock a fixed range</string>
     <string name="viz_roll_range_auto">Auto (88+)</string>
     <string name="viz_roll_range_88">88 keys</string>
     <string name="viz_roll_range_128">Full 128</string>
@@ -57,13 +52,15 @@
     <string name="cfg_studio_choose">Choose SF2 / CFG (multiple)…</string>
     <string name="cfg_studio_browse">Add from files…</string>
     <string name="cfg_studio_source">SoundFont / CFG</string>
-    <string name="cfg_studio_choose_many">%1$d sources selected (change…)</string>
     <string name="cfg_studio_source_hint">Sources are layered from top to bottom: lower entries take priority and override the same tone. All selected sources are saved into one CFG.</string>
     <string name="cfg_studio_move_up">Move up</string>
     <string name="cfg_studio_move_down">Move down</string>
     <string name="cfg_studio_remove_font">Remove</string>
     <string name="cfg_studio_bad_selection">Choose SF2 or CFG files.</string>
+    <string name="cfg_studio_bad_filename">Filename contains unsupported characters (such as $, quotes, slashes, or a leading #). Rename the file before adding it.</string>
     <string name="cfg_studio_no_source">Choose a SoundFont or CFG.</string>
+    <string name="cfg_studio_source_item">%1$d. %2$s</string>
+    <string name="cfg_studio_progress_generic">%1$s  %2$d / %3$d</string>
     <string name="cfg_studio_duplicate_font">Two selected files have the same filename. Rename one before adding it.</string>
     <string name="cfg_studio_table_title">SC-88Pro volume data (required, first time only)</string>
     <string name="cfg_studio_table_desc">Reference levels for each SC-88Pro tone. Open the source page below, download data030403.zip (\"v2003/4/3 sound data\"), and load it directly without unzipping (extracted vol8p.csv also works). Saved for next time.</string>
@@ -111,7 +108,9 @@
     <string name="cfg_studio_report">%1$s\nPrecision adjustment: %2$d measured / %3$d rows%5$s\nOverall level: %4$s\n\nSwitch to this CFG or add it to quick switching without changing the current selection.</string>
     <string name="cfg_studio_report_accuracy">\nAccuracy: median %1$.2f dB / max %2$.2f dB</string>
     <string name="cfg_studio_report_inherited"> (+%1$d drum inherited)</string>
-    <string name="cfg_studio_report_multi">Combined CFG from %1$d SoundFonts.\n\n%2$s</string>
+    <string name="cfg_studio_report_multi">Combined CFG from %1$d sources (SF2 / CFG).\n\n%2$s</string>
+    <string name="cfg_studio_report_clamped">%1$d voice(s) hit the amp limit (1–800)</string>
+    <string name="cfg_studio_report_peak_limited">%1$d voice(s) limited for -3 dBFS peak headroom</string>
     <string name="cfg_studio_use">Switch to this CFG</string>
     <string name="cfg_studio_add">Add only</string>
     <string name="cfg_studio_confirm">Tap Done to apply the SoundFont list.</string>
@@ -184,6 +183,8 @@
     <string name="mix_cfg_prepare_failed">Could not prepare CFG export from current overrides.</string>
     <string name="mix_cfg_coord_melodic">Ch %1$d (Bank %2$d / Prog %3$d)</string>
     <string name="mix_cfg_coord_drum">Ch %1$d (Drumset %2$d)</string>
+    <string name="mix_cfg_item_title">%1$s  %2$s</string>
+    <string name="mix_cfg_item_arrow">→ %1$s</string>
     <string name="mix_cfg_unresolved_item">Could not resolve source file for CFG</string>
     <string name="mix_cfg_amp_value">amp=%1$d (%2$d%%)</string>
     <string name="mix_cfg_amp_drum_scale">Drum amp scale: %1$d%%</string>
@@ -206,7 +207,7 @@
     <string name="natural_polish_nuance">Performance nuance</string>
     <string name="natural_polish_nuance_hint">Touch variation, L/R feel, dynamics, and low-mid clarity</string>
     <string name="natural_polish_stage">Stage imaging</string>
-    <string name="natural_polish_stage_hint">Drum kit map, piano spread, and ensemble seating (0% keeps original pan)</string>
+    <string name="natural_polish_stage_hint" formatted="false">Drum kit map, piano spread, and ensemble seating (0% keeps original pan)</string>
     <string name="natural_polish_reset">Reset to default</string>
     <string name="natural_polish_summary_off">Off</string>
     <string name="natural_polish_summary_on">On · Nuance %1$d%% / Stage %2$d%%</string>

@@ -12,6 +12,7 @@
         android:contentDescription="@string/spectrum_view_desc" />
 
     <LinearLayout
+        android:id="@+id/fftChipBar"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
@@ -49,7 +50,7 @@
             android:ellipsize="end"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:maxWidth="180dp"
+            android:maxWidth="140dp"
             android:paddingHorizontal="7dp"
             android:paddingVertical="3dp"
             android:text="@string/viz_default"

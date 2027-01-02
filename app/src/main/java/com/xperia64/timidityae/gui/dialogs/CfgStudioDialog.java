@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.AtomicFile;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -232,7 +233,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 else chooseOutput();
             });
         }
-        setBusy(true, R.string.cfg_studio_processing);
+        setBusy(true, R.string.cfg_studio_processing, false);
         runWorker(this::loadInitialState);
     }
 
@@ -267,6 +268,10 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     }
 
     private void setBusy(boolean value, int message) {
+        setBusy(value, message, value);
+    }
+
+    private void setBusy(boolean value, int message, boolean cancellable) {
         busy = value;
         if (dialog != null) {
             dialog.setCancelable(!value);
@@ -283,8 +288,9 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         progress.setVisibility(value ? View.VISIBLE : View.GONE);
         progress.setIndeterminate(true);
         status.setText(message);
-        cancel.setVisibility(value ? View.VISIBLE : View.GONE);
-        cancel.setEnabled(value && !cancelled.get());
+        boolean showCancel = value && cancellable;
+        cancel.setVisibility(showCancel ? View.VISIBLE : View.GONE);
+        cancel.setEnabled(showCancel && !cancelled.get());
         refresh();
     }
 
@@ -333,12 +339,22 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     }
 
     private void updateLevelHint() {
-        double shift = 0.0;
+        String raw = levelShift.getText().toString();
+        double shift;
         try {
-            shift = CfgPrecisionFit.parseLevelShift(levelShift.getText().toString());
+            shift = CfgPrecisionFit.parseLevelShift(raw);
         } catch (IllegalArgumentException ignored) {
+            String message = host.getString(R.string.cfg_studio_bad_level,
+                    String.format(Locale.ROOT, "%.1f", CfgPrecisionFit.MIN_LEVEL_SHIFT_DB),
+                    String.format(Locale.ROOT, "+%.1f", CfgPrecisionFit.MAX_LEVEL_SHIFT_DB));
+            levelHint.setText(message);
+            String trimmed = raw.trim();
+            if (ready && !trimmed.isEmpty() && !"-".equals(trimmed) && !"+".equals(trimmed)) {
+                levelShift.setError(message);
+            }
             return;
         }
+        levelShift.setError(null);
         levelHint.setText(host.getString(R.string.cfg_studio_level_hint,
                 CfgPrecisionFit.targetLufs(shift), CfgPrecisionFit.targetAnchorDb(shift)));
     }
@@ -396,7 +412,9 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             TextView label = new TextView(host);
-            label.setText(many ? ((i + 1) + ". " + selection.get(i).name) : selection.get(i).name);
+            label.setText(many
+                    ? host.getString(R.string.cfg_studio_source_item, i + 1, selection.get(i).name)
+                    : selection.get(i).name);
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             label.setLayoutParams(new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -461,7 +479,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         String cachedTableLabel = null;
         if (tableFile.getBaseFile().exists()) {
             try (InputStream in = tableFile.openRead()) {
-                cachedTable = CfgStudio.Table.parse(CfgStudio.importTable(in));
+                cachedTable = CfgStudio.importTableParsed(in).table;
                 String stored = host.getSharedPreferences("cfg_studio", AppCompatActivity.MODE_PRIVATE)
                         .getString("table_name", null);
                 cachedTableLabel = stored == null || stored.trim().isEmpty() ? "vol8p.csv" : stored;
@@ -545,7 +563,8 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
     private void select(List<Uri> uris) {
         if (busy) return;
         final List<Source> base = new ArrayList<>(selection);
-        setBusy(true, R.string.cfg_studio_processing);
+        sessionGate.resetCancelIfActive();
+        setBusy(true, R.string.cfg_studio_processing, true);
         runWorker(() -> {
             List<Source> combined = new ArrayList<>(base);
             Set<String> refs = new HashSet<>(), lowerNames = new HashSet<>();
@@ -553,13 +572,19 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 refs.add(source.ref);
                 lowerNames.add(source.name.toLowerCase(Locale.ROOT));
             }
-            boolean skipped = false, duplicate = false;
+            boolean skipped = false, duplicate = false, badName = false;
             for (Uri uri : uris) {
+                if (cancelled.get() || Thread.currentThread().isInterrupted()) {
+                    post(() -> setBusy(false, R.string.cfg_studio_cancelled));
+                    return;
+                }
                 if (uri == null) continue;
                 String ref = uri.toString();
                 try {
                     String label = SoundfontVault.displayName(host, uri);
-                    if (label == null) { skipped = true; continue; }
+                    if (label == null || label.trim().isEmpty()) { skipped = true; continue; }
+                    if (!CfgStudio.isSupportedSourceName(label)) { skipped = true; continue; }
+                    if (CfgStudio.isInvalidFileName(label)) { badName = true; continue; }
                     CfgStudio.outputNameForSource(label);
                     if (refs.contains(ref)) continue;
                     if (!lowerNames.add(label.toLowerCase(Locale.ROOT))) {
@@ -575,17 +600,24 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                     skipped = true;
                 }
             }
+            if (cancelled.get() || Thread.currentThread().isInterrupted()) {
+                post(() -> setBusy(false, R.string.cfg_studio_cancelled));
+                return;
+            }
             final List<Source> chosen = combined;
-            final boolean skippedAny = skipped, duplicateAny = duplicate;
+            final boolean skippedAny = skipped, duplicateAny = duplicate, badNameAny = badName;
             post(() -> {
                 if (chosen.size() == base.size()) {
                     if (duplicateAny) setBusy(false, R.string.cfg_studio_duplicate_font);
+                    else if (badNameAny) setBusy(false, R.string.cfg_studio_bad_filename);
                     else setBusy(false, R.string.cfg_studio_bad_selection);
                     return;
                 }
                 assignSelection(chosen);
                 if (duplicateAny) {
                     Toast.makeText(host, R.string.cfg_studio_duplicate_font, Toast.LENGTH_LONG).show();
+                } else if (badNameAny) {
+                    Toast.makeText(host, R.string.cfg_studio_bad_filename, Toast.LENGTH_LONG).show();
                 } else if (skippedAny) {
                     Toast.makeText(host, R.string.cfg_studio_bad_selection, Toast.LENGTH_SHORT).show();
                 }
@@ -600,8 +632,11 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             try (InputStream input = resolver.openInputStream(uri)) {
                 String fileName = SoundfontVault.displayName(host, uri);
                 if (input == null) throw new IOException();
-                byte[] bytes = CfgStudio.importTable(input);
-                CfgStudio.Table loaded = CfgStudio.Table.parse(bytes);
+                byte[] bytes;
+                CfgStudio.Table loaded;
+                CfgStudio.ImportedTable imported = CfgStudio.importTableParsed(input);
+                bytes = imported.bytes;
+                loaded = imported.table;
                 if (sessionGate.isDisposed()) return;
                 if (cancelled.get()) {
                     post(() -> setBusy(false, R.string.cfg_studio_cancelled));
@@ -679,7 +714,9 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         try {
             CfgStudio.outputNameForSource(selection.get(0).name, selection.size());
         } catch (IOException e) {
-            setStatusText(R.string.cfg_studio_save_failed);
+            setStatusText(CfgStudio.isInvalidFileName(selection.get(0).name)
+                    ? R.string.cfg_studio_bad_filename
+                    : R.string.cfg_studio_save_failed);
             return;
         }
         if (table == null) {
@@ -767,18 +804,9 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             }
             stager.registerSources(sourceRefByFontKey);
 
-            // Collect exact (displayName -> sourceRef) bindings for every unique SF2 in the output CFG.
-            LinkedHashMap<String, String> bindingsByName = new LinkedHashMap<>();
-            for (CfgStudio.Row row : combinedDoc.rows) {
-                CfgStudio.SoundFont sf = combinedDoc.fontFor(row);
-                if (sf == null) continue;
-                String name = sf.displayName != null && !sf.displayName.isEmpty()
-                        ? sf.displayName : (sf.file != null ? sf.file.getName() : null);
-                String origRef = sourceRefByFontKey.get(sf.sourceKey);
-                if (name != null && origRef != null && !bindingsByName.containsKey(name)) {
-                    bindingsByName.put(name, origRef);
-                }
-            }
+            // Collect exact, disambiguated (bindingName -> sourceRef) bindings for every unique SF2 in the output CFG.
+            LinkedHashMap<String, String> bindingsByName = CfgStudio.disambiguateFontBindings(
+                    combinedDoc, sourceRefByFontKey);
             List<String> boundNames = new ArrayList<>(bindingsByName.keySet());
             List<String> boundRefs = new ArrayList<>(bindingsByName.values());
 
@@ -815,7 +843,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 String resolved = SoundfontVault.resolveCfgReference(
                         host, cfgRef, bindingsByCfg.get(cfgRef), activeDirs, ref, lazyLibCache, safDirCache);
                 if (resolved == null) throw new IOException("not found: " + ref);
-                String displayRel = ref.replace('\\', '/');
+                String displayRel = CfgStudio.relativeDisplayRef(ref, resolved, activeDirs);
                 return openFontHeaderCached(resolved, displayRel, openedFonts, sourceRefByFontKey);
             }
 
@@ -891,6 +919,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
      */
     private final class BoundedFontStager implements CfgRenderSession.FontStager, AutoCloseable {
         private static final long MAX_STAGED_BYTES = 512L * 1024L * 1024L;
+        private static final long FAILURE_TTL_MS = 10_000L;
 
         private final class Entry {
             File file;
@@ -899,6 +928,8 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             int refCount;
             long lastUsed;
             boolean staging;
+            long failedAtMs;
+            Throwable lastError;
         }
 
         private final File runDir;
@@ -927,6 +958,9 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
             String origRef;
             synchronized (lock) {
                 while (true) {
+                    if (cancelled.get() || Thread.currentThread().isInterrupted()) {
+                        throw new CfgRenderSession.CfgCancelledException();
+                    }
                     entry = entries.get(key);
                     if (entry == null) {
                         entry = new Entry();
@@ -939,10 +973,16 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                             entry.lastUsed = ++seq;
                             return entry.file;
                         }
+                        if (entry.failedAtMs > 0L && entry.lastError != null
+                                && System.currentTimeMillis() - entry.failedAtMs < FAILURE_TTL_MS) {
+                            throw new IOException(entry.lastError.getMessage(), entry.lastError);
+                        }
+                        entry.failedAtMs = 0L;
+                        entry.lastError = null;
                         break;
                     }
                     try {
-                        lock.wait();
+                        lock.wait(100L);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw new CfgRenderSession.CfgCancelledException();
@@ -975,6 +1015,8 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                     entry.refCount = 1;
                     entry.lastUsed = ++seq;
                     entry.staging = false;
+                    entry.failedAtMs = 0L;
+                    entry.lastError = null;
                     totalOwnedBytes += entry.bytes;
                     evictLocked();
                     lock.notifyAll();
@@ -987,6 +1029,10 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                     entry.file = null;
                     entry.owned = false;
                     entry.bytes = 0L;
+                    if (!(t instanceof CfgRenderSession.CfgCancelledException)) {
+                        entry.failedAtMs = System.currentTimeMillis();
+                        entry.lastError = t;
+                    }
                     lock.notifyAll();
                 }
                 if (t instanceof IOException) throw (IOException) t;
@@ -1008,10 +1054,18 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         }
 
         private void evictLocked() {
+            Entry newestOwned = null;
+            for (Entry e : entries.values()) {
+                if (e.owned && !e.staging && e.file != null) {
+                    if (newestOwned == null || e.lastUsed > newestOwned.lastUsed) {
+                        newestOwned = e;
+                    }
+                }
+            }
             while (totalOwnedBytes > MAX_STAGED_BYTES) {
                 Entry victim = null;
                 for (Entry e : entries.values()) {
-                    if (e.owned && !e.staging && e.refCount == 0 && e.file != null) {
+                    if (e != newestOwned && e.owned && !e.staging && e.refCount == 0 && e.file != null) {
                         if (victim == null || e.lastUsed < victim.lastUsed) victim = e;
                     }
                 }
@@ -1036,6 +1090,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 }
                 totalOwnedBytes = 0L;
                 entries.clear();
+                lock.notifyAll();
             }
         }
     }
@@ -1058,7 +1113,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 progress.setProgress(done);
                 int message = phaseResource(phase);
                 if (message != 0) status.setText(host.getString(message, done, total));
-                else status.setText(phase + "  " + done + " / " + total);
+                else status.setText(host.getString(R.string.cfg_studio_progress_generic, phase, done, total));
             } else {
                 status.setText(phase);
             }
@@ -1135,7 +1190,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
         final CfgPrecisionFit.Result generated = outcome.fit;
         if (sessionGate.isDisposed() || busy) return;
         final List<Source> chosen = new ArrayList<>(selection);
-        setBusy(true, R.string.cfg_studio_processing);
+        setBusy(true, R.string.cfg_studio_processing, false);
         runWorker(() -> {
             try {
                 String fileName = SoundfontVault.displayName(host, uri);
@@ -1157,7 +1212,7 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 if (!outcome.fontNames.isEmpty()
                         && !SoundfontVault.rememberStudioSources(host, uri.toString(), generated.cfg,
                                 outcome.fontNames, outcome.fontRefs)) {
-                    throw new IOException("cannot remember font source");
+                    Log.w("CfgStudioDialog", "rememberStudioSources failed for " + uri);
                 }
                 String level = generated.levelMode.equals("LUFS") && generated.mixLufs != null
                         ? String.format(Locale.ROOT, "%.2f LUFS", generated.mixLufs)
@@ -1172,6 +1227,12 @@ final class CfgStudioDialog implements DefaultLifecycleObserver {
                 if (generated.medianErrorDb != null && generated.maxErrorDb != null) {
                     extra.append(host.getString(R.string.cfg_studio_report_accuracy,
                             generated.medianErrorDb, generated.maxErrorDb));
+                }
+                if (generated.clampedCount > 0) {
+                    extra.append(host.getString(R.string.cfg_studio_report_clamped, generated.clampedCount));
+                }
+                if (generated.peakLimited) {
+                    extra.append(host.getString(R.string.cfg_studio_report_peak_limited, 1));
                 }
                 String report = host.getString(R.string.cfg_studio_report, fileName,
                         generated.measured, generated.totalRows, level, extra.toString());

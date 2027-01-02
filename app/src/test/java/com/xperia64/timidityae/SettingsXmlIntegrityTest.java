@@ -70,7 +70,7 @@ public class SettingsXmlIntegrityTest {
 				"studioRollBend", "studioRollVibrato", "studioRollDynamics",
 				"studioRollSustain", "studioRollKeyDepth", "studioKeyLight", "studioRollGlide",
 				"fbTheme", "dynColor", "amoledTheme",
-				"btStartPauseGuard", "btLatencyMs", "reShuffle", "defFold"
+				"btStartPauseGuard", "btLatencyAuto", "btLatencyMs", "btLatencyForce", "reShuffle", "defFold"
 		)) {
 			assertTrue("Missing expected preference key: " + required, seenKeys.contains(required));
 		}

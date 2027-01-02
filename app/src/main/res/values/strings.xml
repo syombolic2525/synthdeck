@@ -24,19 +24,12 @@
 	<string name="sett_brows4fb">Browse For Default Folder</string>
 	<string name="sett_brows4fb_sum">Browse for the file browser\'s home folder</string>
 	<string name="sett_fbpath">Manually edit default folder</string>
-	<string name="sett_nm">Native Midi</string>
-	<string name="sett_nm_sum">Use native android midi playback</string>
+	<string name="sett_nm">Android Native MIDI</string>
+	<string name="sett_nm_sum">Use Android\'s built-in MIDI synthesizer instead of TiMidity++ or FluidSynth</string>
 	<string name="sett_rate">Audio Rate</string>
-	<string name="sett_rate_sum">Audio rate in Hz</string>
 	<string name="sett_chan">Audio Channels</string>
-	<string name="sett_chan_sum">Number of audio channels</string>
 	<string name="sett_buff">Audio Buffer Size</string>
-	<string name="sett_buff_sum">Use a higher value if you experience audio skipping (Default 16384 / 8192)</string>
-	<string name="sett_title">SynthDeck Settings</string>
-	<string name="sett_ds">Display Settings</string>
-	<string name="sett_ds_sum">Display and file browser settings</string>
 	<string name="sett_theme">Theme</string>
-	<string name="sett_theme_sum">App theme</string>
 	<string name="sett_default_view">Default player view</string>
 	<string name="sett_dyn">Wallpaper colours</string>
 	<string name="sett_dyn_sum">Use Material You colours on Android 12 and newer</string>
@@ -53,7 +46,6 @@
 	<string name="ab_cleared">A-B repeat cleared</string>
 	<string name="ab_too_short">Point B must come after point A</string>
 	<string name="sett_plus">TiMidity++ Settings</string>
-	<string name="sett_plus_sum">TiMidity++ settings (may stop playback)</string>
 	<string name="sett_dat">Data Settings</string>
 	<string name="sett_resf">Reinstall Default Soundfont</string>
 	<string name="sett_resf_sum">Reinstall the built-in TimGM6mb.sf2 SoundFont to SynthDeck\'s private folder</string>
@@ -64,23 +56,23 @@
 	<string name="sett_mancfg_sum">Use manually created timidity.cfg</string>
 	<string name="sett_sil">Preserve Silence</string>
 	<string name="sett_sil_sum">Preserve the silence at the beginning of a song instead of skipping it</string>
-	<string name="sett_unload">Unload Instruments</string>
-	<string name="sett_unload_sum">Unload instruments between songs (recommended)</string>
+	<string name="sett_unload">Unload Instruments Between Songs</string>
+	<string name="sett_unload_sum">Free loaded samples after each song to reduce memory usage (TiMidity++ only)</string>
 	<string name="sett_res">Default Resampling Mode</string>
-	<string name="sett_res_sum">Algorithm to convert sample rate</string>
 	<string name="sett_ddir">Browse For Data Folder</string>
 	<string name="sett_ddir_sum">Browse for SynthDeck\'s system folder</string>
 	<string name="sett_mandir">Manually Enter Data Folder</string>
 	<string name="sett_mandir_sum">Manually enter SynthDeck\'s system folder</string>
-	<string name="sett_other">Other Settings</string>
-	<string name="sett_kpw">Keep Partial Conversions</string>
-	<string name="sett_kpw_sum">Keep partially converted WAV files instead of deleting them</string>
-	<string name="sett_defback">Use Default Back Button</string>
-	<string name="sett_defback_sum">Use Android\'s default behavior when the back button is pressed</string>
-	<string name="sett_compcfg">Compress Configuration Files</string>
-	<string name="sett_compcfg_sum">Compresses custom midi configuration files</string>
+	<string name="sett_kpw">Keep Incomplete WAV Exports</string>
+	<string name="sett_kpw_sum">Keep the partial WAV file if conversion stops early or is canceled</string>
+	<string name="sett_defback">Use System Back Behavior</string>
+	<string name="sett_defback_sum">Let the Back button close/navigate screens normally instead of navigating up in the file browser</string>
+	<string name="sett_compcfg">Compress Saved Song Configs</string>
+	<string name="sett_compcfg_sum">Save per-song MIDI settings as compressed .tzf files instead of plain .tcf files</string>
 	<string name="sett_reshuff">Reshuffle playlist</string>
 	<string name="sett_reshuff_sum">Reshuffle the current playlist when switching shuffle modes</string>
+	<string name="sett_confirm_unsaved_mix">Confirm unsaved sound changes</string>
+	<string name="sett_confirm_unsaved_mix_sum">Ask before switching songs when channel sound or volume edits are unsaved</string>
 	<string name="intErr1">File not found/unsupported format</string>
 	<string name="err_file_scope">Can\'t open %1$s: the file is outside this app\'s storage access. Pick the folder in the app, or share the file to SynthDeck.</string>
 	<string name="intErr2">Unsupported protocol; SynthDeck does not support streaming</string>
@@ -141,7 +133,7 @@
 	<string name="plist_ex">Playlist already exists</string>
 	<string name="plist_pnf">Playlist not found</string>
 	<string name="plist_bad_name">Playlist names cannot be empty or contain / \\</string>
-	<string name="plist_save_failed">Could not save the playlist</string>
+	<string name="plist_save_failed">Failed to save playlist changes</string>
 	<string name="notif_prev">Previous</string>
 	<string name="notif_play_pause">Play or pause</string>
 	<string name="notif_next">Next</string>
@@ -165,11 +157,11 @@
 	<string name="plist_crea">Create New Playlist</string>
 	<string name="extract">Installing…</string>
 	<string name="extract_sum">Installing TimGM6mb.sf2…</string>
-	<string name="extract_def">To use TimGM6mb.sf2, add Built-in · TimGM6mb via Manage Soundfonts above</string>
+	<string name="extract_def">To use TimGM6mb.sf2, add Built-in · TimGM6mb under Choose Soundfonts</string>
 	<string name="invalidbuff">Invalid buffer size, reverting to minimum</string>
 	<string name="invalidfold">Invalid folder</string>
 	<string name="sf_man">Manage Soundfonts</string>
-    <string name="sf_not_in_place">Could not read %1$d SoundFont(s) in place (%2$s). Grant \"All files access\" so your SoundFont folder can be used without copying anything.</string>
+    <string name="sf_not_in_place">Could not read %1$d SoundFont(s) in place (%2$s). Re-select your SoundFont folder in Settings → SoundFonts &amp; engine → SoundFont library to refresh folder access.</string>
 	<string name="sf_library">SoundFont library</string>
 	<string name="sf_browse_files">Browse files…</string>
 	<string name="sf_scanning">Scanning the SoundFont folder…</string>
@@ -186,7 +178,7 @@
 	</plurals>
 	<string name="sf_entry_details">%1$s (%2$s)</string>
 	<string name="sf_unsupported_format">SFZ and DLS are not supported. Use SF2, SF3 or .cfg.</string>
-	<string name="sf_sf3_needs_fluidsynth">SF3 files need the FluidSynth engine. Switch to it in Settings → TiMidity++ Settings → Synthesis engine.</string>
+	<string name="sf_sf3_needs_fluidsynth">SF3 files need the FluidSynth engine. Switch to it in Settings → SoundFonts &amp; engine → Synthesis engine.</string>
 	<string name="sf_library_sum">Your own SoundFont folder (SF2, SF3, cfg). Files stay where they are and are read in place.</string>
 	<string name="sf_allfiles">All-files access (optional)</string>
 	<string name="sf_allfiles_sum">Lets the engine open SoundFonts by plain path. The app works without it; pick a library folder instead.</string>
@@ -220,64 +212,38 @@
 	<string name="helpt">SynthDeck Help</string>
 	<string name="helps">SoX Help</string>
     <string name="thelper">Frequently Asked Questions\n\n
-	    
+	    Q: How do I switch player views?\n
+	    A: Tap the stage tabs (Roll / Meters / Keys / FFT / Text) or swipe horizontally.\n\n
 	    Q: How do I export to a WAV file?\n
-	    A: Long press your file in the file browser or press the export button in the TiMidity++ Controls dialog box.\n\n
-	    
+	    A: Long press your file in the file browser or press the export button in the controls dialog.\n\n
 	    Q: Why is SynthDeck skipping?\n
-	    A: Interpreting MIDI files can be CPU intensive. Try increasing the buffer size. If that fails, try to export the problematic MIDI file as WAV.\n
-	    If you experience skipping only when your device is asleep, your device may be underclocking in an attempt to save power. SynthDeck tries to prevent this, but some devices don\'t respond. If you are rooted, try increasing the minimum CPU speed.\n\n
-	    
-	    Q: Why won\'t my MOD file play?\n
-	    A: Certain MOD files are not compatible with TiMidity++.\n\n
-	    
-	    Q: How do I add/change soundfonts?\n
-	    A: Enter \"TiMidity++ Settings\" from the settings menu, click choose soundfonts, and add, remove, enable, or disable your soundfonts from there.\n\n
-	    
-	    Q: My new soundfont configuration has not been applied!\n
-	    A: The app must be completely exited before the new SoundFont configuration will be applied.\n\n
-	    
-	    Q: Can I still use patch files?\n
-	    A: Yes, but check the \"Use manual config file\" option before replacing timidity.cfg. Note that only absolute file paths have been proven to work (the folder command is untested)\n\n
-	    
+	    A: Interpreting MIDI files can be CPU intensive. Try increasing the buffer size (TiMidity++ engine) or lowering polyphony. If that fails, export the MIDI file as WAV.\n\n
+	    Q: How do I add or change SoundFonts?\n
+	    A: Go to Settings → SoundFonts &amp; engine → Choose Soundfonts to add, remove, enable, or disable SoundFonts, or select a folder via SoundFont library. Changes reload automatically when you leave Settings.\n\n
+	    Q: Can I still use patch files or custom timidity.cfg?\n
+	    A: Yes. Enable \"Use manual config file\" in Settings → SoundFonts &amp; engine before replacing timidity.cfg.\n\n
 	    Q: My manually edited timidity.cfg disappeared!\n
-	    A: It has likely been renamed to timidity.cfg.manualTimidityCfg.*. Check the \"Use manual config file\" option before renaming it back.\n\n
-	    
-	    Q: How can I change the instruments/pitch/tempo of a song while it is playing?\n
-	    A: The buttons in the action bar will allow you to modify these settings. Note that the song must be a NON XG midi or module file for the extra options to work, and tempo cannot be set to a precise BPM because it is based on a ratio.\n\n
-	    
-	    Q: How do I loop playlists?\n
-	    A: Press the upper left button of the player to switch loop modes. The straight arrow icon indicates that the playlist will stop once it has finished. The double arrow icon indicates the playlist will loop. The single arrow icon indicates that the current song will loop.\n\n
-	    
-	    Q: How do I shuffle playlists?\n
-	    A: Press the upper right button of the player to toggle shuffle mode.</string>
+	    A: It may have been renamed to timidity.cfg.manualTimidityCfg.*. Enable \"Use manual config file\" before renaming it back.\n\n
+	    Q: How can I change instruments, pitch, or tempo while playing?\n
+	    A: Use the Meters / Keys tabs to swap instruments, adjust channel volumes, mute/solo channels, or open the playback controls for pitch and tempo.</string>
 	<string name="shelper">Frequently Asked Questions\n\n
-
 		Q: What is SoX?\n
-		A: SoX is an audio file playback and effect library for non-MIDI files. It supports effects such as tempo change, reverb, and basic synthesizing.\n\n
-
+		A: SoX is an audio playback and effect library for non-MIDI files, supporting speed, tempo, pitch, channel delay, and custom effect chains.\n\n
 	    Q: How do I enable SoX?\n
-	    A: Go to settings and uncheck \"Native Media Player\". SoX will then be used for supported files.\n\n
-
+	    A: Go to Settings → Effects &amp; DSP and turn off \"Native Media Player\". SoX will then be used for supported audio files.\n\n
 		Q: How do I configure SoX?\n
-		A: Either select \"SoX Settings\" in Settings or press the (i) button while playing a supported song.\n\n
-
+		A: Open Settings → Effects &amp; DSP → SoX Settings, or tap the info button while playing a supported audio file.\n\n
 		Q: Where can I find more information on SoX?\n
-		A: https://linux.die.net/man/1/sox is an excellent resource.\n\n
-
+		A: https://sox.sourceforge.net/sox.html and https://linux.die.net/man/1/sox\n\n
 		Q: My effect chain isn\'t working.\n
-		A: SynthDeck requires that SoX effects are separated by semicolons.\n\n
-
-		Q: What does the \"Unsafe SoX Effects\" option do?\n
-		A: Certain effects have limits to their parameters. This ignores those limits.\n\n
-
-		Q: SynthDeck is crashing when playing a song with SoX.\n
-		A: SoX has basic safety checks. However, certain combinations of effects may be too intense for your device or otherwise incompatible. Try disabling effects in Settings until SoX works again.
-	</string>
+		A: Separate SoX effects with semicolons.\n\n
+		Q: What does \"Unsafe SoX effects\" do?\n
+		A: Some effects limit their parameters. Enabling this ignores those limits.\n\n
+		Q: SynthDeck stops or crashes when playing a song with SoX.\n
+		A: Intense or incompatible effect combinations can fail. Disable effects in SoX Settings until playback works again.</string>
 	<string name="sett_sox">SoX Settings</string>
 	<string name="sett_sox_sum">Change SoX Effects</string>
 	<string name="sox_empty">(no effect)</string>
-	<string name="sox_save">Save</string>
 	<string name="sox_saved">SoX settings saved</string>
 	<string name="sett_sox_unsafe_sum">Allow unstable SoX effects/parameters</string>
 	<string name="sett_sox_unsafe">Unsafe SoX effects</string>
@@ -291,8 +257,6 @@
 	<string name="sop_add_title">Additional SoX Effects:</string>
 	<string name="plist_search">Search for Song</string>
 	<string name="help_root">Select the topic you need help with:</string>
-	<string name="sett_def_dir" translatable="false">/sdcard/TimidityAE/</string>
-	<string name="sett_vol_sum">Master TiMidity++ amplification</string>
 	<string name="sett_vol">Amplification</string>
 
 	<!-- Arrays -->
@@ -579,7 +543,8 @@
 	<string name="dsp_polyphony_sum">0 keeps the engine default; lower values reduce CPU load</string>
 	<string name="dsp_preset_manual_note">%1$s (Manual timidity.cfg is ON; TiMidity++ uses your cfg instead)</string>
 	<string name="dsp_preset_desc_default">Engine default — Follows song MIDI settings (FreeVerb / Auto)</string>
-	<string name="dsp_preset_desc_dry">Dry — Turns off reverb, chorus and stereo delay</string>
+	<string name="dsp_preset_desc_dry">Dry — Turns off reverb, chorus, and stereo delay</string>
+	<string name="sett_dsp_manual_cfg_note">Ignored while Manual Config is enabled</string>
 	<string name="dsp_preset_desc_hall">Hall — Strong fixed FreeVerb (100) + Chorus (45)</string>
 	<string name="dsp_preset_desc_chamber">Chamber — Moderate fixed FreeVerb (55) + Chorus (20)</string>
 	<string name="dsp_preset_desc_wide">Wide — FreeVerb (80) + Surround Chorus (60) + Stereo Delay</string>
@@ -604,7 +569,6 @@
 	<string name="dsp_polyphony_auto">Engine default (Auto) — Lower values reduce CPU load</string>
 	<string name="dsp_polyphony_fixed">Max %1$d voices (0 restores engine default)</string>
 	<string name="dsp_extended">GS/XG extended DSP &amp; TVA envelopes</string>
-	<string name="dsp_extended_sum">Enable TiMidity++ delay, EQ, insertion/drum effects, and TVA attack/decay/release envelopes</string>
 	<string name="dsp_ext_delay">GS/XG Delay effect (CC94)</string>
 	<string name="dsp_ext_delay_sum">Enable TiMidity++ CC94 / GS/XG system delay effect</string>
 	<string name="dsp_ext_eq">GS/XG Equalizer (EQ)</string>
@@ -679,6 +643,7 @@
 	<string name="batch_export_cancelled">Batch export canceled</string>
 	<string name="batch_export_cancelled_partial">Batch export canceled (%1$d of %2$d exported)</string>
 	<string name="batch_export_busy">A batch export is already running</string>
+	<string name="batch_export_failed_details">Failed files:\n%1$s</string>
 
 	<!-- Studio MIDI Deck & Playlist Import -->
 
@@ -688,14 +653,13 @@
 	<string name="stage_keyboard">Keys</string>
 	<string name="stage_lyrics">Text</string>
 	<string name="chip_key">Key %1$s</string>
-	<string name="plist_crea_short">New</string>
 	<string name="plist_import_btn">Import .tpl / .m3u</string>
 	<string name="plist_import_done">Imported %1$s (%2$d tracks)</string>
+	<string name="plist_import_summary">Imported %1$d tracks (%2$d skipped)</string>
 	<string name="plist_import_empty">No tracks found in that playlist file</string>
 	<string name="plist_import_failed">Could not import playlist</string>
 	<string name="fb_empty">No playable files in this folder</string>
 	<string name="sett_verb">Verbosity</string>
-	<string name="sett_verb_sum">TiMidity++ engine log output level</string>
 	<string name="sett_vol_invalid">Invalid volume. Must be between 0 and 800</string>
 	<string name="wav_error">Error</string>
 	<string name="cfg_loaded">Loaded</string>
@@ -731,8 +695,10 @@
 	<string name="piano_latency_range_zero">0ms</string>
 	<string name="piano_latency_range_max">+300ms</string>
 	<string name="sett_sync">Playback sync</string>
+	<string name="sett_bt_auto">Automatic Bluetooth delay</string>
+	<string name="sett_bt_auto_sum">Estimate output latency automatically. Turn off to set a fixed delay below.</string>
 	<string name="sett_bt_lat">Bluetooth audio delay</string>
-	<string name="sett_bt_lat_sum">The default (150) uses automatic output latency. Other values set the Bluetooth base delay in milliseconds. The per-route fine adjustment also applies.</string>
+	<string name="sett_bt_lat_sum">Manual base delay in milliseconds used when automatic delay is off or Apply to every output is on. The per-route fine adjustment also applies.</string>
 	<string name="sett_bt_force">Apply to every output</string>
 	<string name="sett_bt_force_sum">Compensate even when no Bluetooth route is detected (manual override for wired or USB DACs).</string>
 
@@ -743,7 +709,7 @@
 	<string name="freeverb_percent">%1$d%%</string>
 	<string name="freeverb_hint" formatted="false">Scales FreeVerb reverb output in real time while preserving each instrument’s original MIDI balance (100% = full reverb, 0% = dry). Saved across songs.</string>
 	<string name="freeverb_reset">Reset to 100%</string>
-	<string name="freeverb_inactive_warning">Reverb is currently set to \"%1$s\", so this slider has no effect. Select FreeVerb under Settings → TiMidity++ Settings → Reverb to enable it.</string>
+	<string name="freeverb_inactive_warning">Reverb is currently set to \"%1$s\", so this slider has no effect. Select FreeVerb under Settings → Effects &amp; DSP → Reverb to enable it.</string>
 	<string name="freeverb_manual_cfg_note">Manual timidity.cfg is active (applies only when your cfg enables FreeVerb).</string>
 	<string name="freeverb_dsp_override_note">DSP Reverb: %1$s (MIDI send fixed at %2$d/127)</string>
 	<string name="analyzer_fft">Spectrum · dBFS / Hz</string>
@@ -845,6 +811,19 @@
 	<string name="mixer_clear_saved_confirm">Reset &amp; Clear</string>
 	<string name="mixer_clear_saved_done">Cleared saved settings for this song</string>
 	<string name="mixer_reset_temp_done">Reset channel sound &amp; volume changes</string>
+	<string name="unsaved_mix_title">Unsaved sound changes</string>
+	<string name="unsaved_mix_eof_next_message">%1$d channel(s) have unsaved sound or volume edits.\nAdvancing to the next song in %2$d s.</string>
+	<string name="unsaved_mix_eof_repeat_message">%1$d channel(s) have unsaved sound or volume edits.\nRepeating this song in %2$d s.</string>
+	<string name="unsaved_mix_manual_message">%1$d channel(s) have unsaved sound or volume edits. Switching songs will reset them.</string>
+	<string name="unsaved_mix_replay_message">%1$d channel(s) have unsaved sound or volume edits. Starting playback will reset them.</string>
+	<string name="unsaved_mix_save_next">Save &amp; Next</string>
+	<string name="unsaved_mix_discard_next_countdown">Next (%1$d)</string>
+	<string name="unsaved_mix_save_repeat">Save &amp; Repeat</string>
+	<string name="unsaved_mix_discard_repeat_countdown">Repeat (%1$d)</string>
+	<string name="unsaved_mix_save_switch">Save &amp; Switch</string>
+	<string name="unsaved_mix_discard_switch">Discard</string>
+	<string name="unsaved_mix_save_play">Save &amp; Play</string>
+	<string name="unsaved_mix_discard_play">Discard</string>
 	<string name="mixer_preset_partial_missing">%1$d saved external sound(s) unavailable; using song default</string>
 	<string name="sett_clear_song_overrides">Clear saved per-song sound settings</string>
 	<string name="sett_clear_song_overrides_sum">%1$d saved song(s)</string>
@@ -905,6 +884,12 @@
 	<string name="fb_no_picker">No file manager available to pick a folder</string>
 	<string name="fb_saf_current_folder">Folder: %1$s</string>
 	<string name="sf_cfg_folder_hint">For .cfg files that reference other SoundFonts, use \"SoundFont library\" to pick the whole folder.</string>
+	<string name="piano_latency_direction_hint">Notes early → +  |  Notes late → -</string>
+	<string name="cfg_studio_step_minus3">-3</string>
+	<string name="cfg_studio_step_plus3">+3</string>
+	<string name="lyric_font_smaller">A−</string>
+	<string name="lyric_font_larger">A+</string>
+	<string name="sdx_percent_60">60%</string>
 	<string name="sett_midi_folder_not_set">Tap to choose a MIDI folder</string>
 	<string name="sett_language">Language</string>
 	<string-array name="app_language_items">
